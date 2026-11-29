@@ -237,13 +237,13 @@ func TestCaptureCodexIgnoresDeadAndRecycledPIDs(t *testing.T) {
 	}
 	script := strings.ReplaceAll(CaptureAllScript, "/tmp/fleet-man", dir)
 	cmd := exec.Command("sh", "-c", script)
-	cmd.Env = append(os.Environ(), "TMUX_TMPDIR="+dir)
+	cmd.Env = append(os.Environ(), "HOME="+dir, "TMUX_TMPDIR="+dir)
 	out, err := cmd.Output()
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, files, _ := ParseCaptureOutput(string(out))
-	if len(files) != 1 || files[live] != "working 42" {
-		t.Fatalf("captured %v", files)
+	_, files, missing := ParseCaptureOutput(string(out))
+	if len(files) != 1 || files[live] != "working 42" || !missing {
+		t.Fatalf("captured %v, hook missing %v", files, missing)
 	}
 }

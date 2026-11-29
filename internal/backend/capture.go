@@ -62,6 +62,8 @@ for f in /tmp/fleet-man/*-state; do
   esac
   printf '\036FLEET_FILE_8f4a2b1c\036%s\n' "$f"
   cat "$f" 2>/dev/null || true
+  # The next marker must start on its own line, even after a partial write.
+  printf '\n'
 done
 if [ ! -x "$HOME/.fleet/scripts/claude-state-hook.sh" ] || [ ! -x "$HOME/.fleet/scripts/auggie-state-hook.sh" ]; then
   printf '\036FLEET_HOOK_MISSING_8f4a2b1c\036\n'
