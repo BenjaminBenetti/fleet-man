@@ -39,7 +39,12 @@ $2 == pgid { next }
   npm = (bin == "node" || bin == "nodejs") && $4 ~ /(^|\/)codex(\.js)?$/
   if (cli || npm) {
     arg = cli ? 4 : 5
-    if ($arg !~ /^(app-server|exec-server|remote-control|mcp-server)$/) found[3] = 1
+    # Fleet may prepend -c overrides even to a service invocation.
+    while (arg <= NF && $arg ~ /^-/ && $arg != "--") {
+      if ($arg ~ /^(-c|--config|--enable|--disable|-m|--model|-p|--profile|-C|--cd)$/) arg++
+      arg++
+    }
+    if ($arg !~ /^(app-server|exec-server|remote-control|mcp-server|mcp|login|logout|plugin|doctor|features|completion|update)$/) found[3] = 1
     next
   }
 }

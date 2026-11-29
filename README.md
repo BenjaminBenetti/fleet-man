@@ -186,9 +186,10 @@ instance working while a sibling thread is idle. Exiting the CLI clears the
 agent indicator even when Codex's background app server stays up.
 
 Start an existing instance again or rebuild it to install the integration.
-With system configuration available, Fleet registers its hooks in
-`/etc/codex/hooks.json`. On images without writable system configuration or
-passwordless sudo, open `/hooks` in Codex and review Fleet's user hooks.
+Fleet registers managed hooks in `/etc/codex/hooks.json` when the instance
+administrator controls the Fleet executable and system configuration, and
+Fleet can install them as root. On user-owned or rootless installations,
+open `/hooks` in Codex and review Fleet's user hooks.
 Codex versions without hook support continue to use tmux activity detection.
 
 **Fleet footer.** In Codex 0.172.0, enable **Custom status line** in
@@ -197,7 +198,7 @@ line provider** → **Fleet status**. It shows the fleet and instance, live
 working and idle counts, the most recent stop in another instance, and Fleet
 MCP availability.
 Counts appear after a fresh daemon heartbeat while a Fleet TUI is connected.
-The existing **Settings → Claude Code → Fleet status mod** toggle controls
+The **Settings → Agent Status Lines → Fleet status mod** toggle controls
 the data for both clients. The footer uses the instance's control directory
 and works independently of the fleet's **Fleet MCP** toggle. If the instance
 uses user hooks, register the local display provider with
@@ -903,7 +904,7 @@ fleet-man/feature-auth  ⚑ api/bugfix-42 stopped     ● 3 working  ○ 2 idle 
   fleet's Fleet MCP off keeps it from new sessions; a session already running
   keeps its fleet MCP connection, and the indicator, until it restarts.
 
-On by default; **Settings → Claude Code → Fleet status mod** turns it off, and
+On by default; **Settings → Agent Status Lines → Fleet status mod** turns it off, and
 running sessions follow within seconds. The counts are live while a fleet TUI
 is connected (the daemon only polls agents then); without one the band shows
 just the name. The band shortens to fit narrow terminals, the name last. The

@@ -12,15 +12,15 @@ import (
 )
 
 // The fleet status mod is a global setting, on by default, in its own
-// Claude Code section.
+// agent status lines section.
 func TestClaudeStatusModDefaultsOn(t *testing.T) {
 	sp, m := newMicTestModel(t)
-	if !slices.Contains(visibleSettingsItems(sp, m), settingsItemClaudeStatusMod) {
+	if !slices.Contains(visibleSettingsItems(sp, m), settingsItemAgentStatusMod) {
 		t.Fatal("Fleet status mod row missing")
 	}
 	view := sp.View(m)
-	if !strings.Contains(view, "Claude Code") || !strings.Contains(view, "Fleet status mod") {
-		t.Fatalf("Claude Code section not rendered:\n%s", view)
+	if !strings.Contains(view, "Agent Status Lines") || !strings.Contains(view, "Codex") || !strings.Contains(view, "Fleet status mod") {
+		t.Fatalf("shared status line setting not rendered:\n%s", view)
 	}
 	if !m.config.ClaudeCodeSettings.StatusModEnabled() {
 		t.Fatal("the fleet status mod must default to on")
@@ -31,7 +31,7 @@ func TestToggleClaudeStatusModPersists(t *testing.T) {
 	sp, m := newMicTestModel(t)
 
 	for _, want := range []bool{false, true} {
-		sp.cursor = settingsPositionOf(sp, m, settingsItemClaudeStatusMod)
+		sp.cursor = settingsPositionOf(sp, m, settingsItemAgentStatusMod)
 		sp.Update(m, tea.KeyMsg{Type: tea.KeyEnter})
 		loaded, err := state.LoadConfig()
 		if err != nil {
@@ -46,7 +46,7 @@ func TestToggleClaudeStatusModPersists(t *testing.T) {
 func TestToggleClaudeStatusModRevertsOnSaveFailure(t *testing.T) {
 	sp, m := newMicTestModel(t)
 	setConfigRemote = func(*state.Config) error { return errors.New("daemon unreachable") }
-	sp.cursor = settingsPositionOf(sp, m, settingsItemClaudeStatusMod)
+	sp.cursor = settingsPositionOf(sp, m, settingsItemAgentStatusMod)
 
 	sp.Update(m, tea.KeyMsg{Type: tea.KeyEnter})
 

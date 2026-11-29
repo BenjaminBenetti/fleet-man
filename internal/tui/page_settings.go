@@ -49,7 +49,7 @@ const (
 	settingsItemOutputEnabled = 660
 	settingsItemOutputDevice  = 661
 
-	settingsItemClaudeStatusMod = 670 // Claude Code settings start here
+	settingsItemAgentStatusMod = 670 // Agent status line settings start here
 
 	settingsItemRemoteMcpEnabled       = 700 // fleet remote (MCP) settings start here
 	settingsItemRemoteMcpGatewayURL    = 701
@@ -403,9 +403,9 @@ var settingsSections = []settingsSection{
 		},
 	},
 	{
-		Title: "Claude Code",
+		Title: "Agent Status Lines",
 		Items: func(_ *model) []int {
-			return []int{settingsItemClaudeStatusMod}
+			return []int{settingsItemAgentStatusMod}
 		},
 	},
 	{
@@ -601,10 +601,10 @@ func (settingsPage *settingsPage) toggleShowHelpText(m *model) {
 	m.message = fmt.Sprintf("Show help text set to %s", label)
 }
 
-// toggleClaudeStatusMod flips the fleet status mod setting and saves. The
+// toggleAgentStatusMod flips the fleet status mod setting and saves. The
 // daemon adds or removes the mod's status files on its next pass, so running
-// Claude Code sessions follow within seconds.
-func (settingsPage *settingsPage) toggleClaudeStatusMod(m *model) {
+// connected agents see the change on their next status line refresh.
+func (settingsPage *settingsPage) toggleAgentStatusMod(m *model) {
 	if m.config == nil {
 		m.config = placeholderConfig()
 	}
@@ -1198,8 +1198,8 @@ func (settingsPage *settingsPage) updateSettingsNav(m *model, msg tea.Msg) tea.C
 				return settingsPage.toggleMicEnabled(m)
 			} else if item == settingsItemMicDevice {
 				return settingsPage.cycleMicDevice(m, -1)
-			} else if item == settingsItemClaudeStatusMod {
-				settingsPage.toggleClaudeStatusMod(m)
+			} else if item == settingsItemAgentStatusMod {
+				settingsPage.toggleAgentStatusMod(m)
 			} else if item == settingsItemOutputEnabled {
 				return settingsPage.toggleOutputEnabled(m)
 			} else if item == settingsItemOutputDevice {
@@ -1254,8 +1254,8 @@ func (settingsPage *settingsPage) updateSettingsNav(m *model, msg tea.Msg) tea.C
 				return settingsPage.toggleMicEnabled(m)
 			} else if item == settingsItemMicDevice {
 				return settingsPage.cycleMicDevice(m, 1)
-			} else if item == settingsItemClaudeStatusMod {
-				settingsPage.toggleClaudeStatusMod(m)
+			} else if item == settingsItemAgentStatusMod {
+				settingsPage.toggleAgentStatusMod(m)
 			} else if item == settingsItemOutputEnabled {
 				return settingsPage.toggleOutputEnabled(m)
 			} else if item == settingsItemOutputDevice {
@@ -1397,8 +1397,8 @@ func (settingsPage *settingsPage) updateSettingsNav(m *model, msg tea.Msg) tea.C
 			if item == settingsItemMicDevice {
 				return settingsPage.cycleMicDevice(m, 1)
 			}
-			if item == settingsItemClaudeStatusMod {
-				settingsPage.toggleClaudeStatusMod(m)
+			if item == settingsItemAgentStatusMod {
+				settingsPage.toggleAgentStatusMod(m)
 				return nil
 			}
 			if item == settingsItemUpdate {
@@ -1941,13 +1941,13 @@ func (settingsPage *settingsPage) viewSettings(m *model) string {
 					settingsPage.renderSettingsRow(m, false, "Status", status)))
 			}
 
-		case "Claude Code":
+		case "Agent Status Lines":
 			statusModValue := "[ off ]"
 			if config.ClaudeCodeSettings.StatusModEnabled() {
 				statusModValue = "[ on ]"
 			}
-			statusModValue += "\n" + strings.Repeat(" ", 21) + dimStyle.Render("Show the instance and the agents at work across fleets above the Claude Code prompt")
-			recordRow(settingsItemClaudeStatusMod, settingsPage.renderSettingsRow(m, currentItem == settingsItemClaudeStatusMod, "Fleet status mod", statusModValue))
+			statusModValue += "\n" + strings.Repeat(" ", 21) + dimStyle.Render("Show the instance and active agents in Claude Code and the Codex Fleet status provider")
+			recordRow(settingsItemAgentStatusMod, settingsPage.renderSettingsRow(m, currentItem == settingsItemAgentStatusMod, "Fleet status mod", statusModValue))
 
 		case "Audio Output":
 			value := "[ off ]"

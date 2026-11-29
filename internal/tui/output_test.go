@@ -173,7 +173,7 @@ func TestSettingsWithoutConfigShowsOutputOffAndAllowsOptIn(t *testing.T) {
 	if !ok {
 		t.Fatal("audio output section missing")
 	}
-	section, _, _ = strings.Cut(section, "Claude Code")
+	section, _, _ = strings.Cut(section, "Agent Status Lines")
 	if !strings.Contains(section, "[ off ]") || strings.Contains(section, "Output device") {
 		t.Fatalf("unloaded config must show output off: %s", section)
 	}

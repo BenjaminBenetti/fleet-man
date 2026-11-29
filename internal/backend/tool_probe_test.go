@@ -45,6 +45,9 @@ func TestToolProbeCodexProcessIdentity(t *testing.T) {
 	}
 	for _, tc := range []struct{ ps, want string }{
 		{"12 11 /usr/bin/codex app-server --listen unix://", "-"},
+		{"12 11 /usr/bin/codex -c mcp_servers.fleet={command=fleet} --strict-config app-server", "-"},
+		{"12 11 /usr/bin/codex -c model=test mcp get fleet", "-"},
+		{"12 11 /usr/bin/codex -- app-server", "codex"},
 		{"12 11 /opt/codex/bin/codex-code-mode-host\n13 11 /usr/bin/fleet codex-footer", "-"},
 		{"12 11 less /workspaces/codex/notes", "-"},
 		{"12 100 /usr/bin/codex", "-"},

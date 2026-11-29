@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -152,6 +153,9 @@ func TestCopyBinaryStagesViaCopyFileThenInstalls(t *testing.T) {
 	}
 	if !strings.Contains(b.execScripts[0], "sudo -n") {
 		t.Fatal("prepare lost sudo fallback")
+	}
+	if !strings.Contains(b.execScripts[0], fmt.Sprintf("%x", sha256.Sum256([]byte("fleet binary")))) {
+		t.Fatal("prepare did not verify the host binary's digest")
 	}
 	if strings.Contains(install, "cat >") {
 		t.Errorf("install must not stream over stdin (hangs on coder):\n%s", install)
@@ -311,8 +315,9 @@ func TestEnsureFreshFailuresPreserveServices(t *testing.T) {
 // a temporary directory, without requiring Docker or touching /usr/bin.
 type localInstallBackend struct {
 	recordingBackend
-	dir    string
-	direct bool
+	dir             string
+	direct          bool
+	corruptTransfer bool
 }
 
 func (b *localInstallBackend) local(path string) string {
@@ -329,6 +334,9 @@ func (b *localInstallBackend) CopyFile(_ string, src io.Reader, remotePath strin
 		return err
 	}
 	_, err = io.Copy(f, src)
+	if err == nil && b.corruptTransfer {
+		_, err = f.WriteString("corrupt")
+	}
 	closeErr := f.Close()
 	if err != nil {
 		return err
@@ -340,6 +348,9 @@ func (b *localInstallBackend) ExecCommand(_ string, args []string) *backend.Cmd 
 	local := make([]string, len(args))
 	for i, arg := range args {
 		local[i] = b.local(arg)
+		if runtime.GOOS == "darwin" {
+			local[i] = strings.ReplaceAll(local[i], "sha256sum -c", "shasum -a 256 -c")
+		}
 	}
 	return backend.NewCmd(exec.Command(local[0], local[1:]...), nil)
 }
@@ -348,9 +359,9 @@ func TestCopyBinaryExecutesReplacementBeforeInstall(t *testing.T) {
 	old := version.Version
 	version.Version = "v9.9.9"
 	t.Cleanup(func() { version.Version = old })
-	for _, failure := range []string{"", "execute", "version", "hook"} {
+	for _, failure := range []string{"", "transfer", "execute", "version", "hook"} {
 		t.Run(failure, func(t *testing.T) {
-			b := &localInstallBackend{dir: t.TempDir()}
+			b := &localInstallBackend{dir: t.TempDir(), corruptTransfer: failure == "transfer"}
 			if err := os.Mkdir(b.dir+"/bin", 0o755); err != nil {
 				t.Fatal(err)
 			}
