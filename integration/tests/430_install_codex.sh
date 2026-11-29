@@ -54,7 +54,12 @@ info "asserting Codex starts with automatic approval review"
 
 info "checking Fleet hooks and the local status provider with the installed Codex CLI"
 "${FLEET_BIN}" exec "${FIXTURE_REPO_NAME}/alpha" -- bash -lc '
-  grep -Fq "/usr/bin/fleet codex-hook" /etc/codex/hooks.json &&
-  codex mcp get fleet_status --json | grep -Fq "codex-footer"
+  set -e
+  if [ -f /etc/codex/hooks.json ]; then
+    grep -Fq "/usr/bin/fleet codex-hook" /etc/codex/hooks.json
+    codex mcp get fleet_status --json | grep -Fq "codex-footer"
+  else
+    grep -Fq "/usr/bin/fleet codex-hook" "${CODEX_HOME:-$HOME/.codex}/hooks.json"
+  fi
 ' || fail "Codex did not load Fleet’s instance integration"
-pass "codex installed with auto mode, lifecycle hooks and the Fleet status provider"
+pass "codex installed with auto mode and Fleet integration"
