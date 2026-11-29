@@ -1,12 +1,14 @@
 package fleet
 
 import (
+	"github.com/pelletier/go-toml/v2"
+	"os/exec"
 	"strings"
 	"testing"
 )
 
 func TestNormalizeAgentDefaults(t *testing.T) {
-	a, err := NormalizeAgent(Agent{Name: "  build  "})
+	a, err := (FleetSettings{}).NormalizeAgent(Agent{Name: "  build  "})
 	if err != nil {
 		t.Fatalf("NormalizeAgent: %v", err)
 	}
@@ -22,10 +24,10 @@ func TestNormalizeAgentDefaults(t *testing.T) {
 }
 
 func TestNormalizeAgentErrors(t *testing.T) {
-	if _, err := NormalizeAgent(Agent{Name: "   "}); err == nil {
+	if _, err := (FleetSettings{}).NormalizeAgent(Agent{Name: "   "}); err == nil {
 		t.Error("empty name: want error")
 	}
-	if _, err := NormalizeAgent(Agent{Name: "x", Backend: "nope"}); err == nil {
+	if _, err := (FleetSettings{}).NormalizeAgent(Agent{Name: "x", Backend: "nope"}); err == nil {
 		t.Error("invalid backend: want error")
 	}
 }
@@ -46,7 +48,7 @@ func TestNormalizeAgentCluster(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := NormalizeAgent(tt.in)
+			got, err := (FleetSettings{}).NormalizeAgent(tt.in)
 			if tt.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 					t.Fatalf("NormalizeAgent(%+v) error = %v, want %q", tt.in, err, tt.wantErr)
@@ -68,11 +70,11 @@ func TestNormalizeAgentCluster(t *testing.T) {
 }
 
 func TestNormalizeAgentsDuplicate(t *testing.T) {
-	_, err := NormalizeAgents([]Agent{{Name: "a"}, {Name: "a"}})
+	_, err := (FleetSettings{}).NormalizeAgents([]Agent{{Name: "a"}, {Name: "a"}})
 	if err == nil {
 		t.Error("duplicate agent name: want error")
 	}
-	out, err := NormalizeAgents([]Agent{{Name: "a"}, {Name: "b"}})
+	out, err := (FleetSettings{}).NormalizeAgents([]Agent{{Name: "a"}, {Name: "b"}})
 	if err != nil {
 		t.Fatalf("NormalizeAgents: %v", err)
 	}
@@ -254,5 +256,37 @@ func TestSubstituteAgentCommand(t *testing.T) {
 	want = `claude 'it'\''s; rm -rf /'`
 	if got != want {
 		t.Errorf("quote-escape: got %q, want %q", got, want)
+	}
+}
+
+func TestCodexAutomationDefaultsAndArguments(t *testing.T) {
+	f, err := AddAgent(FleetSettings{CodexMount: true}, Agent{Name: "build"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sys := "a'b\n\"${PROMPT}\" + $(id)"
+	prompt := "do 'this'"
+	cmdline := SubstituteAgentCommand(f.Agents[0].Command, prompt, sys)
+	// Let the shell produce argv and parse the -c argument as Codex does.
+	cmd := exec.Command("sh", "-c", `codex(){ printf '%s\000' "$@"; }; `+cmdline)
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := strings.Split(string(out), "\x00")
+	if len(args) != 5 || args[0] != "-c" || args[2] != "--" || args[3] != prompt {
+		t.Fatal(args)
+	}
+	var config struct {
+		Instructions string `toml:"developer_instructions"`
+	}
+	if err := toml.Unmarshal([]byte(args[1]), &config); err != nil || config.Instructions != sys {
+		t.Fatalf("instructions %q, %v", config.Instructions, err)
+	}
+	if got := SubstituteAgentCommand(f.Agents[0].Command, "hello", ""); got != "codex -- 'hello'" {
+		t.Fatal(got)
+	}
+	if got := (FleetSettings{CodexMount: true, ClaudeCodeMount: true}).DefaultAutomationCommand(); got != DefaultAgentCommand {
+		t.Fatal(got)
 	}
 }

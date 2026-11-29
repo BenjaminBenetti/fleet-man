@@ -48,8 +48,22 @@ if [ -n "$sessions" ]; then
 fi
 for f in /tmp/fleet-man/*-state; do
   [ -e "$f" ] || continue
+  case "$f" in
+    /tmp/fleet-man/codex-*-*-*-state)
+      owner=${f#/tmp/fleet-man/codex-}
+      pid=${owner%%-*}
+      ticks=${owner#*-}
+      ticks=${ticks%%-*}
+      case "$pid:$ticks" in *[!0-9:]*|:*|*:) continue ;; esac
+      # Compare the process start time as well as its PID after an unclean exit.
+      stat=$(cat "/proc/$pid/stat" 2>/dev/null) || continue
+      set -- ${stat##*) }
+      [ "${20:-}" = "$ticks" ] || continue ;;
+  esac
   printf '\036FLEET_FILE_8f4a2b1c\036%s\n' "$f"
   cat "$f" 2>/dev/null || true
+  # The next marker must start on its own line, even after a partial write.
+  printf '\n'
 done
 if [ ! -x "$HOME/.fleet/scripts/claude-state-hook.sh" ] || [ ! -x "$HOME/.fleet/scripts/auggie-state-hook.sh" ]; then
   printf '\036FLEET_HOOK_MISSING_8f4a2b1c\036\n'

@@ -25,6 +25,9 @@ var postStartHook = func(fleetName string, instance *fleet.Instance, homeDir str
 	if _, err := fleetlaunch.EnsureFresh(instanceBackend, instance.WorkspaceDir, nil); err != nil {
 		state.WriteWarn(fleetName, instance.Name, fmt.Sprintf("stage fleet-launch: %v", err))
 	}
+	if err := fleetlaunch.ConfigureCodex(instanceBackend, instance.WorkspaceDir); err != nil {
+		state.WriteWarn(fleetName, instance.Name, err.Error())
+	}
 	if err := fleetlaunch.EnsureFleetRC(instanceBackend, instance.WorkspaceDir, homeDir, instance.Name); err != nil {
 		state.WriteWarn(fleetName, instance.Name, fmt.Sprintf("stage fleet.rc: %v", err))
 	}

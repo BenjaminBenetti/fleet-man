@@ -43,7 +43,7 @@ func FindTrigger(triggers []Trigger, name string) (Trigger, bool) {
 
 // AddAgent appends a (normalized) agent to s, rejecting a name already in use.
 func AddAgent(s FleetSettings, a Agent) (FleetSettings, error) {
-	norm, err := NormalizeAgent(a)
+	norm, err := s.NormalizeAgent(a)
 	if err != nil {
 		return s, err
 	}
@@ -63,7 +63,7 @@ func UpdateAgent(s FleetSettings, name string, updated Agent) (FleetSettings, er
 	if idx < 0 {
 		return s, fmt.Errorf("agent %q not found", name)
 	}
-	norm, err := NormalizeAgent(updated)
+	norm, err := s.NormalizeAgent(updated)
 	if err != nil {
 		return s, err
 	}

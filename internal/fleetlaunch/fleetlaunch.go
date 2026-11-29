@@ -13,6 +13,7 @@ package fleetlaunch
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"fmt"
 	"io"
 	"strings"
@@ -196,7 +197,7 @@ fi`, remoteDir, backend.ShellQuote(command), backend.ShellQuote(command))
 }
 
 // copyBinary transfers through the backend's stdin-EOF-safe CopyFile into /tmp,
-// then moves the candidate beside RemotePath before executing it: /tmp may be
+// then installs the candidate beside RemotePath before executing it: /tmp may be
 // mounted noexec. Preparation and verification leave the installed binary and
 // its services untouched. After beforeRefresh, a same-directory rename replaces
 // the old inode atomically, even if a process still has it mmap'd.
@@ -209,16 +210,21 @@ func copyBinary(instanceBackend backend.Backend, workspaceDir string, bin io.Rea
 			return
 		}
 		// Always remove the unprivileged transfer, even when sudo is denied.
-		// A failed cross-filesystem move may also leave a partial candidate.
+		// A failed install may also leave a partial candidate.
 		cleanup := fmt.Sprintf("rm -f %s\nif [ -e %s ]; then\n%s\nfi",
 			backend.ShellQuote(stagePath), backend.ShellQuote(candidate),
 			inRemoteDir("rm -f "+backend.ShellQuote(candidate)))
 		_, _ = instanceBackend.ExecCommand(workspaceDir, []string{"sh", "-c", cleanup}).CombinedOutputWithTimeout(backend.CopyTimeout)
 	}()
-	if err := instanceBackend.CopyFile(workspaceDir, bin, stagePath, 0o755); err != nil {
+	digest := sha256.New()
+	if err := instanceBackend.CopyFile(workspaceDir, io.TeeReader(bin, digest), stagePath, 0o755); err != nil {
 		return fmt.Errorf("stage fleet binary: %w", err)
 	}
-	prepare := inRemoteDir(fmt.Sprintf("mv -f %s %s && chmod 0755 %s", stagePath, candidate, candidate))
+	// Create a new inode owned by the installer and verify the unprivileged
+	// transfer against the host's bytes before making it executable.
+	prepare := inRemoteDir(fmt.Sprintf(
+		"install -m 0600 %s %s && echo '%x  %s' | sha256sum -c - >/dev/null && chmod 0755 %s && rm -f %s",
+		stagePath, candidate, digest.Sum(nil), candidate, candidate, stagePath))
 	if out, err := instanceBackend.ExecCommand(workspaceDir, []string{"sh", "-c", prepare}).CombinedOutputWithTimeout(backend.CopyTimeout); err != nil {
 		return fmt.Errorf("prepare fleet binary: %w (%s)", err, strings.TrimSpace(string(out)))
 	}

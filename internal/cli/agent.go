@@ -111,7 +111,7 @@ func newAgentCreateCmd() *cobra.Command {
 		},
 	}
 	f := cmd.Flags()
-	f.StringVar(&command, "command", "", "launch command (${PROMPT}/${SYS_PROMPT} substituted; default: "+fleet.DefaultAgentCommand+")")
+	f.StringVar(&command, "command", "", "launch command (defaults to Codex in Codex-only fleets, otherwise Claude Code)")
 	f.StringVar(&systemPrompt, "system-prompt", "", "system prompt injected into ${SYS_PROMPT}")
 	f.StringVar(&backend, "backend", string(fleet.BackendDevcontainer), "env backend: devcontainer, coder, codespaces or kubernetes")
 	f.StringVar(&cluster, "cluster", "", "Kubernetes connection to run on (id, name or context; implies --backend kubernetes)")

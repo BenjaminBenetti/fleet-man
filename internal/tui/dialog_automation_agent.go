@@ -46,14 +46,21 @@ type automationAgentState struct {
 	errMsg  string
 }
 
+func fleetDefaultAgentCommand(m *model, name string) string {
+	if f := m.st.Fleets[name]; f != nil {
+		return f.Settings.DefaultAutomationCommand()
+	}
+	return fleet.DefaultAgentCommand
+}
+
 // openAddAgentDialog opens the agent editor for a new agent. The command field
 // defaults to the most recently defined agent's command (the issue's "remember
-// the last value" behavior), falling back to fleet.DefaultAgentCommand; the
+// the last value" behavior), falling back to the fleet’s default CLI; the
 // target is the daemon's remembered deploy target, as the New instance dialog
 // opens on, and is stored concretely when the agent is saved (a later change
 // of the remembered default never moves an agent).
 func (fleetPage *fleetPage) openAddAgentDialog(m *model, fleetName string) tea.Cmd {
-	command := fleet.DefaultAgentCommand
+	command := fleetDefaultAgentCommand(m, fleetName)
 	if agents := fleetAgents(m, fleetName); len(agents) > 0 {
 		command = agents[len(agents)-1].Command
 	}
@@ -382,7 +389,7 @@ func (fleetPage *fleetPage) renderAutomationAgentDialog(m *model) string {
 	var body strings.Builder
 	fmt.Fprintf(&body, "%s\n\n", dialogTitle.Render(title))
 	fmt.Fprintf(&body, "%s%s %s\n", marker(agentRowName), dialogLabel.Render("Name:    "), field(agentRowName, st.name, "agent-name"))
-	fmt.Fprintf(&body, "%s%s %s\n", marker(agentRowCommand), dialogLabel.Render("Command: "), field(agentRowCommand, st.command, fleet.DefaultAgentCommand))
+	fmt.Fprintf(&body, "%s%s %s\n", marker(agentRowCommand), dialogLabel.Render("Command: "), field(agentRowCommand, st.command, fleetDefaultAgentCommand(m, st.fleetName)))
 	fmt.Fprintf(&body, "%s%s %s\n", marker(agentRowSystemPrompt), dialogLabel.Render("Sys prompt:"), promptFieldPreview(st.systemPrompt, "(optional, injected into ${SYS_PROMPT})"))
 	backendRow := fmt.Sprintf("[ %s ]", boundTargetLabel(m, st.target))
 	if reason := st.targetReason(); reason != "" {

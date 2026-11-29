@@ -3,6 +3,9 @@ package agentstrategy
 import (
 	"bytes"
 	"encoding/json"
+	"github.com/BenjaminBenetti/fleet-man/internal/mcpbridge"
+	"github.com/pelletier/go-toml/v2"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,13 +16,13 @@ import (
 	"github.com/BenjaminBenetti/fleet-man/internal/state"
 )
 
-func TestOnlyClaudeSupportsTheFleetMCPSoFar(t *testing.T) {
+func TestToolsSupportingFleetMCP(t *testing.T) {
 	for _, tool := range tools {
 		s := For(tool)
 		if s.Tool() != tool {
 			t.Errorf("For(%q).Tool() = %q", tool, s.Tool())
 		}
-		want := tool == state.AgentToolClaude
+		want := tool == state.AgentToolClaude || tool == state.AgentToolCodex
 		if s.SupportsFleetMCP() != want {
 			t.Errorf("%s: SupportsFleetMCP = %v, want %v", tool, s.SupportsFleetMCP(), want)
 		}
@@ -189,5 +192,64 @@ func TestClaudeLoadsThePlugin(t *testing.T) {
 	out, _ := cmd.CombinedOutput()
 	if !strings.Contains(string(out), "plugin:fleet:fleet") {
 		t.Fatalf("claude did not load the plugin's MCP server:\n%s", out)
+	}
+}
+
+func TestCodexLauncherPassesBridgeAndOriginalArguments(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "fleet-codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	setup, ok := For(state.AgentToolCodex).FleetMCP(FleetMCPParams{Dir: dir, Bridge: []string{"/opt/Fleet's CLI", "mcp-bridge", "--wait", "1m0s"}})
+	if !ok {
+		t.Fatal("missing setup")
+	}
+	socket := filepath.Join(dir, "mcp.sock")
+	l, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	// Run the installed launcher against a temporary control socket.
+	for _, f := range setup.Files {
+		f.Content = bytes.ReplaceAll(f.Content, []byte(mcpbridge.ContainerSocketPath), []byte(socket))
+		if err := writeIfChanged(f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	real := filepath.Join(dir, "real codex")
+	if err := os.WriteFile(real, []byte("#!/bin/sh\nprintf '%s\\0' \"$@\"\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	readArgs := func() []string {
+		cmd := exec.Command(filepath.Join(dir, "codex/bin/codex"), "--", "what's up?")
+		cmd.Env = append(os.Environ(), "FLEET_CODEX_EXECUTABLE="+real)
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
+	}
+	args := readArgs()
+	if len(args) != 4 || args[0] != "-c" || args[2] != "--" || args[3] != "what's up?" {
+		t.Fatal(args)
+	}
+	var cfg struct {
+		Servers map[string]struct {
+			Command string
+			Args    []string
+		} `toml:"mcp_servers"`
+	}
+	if err := toml.Unmarshal([]byte(args[1]), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	s := cfg.Servers["fleet"]
+	if s.Command != "/opt/Fleet's CLI" || strings.Join(s.Args, ",") != "mcp-bridge,--wait,1m0s" {
+		t.Fatal(s)
+	}
+	l.Close()
+	if args := readArgs(); len(args) != 2 || args[1] != "what's up?" {
+		t.Fatal("disabled fleet:", args)
 	}
 }

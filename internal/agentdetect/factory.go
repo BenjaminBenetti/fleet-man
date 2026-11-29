@@ -14,6 +14,8 @@ import (
 // drawing into a tmux pane.
 func NewDetector(tool state.AgentTool) Detector {
 	switch tool {
+	case state.AgentToolCodex:
+		return &codexDetector{fallback: NewTmuxPaneChangeDetector()}
 	case state.AgentToolClaude:
 		return NewClaudeHookDetector()
 	case state.AgentToolAuggie:

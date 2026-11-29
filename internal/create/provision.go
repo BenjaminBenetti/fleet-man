@@ -91,7 +91,7 @@ func resolveProvisionMounts(ctx context.Context, instanceBackend backend.Backend
 // RunRebuild: stage the fleet-launch binary + fleet.rc, materialise mount
 // symlinks, point docker buildx at the shared buildkit server, wire the
 // instance into the fleet's shared deb/image caches, install dotfiles, run the
-// per-fleet agent startup scripts, and install the Claude state-detection
+// per-fleet agent startup scripts, and install the agent state-detection
 // hooks. Every step is best-effort — a failure is surfaced as a warning and
 // the instance is still marked running — so the order matters but no single
 // step aborts the run. symlinks comes from the resolved mounts (the single-file
@@ -165,7 +165,7 @@ func finishProvision(ctx context.Context, instanceBackend backend.Backend, servi
 	backend.ReportStep(ctx, fleet.StepRunStartupScripts, "")
 	runStartupScripts(ctx, instanceBackend, wsDir, fleetName, instanceName)
 
-	// Install the agent state-detection hooks (Claude Code, auggie). Runs after
+	// Install the agent state-detection hooks (Claude Code, Codex, auggie). Runs after
 	// the startup scripts so any per-fleet agent install above has had a chance
 	// to land before we drop our hooks alongside it. Non-fatal: the per-instance
 	// Detector falls back to a safe default. We always install (regardless of
@@ -173,6 +173,9 @@ func finishProvision(ctx context.Context, instanceBackend backend.Backend, servi
 	// negligible.
 	backend.ReportStep(ctx, fleet.StepInstallClaudeHooks, "")
 	executor := agentdetect.NewBackendExecutor(instanceBackend, wsDir)
+	if err := fleetlaunch.ConfigureCodex(instanceBackend, wsDir); err != nil {
+		provisionWarning(ctx, fleetName, instanceName, err.Error())
+	}
 	if err := agentdetect.NewClaudeProvisioner(executor).Provision(); err != nil {
 		provisionWarning(ctx, fleetName, instanceName, fmt.Sprintf("claude hook install failed: %v", err))
 	}

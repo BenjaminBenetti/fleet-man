@@ -5,7 +5,8 @@ import "strings"
 // ToolProbeScript detects which agent tool (if any) is running inside
 // a container. It runs a single `ps` scan, excludes the probe's own
 // process group to avoid self-matching, and checks every command-line
-// field against all tool names at once. Priority order: claude,
+// field against tool names. Codex is matched by executable or npm launcher
+// to distinguish a session from its background services. Priority order: claude,
 // copilot, codex, gemini, auggie.
 //
 // The matching pattern (^|/)t($|[-./]) recognises:
@@ -28,10 +29,29 @@ BEGIN {
   tools[5] = "auggie"
 }
 $2 == pgid { next }
+# Codex keeps app-server and helper processes alive after its UI exits.
+# Match the CLI executable (or npm launcher) only, never paths in prompts,
+# Fleet footer arguments, package helpers or daemon command lines.
+{
+  bin = $3
+  sub(/^.*\//, "", bin)
+  cli = bin == "codex" || bin == "codex-cli" || bin ~ /^codex-(x86_64|aarch64)-/
+  npm = (bin == "node" || bin == "nodejs") && $4 ~ /(^|\/)codex(\.js)?$/
+  if (cli || npm) {
+    arg = cli ? 4 : 5
+    # Fleet may prepend -c overrides even to a service invocation.
+    while (arg <= NF && $arg ~ /^-/ && $arg != "--") {
+      if ($arg ~ /^(-c|--config|--enable|--disable|-m|--model|-p|--profile|-C|--cd)$/) arg++
+      arg++
+    }
+    if ($arg !~ /^(app-server|exec-server|remote-control|mcp-server|mcp|login|logout|plugin|doctor|features|completion|update)$/) found[3] = 1
+    next
+  }
+}
 {
   for (i = 3; i <= NF; i++) {
     for (j = 1; j <= n; j++) {
-      if ($i ~ "(^|/)"tools[j]"($|[-./])") {
+      if (j != 3 && $i ~ "(^|/)"tools[j]"($|[-./])") {
         found[j] = 1
       }
     }
