@@ -86,17 +86,31 @@ func TestShipGroupID(t *testing.T) {
 	}
 }
 
-func TestShipSelectedPR_NeedsClaude(t *testing.T) {
+func TestShipSelectedPR_NeedsShippingTool(t *testing.T) {
 	script := stubShipExec(t)
 	fp, m := shipModel(t, false, prStatusWithRefs(ref(42, "https://x/pull/42", "fix")))
 	if cmd := fp.shipSelectedPR(m); cmd != nil {
-		t.Fatal("ship must not start without Claude Code enabled")
+		t.Fatal("ship must not start without a shipping tool enabled")
 	}
 	if !strings.Contains(m.message, "Claude Code") {
 		t.Errorf("message = %q, want a Claude Code hint", m.message)
 	}
 	if *script != "" {
 		t.Errorf("nothing should run in the instance, ran %q", *script)
+	}
+}
+
+func TestShipSelectedPR_Codex(t *testing.T) {
+	script := stubShipExec(t)
+	fp, m := shipModel(t, false, prStatusWithRefs(ref(42, "https://x/pull/42", "fix")))
+	m.st.Fleets["alpha"].Settings.CodexMount = true
+	cmd := fp.shipSelectedPR(m)
+	if cmd == nil {
+		t.Fatal("Codex fleet cannot ship")
+	}
+	msg := cmd().(shipStartedMsg)
+	if msg.err != nil || !strings.Contains(*script, "codex -- ") || !strings.Contains(*script, "https://x/pull/42") || strings.Contains(*script, "run-shell -b") {
+		t.Fatalf("ship: %v\n%s", msg.err, *script)
 	}
 }
 
@@ -422,7 +436,7 @@ func TestShipSessionScriptInRealTmux(t *testing.T) {
 	}
 
 	const url = "https://github.com/o/r/pull/7"
-	if out, err := run(buildShipSessionScript("inst~ship", url)); err != nil {
+	if out, err := run(buildShipSessionScript("inst~ship", url, "claude")); err != nil {
 		t.Fatalf("ship script failed: %v\n%s", err, out)
 	}
 	out, err := run(backend.ListSessionsScript)
@@ -451,7 +465,7 @@ func TestShipSessionScriptInRealTmux(t *testing.T) {
 	}
 
 	// A second ship under the same name leaves the first session alone.
-	if out, err := run(buildShipSessionScript("inst~ship", "https://github.com/o/r/pull/8")); err == nil {
+	if out, err := run(buildShipSessionScript("inst~ship", "https://github.com/o/r/pull/8", "claude")); err == nil {
 		t.Fatalf("a duplicate ship session should fail, got:\n%s", out)
 	}
 	out, _ = run(backend.ListSessionsScript)
@@ -489,7 +503,7 @@ func TestShipPromptWaiterStopsWithItsSession(t *testing.T) {
 	if out, err := run("tmux new-session -d -s keep"); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	if out, err := run(buildShipSessionScript("stopw~ship", "https://github.com/o/r/pull/7")); err != nil {
+	if out, err := run(buildShipSessionScript("stopw~ship", "https://github.com/o/r/pull/7", "claude")); err != nil {
 		t.Fatalf("ship script failed: %v\n%s", err, out)
 	}
 	waiting := func() bool {

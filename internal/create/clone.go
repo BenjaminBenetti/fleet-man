@@ -176,6 +176,9 @@ func RunClone(ctx context.Context, fleetName, srcInstance, destInstance string, 
 		provisionWarning(ctx, fleetName, destInstance, fmt.Sprintf("stage fleet-launch: %v", err))
 	}
 	backend.ReportStep(ctx, fleet.StepStageFleetRC, "")
+	if err := fleetlaunch.ConfigureCodex(instanceBackend, destWorkspaceDir); err != nil {
+		provisionWarning(ctx, fleetName, destInstance, err.Error())
+	}
 	if err := fleetlaunch.EnsureFleetRC(instanceBackend, destWorkspaceDir, homeDirForFleet(fleetName), destInstance); err != nil {
 		provisionWarning(ctx, fleetName, destInstance, fmt.Sprintf("stage fleet.rc: %v", err))
 	}

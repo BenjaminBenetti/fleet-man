@@ -11,8 +11,8 @@ import (
 )
 
 // ship.go is "shipping" a PR: with the PR status selected, s starts a "ship"
-// tmux session that boots Claude Code and types `/ship <PR URL>` into its
-// prompt, after which Claude carries on as a normal session. The session records the PR in its @fleet_ship
+// tmux session for the enabled agent. Claude Code gets `/ship <PR URL>`
+// in its prompt box and Codex gets the shipping request as its initial prompt. The session records the PR in its @fleet_ship
 // tmux option; the daemon reports that back on the session list
 // (TmuxSession.ship_pr_url) and probes the PR's state by URL
 // (PrStatus.ships), so the row wears a blue gradient and a ship icon while
@@ -29,11 +29,16 @@ const (
 	shipIcon = "🚢"
 )
 
-// fleetShipsWithClaude reports whether the fleet has the Claude Code agent
-// enabled, which shipping needs.
-func (m *model) fleetShipsWithClaude(fleetName string) bool {
+// shippingTool keeps Claude as the default when both tools are enabled.
+func (m *model) shippingTool(fleetName string) string {
 	f, ok := m.st.Fleets[fleetName]
-	return ok && f.Settings.ClaudeCodeMount
+	if ok && f.Settings.ClaudeCodeMount {
+		return "claude"
+	}
+	if ok && f.Settings.CodexMount {
+		return "codex"
+	}
+	return ""
 }
 
 // shippablePRRefs returns the open PRs behind a PR-carrying row: the ones a ship
@@ -51,7 +56,7 @@ func (m *model) shippablePRRefs(r row) []*fleetgrpc.PrRef {
 
 // canShipRow reports whether s would ship from this row, for the help bar.
 func (m *model) canShipRow(r row) bool {
-	return m.fleetShipsWithClaude(r.fleetName) && len(m.shippablePRRefs(r)) > 0
+	return m.shippingTool(r.fleetName) != "" && len(m.shippablePRRefs(r)) > 0
 }
 
 // shipSelectedPR ships the PR of the selected PR status: directly when there is
@@ -61,8 +66,8 @@ func (fleetPage *fleetPage) shipSelectedPR(m *model) tea.Cmd {
 	if r == nil || len(m.rowInlinePRRefs(*r)) == 0 {
 		return nil
 	}
-	if !m.fleetShipsWithClaude(r.fleetName) {
-		m.message = "Shipping needs Claude Code: enable it for this fleet (e on the fleet → Agents)"
+	if m.shippingTool(r.fleetName) == "" {
+		m.message = "Shipping needs Claude Code or Codex: enable one for this fleet (e on the fleet → Agents)"
 		return nil
 	}
 	refs := m.shippablePRRefs(*r)
@@ -115,7 +120,7 @@ func (fleetPage *fleetPage) startShip(m *model, fleetName, instanceName string, 
 	}
 	groupID := shipGroupID(sanitized, sessions)
 	m.message = fmt.Sprintf("Shipping PR #%d…", ref.GetNumber())
-	return startShipCmd(iref, GroupSessionName(sanitized, groupID), groupID, ref)
+	return startShipCmd(iref, GroupSessionName(sanitized, groupID), groupID, ref, m.shippingTool(fleetName))
 }
 
 // shipGroupID picks the ship session's group ID: "ship", or the first free
@@ -200,15 +205,23 @@ done`, sess, target, shipOption, shipPromptWait, shQuote(shipPromptReadyAWK), sh
 // only the session this run made, targets are "=<name>:" (exact session
 // match), and every step keeps its stderr for runSessionScript. run-shell
 // expands formats in its command, so the waiter's '#'s are doubled.
-func buildShipSessionScript(session, url string) string {
+func buildShipSessionScript(session, url, tool string) string {
 	target := shQuote("=" + session + ":")
-	waiter := shQuote(strings.ReplaceAll(shipPromptScript(session), "#", "##"))
+	launch := shipLaunch
+	wait := ""
+	if tool == "codex" {
+		// Codex takes the initial prompt as argv. Leave login/trust dialogs to
+		// the user and keep the underlying shell when the agent exits.
+		launch = "codex -- " + shQuote("Ship the pull request "+url+". Follow the repository's shipping and review requirements.")
+	} else {
+		wait = "tmux run-shell -b " + shQuote(strings.ReplaceAll(shipPromptScript(session), "#", "##")) + " 2>&1 && "
+	}
 	return tmuxEnsureInstalled +
 		fmt.Sprintf(`tmux new-session -d -s %s 2>&1 || exit 1`, shQuote(session)) + "\n" +
-		fmt.Sprintf(`{ tmux set-option -t %s %s %s 2>&1 && tmux run-shell -b %s 2>&1 && tmux send-keys -t %s -l -- %s 2>&1 && tmux send-keys -t %s Enter 2>&1; } || { tmux kill-session -t %s 2>/dev/null; exit 1; }`,
+		fmt.Sprintf(`{ tmux set-option -t %s %s %s 2>&1 && %stmux send-keys -t %s -l -- %s 2>&1 && tmux send-keys -t %s Enter 2>&1; } || { tmux kill-session -t %s 2>/dev/null; exit 1; }`,
 			target, shipOption, shQuote(url),
-			waiter,
-			target, shQuote(shipLaunch),
+			wait,
+			target, shQuote(launch),
 			target,
 			target)
 }
@@ -222,8 +235,8 @@ type shipStartedMsg struct {
 }
 
 // startShipCmd creates the ship session inside the instance.
-func startShipCmd(ref InstanceRef, session, groupID string, pr *fleetgrpc.PrRef) tea.Cmd {
-	script := buildShipSessionScript(session, pr.GetUrl())
+func startShipCmd(ref InstanceRef, session, groupID string, pr *fleetgrpc.PrRef, tool string) tea.Cmd {
+	script := buildShipSessionScript(session, pr.GetUrl(), tool)
 	number := pr.GetNumber()
 	return func() tea.Msg {
 		_, err := runSessionScript(ref, script)

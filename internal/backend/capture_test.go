@@ -1,6 +1,14 @@
 package backend
 
-import "testing"
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
 
 // ===========================================
 // ParseCaptureOutput — sessions
@@ -207,4 +215,35 @@ func sessionKeys(captures map[string]ScreenCapture) []string {
 		keys = append(keys, key)
 	}
 	return keys
+}
+
+func TestCaptureCodexIgnoresDeadAndRecycledPIDs(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux /proc")
+	}
+	dir := t.TempDir()
+	data, err := os.ReadFile("/proc/self/stat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ticks := strings.Fields(string(data)[strings.LastIndex(string(data), ") ")+2:])[19]
+	live := filepath.Join(dir, fmt.Sprintf("codex-%d-%s-thread-state", os.Getpid(), ticks))
+	stale := filepath.Join(dir, fmt.Sprintf("codex-%d-0-thread-state", os.Getpid()))
+	dead := filepath.Join(dir, "codex-2147483647-1-thread-state")
+	for _, path := range []string{live, stale, dead} {
+		if err := os.WriteFile(path, []byte("working 42"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	script := strings.ReplaceAll(CaptureAllScript, "/tmp/fleet-man", dir)
+	cmd := exec.Command("sh", "-c", script)
+	cmd.Env = append(os.Environ(), "TMUX_TMPDIR="+dir)
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, files, _ := ParseCaptureOutput(string(out))
+	if len(files) != 1 || files[live] != "working 42" {
+		t.Fatalf("captured %v", files)
+	}
 }

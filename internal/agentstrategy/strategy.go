@@ -9,8 +9,7 @@
 // instances, and has to read the same whether the setting is on or off. So a
 // strategy writes what it needs into a directory of its own and points the
 // agent at it through the environment of the instance's shells (fleet.rc runs
-// `fleet mcp-env`, which calls InstallFleetMCP). Only Claude Code implements
-// it so far; the others report that they don't support it.
+// `fleet mcp-env`, which calls InstallFleetMCP). Claude Code and Codex implement it.
 //
 // The fleet status mod (statusmod.go) reaches Claude Code the same way, in
 // every instance whatever the fleet's settings (`fleet claude-mod-env`, which
@@ -94,6 +93,8 @@ func (s Setup) Exports() string {
 // For returns the strategy for tool.
 func For(tool state.AgentTool) Strategy {
 	switch tool {
+	case state.AgentToolCodex:
+		return codexStrategy{}
 	case state.AgentToolClaude:
 		return claudeStrategy{}
 	default:

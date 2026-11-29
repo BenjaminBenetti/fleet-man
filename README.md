@@ -37,7 +37,7 @@ when they need attention.
 - [Microphone](#microphone) — talk to the agents in your instances (voice input in a container)
 - [Audio output](#audio-output) — hear instance audio on a connected client
 - [Themes](#themes) — color themes for the TUI (Gruvbox, Catppuccin, Tokyo Night, Solarized)
-- [Claude Code status mod](#claude-code-status-mod) — which instance you're in and the agents at work, above the Claude Code prompt
+- [Claude Code status mod](#claude-code-status-mod) and [Codex footer](#codex-in-fleet) — which instance you’re in and which agents are working
 - [Your SSH agent on a remote fleet](#your-ssh-agent-on-a-remote-fleet) — your keys go with you to remote fleets, like `ssh -A`
 - [Environment Variables](#environment-variables)
 - [Requirements](#requirements)
@@ -176,6 +176,38 @@ Fleet runs the devcontainer's `postStartCommand` during creation and after each
 stop/start cycle. Starting an already running instance does not repeat it.
 Restart hook failures are logged while the container remains running.
 
+### Codex in Fleet
+
+Fleet installs Codex lifecycle hooks when it creates, rebuilds, clones or
+starts an instance. The Fleet TUI and automation monitor show a submitted
+turn as working, an approval request as waiting, and a completed or
+interrupted turn as waiting for the next prompt. A working thread keeps the
+instance working while a sibling thread is idle. Exiting the CLI clears the
+agent indicator even when Codex's background app server stays up.
+
+Start an existing instance again or rebuild it to install the integration.
+With system configuration available, Fleet registers its hooks in
+`/etc/codex/hooks.json`. On images without writable system configuration or
+passwordless sudo, open `/hooks` in Codex and review Fleet's user hooks.
+Codex versions without hook support continue to use tmux activity detection.
+
+**Fleet footer.** In Codex 0.172.0, enable **Custom status line** in
+`/experimental`, restart Codex, then open `/statusline` → **Choose a status
+line provider** → **Fleet status**. It shows the fleet and instance, live
+working and idle counts, the most recent stop in another instance, and Fleet
+MCP availability.
+Counts appear after a fresh daemon heartbeat while a Fleet TUI is connected.
+The existing **Settings → Claude Code → Fleet status mod** toggle controls
+the data for both clients. The footer uses the instance's control directory
+and works independently of the fleet's **Fleet MCP** toggle. If the instance
+uses user hooks, register the local display provider with
+`codex mcp add fleet_status -- /usr/bin/fleet codex-footer` before selecting it.
+
+**Automation.** In a fleet with Codex enabled and Claude Code disabled, new
+automation agents default to an interactive Codex session. The agent's system
+prompt becomes Codex developer instructions and the trigger supplies its
+initial user prompt. An explicit launch command takes precedence.
+
 ## TUI Keybindings
 
 | Key | Action |
@@ -193,7 +225,7 @@ Restart hook failures are logged while the container remains running.
 | `L` | View logs (instance logs, or a selected trigger's event logs in the automation view) |
 | `→/l`, `←/h` | Select / deselect the PR-status auto tag |
 | `enter` (on PR status) | Open the PR in a browser |
-| `s` (on PR status) | Ship the PR: a `ship` session starts Claude Code and types `/ship <PR URL>` into its prompt; the session is blue while shipping, green once merged (needs Claude Code enabled for the fleet) |
+| `s` (on PR status) | Ship the selected PR in a `ship` session. Claude Code receives `/ship <PR URL>`. In a Codex-only fleet, Codex receives the PR URL and shipping request as its initial prompt. The session is blue while shipping and green once merged. |
 | `A` | Switch armada (remote fleet) |
 | `r` | Refresh |
 | `q` | Quit |
@@ -290,14 +322,13 @@ however it was created (by you, a clone, or an automation trigger).
   an agent over stdio. No token enters the instance: only instances of a fleet
   with the setting on get the socket, and only that instance's own processes
   can connect.
-- Agents pick it up from their shell, not from their config: `~/.fleet/fleet.rc`
-  (sourced by `~/.bashrc`) sees the socket and runs `fleet mcp-env`, which
-  writes a Claude Code plugin (the MCP server plus the **Fleet Admiral** skill)
-  under `~/.cache/fleet/mcp` and exports `CLAUDE_CODE_PLUGIN_DIRS`. Nothing is
-  written to `~/.claude` or `~/.claude.json`. So it reaches a `claude` started
-  from a bash shell opened after the setting was turned on (a new session, an
-  automation agent); a command that clears the environment (`sudo` without
-  `-E`, `env -i`) loses it. Claude Code is the only agent supported so far.
+- Open a new instance shell after enabling Fleet MCP. For Claude Code,
+  Fleet loads the bridge and **Fleet Admiral** skill through
+  `CLAUDE_CODE_PLUGIN_DIRS`. For Codex, the shell puts a Fleet launcher on
+  `PATH`. It passes the bridge as a session configuration argument to the
+  installed CLI. Fleet links the skill into `~/.agents/skills/fleet-admiral`
+  if that name is available. The launcher checks the socket on each invocation,
+  and the next shell removes Fleet's skill link when the setting is off.
 - Devcontainer instances on Linux hosts, and Kubernetes instances. An instance
   of a fleet with it on can drive every connected cluster too. Instances an
   agent creates are not cleaned up for it — it is told to `fleet_down` them

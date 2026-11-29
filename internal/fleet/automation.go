@@ -1,6 +1,7 @@
 package fleet
 
 import (
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"strings"
@@ -23,6 +24,17 @@ import (
 // time (single-quote-escaped, see SubstituteAgentCommand), so the placeholders
 // are wrapped in single quotes here.
 const DefaultAgentCommand = "claude --system-prompt '${SYS_PROMPT}' '${PROMPT}'"
+
+// DefaultAutomationCommand chooses an installed CLI for a new agent.
+// Keep the established Claude default for mixed and unconfigured fleets.
+func (s FleetSettings) DefaultAutomationCommand() string {
+	if s.CodexMount && !s.ClaudeCodeMount {
+		return codexAgentCommand
+	}
+	return DefaultAgentCommand
+}
+
+const codexAgentCommand = "codex -c 'developer_instructions=${SYS_PROMPT_TOML}' -- '${PROMPT}'"
 
 // maxAutomationListLen bounds a fleet's trigger / agent lists so a corrupt or
 // hostile settings write cannot mint an absurd number of entries (mirrors the
@@ -163,14 +175,14 @@ type Trigger struct {
 // NormalizeAgent validates a single agent and returns its canonical form: the
 // name is trimmed and must be non-empty, an empty command falls back to the
 // default, and the backend defaults to devcontainer and must be valid.
-func NormalizeAgent(a Agent) (Agent, error) {
+func (s FleetSettings) NormalizeAgent(a Agent) (Agent, error) {
 	a.Name = strings.TrimSpace(a.Name)
 	if a.Name == "" {
 		return Agent{}, fmt.Errorf("agent name is empty")
 	}
 	a.Command = strings.TrimSpace(a.Command)
 	if a.Command == "" {
-		a.Command = strings.TrimSpace(DefaultAgentCommand)
+		a.Command = s.DefaultAutomationCommand()
 	}
 	if a.Backend == "" {
 		a.Backend = BackendDevcontainer
@@ -208,7 +220,7 @@ func (a Agent) DeployTarget() DeployTarget {
 // NormalizeAgents validates every agent and returns the normalized list (input
 // order preserved). A duplicate name (after trimming) is rejected — like layout
 // presets, two agents sharing a name are ambiguous, not redundant no-ops.
-func NormalizeAgents(in []Agent) ([]Agent, error) {
+func (s FleetSettings) NormalizeAgents(in []Agent) ([]Agent, error) {
 	if len(in) == 0 {
 		return nil, nil
 	}
@@ -218,7 +230,7 @@ func NormalizeAgents(in []Agent) ([]Agent, error) {
 	out := make([]Agent, 0, len(in))
 	seen := make(map[string]struct{}, len(in))
 	for _, raw := range in {
-		norm, err := NormalizeAgent(raw)
+		norm, err := s.NormalizeAgent(raw)
 		if err != nil {
 			return nil, err
 		}
@@ -361,10 +373,17 @@ func NormalizeTriggers(in []Trigger, agents []Agent) ([]Trigger, error) {
 // syntax. Wrapping a placeholder in single quotes is the caller's responsibility
 // (the default does); an unquoted placeholder is not made safe.
 //
-// Both placeholders expand in a single pass, so a ${PROMPT} appearing inside the
+// All placeholders expand in a single pass, so a ${PROMPT} appearing inside the
 // substituted system-prompt text is not re-expanded.
 func SubstituteAgentCommand(command, prompt, systemPrompt string) string {
+	if command == codexAgentCommand && systemPrompt == "" {
+		command = "codex -- '${PROMPT}'"
+	}
+	// A Codex -c value is TOML. Encode the string before escaping the outer
+	// shell argument, including newlines and quotes in developer instructions.
+	encoded, _ := json.Marshal(systemPrompt)
 	r := strings.NewReplacer(
+		"${SYS_PROMPT_TOML}", shellquote.EscapeSingle(string(encoded)),
 		"${SYS_PROMPT}", shellquote.EscapeSingle(systemPrompt),
 		"${PROMPT}", shellquote.EscapeSingle(prompt),
 	)

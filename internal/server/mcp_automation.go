@@ -205,7 +205,7 @@ func (s *service) mcpAutomationList(ctx context.Context, _ *mcp.CallToolRequest,
 type FleetAgentCreateInput struct {
 	Fleet        string `json:"fleet" jsonschema:"fleet name"`
 	Name         string `json:"name" jsonschema:"agent name, unique within the fleet"`
-	Command      string `json:"command,omitempty" jsonschema:"launch command; ${PROMPT} and ${SYS_PROMPT} are substituted when a trigger fires it. Defaults to a live claude session command if omitted"`
+	Command      string `json:"command,omitempty" jsonschema:"launch command; ${PROMPT} and ${SYS_PROMPT} are substituted when a trigger fires it. Defaults to Codex in Codex-only fleets and Claude Code otherwise"`
 	SystemPrompt string `json:"system_prompt,omitempty" jsonschema:"system prompt injected into the command's ${SYS_PROMPT}"`
 	Backend      string `json:"backend,omitempty" jsonschema:"env backend the agent's instances run on: devcontainer (the default, also when cluster is omitted: agents fire unattended), coder, codespaces or kubernetes"`
 	Cluster      string `json:"cluster,omitempty" jsonschema:"Kubernetes connection the agent's instances run on: its id, name or kube context (see fleet_cluster_list); implies the kubernetes backend. Omitted with backend kubernetes: the only connection"`

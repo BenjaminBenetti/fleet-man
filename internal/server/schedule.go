@@ -1139,7 +1139,7 @@ func buildAgentLaunchScript(sessionName, command string) string {
 
 // automationActivity reports a watched agent's current activity, choosing the
 // detector via the shared agentdetect factory from the probed tool — so Claude /
-// Auggie use their lifecycle hooks and other tools fall back to screen-diff,
+// Codex / Auggie use their lifecycle hooks and other tools fall back to screen-diff,
 // identical to the live TUI path and improvable in one place. The bool is false
 // on a transient capture failure, telling the caller to leave the agent
 // untouched.

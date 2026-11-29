@@ -52,4 +52,9 @@ info "asserting Codex starts with automatic approval review"
   codex features list >/dev/null
 ' || fail "Codex automatic approval review was not configured"
 
-pass "codex installed and configured for auto mode"
+info "checking Fleet hooks and the local status provider with the installed Codex CLI"
+"${FLEET_BIN}" exec "${FIXTURE_REPO_NAME}/alpha" -- bash -lc '
+  grep -Fq "/usr/bin/fleet codex-hook" /etc/codex/hooks.json &&
+  codex mcp get fleet_status --json | grep -Fq "codex-footer"
+' || fail "Codex did not load Fleet’s instance integration"
+pass "codex installed with auto mode, lifecycle hooks and the Fleet status provider"

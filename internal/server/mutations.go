@@ -216,7 +216,7 @@ func normalizeFleetSettings(settings fleet.FleetSettings) (fleet.FleetSettings, 
 	// Automation (issue #188): validate agents first so trigger validation can
 	// resolve the agent names each trigger references. Both are the server's
 	// trust boundary before the lists reach state.json.
-	normalizedAgents, err := fleet.NormalizeAgents(settings.Agents)
+	normalizedAgents, err := settings.NormalizeAgents(settings.Agents)
 	if err != nil {
 		return settings, status.Errorf(codes.InvalidArgument, "invalid automation agent: %v", err)
 	}

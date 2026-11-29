@@ -47,6 +47,25 @@ if [ -S /fleet-mounts/control/mcp.sock ] && command -v fleet >/dev/null 2>&1; th
   eval "$(fleet mcp-env 2>/dev/null)"
 fi
 
+# Codex accepts the bridge as a session config override. Expose its skill
+# through the instance user's skills directory while the socket is available.
+_fleet_skill="$HOME/.agents/skills/fleet-admiral"
+_fleet_target="${XDG_CACHE_HOME:-$HOME/.cache}/fleet/mcp/codex/fleet-admiral"
+if [ -S /fleet-mounts/control/mcp.sock ] && [ -n "${FLEET_CODEX_BIN:-}" ]; then
+  if [ -f "$_fleet_target/SKILL.md" ] && [ ! -e "$_fleet_skill" ] && [ ! -L "$_fleet_skill" ]; then
+    mkdir -p "$HOME/.agents/skills" && ln -sT "$_fleet_target" "$_fleet_skill" 2>/dev/null || :
+  fi
+  _fleet_codex=$(command -v codex 2>/dev/null) || _fleet_codex=""
+  case "$_fleet_codex" in
+    "$FLEET_CODEX_BIN/codex") ;; # inherited from a parent shell
+    /*) export FLEET_CODEX_EXECUTABLE="$_fleet_codex"
+        export PATH="$FLEET_CODEX_BIN:$PATH" ;;
+  esac
+elif [ "$(readlink "$_fleet_skill" 2>/dev/null)" = "$_fleet_target" ]; then
+  unlink "$_fleet_skill"
+fi
+unset _fleet_skill _fleet_target _fleet_codex
+
 # Fleet status mod — a Claude Code mod that draws a band above the prompt with
 # this instance's fleet/instance name, the agents working and idle across every
 # fleet, the ones that just stopped, and whether the fleet MCP is connected.
