@@ -1,7 +1,7 @@
 package tui
 
 import (
-	"fmt"
+	"image"
 	"maps"
 	"slices"
 	"strings"
@@ -73,9 +73,16 @@ func (g graphGrid) line(x, y, xx, yy int) {
 	}
 }
 
-func workflowGraph(w fleet.Workflow, selected string, width, height int) string {
+func (e *workflowEditor) drawGraph(panel *workflowPanel, height int) {
+	if height <= 0 {
+		return
+	}
+	y0 := len(panel.lines)
+	width := panel.width
+	w, selected := e.draft, e.selected
 	if len(w.Stages) == 0 {
-		return dimStyle.Render("Press a to add the first stage.")
+		panel.line(dimStyle.Render("Choose + Stage to start the workflow."))
+		return
 	}
 	levels := workflowLevels(w)
 	peers := 1
@@ -129,8 +136,29 @@ func workflowGraph(w fleet.Workflow, selected string, width, height int) string 
 	}
 	char := []rune(" │─└││┌├─┘─┴┐┤┬┼")
 	// Paint the node labels over the wire grid, retaining cell widths for Unicode.
-	lines := make([]string, rows)
-	for y, row := range grid {
+	n := nodes[selected]
+	top := max(0, min(n.y-height/2, rows-height))
+	offset := max(0, min(n.x-width/2, span-width))
+	viewport := image.Rect(offset, top, offset+width, top+height)
+	// Draw a temporary elbow from the grabbed port to the pointer. Node
+	// labels are painted over the wire, just as for persisted connections.
+	if from, ok := nodes[e.wireFrom]; ok && e.dragging {
+		to := e.wireCursor.Sub(panel.origin).Add(image.Pt(offset, top-y0))
+		if to.In(viewport) && to.X < span && to.Y < rows {
+			x, y := from.x-nodeWidth/2+nodeWidth-2, from.y+1
+			grid.line(x, y, to.X, y)
+			grid.line(to.X, y, to.X, to.Y)
+		}
+	}
+	for id, node := range nodes {
+		x := node.x - nodeWidth/2
+		rect := image.Rect(x, node.y, x+nodeWidth, node.y+3)
+		panel.hit(rect.Intersect(viewport).Add(image.Pt(-offset, y0-top)), "stage", id, 0)
+		port := image.Rect(x+nodeWidth-4, node.y+1, x+nodeWidth-1, node.y+2)
+		panel.hit(port.Intersect(viewport).Add(image.Pt(-offset, y0-top)), "port", id, 0)
+	}
+	for y := top; y < min(rows, top+height); y++ {
+		row := grid[y]
 		plain := make([]rune, span)
 		for x, mask := range row {
 			plain[x] = char[mask]
@@ -145,100 +173,31 @@ func workflowGraph(w fleet.Workflow, selected string, width, height int) string 
 			left := n.x - nodeWidth/2
 			label := id
 			style := sessionStyle
-			if id == selected {
+			if w.Stages[id].SwitchOn != "" {
+				label = "◇ " + label
+			}
+			if id == selected || id == e.wireFrom || id == e.wireHover {
 				style = selectedStyle
 				label = "› " + label
 			}
 			if y == n.y {
 				label = "╭" + strings.Repeat("─", nodeWidth-2) + "╮"
+				for _, ref := range w.Stages[id].Inputs {
+					if _, forward := fleet.WorkflowSource(ref, "stages"); forward {
+						label = "╭" + strings.Repeat("─", nodeWidth/2-1) + "▼" + strings.Repeat("─", nodeWidth-nodeWidth/2-2) + "╮"
+						break
+					}
+				}
 			} else if y == n.y+2 {
 				label = "╰" + strings.Repeat("─", nodeWidth-2) + "╯"
 			} else {
-				label = "│" + lipgloss.PlaceHorizontal(nodeWidth-2, lipgloss.Center, ansi.Truncate(label, nodeWidth-2, "…")) + "│"
+				label = "│" + lipgloss.PlaceHorizontal(nodeWidth-5, lipgloss.Center, ansi.Truncate(label, nodeWidth-5, "…")) + "[+]│"
 			}
 			b.WriteString(dimStyle.Render(string(plain[start:left])))
 			b.WriteString(style.Render(label))
 			start = left + nodeWidth
 		}
 		b.WriteString(dimStyle.Render(string(plain[start:])))
-		lines[y] = b.String()
+		panel.line(ansi.Cut(b.String(), offset, offset+width))
 	}
-	n := nodes[selected]
-	top := max(0, min(n.y-height/2, rows-height))
-	offset := max(0, min(n.x-width/2, span-width))
-	for i := range lines {
-		lines[i] = ansi.Cut(lines[i], offset, offset+width)
-	}
-	return strings.Join(lines[top:min(rows, top+height)], "\n")
-}
-
-func (p *fleetPage) viewWorkflowEditor(m *model) string {
-	e := &p.workflowEditor
-	left := min(38, max(20, m.width/3))
-	right := max(10, m.width-left-4)
-	height := max(8, m.height-2)
-	nav := *m
-	nav.width = left
-	nav.message = ""
-	navText := p.viewFleetList(&nav)
-	header := dialogTitle.Render("Workflow  /  " + e.draft.Name)
-	if e.dirty {
-		header += "  " + dimStyle.Render("unsaved")
-	}
-	var detail []string
-	if st, ok := e.draft.Stages[e.selected]; ok {
-		label := e.selected + "  ·  " + st.Agent
-		if e.selected == e.draft.EntryStage {
-			label += "  ·  entry stage"
-		}
-		detail = append(detail, sessionStyle.Render(label))
-		for _, k := range slices.Sorted(maps.Keys(st.Inputs)) {
-			detail = append(detail, k+" ← "+st.Inputs[k])
-		}
-		for _, k := range slices.Sorted(maps.Keys(st.ReturnInputs)) {
-			detail = append(detail, "↶ "+k+" ← "+st.ReturnInputs[k])
-		}
-		if st.SwitchOn != "" {
-			detail = append(detail, sessionStyle.Render("Switch  "+st.SwitchOn))
-		}
-		for _, k := range slices.Sorted(maps.Keys(st.Routes)) {
-			r := st.Routes[k]
-			if r.ReturnTo != "" {
-				detail = append(detail, fmt.Sprintf("%s ↶ %s  ·  max %d → %s", k, r.ReturnTo, r.MaxReturns, r.OnLimit))
-			} else {
-				detail = append(detail, k+" → "+r.Finish)
-			}
-		}
-	}
-	footer := dimStyle.Render(wrapToWidth("↑↓ stage   a add   c connect   i event   b previous   r return   f finish   x unlink   g agent   e entry   d remove   H runs   s save   esc close", right))
-	if e.op != "" {
-		field := e.fields[len(e.values)]
-		detail = []string{dialogLabel.Render(field.label)}
-		if field.choices == nil {
-			e.input.Width = max(8, right-4)
-			detail = append(detail, e.input.View())
-		} else {
-			start := max(0, min(e.choice-2, len(field.choices)-5))
-			for i := start; i < min(start+5, len(field.choices)); i++ {
-				s := "  " + field.choices[i]
-				if i == e.choice {
-					s = selectedStyle.Render("› " + field.choices[i])
-				}
-				detail = append(detail, s)
-			}
-		}
-		footer = dimStyle.Render("enter next   esc cancel")
-	}
-	if e.message != "" {
-		detail = append(detail, messageStyle.Render(wrapToWidth(e.message, right)))
-	}
-	details := strings.Join(detail, "\n")
-	graphHeight := max(2, height-4-lipgloss.Height(footer)-lipgloss.Height(details))
-	graph := workflowGraph(e.draft, e.selected, right, graphHeight)
-	body := header + "\n\n" + lipgloss.NewStyle().Height(graphHeight).Render(graph) + "\n" + details + "\n\n" + footer
-	if e.history.open {
-		body = e.history.view(right, height)
-	}
-	panel := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(activeTheme.Border).Padding(0, 1).Width(right + 2).Height(height).MaxWidth(m.width - left).MaxHeight(m.height).Render(body)
-	return lipgloss.JoinHorizontal(lipgloss.Top, lipgloss.NewStyle().Width(left).MaxWidth(left).MaxHeight(m.height).Render(navText), panel)
 }

@@ -1,0 +1,232 @@
+package tui
+
+import (
+	"image"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/BenjaminBenetti/fleet-man/internal/fleet"
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
+)
+
+type editorDriver struct {
+	t *testing.T
+	m model
+	e *workflowEditor
+}
+
+func testWorkflowEditor(t *testing.T, width int) *editorDriver {
+	t.Helper()
+	m, page := newAutomationModel(t)
+	m.currentPage, m.width, m.height = page, width, 34
+	f := m.st.Fleets["alpha"]
+	f.Settings.Agents = []fleet.Agent{{Name: "writer"}, {Name: "reviewer"}}
+	f.Settings.Workflows = []fleet.Workflow{{Name: "Review", EntryStage: "write", Stages: map[string]fleet.WorkflowStage{
+		"write":  {Agent: "writer", Inputs: map[string]string{"event": "run.trigger_payload"}},
+		"review": {Agent: "reviewer"},
+	}}}
+	page.openWorkflowEditor(m, "alpha", 0)
+	return &editorDriver{t, *m, &page.workflowEditor}
+}
+
+// Locate real screen cells independently of the hit map. This catches drift
+// between a painted port/button and the destination the mouse handler sees.
+func (d *editorDriver) at(label, next string) image.Point {
+	d.t.Helper()
+	view := ansi.Strip(d.m.View())
+	for y, line := range strings.Split(view, "\n") {
+		start := strings.Index(line, label)
+		if start < 0 {
+			continue
+		}
+		if next != "" {
+			i := strings.Index(line[start+len(label):], next)
+			if i < 0 {
+				continue
+			}
+			start += len(label) + i
+		}
+		return image.Pt(ansi.StringWidth(line[:start])+1, y)
+	}
+	d.t.Fatalf("missing %q %q in editor\n%s", label, next, view)
+	return image.Point{}
+}
+
+func (d *editorDriver) send(msg tea.Msg) {
+	d.t.Helper()
+	m, _ := d.m.Update(msg)
+	d.m = m.(model)
+	d.m.View()
+}
+func (d *editorDriver) mouse(action tea.MouseAction, button tea.MouseButton, point image.Point) {
+	d.send(tea.MouseMsg{Action: action, Button: button, X: point.X, Y: point.Y})
+}
+func (d *editorDriver) click(point image.Point) {
+	d.mouse(tea.MouseActionPress, tea.MouseButtonLeft, point)
+	d.mouse(tea.MouseActionRelease, tea.MouseButtonLeft, point)
+}
+func (d *editorDriver) key(k string) { d.send(workflowKey(k)) }
+
+func TestWorkflowMouseConnectAndRename(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		width int
+		drag  bool
+	}{
+		{"click in split pane", 118, false}, {"drag in compact pane", 70, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := testWorkflowEditor(t, tc.width)
+			s := d.e.draft.Stages["review"]
+			s.Inputs = map[string]string{"write": "run.trigger_payload"}
+			s.ReturnInputs = map[string]string{"write_2": "previous.write.output"}
+			d.e.draft.Stages["review"] = s
+			from, to := d.at("write", "[+]"), d.at("review", "")
+			d.mouse(tea.MouseActionPress, tea.MouseButtonLeft, from)
+			if tc.drag {
+				d.mouse(tea.MouseActionMotion, tea.MouseButtonLeft, to)
+				if d.e.wireHover != "review" {
+					t.Fatal("drag missed destination")
+				}
+				d.mouse(tea.MouseActionRelease, tea.MouseButtonLeft, to)
+			} else {
+				d.mouse(tea.MouseActionRelease, tea.MouseButtonLeft, from)
+				d.click(to)
+			}
+			inputs := d.e.draft.Stages["review"].Inputs
+			if inputs["write_3"] != "stages.write.output" || inputs["write"] != "run.trigger_payload" || d.e.selected != "review" {
+				t.Fatal(inputs, d.e.selected)
+			}
+			if !strings.Contains(ansi.Strip(d.m.View()), "review reads this result") {
+				t.Fatal("missing connection feedback")
+			}
+			d.click(d.at("write_3 ←", ""))
+			d.mouse(tea.MouseActionPress, tea.MouseButtonWheelDown, d.at("[OK]", ""))
+			if d.e.input.Value() != "write_3" {
+				t.Fatal("scroll modified the input field")
+			}
+			d.e.input.SetValue("submission")
+			d.click(d.at("[OK]", ""))
+			if inputs["submission"] != "stages.write.output" || len(inputs) != 2 {
+				t.Fatal(inputs)
+			}
+			d.click(d.at("write", "[+]"))
+			d.click(d.at("review", ""))
+			if len(inputs) != 2 {
+				t.Fatal("reconnecting made a second binding")
+			}
+			d.click(d.at("review", "[+]"))
+			d.click(d.at("write", ""))
+			if d.e.wireFrom != "review" || len(d.e.draft.Stages["write"].Inputs) != 1 {
+				t.Fatal("cycle accepted")
+			}
+			d.click(d.at("[Cancel link]", ""))
+			if d.e.wireFrom != "" || d.m.fleetPage.mode != viewWorkflow {
+				t.Fatal("cancelled the editor instead of the wire")
+			}
+		})
+	}
+}
+
+func TestWorkflowDecisionFromCanvas(t *testing.T) {
+	d := testWorkflowEditor(t, 96)
+	d.key("c")
+	d.click(d.at("› review", ""))
+	if d.e.input.Placeholder != "write" {
+		t.Fatal(d.e.input.Placeholder)
+	}
+	d.key("enter")
+	d.click(d.at("review", "[+]"))
+	d.key("esc")
+	d.click(d.at("review", ""))
+	d.click(d.at("[Decision]", ""))
+	d.click(d.at("Approve or request changes", ""))
+	d.click(d.at("› write", ""))
+	d.click(d.at("[Cancel]", ""))
+	if len(d.e.draft.Stages["review"].Routes) != 0 || len(d.e.draft.Stages["write"].ReturnInputs) != 0 {
+		t.Fatal("partial decision escaped cancelled form")
+	}
+	d.click(d.at("[Decision]", ""))
+	d.click(d.at("Approve or request changes", ""))
+	d.click(d.at("› write", ""))
+	d.click(d.at("[OK]", ""))
+	s := d.e.draft.Stages["review"]
+	if s.SwitchOn != "output.decision" || s.Routes["approve"].Finish != "succeeded" || s.Routes["reject"] != (fleet.WorkflowRoute{ReturnTo: "write", MaxReturns: 2, OnLimit: "needs_attention"}) {
+		t.Fatal(s)
+	}
+	if d.e.draft.Stages["write"].ReturnInputs["review"] != "previous.review.output" {
+		t.Fatal("rejection feedback missing")
+	}
+	if err := d.e.draft.Validate(d.m.st.Fleets["alpha"].Settings.Agents); err != nil {
+		t.Fatal(err)
+	}
+	d.click(d.at("[Decision]", ""))
+	if strings.Contains(ansi.Strip(d.m.View()), "Approve or request changes") {
+		t.Fatal("preset could replace existing routes")
+	}
+	d.click(d.at("Finish on a value", ""))
+	d.click(d.at("[OK]", ""))
+	d.e.input.SetValue("escalate")
+	d.click(d.at("[OK]", ""))
+	d.click(d.at("needs_attention", ""))
+	if d.e.draft.Stages["review"].Routes["escalate"].Finish != "needs_attention" {
+		t.Fatal("custom route missing")
+	}
+	if !reflect.DeepEqual(d.m.st.Fleets["alpha"].Settings.Workflows[0].Stages["review"], fleet.WorkflowStage{Agent: "reviewer"}) {
+		t.Fatal("editor modified saved definition before Save")
+	}
+}
+
+func TestWorkflowListClickWhenTerminalClipsTopRows(t *testing.T) {
+	mp, page := newAutomationModel(t)
+	mp.width, mp.height = 96, 14
+	mp.currentPage = page
+	f := mp.st.Fleets["alpha"]
+	for _, name := range []string{"First", "Second", "Third", "Fourth", "Fifth", "Sixth"} {
+		f.Settings.Workflows = append(f.Settings.Workflows, fleet.Workflow{Name: name, EntryStage: "hello", Stages: map[string]fleet.WorkflowStage{"hello": {Agent: "hello"}}})
+	}
+	page.toggleAutomationMode(mp, "alpha")
+	screen := strings.Split(ansi.Strip(mp.View()), "\n")
+	if len(screen) <= mp.height {
+		t.Fatal("expected clipped fleet list")
+	}
+	for y, line := range screen[len(screen)-mp.height:] {
+		if strings.Contains(line, "Sixth") {
+			mp.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, X: 17, Y: y})
+			if page.mode != viewWorkflow || page.workflowEditor.original != "Sixth" {
+				t.Fatalf("clicked Sixth, opened %q", page.workflowEditor.original)
+			}
+			return
+		}
+	}
+	t.Fatal("workflow missing from visible rows")
+}
+
+func TestWorkflowPortsPanToOffscreenStages(t *testing.T) {
+	d := testWorkflowEditor(t, 50)
+	for _, id := range []string{"a", "b", "c", "d", "e", "f", "g", "h", "z"} {
+		d.e.draft.Stages[id] = fleet.WorkflowStage{Agent: "reviewer"}
+	}
+	d.click(d.at("write", "[+]"))
+	// The destination is outside the current viewport. Scrolling moves
+	// the selection without losing the source of the in-progress wire.
+	for range 12 {
+		d.mouse(tea.MouseActionPress, tea.MouseButtonWheelUp, image.Pt(3, 6))
+	}
+	d.click(d.at(" a ", ""))
+	if got := d.e.draft.Stages["a"].Inputs["write"]; got != "stages.write.output" {
+		t.Fatal(got)
+	}
+}
+
+func TestWorkflowStageNameSuggestions(t *testing.T) {
+	w := fleet.Workflow{Stages: map[string]fleet.WorkflowStage{"stage_2_steps": {}, "stage_2_steps_2": {}}}
+	if got := suggestedStageID(w, "2 steps"); got != "stage_2_steps_3" {
+		t.Fatal(got)
+	}
+	if got := suggestedStageID(w, "review-agent"); got != "review-agent" {
+		t.Fatal(got)
+	}
+}

@@ -1,6 +1,16 @@
 # Fleet workflows in the TUI
 
-These captures come from the running Fleet TUI in tmux. The walkthrough uses an isolated demo fleet with eight named agents. Review brief was created with the visual editor. Canonical digest and Invoice settlement were loaded from their YAML definitions. Each workflow ran deterministic Python agents in real devcontainers. To set up the agents or repeat the runs, follow the example commands. [Runnable examples](../../plan/examples/README.md)
+The run walkthrough and its keyboard screenshots were captured from Fleet v3.5.0 in tmux. The walkthrough uses an isolated demo fleet with eight named agents. Review brief was created with the visual editor. Canonical digest and Invoice settlement were loaded from their YAML definitions. Each workflow ran deterministic Python agents in real devcontainers. To set up the agents or repeat the runs, follow the example commands. [Runnable examples](../../plan/examples/README.md)
+
+### Connect stages with the mouse
+
+Click **+ Stage** to choose an agent. Click the **[+]** on the stage that produces a result, then click the stage that should receive it. You can also drag from **[+]** onto the receiver. An incoming arrow shows the connection. Under **Receives**, the receiver shows the name it uses to read each result. Fleet supplies a name automatically. Click it to rename it if the agent expects a key such as `submission`.
+
+![Review brief with clickable output ports and the combiner’s decision and three inputs](screenshots/editor-graph.png)
+
+Click **Decision** on a stage to define a rule. **Approve or request changes** sets up both outcomes for `output.decision`, asks which earlier stage should revise the work, and sends that stage the decision agent’s result on rejection. **Finish on a value** and **Loop back on a value** let you specify your own field, case, and outcome. Click **Save** when the graph is ready.
+
+![Decision menu with a review preset, finish rule, and bounded loop rule](screenshots/editor-decision.png)
 
 ### Open the editor
 
