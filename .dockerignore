@@ -6,6 +6,7 @@ dist
 _site
 web
 qa
+gui
 doc
 readme-image.png
 *.md

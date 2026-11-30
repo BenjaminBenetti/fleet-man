@@ -1,0 +1,31 @@
+import type { ComponentType } from "react";
+import type { PanelKind } from "./dock";
+import { ExplorerPanel } from "../panels/explorer";
+import { GroupPanel } from "../panels/group";
+import { ActivityPanel, DashboardPanel, InspectorPanel, LocalPanel, LogsPanel, PortsPanel, ShellPanel } from "../panels/simple";
+import { ArmadaPanel } from "../panels/armada";
+import { SettingsPanel } from "../panels/settings";
+import { FleetPanel } from "../panels/fleet";
+import { AutomationPanel, TriggerLogsPanel } from "../panels/automation";
+import { RunsPanel } from "../panels/runs";
+import { WorkflowPanel } from "../panels/workflow";
+
+/** Every kind of dock panel. */
+export const PANELS: Record<PanelKind, ComponentType<never>> = {
+  explorer: ExplorerPanel,
+  dashboard: DashboardPanel,
+  inspector: InspectorPanel,
+  activity: ActivityPanel,
+  ports: PortsPanel,
+  armada: ArmadaPanel,
+  settings: SettingsPanel as ComponentType<never>,
+  group: GroupPanel as ComponentType<never>,
+  shell: ShellPanel as ComponentType<never>,
+  local: LocalPanel as ComponentType<never>,
+  logs: LogsPanel as ComponentType<never>,
+  triggerLogs: TriggerLogsPanel as ComponentType<never>,
+  fleet: FleetPanel as ComponentType<never>,
+  automation: AutomationPanel as ComponentType<never>,
+  workflow: WorkflowPanel as ComponentType<never>,
+  runs: RunsPanel as ComponentType<never>,
+};

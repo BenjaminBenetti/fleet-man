@@ -31,6 +31,7 @@ when they need attention.
 - [Install](#install)
 - [Usage](#usage)
 - [TUI Keybindings](#tui-keybindings)
+- [Desktop GUI](#desktop-gui) — everything the TUI does, in dockable windows with drag and drop
 - [MCP Server](#mcp-server)
 - [Remote MCP](#remote-mcp) — expose MCP & gRPC to remote agents via a fleet gateway
 - [Kubernetes](#kubernetes) — run instances as pods on a cluster
@@ -72,6 +73,9 @@ Run `fleet` with no arguments to launch the interactive TUI, or use subcommands 
 ```bash
 # Launch TUI
 fleet
+
+# Open the desktop GUI
+fleet gui
 
 # Spawn instances from the current repo
 fleet up agent-1
@@ -234,6 +238,33 @@ Open **Automation → workflows** to build a graph in the right pane, or apply i
 | `A` | Switch armada (remote fleet) |
 | `r` | Refresh |
 | `q` | Quit |
+
+## Desktop GUI
+
+`fleet gui` opens a desktop window with everything the TUI does: fleets,
+instances and their sessions, automation and workflows, port forwards, clusters,
+the armada and every setting. It talks to the same daemon, so a TUI and a GUI
+can be open side by side, and sessions and their pane layouts are shared.
+
+- **Docking.** Every view is a panel: drag its tab to split, stack or float it,
+  or pop it out into a window of its own. Arrangements are kept per daemon, and
+  can be saved under a name (`Ctrl+Shift+P` → *Save layout…*).
+- **Drag and drop.** Drag an instance or a session from the explorer to where it
+  should open, a pane to another place or session, an agent onto a workflow or a
+  trigger, and layouts, triggers and remotes into order. Drop files on a
+  terminal or an instance to copy them in.
+- **Themes.** 64 of them — Graphite, Gruvbox, Catppuccin, Tokyo Night, Solarized,
+  Nord, Dracula, Rosé Pine, Kanagawa, Everforest, GitHub and more — plus separate
+  light and dark choices that follow the system (`Ctrl+Shift+T`).
+- **Keys.** `Ctrl+Shift+P` runs any command, `Ctrl+K` (`Ctrl+Shift+K` in a
+  terminal) goes to an instance or session, and the explorer takes the TUI's
+  keys. `Ctrl+/` lists them all.
+
+The command returns once the window is open (`-f` stays attached); running it
+again raises the open window. Electron is downloaded, checked against a pinned
+checksum, to `~/.fleet/gui` the first time. The GUI honors `FLEET_GATEWAY`,
+`FLEET_SSH` and `FLEET_SERVER` as the TUI does. It logs to
+`~/.fleet/logs/gui.log`.
 
 ## MCP Server
 

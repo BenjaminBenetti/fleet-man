@@ -1,0 +1,84 @@
+import { describe, expect, it } from "vitest";
+import * as wf from "./workflow";
+
+function review() {
+  let w = wf.emptyWorkflow("w");
+  w = wf.addStage(w, "summarize", "a");
+  w = wf.addStage(w, "code", "b");
+  w = wf.addStage(w, "tests", "b");
+  w = wf.addStage(w, "combine", "c");
+  w = wf.connect(w, "summarize", "code").workflow;
+  w = wf.connect(w, "summarize", "tests").workflow;
+  w = wf.connect(w, "code", "combine").workflow;
+  w = wf.connect(w, "tests", "combine").workflow;
+  return w;
+}
+
+describe("workflow edits", () => {
+  it("makes the first stage the entry that gets the payload", () => {
+    const w = wf.addStage(wf.emptyWorkflow(), "a", "x");
+    expect(w.entryStage).toBe("a");
+    expect(w.stages.a!.inputs).toEqual({ event: wf.PAYLOAD });
+  });
+  it("lays stages out by what they read", () => {
+    expect(wf.levels(review())).toEqual([["summarize"], ["code", "tests"], ["combine"]]);
+  });
+  it("offers only downstream stages", () => {
+    const w = review();
+    expect(wf.connectable(w, "code")).toEqual(["tests", "combine"]);
+    expect(wf.connectable(w, "combine")).toEqual([]);
+    expect(() => wf.connect(w, "combine", "code")).toThrow(/downstream/);
+    expect(() => wf.connect(w, "code", "summarize")).toThrow(/downstream/);
+    expect(wf.returnTargets(w, "combine")).toEqual(["summarize", "code", "tests"]);
+  });
+  it("names inputs after their source and reports existing ones", () => {
+    const w = review();
+    const r = wf.connect(w, "code", "combine");
+    expect(r).toMatchObject({ name: "code", already: true });
+    expect(wf.inputNameFor(w.stages.combine!, "code")).toBe("code_2");
+  });
+  it("sets up a review", () => {
+    const w = wf.reviewPreset(review(), "combine", "summarize", 2);
+    expect(w.stages.combine!.switchOn).toBe("output.decision");
+    expect(w.stages.combine!.routes.reject).toEqual({ finish: "", returnTo: "summarize", maxReturns: 2, onLimit: "needs_attention" });
+    expect(w.stages.summarize!.returnInputs).toEqual({ combine: "previous.combine.output" });
+    expect(wf.strayReturnInputs(w)).toEqual([]);
+    expect(wf.strayReturnInputs(wf.removeRoute(w, "combine", "reject"))).toEqual([{ stage: "summarize", name: "combine" }]);
+    expect(() => wf.reviewPreset(w, "combine", "code", 1)).toThrow();
+    expect(() => wf.setRoute(wf.setRoute(w, "combine", "", "ok", { finish: "succeeded" }), "combine", "", "ok", { finish: "failed" })).toThrow(/already/);
+    expect(() => wf.setRoute(w, "combine", "", "again", { returnTo: "code", maxReturns: 0, onLimit: "failed" })).toThrow(/positive/);
+  });
+  it("removes a stage with its connections", () => {
+    const w = wf.removeStage(wf.reviewPreset(review(), "combine", "summarize", 2), "summarize");
+    expect(w.entryStage).toBe("code");
+    expect(w.stages.code!.inputs).toEqual({});
+    expect(w.stages.combine!.routes).toEqual({ approve: { finish: "succeeded", returnTo: "", maxReturns: 0, onLimit: "" } });
+  });
+  it("renames a stage everywhere", () => {
+    const w = wf.renameStage(wf.reviewPreset(review(), "combine", "summarize", 2), "summarize", "intro");
+    expect(w.entryStage).toBe("intro");
+    expect(w.stages.code!.inputs).toEqual({ summarize: "stages.intro.output" });
+    expect(w.stages.combine!.routes.reject!.returnTo).toBe("intro");
+    expect(wf.renameStage(wf.reviewPreset(review(), "combine", "summarize", 2), "combine", "judge").stages.summarize!.returnInputs).toEqual({ combine: "previous.judge.output" });
+  });
+  it("renames and removes inputs", () => {
+    const w = wf.renameInput(review(), "combine", "code", "review");
+    expect(w.stages.combine!.inputs).toEqual({ tests: "stages.tests.output", review: "stages.code.output" });
+    expect(() => wf.renameInput(w, "combine", "review", "tests")).toThrow(/in use/);
+    expect(wf.removeInput(w, "combine", "tests").stages.combine!.inputs).toEqual({ review: "stages.code.output" });
+    expect(() => wf.bind(w, "combine", "review", wf.PAYLOAD)).toThrow(/exists/);
+  });
+  it("suggests stage ids", () => {
+    const w = review();
+    expect(wf.suggestedStageId(w, "code")).toBe("code_2");
+    expect(wf.suggestedStageId(w, "my agent!")).toBe("my_agent_");
+    expect(wf.suggestedStageId(w, "1st")).toBe("stage_1st");
+    expect(() => wf.addStage(w, "1st", "a")).toThrow(/letters/);
+  });
+  it("compares without order", () => {
+    const w = review();
+    const other = { ...w, stages: Object.fromEntries(Object.entries(w.stages).reverse()) };
+    expect(wf.same(w, other)).toBe(true);
+    expect(wf.same(w, wf.setAgent(w, "code", "z"))).toBe(false);
+  });
+});

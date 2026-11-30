@@ -9,6 +9,7 @@ full toolchain (Go, Docker, buf, golangci-lint, and minikube/kubectl/kubectx/kub
 make build                          # go build ./...
 go build -o ./bin/fleet ./cmd/fleet # build just the fleet binary
 make dist VERSION=v1.2.3            # release binaries in dist/ (static linux, darwin, fleet-pod)
+make gui                            # build the GUI (node 24) for go build to embed
 make pod-binaries                   # fleet-pod + static tmux per arch into ~/.fleet/bin (docker buildx)
 ```
 
@@ -74,6 +75,33 @@ can make it fail on purpose. Each failed only under heavy host load.
 Tests that hang up a child (`TestAbortHangsUpATTY`, the SIGHUP case of
 `TestRecorderDiesWithFleetHoweverFleetDies`) skip when SIGHUP is ignored in
 the test process, as under `nohup`: the child inherits it.
+
+## GUI
+
+`fleet gui` is an Electron app in `gui/` (TypeScript, React, dockview, xterm)
+and its Go side in `internal/gui`. The Go process is the client: it launches
+Electron and serves it one WebSocket on loopback, over which the renderer calls
+`FleetService` by name and runs what needs this machine (terminals, port
+forwards, the browser, the microphone). The renderer has no Node.
+
+```bash
+make gui-check   # typecheck and vitest
+make gui         # build into internal/gui/assets/dist, which go build embeds
+make gui-types   # regenerate gui/src/api/proto.gen.ts after a .proto change
+```
+
+Go builds and tests work without it: such a binary reports at `fleet gui` that
+it has no GUI. Two variables replace what it would run: `FLEET_GUI_APP`, an
+unpacked build (`gui/dist`), and `FLEET_ELECTRON`, an Electron binary. To work
+on it:
+
+```bash
+(cd gui && npm ci && npm run build)
+FLEET_GUI_APP=$PWD/gui/dist FLEET_ELECTRON=$PWD/gui/node_modules/.bin/electron go run ./cmd/fleet gui -f
+```
+
+The Electron version is in `gui/package.json` and, with the checksums of its
+downloads, in `internal/gui/electron`; a test keeps the two equal.
 
 ## Integration tests
 

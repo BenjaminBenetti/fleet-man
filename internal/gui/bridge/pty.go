@@ -1,0 +1,479 @@
+package bridge
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
+	"github.com/BenjaminBenetti/fleet-man/internal/configutil"
+	"github.com/BenjaminBenetti/fleet-man/internal/execstream"
+	"github.com/BenjaminBenetti/fleet-man/internal/fleetclient"
+	"github.com/BenjaminBenetti/fleet-man/internal/protoconv"
+	"github.com/BenjaminBenetti/fleet-man/internal/shellquote"
+	"github.com/BenjaminBenetti/fleet-man/internal/tui"
+	"github.com/creack/pty"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+)
+
+// rejoinExit is the exit code of an attach whose pod was replaced: attaching
+// again joins a fresh session in the new pod.
+const rejoinExit = 75
+
+const (
+	// pidTimeout bounds waiting for a closed terminal's process to say its id.
+	pidTimeout = 3 * time.Second
+	// hangUpTimeout bounds ending that process.
+	hangUpTimeout = 5 * time.Second
+)
+
+// termEnv is what a terminal's program is told about it.
+var termEnv = map[string]string{"TERM": "xterm-256color", "COLORTERM": "truecolor"}
+
+type ptySize struct {
+	Cols uint16 `json:"cols"`
+	Rows uint16 `json:"rows"`
+}
+
+func (s ptySize) orDefault() ptySize {
+	if s.Cols == 0 || s.Rows == 0 {
+		return ptySize{Cols: 80, Rows: 24}
+	}
+	return s
+}
+
+// ptyInput is a control frame to a running terminal.
+type ptyInput struct {
+	Resize *ptySize `json:"resize"`
+	EOF    bool     `json:"eof"`
+}
+
+// ptyExit ends a terminal's stream.
+type ptyExit struct {
+	Code  int    `json:"code"`
+	Error string `json:"error,omitempty"`
+}
+
+type ptyParams struct {
+	instanceRef
+	// Session is the tmux session to attach; empty is a plain shell, which
+	// ends with its terminal.
+	Session string  `json:"session"`
+	Size    ptySize `json:"size"`
+}
+
+// ptyAttach runs a terminal in an instance.
+func (b *Bridge) ptyAttach(c *Call, raw json.RawMessage) error {
+	var p ptyParams
+	if err := bind(raw, &p); err != nil {
+		return err
+	}
+	b.terminals.Add(1)
+	defer b.terminals.Add(-1)
+	size := p.Size.orDefault()
+	hangUps := b.hangUps(p.instanceRef)
+	remote, isRemote := fleetclient.CurrentRemote()
+	for {
+		argv, err := b.shellArgv(c.ctx, p, size)
+		if err != nil {
+			return err
+		}
+		c.pid = &pidScanner{}
+		var exit ptyExit
+		if isRemote {
+			exit, err = b.runRemotePTY(c, p.instanceRef, argv, &size)
+		} else {
+			exit, err = b.runResolvedPTY(c, p.instanceRef, argv, &size)
+		}
+		if err != nil {
+			// A remote terminal ends with its connection, too, such as by a
+			// switch to another daemon.
+			if pid := c.pid.found(); pid != "" && hangUps && (c.ctx.Err() != nil || isRemote) {
+				b.hangUp(remote, isRemote, p.instanceRef, pid)
+			}
+			return err
+		}
+		if exit.Code == rejoinExit && c.ctx.Err() == nil {
+			continue
+		}
+		return c.Emit(map[string]any{"exit": exit})
+	}
+}
+
+func (b *Bridge) shellArgv(ctx context.Context, p ptyParams, size ptySize) ([]string, error) {
+	cfg, err := b.svc.currentConfig(ctx)
+	if err != nil {
+		return nil, err
+	}
+	conf := protoconv.ConfigFromProto(cfg, configutil.DefaultConfig())
+	if p.Session == "" {
+		return announced(tui.FreshShellCommand(conf)), nil
+	}
+	return announced(tui.ShellCommandForSession(conf, p.Session, int(size.Cols), int(size.Rows), true)), nil
+}
+
+// announced makes a command say its process id first, in an escape sequence
+// terminals ignore. A container runtime does not stop what it ran in a
+// container when its client goes away, so closing a terminal takes the id.
+func announced(argv []string) []string {
+	var script string
+	if len(argv) == 3 && argv[0] == "sh" && argv[1] == "-c" {
+		script = argv[2]
+	} else {
+		words := make([]string, len(argv))
+		for i, w := range argv {
+			words[i] = shellquote.CommandWord(w)
+		}
+		script = "exec " + strings.Join(words, " ")
+	}
+	return []string{"sh", "-c", `printf '\033]5379;fleet-pid=%s\007' "$$"; ` + script}
+}
+
+const pidSequence = "\x1b]5379;fleet-pid="
+
+// pidScanner finds the announced process id in the first output of a terminal.
+type pidScanner struct {
+	mu   sync.Mutex
+	head []byte
+	pid  string
+	done bool
+}
+
+func (s *pidScanner) scan(p []byte) {
+	const limit = 8 << 10
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.done {
+		return
+	}
+	s.head = append(s.head, p[:min(len(p), limit)]...)
+	if _, rest, ok := bytes.Cut(s.head, []byte(pidSequence)); ok {
+		if pid, _, ended := bytes.Cut(rest, []byte("\x07")); ended {
+			s.done = true
+			if n, err := strconv.Atoi(string(pid)); err == nil && n > 1 {
+				s.pid = strconv.Itoa(n)
+			}
+		}
+	}
+	if s.done || len(s.head) >= limit {
+		s.done, s.head = true, nil
+	}
+}
+
+func (s *pidScanner) found() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.pid
+}
+
+// wait gives a process that has only just been started a moment to say its id.
+func (s *pidScanner) wait() {
+	for end := time.Now().Add(pidTimeout); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		s.mu.Lock()
+		done := s.done
+		s.mu.Unlock()
+		if done {
+			return
+		}
+	}
+}
+
+// hangUps reports whether an instance's processes outlive their terminal; ssh
+// ends them with its connection.
+func (b *Bridge) hangUps(ref instanceRef) bool {
+	for _, i := range fleetNamed(b.link.lastState(), ref.Fleet).GetInstances() {
+		if i.GetName() == ref.Instance {
+			return i.GetBackend() == fleetgrpc.BackendType_BACKEND_TYPE_DEVCONTAINER ||
+				i.GetBackend() == fleetgrpc.BackendType_BACKEND_TYPE_KUBERNETES
+		}
+	}
+	return false
+}
+
+// hangUp ends the process of a terminal that was closed: a tmux client
+// detaches, a plain shell exits. It goes to the daemon the terminal ran
+// through; the GUI may be on another one by now.
+func (b *Bridge) hangUp(remote fleetclient.Remote, isRemote bool, ref instanceRef, pid string) {
+	b.terminals.Add(1)
+	go func() {
+		defer b.terminals.Add(-1)
+		// Not the terminal's context, nor the bridge's: both are over.
+		ctx, cancel := context.WithTimeout(context.Background(), hangUpTimeout)
+		defer cancel()
+		var conn *fleetclient.Conn
+		var err error
+		if isRemote {
+			conn, err = fleetclient.DialRemote(ctx, remote)
+		} else {
+			conn, err = fleetclient.DialLocal(ctx)
+		}
+		if err == nil {
+			_, _, err = execstream.Output(ctx, conn.Service(), ref.Fleet, ref.Instance, []string{"sh", "-c", "kill -HUP " + pid + " 2>/dev/null"})
+			_ = conn.Close()
+		}
+		if err != nil {
+			b.logf("gui: hang up a terminal of %s: %v", ref.key(), err)
+		}
+	}()
+}
+
+// runResolvedPTY runs the argv a local daemon resolves on this machine, as the
+// TUI's panes do: the terminal outlives a daemon restart.
+func (b *Bridge) runResolvedPTY(c *Call, ref instanceRef, argv []string, size *ptySize) (ptyExit, error) {
+	var reply *fleetgrpc.ResolveExecCommandReply
+	err := b.link.call(c.ctx, execResolveTimeout, func(ctx context.Context, svc fleetgrpc.FleetServiceClient) (err error) {
+		reply, err = svc.ResolveExecCommand(ctx, &fleetgrpc.ResolveExecCommandRequest{
+			Fleet: ref.Fleet, Instance: ref.Instance, Argv: argv, Attach: true,
+		})
+		return err
+	})
+	if err != nil {
+		return ptyExit{}, err
+	}
+	if len(reply.GetArgv()) == 0 {
+		return ptyExit{}, fmt.Errorf("server returned no exec command for %s", ref.key())
+	}
+	cmd := exec.Command(reply.GetArgv()[0], reply.GetArgv()[1:]...)
+	cmd.Env = os.Environ()
+	for k, v := range reply.GetEnv() {
+		cmd.Env = append(cmd.Env, k+"="+v)
+	}
+	return runLocalPTY(c, cmd, size)
+}
+
+// runLocalPTY runs cmd in a pseudo-terminal of this machine until it exits or
+// the renderer drops it.
+func runLocalPTY(c *Call, cmd *exec.Cmd, size *ptySize) (ptyExit, error) {
+	if cmd.Env == nil {
+		cmd.Env = os.Environ()
+	}
+	for k, v := range termEnv {
+		cmd.Env = append(cmd.Env, k+"="+v)
+	}
+	// Inside a tmux of the user's the GUI's own terminals are not.
+	cmd.Env = append(cmd.Env, "TMUX=", "TMUX_PANE=")
+	f, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: size.Cols, Rows: size.Rows})
+	if err != nil {
+		return ptyExit{}, err
+	}
+	defer f.Close()
+
+	read := make(chan error, 1)
+	go func() {
+		_, err := io.CopyBuffer(ptyOutput{c}, f, make([]byte, 64<<10))
+		read <- err
+	}()
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		for {
+			select {
+			case <-done:
+				return
+			case data := <-c.data.out:
+				if _, err := f.Write(data); err != nil {
+					return
+				}
+			case raw := <-c.in.out:
+				var in ptyInput
+				if json.Unmarshal(raw, &in) != nil {
+					continue
+				}
+				if in.Resize != nil && in.Resize.Cols > 0 && in.Resize.Rows > 0 {
+					*size = *in.Resize
+					_ = pty.Setsize(f, &pty.Winsize{Cols: size.Cols, Rows: size.Rows})
+				}
+			}
+		}
+	}()
+
+	waited := make(chan error, 1)
+	go func() { waited <- cmd.Wait() }()
+	select {
+	case err = <-waited:
+	case <-c.ctx.Done():
+		if c.pid != nil {
+			c.pid.wait()
+		}
+		// A hangup lets a client inside detach; its session keeps running.
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGHUP)
+		select {
+		case <-waited:
+		case <-time.After(2 * time.Second):
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			<-waited
+		}
+		return ptyExit{}, c.ctx.Err()
+	}
+	// What the program wrote last is still in the terminal's buffer.
+	select {
+	case <-read:
+	case <-time.After(500 * time.Millisecond):
+	}
+	return exitOf(err), nil
+}
+
+// ptyOutput is a call's output as a plain writer.
+type ptyOutput struct{ c *Call }
+
+func (o ptyOutput) Write(p []byte) (int, error) {
+	if o.c.pid != nil {
+		o.c.pid.scan(p)
+	}
+	if o.c.ctx.Err() != nil {
+		return len(p), nil // closed; what is left to learn is the process id
+	}
+	return o.c.Write(p)
+}
+
+func exitOf(err error) ptyExit {
+	if err == nil {
+		return ptyExit{}
+	}
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		return ptyExit{Code: ee.ExitCode()}
+	}
+	return ptyExit{Code: -1, Error: err.Error()}
+}
+
+// runRemotePTY runs argv through the Exec stream: a remote daemon's argv means
+// nothing on this machine.
+func (b *Bridge) runRemotePTY(c *Call, ref instanceRef, argv []string, size *ptySize) (ptyExit, error) {
+	svc, err := b.link.service(c.ctx)
+	if err != nil {
+		return ptyExit{}, err
+	}
+	ctx, cancel := context.WithCancel(context.WithoutCancel(c.ctx))
+	defer cancel()
+	go func() {
+		select {
+		case <-ctx.Done():
+		case <-c.ctx.Done():
+			c.pid.wait()
+			cancel()
+		}
+	}()
+	stream, err := svc.Exec(ctx)
+	if err != nil {
+		return ptyExit{}, err
+	}
+	start := &fleetgrpc.ExecIn{Msg: &fleetgrpc.ExecIn_Start{Start: &fleetgrpc.ExecStart{
+		Fleet: ref.Fleet, Instance: ref.Instance, Argv: argv, Tty: true, Env: termEnv,
+	}}}
+	if err := stream.Send(start); err != nil && !errors.Is(err, io.EOF) {
+		return ptyExit{}, err
+	}
+	resize := func(s ptySize) error {
+		return stream.Send(&fleetgrpc.ExecIn{Msg: &fleetgrpc.ExecIn_Resize{Resize: &fleetgrpc.ExecResize{
+			Rows: uint32(s.Rows), Cols: uint32(s.Cols),
+		}}})
+	}
+	_ = resize(*size)
+
+	// One sender per stream: input and resizes go out from this goroutine.
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case data := <-c.data.out:
+				if err := stream.Send(&fleetgrpc.ExecIn{Msg: &fleetgrpc.ExecIn_Stdin{Stdin: data}}); err != nil {
+					return
+				}
+			case raw := <-c.in.out:
+				var in ptyInput
+				if json.Unmarshal(raw, &in) != nil || in.Resize == nil || in.Resize.Cols == 0 || in.Resize.Rows == 0 {
+					continue
+				}
+				*size = *in.Resize
+				if err := resize(*size); err != nil {
+					return
+				}
+			}
+		}
+	}()
+	for {
+		out, err := stream.Recv()
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return ptyExit{Code: -1, Error: "the connection to the instance ended"}, nil
+			}
+			if status.Code(err) == codes.Unimplemented {
+				return ptyExit{}, errors.New("remote daemon does not support streaming exec — upgrade fleetd")
+			}
+			return ptyExit{}, err
+		}
+		switch m := out.GetMsg().(type) {
+		case *fleetgrpc.ExecOut_Stdout:
+			if _, err := (ptyOutput{c}).Write(m.Stdout); err != nil {
+				return ptyExit{}, err
+			}
+		case *fleetgrpc.ExecOut_Stderr:
+			if _, err := c.Write(m.Stderr); err != nil {
+				return ptyExit{}, err
+			}
+		case *fleetgrpc.ExecOut_Exit:
+			return ptyExit{Code: int(m.Exit.GetCode()), Error: m.Exit.GetError()}, nil
+		}
+	}
+}
+
+// localCommands are the commands of this machine the GUI runs in a terminal.
+// The renderer names one; it cannot run anything else.
+var localCommands = map[string]func(b *Bridge, ctx context.Context, arg string) (*exec.Cmd, error){
+	"doctor":         func(*Bridge, context.Context, string) (*exec.Cmd, error) { return doctorCommand() },
+	"dotfiles-agent": func(*Bridge, context.Context, string) (*exec.Cmd, error) { return dotfilesAgentCommand() },
+	"setup-agent":    func(_ *Bridge, _ context.Context, url string) (*exec.Cmd, error) { return setupAgentCommand(url) },
+	"update": func(*Bridge, context.Context, string) (*exec.Cmd, error) {
+		return exec.Command("sh", "-c", tui.UpdateScript), nil
+	},
+	"gh-auth": func(*Bridge, context.Context, string) (*exec.Cmd, error) {
+		return exec.Command("gh", "auth", "login", "-h", "github.com", "-s", "codespace"), nil
+	},
+	"daemon-log": func(_ *Bridge, _ context.Context, level string) (*exec.Cmd, error) {
+		return tui.DaemonLogCommand(level), nil
+	},
+	"kube-login-here": func(b *Bridge, ctx context.Context, body string) (*exec.Cmd, error) {
+		return b.kubeLoginCommand(ctx, body)
+	},
+}
+
+// ptyLocal runs one of localCommands.
+func (b *Bridge) ptyLocal(c *Call, raw json.RawMessage) error {
+	var p struct {
+		Kind string  `json:"kind"`
+		Arg  string  `json:"arg"`
+		Size ptySize `json:"size"`
+	}
+	if err := bind(raw, &p); err != nil {
+		return err
+	}
+	build, ok := localCommands[p.Kind]
+	if !ok {
+		return fmt.Errorf("unknown command %q", p.Kind)
+	}
+	cmd, err := build(b, c.ctx, p.Arg)
+	if err != nil {
+		return err
+	}
+	// The command builders aim at this process's terminal; it has none.
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, nil, nil
+	size := p.Size.orDefault()
+	exit, err := runLocalPTY(c, cmd, &size)
+	if err != nil {
+		return err
+	}
+	return c.Emit(map[string]any{"exit": exit})
+}

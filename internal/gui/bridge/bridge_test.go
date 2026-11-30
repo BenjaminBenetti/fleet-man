@@ -1,0 +1,594 @@
+package bridge
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
+	"github.com/BenjaminBenetti/fleet-man/internal/fleetclient"
+	"github.com/BenjaminBenetti/fleet-man/internal/version"
+	"github.com/gorilla/websocket"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
+)
+
+// fakeDaemon is the little of fleetd these tests need, on the local socket.
+type fakeDaemon struct {
+	fleetgrpc.UnimplementedFleetServiceServer
+
+	mu       sync.Mutex
+	state    *fleetgrpc.State
+	config   *fleetgrpc.Config
+	conflict func(*fleetgrpc.State) // runs once, before a settings write is compared
+	events   chan *fleetgrpc.Event
+	nudges   int
+}
+
+func (d *fakeDaemon) Hello(context.Context, *fleetgrpc.HelloRequest) (*fleetgrpc.HelloReply, error) {
+	// A start after the test binary's build is not stale to the client.
+	return &fleetgrpc.HelloReply{ServerVersion: version.Version, StartedAt: timestamppb.Now()}, nil
+}
+
+func (d *fakeDaemon) GetState(context.Context, *fleetgrpc.GetStateRequest) (*fleetgrpc.GetStateReply, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return &fleetgrpc.GetStateReply{State: proto.CloneOf(d.state)}, nil
+}
+
+func (d *fakeDaemon) GetConfig(context.Context, *fleetgrpc.GetConfigRequest) (*fleetgrpc.GetConfigReply, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return &fleetgrpc.GetConfigReply{Config: proto.CloneOf(d.config)}, nil
+}
+
+func (d *fakeDaemon) SetConfig(_ context.Context, r *fleetgrpc.SetConfigRequest) (*fleetgrpc.SetConfigReply, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.config = r.GetConfig()
+	return &fleetgrpc.SetConfigReply{Config: proto.CloneOf(d.config)}, nil
+}
+
+func (d *fakeDaemon) SetFleetSettings(_ context.Context, r *fleetgrpc.SetFleetSettingsRequest) (*fleetgrpc.MutationReply, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if fn := d.conflict; fn != nil {
+		d.conflict = nil
+		fn(d.state)
+	}
+	f := d.state.GetFleets()[r.GetFleet()]
+	if !proto.Equal(f.GetSettings(), r.GetExpectedSettings()) {
+		return nil, status.Error(codes.Aborted, "the settings changed")
+	}
+	f.Settings = r.GetSettings()
+	return &fleetgrpc.MutationReply{State: proto.CloneOf(d.state)}, nil
+}
+
+func (d *fakeDaemon) FleetTUIConnected(context.Context, *fleetgrpc.FleetTUIConnectedRequest) (*fleetgrpc.FleetTUIConnectedReply, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.nudges++
+	return &fleetgrpc.FleetTUIConnectedReply{}, nil
+}
+
+func (d *fakeDaemon) Watch(_ *fleetgrpc.WatchRequest, s grpc.ServerStreamingServer[fleetgrpc.Event]) error {
+	d.mu.Lock()
+	st := proto.CloneOf(d.state)
+	d.mu.Unlock()
+	if err := s.Send(&fleetgrpc.Event{Kind: &fleetgrpc.Event_StateChanged{StateChanged: &fleetgrpc.StateChanged{State: st}}}); err != nil {
+		return err
+	}
+	for {
+		select {
+		case ev := <-d.events:
+			if err := s.Send(ev); err != nil {
+				return err
+			}
+		case <-s.Context().Done():
+			return nil
+		}
+	}
+}
+
+// startDaemon serves a fake daemon on an isolated HOME's socket.
+func startDaemon(t *testing.T) *fakeDaemon {
+	t.Helper()
+	home, err := os.MkdirTemp("", "fg") // t.TempDir can be too long for a socket path
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(home) })
+	t.Setenv("HOME", home)
+	for _, name := range []string{fleetclient.EnvGateway, fleetclient.EnvSSH, fleetclient.EnvServer, fleetclient.EnvToken, fleetclient.EnvTUIProvidesAgent} {
+		t.Setenv(name, "")
+	}
+	if err := os.MkdirAll(filepath.Join(home, ".fleet"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	lis, err := net.Listen("unix", filepath.Join(home, ".fleet", "fleet.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &fakeDaemon{
+		state: &fleetgrpc.State{Fleets: map[string]*fleetgrpc.Fleet{
+			"alpha": {Name: "alpha", Settings: &fleetgrpc.FleetSettings{ClaudeCodeMount: true}},
+		}},
+		config: &fleetgrpc.Config{Mic: &fleetgrpc.MicSettings{}},
+		events: make(chan *fleetgrpc.Event, 8),
+	}
+	gs := grpc.NewServer()
+	fleetgrpc.RegisterFleetServiceServer(gs, d)
+	go func() { _ = gs.Serve(lis) }()
+	t.Cleanup(gs.Stop)
+	return d
+}
+
+// startBridge runs a bridge's Watch link and its WebSocket, without the
+// services that write to the user's home or reach the network.
+func startBridge(t *testing.T) (*Bridge, string) {
+	t.Helper()
+	b, err := New(Options{Logf: t.Logf})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/ws", b.serveWS)
+	mux.HandleFunc("POST /focus", b.serveFocus)
+	srv := httptest.NewServer(mux)
+	b.link.start()
+	t.Cleanup(func() {
+		b.Close()
+		srv.Close()
+	})
+	return b, srv.URL
+}
+
+// client is a renderer stand-in.
+type client struct {
+	t  *testing.T
+	ws *websocket.Conn
+	id uint32
+}
+
+func dial(t *testing.T, b *Bridge, url string) *client {
+	t.Helper()
+	ws, resp, err := websocket.DefaultDialer.Dial(strings.Replace(url, "http", "ws", 1)+"/ws?token="+b.Token(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	t.Cleanup(func() { _ = ws.Close() })
+	return &client{t: t, ws: ws}
+}
+
+func (c *client) read() serverFrame {
+	c.t.Helper()
+	_ = c.ws.SetReadDeadline(time.Now().Add(10 * time.Second))
+	var f serverFrame
+	if err := c.ws.ReadJSON(&f); err != nil {
+		c.t.Fatalf("read: %v", err)
+	}
+	return f
+}
+
+// push reads until the named push for which ok holds.
+func (c *client) push(name string, ok func(json.RawMessage) bool) json.RawMessage {
+	c.t.Helper()
+	var conn json.RawMessage
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); {
+		f := c.read()
+		if f.Push == name && (ok == nil || ok(f.Data)) {
+			return f.Data
+		}
+		if f.Push == "conn" {
+			conn = f.Data
+		}
+	}
+	c.t.Fatalf("no %s push; the connection is %s", name, conn)
+	return nil
+}
+
+func (c *client) send(v any) {
+	c.t.Helper()
+	if err := c.ws.WriteJSON(v); err != nil {
+		c.t.Fatal(err)
+	}
+}
+
+func (c *client) start(method string, params any) uint32 {
+	c.t.Helper()
+	c.id++
+	c.send(map[string]any{"id": c.id, "m": method, "p": params})
+	return c.id
+}
+
+// reply reads call id's next frame.
+func (c *client) reply(id uint32) serverFrame {
+	c.t.Helper()
+	for {
+		if f := c.read(); f.ID == id {
+			return f
+		}
+	}
+}
+
+func (c *client) call(method string, params any) (json.RawMessage, *WireError) {
+	c.t.Helper()
+	f := c.reply(c.start(method, params))
+	return f.Result, f.Error
+}
+
+func TestTokenGuardsTheBridge(t *testing.T) {
+	startDaemon(t)
+	b, url := startBridge(t)
+	for _, token := range []string{"", "wrong", b.Token() + "x"} {
+		resp, err := http.Get(url + "/ws?token=" + token)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden {
+			t.Errorf("token %q: %s", token, resp.Status)
+		}
+		resp, err = http.Post(url+"/focus?token="+token, "", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden {
+			t.Errorf("focus with token %q: %s", token, resp.Status)
+		}
+	}
+}
+
+func TestFocus(t *testing.T) {
+	startDaemon(t)
+	b, url := startBridge(t)
+	raised := 0
+	b.opts.Focus = func() { raised++ }
+	resp, err := http.Post(url+"/focus?token="+b.Token(), "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent || raised != 1 {
+		t.Fatalf("%s, raised %d times", resp.Status, raised)
+	}
+}
+
+// Every renderer, also one that connects later, gets the connection and the
+// state, then ready.
+func TestRendererGetsTheState(t *testing.T) {
+	startDaemon(t)
+	b, url := startBridge(t)
+	hasAlpha := func(d json.RawMessage) bool { return strings.Contains(string(d), `"alpha"`) }
+	dial(t, b, url).push("stateChanged", hasAlpha)
+
+	late := dial(t, b, url)
+	var seen []string
+	for {
+		f := late.read()
+		seen = append(seen, f.Push)
+		if f.Push == "ready" {
+			break
+		}
+	}
+	if got := strings.Join(seen, " "); !strings.Contains(got, "conn") || !strings.Contains(got, "stateChanged") {
+		t.Fatalf("replayed %q", got)
+	}
+}
+
+// Runtime pushes are deltas; a later renderer gets their merge.
+func TestRuntimeSnapshotMergesDeltas(t *testing.T) {
+	d := startDaemon(t)
+	b, url := startBridge(t)
+	c := dial(t, b, url)
+	for _, name := range []string{"one", "two"} {
+		d.events <- &fleetgrpc.Event{Kind: &fleetgrpc.Event_RuntimeChanged{RuntimeChanged: &fleetgrpc.RuntimeChanged{
+			Runtime: []*fleetgrpc.InstanceRuntime{{Fleet: "alpha", Instance: name}},
+		}}}
+		got := c.push("runtimeChanged", nil)
+		if !strings.Contains(string(got), name) || (name == "two" && strings.Contains(string(got), `"one"`)) {
+			t.Fatalf("delta for %s: %s", name, got)
+		}
+	}
+	late := dial(t, b, url).push("runtimeSnapshot", nil)
+	for _, name := range []string{"one", "two"} {
+		if !strings.Contains(string(late), `"`+name+`"`) {
+			t.Errorf("snapshot misses %s: %s", name, late)
+		}
+	}
+}
+
+func TestRPCRelay(t *testing.T) {
+	startDaemon(t)
+	b, url := startBridge(t)
+	c := dial(t, b, url)
+	res, werr := c.call("rpc", map[string]any{"method": "GetState", "request": map[string]any{}})
+	if werr != nil || !strings.Contains(string(res), `"claudeCodeMount":true`) {
+		t.Fatalf("GetState = %s, %v", res, werr)
+	}
+	for _, tc := range []struct {
+		method string
+		params any
+		code   string
+		msg    string
+	}{
+		{"rpc", map[string]any{"method": "NoSuch"}, "Unknown", "no such RPC"},
+		{"rpc", map[string]any{"method": "Watch"}, "Unknown", "cannot be called this way"},
+		{"rpcStream", map[string]any{"method": "GetState"}, "Unknown", "cannot be called this way"},
+		{"rpcStream", map[string]any{"method": "Exec"}, "Unknown", "cannot be called this way"},
+		{"rpc", map[string]any{"method": "GetState", "request": 7}, "Unknown", "bad GetState request"},
+		{"rpc", map[string]any{"method": "RemoveKubeCluster", "request": map[string]any{}}, "Unimplemented", "RemoveKubeCluster"},
+		{"nope", nil, "Unimplemented", "unknown method"},
+	} {
+		_, werr := c.call(tc.method, tc.params)
+		if werr == nil || werr.Code != tc.code || !strings.Contains(werr.Message, tc.msg) || strings.Contains(werr.Message, "rpc error") {
+			t.Errorf("%s %v: %+v", tc.method, tc.params, werr)
+		}
+	}
+}
+
+func TestRPCStreamEndsWhenCancelled(t *testing.T) {
+	startDaemon(t)
+	b, url := startBridge(t)
+	c := dial(t, b, url)
+	id := c.start("rpcStream", map[string]any{"method": "Watch", "request": map[string]any{}})
+	if f := c.reply(id); !strings.Contains(string(f.Event), "stateChanged") {
+		t.Fatalf("first frame %+v", f)
+	}
+	c.send(map[string]any{"id": id, "cancel": true})
+	if f := c.reply(id); f.Error == nil && !f.End {
+		t.Fatalf("after cancel: %+v", f)
+	}
+}
+
+// A panicking method is that call's error, not the end of the GUI.
+func TestPanicIsTheCallsError(t *testing.T) {
+	startDaemon(t)
+	b, url := startBridge(t)
+	b.on("boom", func(*Call, json.RawMessage) (any, error) { panic("boom") })
+	c := dial(t, b, url)
+	if _, werr := c.call("boom", nil); werr == nil || !strings.Contains(werr.Message, "internal error: boom") {
+		t.Fatalf("%+v", werr)
+	}
+	if _, werr := c.call("rpc", map[string]any{"method": "GetState"}); werr != nil {
+		t.Fatalf("after the panic: %+v", werr)
+	}
+}
+
+// A settings patch changes only what it names, on top of what another client
+// wrote meanwhile.
+func TestSettingsPatchKeepsConcurrentChanges(t *testing.T) {
+	d := startDaemon(t)
+	b, url := startBridge(t)
+	c := dial(t, b, url)
+	d.mu.Lock()
+	d.conflict = func(st *fleetgrpc.State) { st.Fleets["alpha"].Settings.GhMount = true }
+	d.mu.Unlock()
+	if _, werr := c.call("settings.patch", map[string]any{"fleet": "alpha", "patch": map[string]any{"codexMount": true}}); werr != nil {
+		t.Fatal(werr)
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	got := d.state.Fleets["alpha"].Settings
+	if !got.GetClaudeCodeMount() || !got.GetGhMount() || !got.GetCodexMount() {
+		t.Fatalf("settings = %v", got)
+	}
+}
+
+func TestItemPatchKeepsConcurrentChanges(t *testing.T) {
+	d := startDaemon(t)
+	b, url := startBridge(t)
+	c := dial(t, b, url)
+	save := func(params map[string]any) *WireError {
+		params["fleet"] = "alpha"
+		_, werr := c.call("agent.save", params)
+		return werr
+	}
+	if werr := save(map[string]any{"item": map[string]any{"name": "a", "command": "run"}}); werr != nil {
+		t.Fatal(werr)
+	}
+	// Another client edits the same agent meanwhile.
+	d.mu.Lock()
+	d.conflict = func(st *fleetgrpc.State) { st.Fleets["alpha"].Settings.Agents[0].SystemPrompt = "theirs" }
+	d.mu.Unlock()
+	if werr := save(map[string]any{"name": "a", "patch": map[string]any{"name": "b", "command": "mine"}}); werr != nil {
+		t.Fatal(werr)
+	}
+	d.mu.Lock()
+	got := d.state.Fleets["alpha"].Settings.Agents[0]
+	d.mu.Unlock()
+	if got.Name != "b" || got.Command != "mine" || got.SystemPrompt != "theirs" {
+		t.Fatalf("got %v", got)
+	}
+	if werr := save(map[string]any{"name": "a", "patch": map[string]any{"command": "x"}}); werr == nil {
+		t.Fatal("patched an agent that is gone")
+	}
+	if werr := save(map[string]any{"gen": b.link.generation() + 1, "name": "b", "patch": map[string]any{"command": "x"}}); werr == nil {
+		t.Fatal("saved over a switch")
+	}
+}
+
+func TestConfigPatch(t *testing.T) {
+	d := startDaemon(t)
+	b, url := startBridge(t)
+	c := dial(t, b, url)
+	if _, werr := c.call("config.patch", map[string]any{"mic": map[string]any{"enabled": true}}); werr != nil {
+		t.Fatal(werr)
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !d.config.GetMic().GetEnabled() {
+		t.Fatalf("config = %v", d.config)
+	}
+}
+
+func TestMergePatch(t *testing.T) {
+	base := func() *fleetgrpc.FleetSettings {
+		return &fleetgrpc.FleetSettings{ClaudeCodeMount: true, CustomMounts: []string{"/a"}}
+	}
+	for _, tc := range []struct{ name, patch, want string }{
+		{"sets", `{"ghMount":true}`, "gh claude 1"},
+		{"clears with null", `{"claudeCodeMount":null}`, "1"},
+		{"clears with the zero value", `{"claudeCodeMount":false}`, "1"},
+		{"replaces a list", `{"customMounts":[]}`, "claude 0"},
+		{"touches nothing else", `{}`, "claude 1"},
+	} {
+		s := base()
+		if err := mergePatch(s.ProtoReflect(), json.RawMessage(tc.patch)); err != nil {
+			t.Errorf("%s: %v", tc.name, err)
+			continue
+		}
+		var got []string
+		if s.GetGhMount() {
+			got = append(got, "gh")
+		}
+		if s.GetClaudeCodeMount() {
+			got = append(got, "claude")
+		}
+		got = append(got, fmt.Sprint(len(s.GetCustomMounts())))
+		if g := strings.Join(got, " "); g != tc.want {
+			t.Errorf("%s: %q, want %q", tc.name, g, tc.want)
+		}
+	}
+	for _, bad := range []string{`[]`, `{"nope":1}`, `{"ghMount":"x"}`} {
+		if err := mergePatch(base().ProtoReflect(), json.RawMessage(bad)); err == nil {
+			t.Errorf("%s was accepted", bad)
+		}
+	}
+}
+
+func TestWireError(t *testing.T) {
+	st := status.New(codes.NotFound, "no such fleet")
+	if got := toWireError(st.Err()); got.Code != "NotFound" || got.Message != "no such fleet" {
+		t.Errorf("%+v", got)
+	}
+	if got := toWireError(errors.New("plain")); got.Code != "Unknown" || got.Message != "plain" {
+		t.Errorf("%+v", got)
+	}
+	with, err := st.WithDetails(&fleetgrpc.UnknownSSHHostKey{Host: "h"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := toWireError(with.Err())
+	if len(got.Details) != 1 || !strings.Contains(string(got.Details[0]), `"UnknownSSHHostKey"`) {
+		t.Errorf("details %s", got.Details)
+	}
+}
+
+func TestPrefs(t *testing.T) {
+	startDaemon(t)
+	b, url := startBridge(t)
+	c := dial(t, b, url)
+	set := func(v map[string]any) {
+		t.Helper()
+		if _, werr := c.call("prefs.set", v); werr != nil {
+			t.Fatal(werr)
+		}
+	}
+	set(map[string]any{"theme": "nord", "dock": map[string]any{"a": 1}})
+	set(map[string]any{"theme": nil})
+	got, err := b.svc.prefs.load()
+	if err != nil || len(got) != 1 || !json.Valid(got["dock"]) {
+		t.Fatalf("%v, %v", got, err)
+	}
+	if err := os.WriteFile(prefsPath(), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := b.svc.prefs.load(); err != nil || len(got) != 0 {
+		t.Fatalf("a broken file: %v, %v", got, err)
+	}
+}
+
+// Copies that touch this machine wait for the user. Allowing copies for the
+// session never allows opening files, and both stop at the instance.
+func TestDelegatedCopiesAsk(t *testing.T) {
+	startDaemon(t)
+	b, _ := startBridge(t)
+	k := b.svc.copies
+	ask := func(instance string, open bool) int {
+		t.Helper()
+		k.request(&fleetgrpc.FileCopy{Fleet: "alpha", Instance: instance, Src: "/w/x", Dst: "local:", Open: open})
+		k.mu.Lock()
+		defer k.mu.Unlock()
+		return len(k.pending)
+	}
+	decide := func(answer string) {
+		t.Helper()
+		k.mu.Lock()
+		id := k.pending[0].ID
+		k.mu.Unlock()
+		if err := k.decide(id, answer); err != nil {
+			t.Fatal(err)
+		}
+		if err := k.decide(id, answer); err == nil {
+			t.Fatal("answered twice")
+		}
+	}
+	if ask("one", false) != 1 {
+		t.Fatal("the first copy did not wait")
+	}
+	decide("session")
+	if ask("one", false) != 0 {
+		t.Fatal("an allowed instance's copy waited")
+	}
+	if ask("one", true) != 1 {
+		t.Fatal("allowing copies allowed opening")
+	}
+	decide("deny")
+	if ask("two", false) != 1 {
+		t.Fatal("allowing one instance allowed another")
+	}
+	decide("once")
+	if ask("two", false) != 1 {
+		t.Fatal("allowing once lasted")
+	}
+}
+
+// Every bridge method the renderer names exists.
+func TestRendererMethodsExist(t *testing.T) {
+	b, err := New(Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	named := regexp.MustCompile(`\b(?:call|stream|open)(?:<[^()]*>)?\(\s*"([a-z][A-Za-z]*(?:\.[A-Za-z]+)+)"`)
+	found := 0
+	err = filepath.WalkDir("../../../gui/src", func(path string, e os.DirEntry, err error) error {
+		if err != nil || e.IsDir() || !strings.HasSuffix(strings.TrimSuffix(path, "x"), ".ts") {
+			return err
+		}
+		body, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		for _, m := range named.FindAllSubmatch(body, -1) {
+			found++
+			if _, ok := b.methods[string(m[1])]; !ok {
+				t.Errorf("%s calls %s, which the bridge does not have", path, m[1])
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if found < 40 {
+		t.Fatalf("found only %d calls: the pattern no longer fits the renderer", found)
+	}
+}

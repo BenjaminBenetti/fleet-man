@@ -64,6 +64,7 @@ func NewRootCmd() *cobra.Command {
 		newCodexHookCmd(),
 		newCodexFooterCmd(),
 		newLaunchCmd(),
+		newGUICmd(),
 		newVersionCmd(),
 		newServerCmd(),
 		newGatewayCmd(),

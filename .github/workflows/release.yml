@@ -67,6 +67,16 @@ jobs:
         with:
           go-version-file: go.mod
 
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: gui/package-lock.json
+
+      # The desktop GUI (`fleet gui`), embedded in every binary but the pod's.
+      - name: Build the GUI
+        run: make gui
+
       # fleet-<os>-<arch> for linux and darwin, plus fleet-pod-linux-<arch>
       # (-tags nok8s, no client-go) for fleetd to stage into Kubernetes pods.
       # Every build is CGO_ENABLED=0, so the linux binaries are static and run

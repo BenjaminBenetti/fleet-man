@@ -58,6 +58,34 @@ jobs:
           path: dist/fleet-pod-linux-arm64
           if-no-files-found: error
 
+  # The desktop GUI (`fleet gui`): the Go jobs build without its output, which
+  # the release embeds, so this one builds it and tests what is embedded.
+  gui:
+    name: GUI
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: gui/package-lock.json
+
+      - name: Typecheck and test
+        run: make gui-check
+
+      - name: Build
+        run: make gui
+
+      - name: Test the bridge and the embedded build
+        run: go test -race ./internal/gui/... ./internal/tools/guitypes
+
   pod-tmux:
     name: pod tmux ${{ matrix.arch }}
     # Each arch builds and runs on its own hardware: under QEMU the arm64

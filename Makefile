@@ -13,6 +13,7 @@ PROTOC_GEN_GO_VERSION      := v1.36.11
 PROTOC_GEN_GO_GRPC_VERSION := v1.5.1
 
 .PHONY: proto proto-check lint build test mod-test
+.PHONY: gui gui-check gui-types
 .PHONY: dist fleet-pod pod-tmux pod-binaries check-static check-binstore check-nok8s check-pod-tmux startup-budget
 
 ## proto: regenerate the fleetgrpc Go stubs from the .proto contract.
@@ -46,6 +47,31 @@ MOD_DIR := internal/agentstrategy/statusmod
 mod-test:
 	claude plugin validate $(MOD_DIR)
 	claude plugin test $(MOD_DIR)
+
+# --- GUI --------------------------------------------------------------------
+#
+# `fleet gui` (gui/, an Electron app) is embedded in the fleet binary. Go builds
+# work without it; such a binary says so when the GUI is started. Needs node.
+GUI_ASSETS := internal/gui/assets/dist
+
+gui/node_modules/.package-lock.json: gui/package-lock.json
+	cd gui && ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm ci --no-audit --no-fund
+	touch $@
+
+## gui: build the GUI into internal/gui/assets/dist, for `go build` to embed.
+gui: gui/node_modules/.package-lock.json
+	cd gui && npm run build
+	find $(GUI_ASSETS) -mindepth 1 ! -name .gitkeep -delete
+	cp -R gui/dist/. $(GUI_ASSETS)/
+
+## gui-check: typecheck and test the GUI.
+gui-check: gui/node_modules/.package-lock.json
+	cd gui && npm run typecheck && npm test
+
+## gui-types: regenerate the GUI's TypeScript view of the .proto contract.
+gui-types:
+	go run ./internal/tools/guitypes > gui/src/api/proto.gen.ts.new
+	mv gui/src/api/proto.gen.ts.new gui/src/api/proto.gen.ts
 
 # --- Release and pod builds -------------------------------------------------
 #

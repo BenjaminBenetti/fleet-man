@@ -1,0 +1,342 @@
+// Opening, finding and arranging dock panels.
+import type { DockviewApi, DockviewGroupPanel, IDockviewPanel } from "dockview-react";
+import type { Ref } from "../lib/instance";
+import { data } from "../store/data";
+import { notify, setPrefs, ui, type SavedLayout } from "../store/ui";
+
+export interface PanelParams {
+  explorer: Record<string, never>;
+  dashboard: Record<string, never>;
+  inspector: Record<string, never>;
+  activity: Record<string, never>;
+  ports: Record<string, never>;
+  armada: Record<string, never>;
+  settings: { section?: string };
+  /** A session group: `sessions` is only set for a session of its own. */
+  group: Ref & { group: string; grouped: boolean };
+  shell: Ref & { n: number };
+  local: { kind: string; arg?: string; title: string; n: number };
+  logs: Ref;
+  triggerLogs: { fleet: string; trigger: string };
+  fleet: { fleet: string; section?: string };
+  automation: { fleet: string; pick?: { kind: "trigger" | "agent"; name: string; at: number } };
+  workflow: { fleet: string; name: string; draft?: string };
+  runs: { fleet: string; workflow: string; run?: string; at?: number };
+}
+
+export type PanelKind = keyof PanelParams;
+
+/** Panels that start out beside the main area. */
+const SIDE: Partial<Record<PanelKind, "left" | "right" | "below">> = {
+  explorer: "left",
+  inspector: "right",
+  activity: "below",
+};
+
+const SIZE: Partial<Record<PanelKind, { width?: number; height?: number }>> = {
+  explorer: { width: 296 },
+  inspector: { width: 316 },
+  activity: { height: 220 },
+};
+
+let api: DockviewApi | undefined;
+let lastMain: string | undefined;
+
+export const dockApi = () => api;
+
+export function setDockApi(a: DockviewApi): void {
+  api = a;
+  a.onDidActiveGroupChange((g) => {
+    if (g && isMain(g)) lastMain = g.id;
+  });
+  keepSides(a);
+}
+
+/** Keeps the sidebars' widths when groups come and go or the window changes:
+ * the grid would share the space out between all of them. */
+function keepSides(a: DockviewApi): void {
+  const width = new Map<string, number>();
+  const sides = () => ["explorer", "inspector"].flatMap((k) => a.getPanel(k)?.group ?? []).filter((g) => g.api.location.type === "grid" && !isMain(g));
+  const remember = () => sides().forEach((g) => g.api.width > 0 && width.set(g.id, g.api.width));
+  const restore = () => {
+    if (!a.groups.some((g) => g.api.location.type === "grid" && isMain(g))) return;
+    for (const g of sides()) {
+      const w = width.get(g.id);
+      if (w && Math.abs(w - g.api.width) > 1) g.api.setSize({ width: w });
+    }
+  };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const later = () => {
+    clearTimeout(timer);
+    timer = setTimeout(restore, 0);
+  };
+  a.onDidAddGroup(later);
+  a.onDidRemoveGroup(later);
+  window.addEventListener("resize", later);
+  // A dragged border is the user's own choice.
+  let dragging = false;
+  window.addEventListener("pointerdown", (e) => (dragging = e.target instanceof Element && !!e.target.closest(".dv-sash")), true);
+  window.addEventListener("pointerup", () => dragging && setTimeout(remember, 0));
+  a.onDidLayoutFromJSON(() => setTimeout(remember, 50));
+  setTimeout(remember, 600);
+  rememberSides = remember;
+}
+
+let rememberSides = (): void => undefined;
+
+export const kindOf = (p: IDockviewPanel | { id: string }): PanelKind => p.id.split("|", 1)[0] as PanelKind;
+
+function isMain(g: DockviewGroupPanel): boolean {
+  return g.panels.length === 0 || g.panels.some((p) => !(kindOf(p) in SIDE));
+}
+
+/** A panel's identity: opening the same one again raises it. */
+export function panelId<K extends PanelKind>(kind: K, p: PanelParams[K]): string {
+  const x = p as Record<string, unknown>;
+  switch (kind) {
+    case "settings":
+      return kind;
+    case "fleet":
+    case "automation":
+      return `${kind}|${x["fleet"]}`;
+    case "runs":
+      return `${kind}|${x["fleet"]}|${x["workflow"]}`;
+    case "workflow":
+      return x["name"] ? `${kind}|${x["fleet"]}|${x["name"]}` : `${kind}|${x["fleet"]}||${x["draft"]}`;
+    case "group":
+      return [kind, x["fleet"], x["grouped"] === false ? `=${x["group"]}` : x["group"], x["instance"]].join("|");
+    default: {
+      const parts = Object.keys(x).filter((k) => k !== "title" && k !== "arg").sort().map((k) => String(x[k]));
+      return [kind, ...parts].join("|");
+    }
+  }
+}
+
+export interface OpenOptions {
+  /** Next to this panel instead of in the main area. */
+  beside?: string;
+  direction?: "left" | "right" | "above" | "below" | "within";
+  floating?: boolean;
+  popout?: boolean;
+  inactive?: boolean;
+}
+
+function mainGroup(): DockviewGroupPanel | undefined {
+  if (!api) return undefined;
+  const active = api.activeGroup;
+  if (active && isMain(active)) return active;
+  const groups = api.groups.filter(isMain);
+  return groups.find((g) => g.id === lastMain) ?? groups.find((g) => g.api.location.type === "grid") ?? groups[0];
+}
+
+/** The panels opened by the user, as opposed to those a layout brought back. */
+export const opened = new Set<string>();
+
+/** Opens a panel, or raises it when it is open. */
+export function openPanel<K extends PanelKind>(kind: K, params: PanelParams[K], title: string, opts: OpenOptions = {}): IDockviewPanel | undefined {
+  if (!api) return undefined;
+  const id = panelId(kind, params);
+  const existing = api.getPanel(id);
+  if (existing) {
+    existing.api.updateParameters(params as Record<string, unknown>);
+    if (!opts.inactive) {
+      existing.api.setActive();
+      windowOf(existing)?.focus();
+    }
+    return existing;
+  }
+  opened.add(id);
+  const side = SIDE[kind];
+  let position: Parameters<DockviewApi["addPanel"]>[0]["position"];
+  if (opts.beside && api.getPanel(opts.beside)) {
+    position = { referencePanel: opts.beside, direction: opts.direction ?? "within" };
+  } else if (side === "below" && mainGroup()) {
+    position = { referenceGroup: mainGroup()!, direction: "below" };
+  } else if (side) {
+    position = { direction: side };
+  } else {
+    const g = mainGroup();
+    if (g) position = { referenceGroup: g, direction: "within" };
+    else if (api.getPanel("explorer")) position = { referencePanel: "explorer", direction: "right" };
+  }
+  const panel = api.addPanel({
+    id,
+    component: kind,
+    tabComponent: "tab",
+    title,
+    params: params as Record<string, unknown>,
+    renderer: kind === "group" || kind === "shell" || kind === "local" || kind === "workflow" ? "always" : "onlyWhenVisible",
+    minimumWidth: 160,
+    minimumHeight: 80,
+    inactive: opts.inactive,
+    ...(opts.floating ? { floating: { width: 720, height: 460 } } : { position }),
+  } as Parameters<DockviewApi["addPanel"]>[0]);
+  if (side && !opts.floating && position && "direction" in position && !opts.beside) {
+    panel.group.api.setSize(SIZE[kind] ?? {});
+    rememberSides();
+  }
+  if (opts.popout) void popout(panel);
+  return panel;
+}
+
+export function findPanel<K extends PanelKind>(kind: K, params: PanelParams[K]): IDockviewPanel | undefined {
+  return api?.getPanel(panelId(kind, params));
+}
+
+/** What a panel has to keep when it closes, or, leaving, when all of them do. */
+export interface CloseGuard {
+  dirty: (leaving: boolean) => boolean;
+  /** Saves it, or asks whether to drop it. */
+  ask: (leaving: boolean) => Promise<boolean>;
+}
+
+/** Panels that ask before they close, by id. */
+export const closeGuards = new Map<string, CloseGuard>();
+
+/** Closes a panel, unless it has something to keep. */
+export async function requestClose(id: string): Promise<void> {
+  const guard = closeGuards.get(id);
+  if (guard?.dirty(false) && !(await guard.ask(false))) return;
+  api?.getPanel(id)?.api.close();
+}
+
+export function togglePanel<K extends PanelKind>(kind: K, params: PanelParams[K], title: string): void {
+  const p = findPanel(kind, params);
+  if (p) void requestClose(p.id);
+  else openPanel(kind, params, title);
+}
+
+export function closePanels(match: (kind: PanelKind, params: Record<string, unknown>) => boolean): void {
+  for (const p of [...(api?.panels ?? [])]) {
+    if (match(kindOf(p), (p.params ?? {}) as Record<string, unknown>)) p.api.close();
+  }
+}
+
+/** Moves a panel, or its whole group, into a window of its own. */
+export async function popout(item: IDockviewPanel | DockviewGroupPanel): Promise<void> {
+  const ok = await api?.addPopoutGroup(item, { popoutUrl: "popout.html" });
+  if (!ok) notify("error", "Could not open a separate window");
+}
+
+export function floatPanel(p: IDockviewPanel): void {
+  api?.addFloatingGroup(p, { width: 720, height: 460 });
+}
+
+export function windowOf(p: IDockviewPanel): Window | undefined {
+  return p.view.content.element.ownerDocument.defaultView ?? undefined;
+}
+
+/** Sends a floated or popped out panel back to the main grid. */
+export function dockPanel(p: IDockviewPanel): void {
+  if (!api) return;
+  const target = api.groups.find((g) => g.api.location.type === "grid" && isMain(g));
+  if (target) p.api.moveTo({ group: target });
+  else p.api.moveTo({ position: "right" });
+}
+
+// ---- layouts -------------------------------------------------------------------
+
+/** Panels that belong to the daemon the GUI is on. */
+const OF_DAEMON: PanelKind[] = ["group", "shell", "logs", "triggerLogs", "fleet", "automation", "workflow", "runs"];
+
+/** The daemon whose arrangement the dock holds. */
+let endpoint = "";
+
+export const endpointKey = (): string => data().conn?.endpoint.key ?? "";
+
+/** Arranges the dock as it was left on this daemon. */
+export function restoreDock(): void {
+  if (!api) return;
+  endpoint = endpointKey();
+  const { docks, dock } = ui().prefs;
+  const mine = docks[endpoint];
+  let ok = false;
+  try {
+    const saved = mine ?? dock;
+    if (saved) api.fromJSON(saved as Parameters<DockviewApi["fromJSON"]>[0]);
+    ok = !!saved && api.panels.length > 0;
+  } catch {
+    ok = false;
+  }
+  if (!ok) defaultLayout();
+  else if (!mine) closePanels((kind) => OF_DAEMON.includes(kind));
+}
+
+export function storeDock(): void {
+  if (!api) return;
+  const dock = api.toJSON();
+  setPrefs({ dock, docks: { ...ui().prefs.docks, [endpoint]: dock } });
+}
+
+/** Leaves this daemon's arrangement for that of the one now connected to. */
+export function switchDock(): void {
+  const key = endpointKey();
+  if (key === endpoint) return closePanels((kind) => OF_DAEMON.includes(kind));
+  storeDock();
+  // Popped out and floating windows stay with their panels.
+  restoreDock();
+}
+
+/** Asks the panels that have something to keep. */
+export async function guardsPass(leaving = false): Promise<boolean> {
+  for (const [id, guard] of [...closeGuards]) if (api?.getPanel(id) && guard.dirty(leaving) && !(await guard.ask(leaving))) return false;
+  return true;
+}
+
+let left = false;
+
+/** Asks them once more, for good: the window is about to go. */
+export async function leave(go: () => void): Promise<void> {
+  if (!left && !(await guardsPass(true))) return;
+  left = true;
+  setTimeout(() => (left = false), 5000);
+  go();
+}
+
+/** Keeps the window open while a panel has something to keep. */
+export function holdUnload(e: BeforeUnloadEvent): void {
+  if (left || ![...closeGuards].some(([id, g]) => api?.getPanel(id) && g.dirty(true))) return;
+  e.preventDefault();
+  void leave(() => window.close());
+}
+
+export function defaultLayout(): void {
+  if (!api) return;
+  api.clear();
+  openPanel("dashboard", {}, "Dashboard");
+  openPanel("explorer", {}, "Explorer");
+  openPanel("inspector", {}, "Inspector");
+  api.getPanel("dashboard")?.api.setActive();
+  for (const k of ["explorer", "inspector"] as const) api.getPanel(k)?.group.api.setSize(SIZE[k]!);
+  rememberSides();
+}
+
+export function saveLayout(name: string): void {
+  if (!api) return;
+  const entry: SavedLayout = { name, dock: api.toJSON(), endpoint };
+  setPrefs({ layouts: [...ui().prefs.layouts.filter((l) => l.name !== name), entry] });
+  notify("success", `Saved layout ${name}`);
+}
+
+function loadLayout(l: { dock: unknown; endpoint?: string }): void {
+  if (!api) return;
+  try {
+    api.fromJSON(l.dock as Parameters<DockviewApi["fromJSON"]>[0]);
+    if ((l.endpoint ?? "") !== endpoint) closePanels((kind) => OF_DAEMON.includes(kind));
+    if (api.panels.length === 0) defaultLayout();
+  } catch (e) {
+    notify("warning", `That layout could not be restored: ${e instanceof Error ? e.message : String(e)}`);
+    defaultLayout();
+  }
+}
+
+/** Replaces the arrangement, unless an open panel has something to keep. */
+export async function switchLayout(to: "default" | { dock: unknown; endpoint?: string }): Promise<void> {
+  if (!(await guardsPass())) return;
+  if (to === "default") defaultLayout();
+  else loadLayout(to);
+}
+
+export function deleteLayout(name: string): void {
+  setPrefs({ layouts: ui().prefs.layouts.filter((l) => l.name !== name) });
+}
