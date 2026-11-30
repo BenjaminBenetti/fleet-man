@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
 	"github.com/BenjaminBenetti/fleet-man/internal/fleet"
@@ -91,6 +92,7 @@ type fleetPage struct {
 	split       splitState // open split pane + session-group restore bookkeeping
 	savedGroups map[string]savedGroup
 
+	listClip int // leading rows clipped by the terminal renderer
 	// listRowY is the terminal Y (0-indexed) where rows[0] is rendered,
 	// recorded during View() so mouse clicks can be mapped back to a
 	// row index. -1 means "not yet rendered" or "no clickable rows".
@@ -316,7 +318,13 @@ func (fleetPage *fleetPage) View(m *model) string {
 	if fleetPage.mode == viewWorkflow {
 		return fleetPage.viewWorkflowEditor(m)
 	}
-	return fleetPage.viewFleetList(m)
+	view := fleetPage.viewFleetList(m)
+	fleetPage.listClip = 0
+	if m.height > 0 && fleetPage.mode == viewNormal {
+		// Bubble Tea displays the last terminal-height rows of an oversized view.
+		fleetPage.listClip = max(0, strings.Count(view, "\n")+1-m.height)
+	}
+	return view
 }
 
 // ===========================================

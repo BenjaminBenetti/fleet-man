@@ -737,9 +737,16 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	// a key event so existing keyboard handlers do the rest: clicks on
 	// instance rows fire Space (expand/collapse sessions), every other
 	// click fires Enter. The wheel scrolls the settings viewport. Other
-	// mouse events (motion, release, other buttons) are dropped: page
-	// handlers only know about KeyMsgs.
+	// mouse events are dropped outside the workflow editor, which handles
+	// the complete press/drag/release gesture.
 	if mouseMsg, ok := msg.(tea.MouseMsg); ok {
+		if page, ok := m.currentPage.(*fleetPage); ok && page.mode == viewWorkflow {
+			if m.releaseNotesShowing() || m.hostKeyPromptShowing() || m.copyConfirmShowing() {
+				return m, nil
+			}
+			cmd := page.workflowMouse(&m, mouseMsg)
+			return m, cmd
+		}
 		// Mouse wheel scrolls the settings viewport directly.
 		if mouseMsg.Button == tea.MouseButtonWheelUp || mouseMsg.Button == tea.MouseButtonWheelDown {
 			if page, ok := m.currentPage.(*settingsPage); ok && !page.editing && page.kubeDialog == nil {
@@ -760,17 +767,18 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			hit := false
 			switch page := m.currentPage.(type) {
 			case *fleetPage:
+				y := mouseMsg.Y + page.listClip
 				// The Armada selector lives ON the list box's top border line;
 				// a click inside the label's column span opens the dropdown by
 				// synthesizing the same `A` key the keyboard path uses.
-				if page.mode == viewNormal && page.armadaSel.y >= 0 && mouseMsg.Y == page.armadaSel.y &&
+				if page.mode == viewNormal && page.armadaSel.y >= 0 && y == page.armadaSel.y &&
 					mouseMsg.X >= page.armadaSel.x0 && mouseMsg.X < page.armadaSel.x1 {
 					synthesizedKey = tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'A'}}
 					hit = true
 					break
 				}
 				if page.mode == viewNormal && page.listRowY >= 0 {
-					idx := mouseMsg.Y - page.listRowY
+					idx := y - page.listRowY
 					switch {
 					case idx < 0 || idx >= len(page.rows):
 						// outside the row list

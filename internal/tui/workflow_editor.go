@@ -3,22 +3,23 @@ package tui
 import (
 	"context"
 	"fmt"
-	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
-	"github.com/BenjaminBenetti/fleet-man/internal/protoconv"
-	"google.golang.org/protobuf/proto"
+	"image"
 	"maps"
 	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
 	"github.com/BenjaminBenetti/fleet-man/internal/fleet"
+	"github.com/BenjaminBenetti/fleet-man/internal/protoconv"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
+	"google.golang.org/protobuf/proto"
 )
 
 type workflowField struct {
-	label, initial string
-	choices        []string
+	label, initial, hint string
+	choices              []string
 }
 type workflowEditor struct {
 	fleet, selected, original, message string
@@ -30,6 +31,10 @@ type workflowEditor struct {
 	choice                             int
 	input                              textinput.Model
 	history                            workflowHistory
+	hits                               []workflowHit
+	wireFrom, wireHover                string
+	dragging                           bool
+	wireCursor                         image.Point
 }
 
 func (p *fleetPage) openWorkflowEditor(m *model, name string, idx int) tea.Cmd {
@@ -64,6 +69,7 @@ func (e *workflowEditor) form(op string, fields ...workflowField) tea.Cmd {
 			return nil
 		}
 	}
+	e.clearWire()
 	e.op = op
 	e.fields = fields
 	e.values = nil
@@ -71,6 +77,7 @@ func (e *workflowEditor) form(op string, fields ...workflowField) tea.Cmd {
 	return e.nextField()
 }
 func (e *workflowEditor) nextField() tea.Cmd {
+	e.message = ""
 	f := e.fields[len(e.values)]
 	e.choice = 0
 	if f.choices != nil {
@@ -79,6 +86,20 @@ func (e *workflowEditor) nextField() tea.Cmd {
 		}
 		e.input.Blur()
 		return nil
+	}
+	e.input.Placeholder = ""
+	if (e.op == "connect" || e.op == "previous") && len(e.values) == 1 {
+		source, target := e.selected, e.values[0]
+		if e.op == "previous" {
+			source, target = target, source
+		}
+		e.input.Placeholder = availableInputName(e.draft.Stages[target], source)
+	}
+	if e.op == "add" && len(e.values) == 1 {
+		e.input.Placeholder = suggestedStageID(e.draft, e.values[0])
+	}
+	if e.op == "rename" && len(e.values) == 1 {
+		f.initial = e.values[0]
 	}
 	e.input.SetValue(f.initial)
 	e.input.CursorEnd()
@@ -106,11 +127,14 @@ func (p *fleetPage) updateWorkflowEditor(m *model, msg tea.Msg) tea.Cmd {
 			if field.choices != nil {
 				value = field.choices[e.choice]
 			}
+			if value == "" && e.input.Placeholder != "" && field.choices == nil {
+				value = e.input.Placeholder
+			}
 			if value == "" {
 				e.message = "Enter a value for " + field.label
 				return nil
 			}
-			if e.op == "return" && len(e.values) == 3 {
+			if (e.op == "return" && len(e.values) == 3) || (e.op == "review" && len(e.values) == 1) {
 				if n, err := strconv.ParseInt(value, 10, 32); err != nil || n <= 0 {
 					e.message = "Maximum returns must be a positive integer"
 					return nil
@@ -121,6 +145,18 @@ func (p *fleetPage) updateWorkflowEditor(m *model, msg tea.Msg) tea.Cmd {
 					e.message = "Use letters, digits, underscores or hyphens for the stage ID, starting with a letter or underscore"
 					return nil
 				}
+			}
+			if e.op == "actions" {
+				e.op = ""
+				for _, a := range workflowStageActions {
+					if a.label == value {
+						return p.updateWorkflowEditor(m, workflowKey(a.key))
+					}
+				}
+				return nil
+			}
+			if e.op == "decision" {
+				return e.decisionFields(value)
 			}
 			e.values = append(e.values, value)
 			if len(e.values) < len(e.fields) {
@@ -169,6 +205,21 @@ func (p *fleetPage) updateWorkflowEditor(m *model, msg tea.Msg) tea.Cmd {
 	agents := make([]string, 0, len(f.Settings.Agents))
 	for _, a := range f.Settings.Agents {
 		agents = append(agents, a.Name)
+	}
+	if e.wireFrom != "" {
+		switch key.String() {
+		case "esc", "q":
+			e.clearWire()
+			e.message = ""
+			return nil
+		case "enter":
+			e.connectWire(e.selected)
+			return nil
+		case "left", "up", "k", "right", "down", "j", "tab":
+			// Let navigation pan the graph to off-screen destinations.
+		default:
+			return nil
+		}
 	}
 	switch key.String() {
 	case "esc", "q":
@@ -238,17 +289,30 @@ func (p *fleetPage) updateWorkflowEditor(m *model, msg tea.Msg) tea.Cmd {
 			e.draft.EntryStage = e.selected
 			e.dirty = true
 		case "c":
-			targets := slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return e.draft.Ancestors(e.selected)[id] })
-			return e.form("connect", choose("Connect "+e.selected+" output to stage", targets), typed("Receiving input name", ""))
+			ancestors := e.draft.Ancestors(e.selected)
+			targets := slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return id == e.draft.EntryStage || ancestors[id] })
+			return e.form("connect", choose("Send "+e.selected+"’s result to", targets), typed("Read this result as", ""))
 		case "i":
 			return e.form("payload", typed("Name for the trigger payload", "event"))
 		case "b":
-			return e.form("previous", choose("Previous output for "+e.selected, ids), typed("Return input name", ""))
+			return e.form("previous", choose("Send a previous result back to "+e.selected, ids), typed("Read this feedback as", ""))
+		case "M":
+			options := make([]string, 0, len(workflowStageActions))
+			for _, action := range workflowStageActions {
+				options = append(options, action.label)
+			}
+			return e.form("actions", choose("Actions for "+e.selected, options))
+		case "D":
+			return e.openDecision()
 		case "r":
-			targets := slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return id == e.selected || !e.draft.Ancestors(e.selected)[id] })
-			return e.form("return", typed("Switch field", switchField(stage)), typed("Matching value", "reject"), choose("Return to stage", targets), typed("Maximum returns", "2"), choose("On limit", []string{"needs_attention", "failed", "succeeded"}))
+			return e.decisionFields(loopRule)
 		case "f":
-			return e.form("finish", typed("Switch field", switchField(stage)), typed("Matching value", "approve"), choose("Finish outcome", []string{"succeeded", "needs_attention", "failed"}))
+			return e.decisionFields(finishRule)
+		case "w":
+			names := slices.AppendSeq([]string{}, maps.Keys(stage.Inputs))
+			names = slices.AppendSeq(names, maps.Keys(stage.ReturnInputs))
+			slices.Sort(names)
+			return e.form("rename", choose("Choose an input to rename", names), typed("Read this result as", ""))
 		case "x":
 			var links []string
 			for _, k := range slices.Sorted(maps.Keys(stage.Inputs)) {
@@ -327,6 +391,49 @@ func (e *workflowEditor) applyEdit() error {
 				s.Inputs = map[string]string{}
 			}
 			s.Inputs[k] = ref
+		}
+	case "rename":
+		old, name := v[0], v[1]
+		if old == name {
+			return nil
+		}
+		if _, exists := s.Inputs[name]; exists {
+			return fmt.Errorf("%q is already in use", name)
+		}
+		if _, exists := s.ReturnInputs[name]; exists {
+			return fmt.Errorf("%q is already in use", name)
+		}
+		bindings := s.Inputs
+		if _, ok := bindings[old]; !ok {
+			bindings = s.ReturnInputs
+		}
+		ref, exists := bindings[old]
+		if !exists {
+			return fmt.Errorf("input %q no longer exists", old)
+		}
+		delete(bindings, old)
+		bindings[name] = ref
+	case "review":
+		limit, err := strconv.ParseInt(v[1], 10, 32)
+		if err != nil || limit <= 0 {
+			return fmt.Errorf("maximum returns must be a positive integer")
+		}
+		if len(s.Routes) > 0 || !slices.Contains(e.returnTargets(), v[0]) {
+			return fmt.Errorf("choose an earlier stage for this new decision")
+		}
+		target := e.draft.Stages[v[0]]
+		if target.ReturnInputs == nil {
+			target.ReturnInputs = map[string]string{}
+		}
+		ref := "previous." + id + ".output"
+		if !slices.Contains(slices.Collect(maps.Values(target.ReturnInputs)), ref) {
+			target.ReturnInputs[availableInputName(target, id)] = ref
+		}
+		e.draft.Stages[v[0]] = target
+		s.SwitchOn = "output.decision"
+		s.Routes = map[string]fleet.WorkflowRoute{
+			"approve": {Finish: "succeeded"},
+			"reject":  {ReturnTo: v[0], MaxReturns: fleet.ReturnLimit(limit), OnLimit: "needs_attention"},
 		}
 	case "return", "finish":
 		route := fleet.WorkflowRoute{}

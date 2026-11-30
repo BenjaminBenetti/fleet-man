@@ -139,29 +139,33 @@ func workflowRunLines(data []byte) ([]string, string) {
 	return lines, ""
 }
 
-func (h workflowHistory) view(width, height int) string {
-	title := "Runs  /  " + h.name
-	body := []string{dialogTitle.Render(title), ""}
+func (h workflowHistory) draw(p *workflowPanel) {
+	p.line(dialogTitle.Render("Runs  /  " + h.name))
+	p.buttons(workflowButton{"Back", "esc"}, workflowButton{"Refresh", "r"}, workflowButton{"↑", "k"}, workflowButton{"↓", "j"})
+	if h.message != "" {
+		p.line(messageStyle.PaddingTop(0).Render(h.message))
+	}
 	if h.id != "" {
-		body = append(body, h.id)
+		p.line(h.id)
 		for _, s := range h.lines[h.scroll:] {
-			body = append(body, strings.Split(wrapToWidth(s, width), "\n")...)
-			if len(body) >= height-3 {
-				break
+			for _, line := range strings.Split(wrapToWidth(s, p.width), "\n") {
+				p.line(line)
+				if len(p.lines) >= p.height {
+					return
+				}
 			}
 		}
 	} else if len(h.runs) == 0 {
-		body = append(body, "No runs yet.")
+		p.line("No runs yet.")
 	} else {
-		start := max(0, h.selection-max(2, height-6))
-		for i, r := range h.runs[start:] {
-			line := r.RunId + "  " + r.Status
-			if start+i == h.selection {
-				line = selectedStyle.Render("› " + line)
+		start := max(0, h.selection-max(1, p.height-len(p.lines)-1))
+		for i := start; i < len(h.runs) && len(p.lines) < p.height; i++ {
+			r := h.runs[i]
+			text := r.RunId + "  " + r.Status
+			if i == h.selection {
+				text = selectedStyle.Render("› " + text)
 			}
-			body = append(body, line)
+			p.clickable(text, "run", "", i)
 		}
 	}
-	body = body[:min(len(body), max(2, height-3))]
-	return strings.Join(body, "\n") + "\n" + h.message + "\n" + dimStyle.Render("↑↓ browse   enter inspect   r refresh   esc back")
 }
