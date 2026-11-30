@@ -169,3 +169,16 @@ func stillRunning(jobs []*job) []*job {
 	}
 	return out
 }
+
+// destroyingInstance reports whether this daemon is still doing the teardown.
+// A persisted deleting status alone can belong to a job interrupted by restart.
+func (m *jobManager) destroyingInstance(fleetName, name string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, j := range m.active {
+		if j.summary.GetKind() == fleetgrpc.JobKind_JOB_KIND_DESTROY_INSTANCE && j.summary.GetFleet() == fleetName && (j.summary.GetInstance() == name || j.summary.GetInstance() == "") {
+			return true
+		}
+	}
+	return false
+}

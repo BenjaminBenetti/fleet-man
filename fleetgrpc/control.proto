@@ -192,6 +192,8 @@ message DestroyFleetRequest {
 message SetFleetSettingsRequest {
   string fleet = 1;
   FleetSettings settings = 2;
+  // Compare the settings read by an editor before replacing them.
+  FleetSettings expected_settings = 3;
 }
 
 // SetInstanceMetadata updates user-facing labels without touching resources
@@ -234,4 +236,33 @@ message SetLastSeenVersionRequest {
 message MutationReply {
   State state = 1;
   repeated string warnings = 2;
+}
+
+message StartWorkflowRequest {
+  string fleet = 1;
+  string workflow = 2;
+  bytes input_json = 3;
+}
+message StartWorkflowReply {
+  string run_id = 1;
+}
+message GetWorkflowRunRequest {
+  string fleet = 1;
+  string run_id = 2;
+}
+message GetWorkflowRunReply {
+  bytes run_json = 1;
+}
+message ListWorkflowRunsRequest {
+  string fleet = 1;
+  string workflow = 2;
+}
+message WorkflowRunSummary {
+  string run_id = 1;
+  string workflow = 2;
+  string status = 3;
+  string started = 4;
+}
+message ListWorkflowRunsReply {
+  repeated WorkflowRunSummary runs = 1;
 }

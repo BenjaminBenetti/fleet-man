@@ -542,7 +542,7 @@ func (fleetPage *fleetPage) viewFleetList(m *model) string {
 	// Focus mode hides the help bar entirely (like turning help text off) —
 	// it's focus mode, after all.
 	showHelp := m.config == nil || m.config.GeneralSettings.ShowHelpTextEnabled()
-	if showHelp && fleetPage.focusedFleet == "" {
+	if showHelp && fleetPage.focusedFleet == "" && fleetPage.mode != viewWorkflow {
 		b.WriteString(renderHelp(m.width, fleetPage.contextualHelpKeys(m)))
 	}
 

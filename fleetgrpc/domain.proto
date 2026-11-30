@@ -139,6 +139,7 @@ message Instance {
   // FleetSettings *Mount flags — the zero value carries the common case, so no
   // optional is needed.
   bool automated = 31;
+  string workflow_run = 36;
 
   // The cluster connection (KubeCluster.id) a KUBERNETES instance runs on
   // (JSON kube_cluster,omitempty). Empty for every other backend — optional.
@@ -254,6 +255,26 @@ message FleetSettings {
   // keeps its .mnt folder. Any caller that may set the fleet's settings sets
   // it, local or remote, like a cluster's kubeconfig paths.
   map<string, string> custom_mount_host_folders = 19;
+  repeated Workflow workflows = 20;
+}
+
+message Workflow {
+  string name = 1;
+  string entry_stage = 2;
+  map<string, WorkflowStage> stages = 3;
+}
+message WorkflowStage {
+  string agent = 1;
+  map<string, string> inputs = 2;
+  map<string, string> return_inputs = 3;
+  string switch_on = 4;
+  map<string, WorkflowRoute> routes = 5;
+}
+message WorkflowRoute {
+  string finish = 1;
+  string return_to = 2;
+  int32 max_returns = 3;
+  string on_limit = 4;
 }
 
 // CoderParameter mirrors internal/fleet.CoderParameter — one Coder template
@@ -329,6 +350,7 @@ message Trigger {
   // script is the bash command a bash trigger runs each time its cron is due; a
   // zero exit fires the agents and the command's stdout is the event payload.
   string script = 12;
+  string workflow = 13;
 }
 
 // Fleet mirrors internal/fleet.Fleet. Settings is a NESTED message (not inlined)

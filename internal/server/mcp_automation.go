@@ -47,6 +47,7 @@ type mcpAgent struct {
 type mcpTrigger struct {
 	Name        string   `json:"name"`
 	Type        string   `json:"type"`
+	Workflow    string   `json:"workflow,omitempty"`
 	Agents      []string `json:"agents"`
 	Prompt      string   `json:"prompt,omitempty"`
 	Cron        string   `json:"cron,omitempty"`
@@ -61,8 +62,9 @@ type mcpTrigger struct {
 // AutomationOutput is a fleet's full automation config, returned by the read
 // tool and by every write tool (so the caller sees the result of its change).
 type AutomationOutput struct {
-	Agents   []mcpAgent   `json:"agents"`
-	Triggers []mcpTrigger `json:"triggers"`
+	Workflows []fleet.Workflow `json:"workflows,omitempty"`
+	Agents    []mcpAgent       `json:"agents"`
+	Triggers  []mcpTrigger     `json:"triggers"`
 	// Warnings are what the change was saved with but the caller should
 	// know: an agent whose firings the login check will refuse.
 	Warnings []string `json:"warnings,omitempty"`
@@ -74,7 +76,7 @@ func withWarnings(out AutomationOutput, warnings []string) AutomationOutput {
 }
 
 func toMCPAutomation(s fleet.FleetSettings) AutomationOutput {
-	out := AutomationOutput{Agents: []mcpAgent{}, Triggers: []mcpTrigger{}}
+	out := AutomationOutput{Workflows: s.Workflows, Agents: []mcpAgent{}, Triggers: []mcpTrigger{}}
 	for _, a := range s.Agents {
 		out.Agents = append(out.Agents, mcpAgent{
 			Name:         a.Name,
@@ -89,6 +91,7 @@ func toMCPAutomation(s fleet.FleetSettings) AutomationOutput {
 			Name:        t.Name,
 			Type:        string(t.Type),
 			Agents:      t.AgentNames,
+			Workflow:    t.Workflow,
 			Prompt:      t.Prompt,
 			Cron:        t.Cron,
 			Script:      t.Script,
@@ -160,11 +163,12 @@ func (s *service) mutateAutomation(ctx context.Context, fleetName string, fn fun
 	if err != nil {
 		return fleet.FleetSettings{}, nil, err
 	}
+	expected := protoconv.FleetSettingsToProto(settings)
 	settings, err = fn(settings)
 	if err != nil {
 		return fleet.FleetSettings{}, nil, err
 	}
-	reply, err := s.SetFleetSettings(ctx, &fleetgrpc.SetFleetSettingsRequest{Fleet: fleetName, Settings: protoconv.FleetSettingsToProto(settings)})
+	reply, err := s.SetFleetSettings(ctx, &fleetgrpc.SetFleetSettingsRequest{Fleet: fleetName, Settings: protoconv.FleetSettingsToProto(settings), ExpectedSettings: expected})
 	if err != nil {
 		return fleet.FleetSettings{}, nil, mcpErr(err)
 	}
@@ -312,7 +316,8 @@ type FleetTriggerCreateInput struct {
 	Fleet       string   `json:"fleet" jsonschema:"fleet name"`
 	Name        string   `json:"name" jsonschema:"trigger name, unique within the fleet"`
 	Type        string   `json:"type" jsonschema:"trigger type: schedule (cron), webhook, or bash (cron-polled command)"`
-	Agents      []string `json:"agents" jsonschema:"names of the agents this trigger activates (at least one, each must exist in the fleet)"`
+	Workflow    string   `json:"workflow,omitempty" jsonschema:"named workflow to start instead of direct agents"`
+	Agents      []string `json:"agents,omitempty" jsonschema:"agents to activate directly, each must exist in the fleet"`
 	Prompt      string   `json:"prompt,omitempty" jsonschema:"prompt fed to the agents via ${PROMPT}"`
 	Cron        string   `json:"cron,omitempty" jsonschema:"schedule and bash types: 5-field cron expression, e.g. 0 9 * * 1-5"`
 	Script      string   `json:"script,omitempty" jsonschema:"bash type: command run on the fleet host each time the cron is due; a zero exit fires the agents and the command's stdout is the event payload"`
@@ -328,6 +333,7 @@ func triggerFromCreate(in FleetTriggerCreateInput) fleet.Trigger {
 		Name:        in.Name,
 		Type:        fleet.TriggerType(in.Type),
 		AgentNames:  in.Agents,
+		Workflow:    in.Workflow,
 		Prompt:      in.Prompt,
 		Cron:        in.Cron,
 		Script:      in.Script,
@@ -357,6 +363,7 @@ type FleetTriggerUpdateInput struct {
 	Name        string   `json:"name" jsonschema:"name of the trigger to update"`
 	NewName     string   `json:"new_name,omitempty" jsonschema:"rename the trigger; omit to keep the name"`
 	Type        string   `json:"type,omitempty" jsonschema:"new type, schedule, webhook, or bash; omit to keep current"`
+	Workflow    string   `json:"workflow,omitempty" jsonschema:"switch target to this workflow"`
 	Agents      []string `json:"agents,omitempty" jsonschema:"replacement set of agent names; omit to keep current"`
 	Prompt      string   `json:"prompt,omitempty" jsonschema:"new prompt; omit to keep current"`
 	Cron        string   `json:"cron,omitempty" jsonschema:"new cron expression; omit to keep current"`
@@ -384,7 +391,14 @@ func (s *service) mcpTriggerUpdate(ctx context.Context, _ *mcp.CallToolRequest, 
 		if in.Type != "" {
 			t.Type = fleet.TriggerType(in.Type)
 		}
+		if in.Workflow != "" {
+			t.Workflow = in.Workflow
+			t.AgentNames = nil
+		}
 		if len(in.Agents) > 0 {
+			if in.Workflow == "" {
+				t.Workflow = ""
+			}
 			t.AgentNames = in.Agents
 		}
 		if in.Prompt != "" {
@@ -457,4 +471,23 @@ func (s *service) mcpTriggerLogs(_ context.Context, _ *mcp.CallToolRequest, in F
 		return nil, TriggerLogsOutput{}, mcpErr(err)
 	}
 	return nil, TriggerLogsOutput{Logs: logs, Count: count}, nil
+}
+
+type workflowApplyInput struct {
+	Fleet      string `json:"fleet"`
+	Definition string `json:"definition" jsonschema:"complete YAML workflow definition"`
+}
+
+func (s *service) mcpWorkflowApply(ctx context.Context, _ *mcp.CallToolRequest, in workflowApplyInput) (*mcp.CallToolResult, AutomationOutput, error) {
+	w, err := fleet.ParseWorkflow([]byte(in.Definition))
+	if err != nil {
+		return nil, AutomationOutput{}, err
+	}
+	settings, warnings, err := s.mutateAutomation(ctx, in.Fleet, func(s fleet.FleetSettings) (fleet.FleetSettings, error) { return fleet.UpsertWorkflow(s, w) })
+	return nil, withWarnings(toMCPAutomation(settings), warnings), err
+}
+
+func (s *service) mcpWorkflowDelete(ctx context.Context, _ *mcp.CallToolRequest, in FleetAutomationItemInput) (*mcp.CallToolResult, AutomationOutput, error) {
+	settings, warnings, err := s.mutateAutomation(ctx, in.Fleet, func(s fleet.FleetSettings) (fleet.FleetSettings, error) { return fleet.DeleteWorkflow(s, in.Name) })
+	return nil, withWarnings(toMCPAutomation(settings), warnings), err
 }

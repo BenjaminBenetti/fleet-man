@@ -209,6 +209,10 @@ automation agents default to an interactive Codex session. The agent's system
 prompt becomes Codex developer instructions and the trigger supplies its
 initial user prompt. An explicit launch command takes precedence.
 
+## Workflows
+
+Open **Automation → workflows** to build a graph in the right pane, or apply its YAML with `fleet workflow apply`. Each stage names the inputs it needs. Several agents can consume the same output, a join waits for every named input, and a decision can send feedback to an earlier stage for a bounded number of revisions. Start runs manually or from an existing trigger with `--workflow`. Inspect the saved inputs, outputs, and decisions using `fleet workflow inspect` or **H** in the graph editor. [TUI walkthrough with screenshots](docs/workflows/walkthrough.md) · [Runnable workflow examples](plan/examples/README.md)
+
 ## TUI Keybindings
 
 | Key | Action |
@@ -290,6 +294,7 @@ the bytes never pass through MCP, and a non-instance path is on the daemon
 host), `fleet_restore_backup`, the tmux session tools
 `fleet_session_spawn` / `fleet_session_exec` / `fleet_session_read` /
 `fleet_session_list`, the automation CRUD tools `fleet_automation_list`,
+`fleet_workflow_apply` / `fleet_workflow_delete`,
 `fleet_agent_create` / `fleet_agent_update` / `fleet_agent_delete`,
 `fleet_trigger_create` / `fleet_trigger_update` / `fleet_trigger_delete`, and
 `fleet_trigger_logs` (mirroring the `fleet agent` and `fleet trigger` CLI

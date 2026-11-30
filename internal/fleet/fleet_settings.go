@@ -150,8 +150,11 @@ type FleetSettings struct {
 	// view.
 	Agents []Agent `json:"agents,omitempty"`
 
+	// Workflows are reusable graphs of the fleet's agents.
+	Workflows []Workflow `json:"workflows,omitempty"`
+
 	// Triggers is the fleet's list of automation trigger definitions (issue
-	// #188). A Trigger fires its referenced Agents (with a prompt) on a
+	// #188). A Trigger starts its workflow or fires its referenced Agents on a
 	// schedule, a webhook event, or a passing bash probe. Validated/normalized
 	// against Agents (see NormalizeTriggers) before persisting. Empty (the
 	// default) means no triggers.

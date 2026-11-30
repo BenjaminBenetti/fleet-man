@@ -36,6 +36,7 @@ const (
 )
 
 const trigRowAgentBase = 1000
+const trigRowWorkflowBase = 10000
 
 // automationTriggerState holds the add/edit-trigger form (issue #188).
 type automationTriggerState struct {
@@ -47,7 +48,8 @@ type automationTriggerState struct {
 
 	name        string
 	triggerType fleet.TriggerType
-	disabled    bool            // mirrors Trigger.Disabled; shown as an "Enabled" toggle
+	disabled    bool // mirrors Trigger.Disabled; shown as an "Enabled" toggle
+	workflow    string
 	agentSel    map[string]bool // agent name -> activated by this trigger
 	prompt      string
 	cron        string
@@ -106,6 +108,7 @@ func (fleetPage *fleetPage) openEditTriggerDialog(m *model, fleetName string, id
 		triggerType: triggerType,
 		disabled:    t.Disabled,
 		agentSel:    sel,
+		workflow:    t.Workflow,
 		prompt:      t.Prompt,
 		cron:        t.Cron,
 		script:      t.Script,
@@ -141,6 +144,11 @@ func (fleetPage *fleetPage) visibleTriggerRows(m *model) []int {
 	}
 	for i := range fleetAgents(m, st.fleetName) {
 		rows = append(rows, trigRowAgentBase+i)
+	}
+	if f := m.st.Fleets[st.fleetName]; f != nil {
+		for i := range f.Settings.Workflows {
+			rows = append(rows, trigRowWorkflowBase+i)
+		}
 	}
 	if st.triggerType == fleet.TriggerWebhook {
 		rows = append(rows, trigRowWebhookURL)
@@ -390,6 +398,18 @@ func (fleetPage *fleetPage) cycleFilterType(m *model) {
 func (fleetPage *fleetPage) toggleTriggerAgent(m *model) {
 	st := &fleetPage.triggerDlg
 	agents := fleetAgents(m, st.fleetName)
+	if st.row >= trigRowWorkflowBase {
+		f := m.st.Fleets[st.fleetName]
+		idx := st.row - trigRowWorkflowBase
+		if f == nil || idx >= len(f.Settings.Workflows) {
+			return
+		}
+		st.workflow = f.Settings.Workflows[idx].Name
+		st.agentSel = map[string]bool{}
+		fleetPage.autosaveTrigger(m)
+		return
+	}
+	st.workflow = ""
 	idx := st.row - trigRowAgentBase
 	if idx < 0 || idx >= len(agents) {
 		return
@@ -493,6 +513,7 @@ func (fleetPage *fleetPage) triggerCandidate(f *fleet.Fleet) fleet.Trigger {
 		Type:        st.triggerType,
 		Disabled:    st.disabled,
 		AgentNames:  selected,
+		Workflow:    st.workflow,
 		Prompt:      st.prompt,
 		Cron:        st.cron,
 		Script:      st.script,
@@ -661,6 +682,16 @@ func (fleetPage *fleetPage) renderAutomationTriggerDialog(m *model) string {
 		fmt.Fprintf(&body, "%s    %s %s\n", marker(trigRowAgentBase+i), box, a.Name)
 	}
 
+	if f := m.st.Fleets[st.fleetName]; f != nil && len(f.Settings.Workflows) > 0 {
+		body.WriteString(dialogLabel.Render("Workflows") + "\n")
+		for i, w := range f.Settings.Workflows {
+			mark := "[ ]"
+			if st.workflow == w.Name {
+				mark = "[x]"
+			}
+			fmt.Fprintf(&body, "%s    %s %s\n", marker(trigRowWorkflowBase+i), mark, w.Name)
+		}
+	}
 	// The webhook URL sits last (after Agents) — it is derived/copy-only, not a
 	// field the user fills in, so it reads as a footer to the form.
 	if st.triggerType == fleet.TriggerWebhook {
@@ -728,6 +759,9 @@ func automationTriggerHint(fieldActive bool, row int, isEdit bool) string {
 	}
 	if row == trigRowPrompt || row == trigRowScript {
 		return "[enter] Edit in $EDITOR  [j/k] Move  " + closeKey
+	}
+	if row >= trigRowWorkflowBase {
+		return "[j/k] Move  [space/enter] Select workflow  " + closeKey
 	}
 	if row >= trigRowAgentBase {
 		return "[j/k] Move  [space] Toggle agent  [enter] Edit/Cycle  " + closeKey

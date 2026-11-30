@@ -11,6 +11,7 @@ import (
 	"github.com/BenjaminBenetti/fleet-man/internal/state"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 )
 
 // mutations.go implements the synchronous (non-job) state mutations from the
@@ -158,6 +159,9 @@ func (s *service) SetFleetSettings(_ context.Context, req *fleetgrpc.SetFleetSet
 		if !ok {
 			return status.Errorf(codes.NotFound, "fleet %q not found", req.GetFleet())
 		}
+		if expected := req.GetExpectedSettings(); expected != nil && !proto.Equal(expected, protoconv.FleetSettingsToProto(f.Settings)) {
+			return status.Error(codes.Aborted, "fleet settings changed concurrently; reload and retry")
+		}
 		if err := s.checkAgentClusters(f.Settings.Agents, settings.Agents); err != nil {
 			return err
 		}
@@ -221,7 +225,17 @@ func normalizeFleetSettings(settings fleet.FleetSettings) (fleet.FleetSettings, 
 		return settings, status.Errorf(codes.InvalidArgument, "invalid automation agent: %v", err)
 	}
 	settings.Agents = normalizedAgents
-	normalizedTriggers, err := fleet.NormalizeTriggers(settings.Triggers, settings.Agents)
+	seenWorkflows := map[string]bool{}
+	for _, w := range settings.Workflows {
+		if seenWorkflows[w.Name] {
+			return settings, status.Errorf(codes.InvalidArgument, "duplicate workflow %q", w.Name)
+		}
+		seenWorkflows[w.Name] = true
+		if err := w.Validate(settings.Agents); err != nil {
+			return settings, status.Errorf(codes.InvalidArgument, "invalid workflow %q: %v", w.Name, err)
+		}
+	}
+	normalizedTriggers, err := fleet.NormalizeTriggers(settings.Triggers, settings.Agents, settings.Workflows...)
 	if err != nil {
 		return settings, status.Errorf(codes.InvalidArgument, "invalid automation trigger: %v", err)
 	}

@@ -300,7 +300,7 @@ func (sched *scheduler) restore(now time.Time) {
 				continue
 			}
 			for _, inst := range f.Instances {
-				if !inst.Automated || (inst.Status == fleet.StatusFailed && !failedRunHolds(inst)) {
+				if inst.WorkflowRun != "" || !inst.Automated || (inst.Status == fleet.StatusFailed && !failedRunHolds(inst)) {
 					continue
 				}
 				w := &watchedAgent{

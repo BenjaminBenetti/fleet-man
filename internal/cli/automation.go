@@ -11,6 +11,7 @@ import (
 	"github.com/BenjaminBenetti/fleet-man/internal/protoconv"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 )
 
 // automation.go is the shared plumbing for the `fleet agent` and `fleet trigger`
@@ -45,10 +46,7 @@ var loadAutomation = func(ctx context.Context, fleetName string) (fleet.FleetSet
 		return fleet.FleetSettings{}, fmt.Errorf("fleet %q not found", fleetName)
 	}
 	ps := pf.GetSettings()
-	return fleet.FleetSettings{
-		Agents:   protoconv.AgentsFromProto(ps.GetAgents()),
-		Triggers: protoconv.TriggersFromProto(ps.GetTriggers()),
-	}, nil
+	return protoconv.FleetSettingsFromProto(ps), nil
 }
 
 // loadAutomationStatus fetches the scheduler's view of a fleet's agents
@@ -113,18 +111,18 @@ var mutateAutomation = func(ctx context.Context, fleetName string, fn func(fleet
 		ps = &fleetgrpc.FleetSettings{}
 	}
 
-	settings := fleet.FleetSettings{
-		Agents:   protoconv.AgentsFromProto(ps.GetAgents()),
-		Triggers: protoconv.TriggersFromProto(ps.GetTriggers()),
-	}
+	expected := proto.CloneOf(ps)
+	settings := protoconv.FleetSettingsFromProto(ps)
+
 	settings, err = fn(settings)
 	if err != nil {
 		return nil, err
 	}
 	ps.Agents = protoconv.AgentsToProto(settings.Agents)
 	ps.Triggers = protoconv.TriggersToProto(settings.Triggers)
+	ps.Workflows = protoconv.WorkflowsToProto(settings.Workflows)
 
-	saved, err := svc.SetFleetSettings(ctx, &fleetgrpc.SetFleetSettingsRequest{Fleet: fleetName, Settings: ps})
+	saved, err := svc.SetFleetSettings(ctx, &fleetgrpc.SetFleetSettingsRequest{Fleet: fleetName, Settings: ps, ExpectedSettings: expected})
 	if err != nil {
 		return nil, err
 	}

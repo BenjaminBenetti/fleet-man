@@ -129,7 +129,7 @@ func (s *service) serveWebhook(w http.ResponseWriter, r *http.Request) {
 	}
 	lim := s.limiter()
 	plans := lim.plan(s.runChecks(), loadScheduleState, items, time.Now())
-	var fired, queued int
+	var fired, queued, workflows int
 	var dropped []string
 	retryAfter := time.Duration(0)
 	for i, p := range plans {
@@ -140,6 +140,8 @@ func (s *service) serveWebhook(w http.ResponseWriter, r *http.Request) {
 			if retryAfter == 0 || p.retryAfter < retryAfter {
 				retryAfter = p.retryAfter
 			}
+		case p.trigger.Workflow != "":
+			workflows++
 		case p.fired():
 			fired++
 		default:
@@ -167,7 +169,7 @@ func (s *service) serveWebhook(w http.ResponseWriter, r *http.Request) {
 	}
 
 	flog.Info("webhook: received", "name", name, "fired", fired, "queued", queued, "dropped", len(dropped))
-	if queued == 0 && len(dropped) == 0 {
+	if workflows == 0 && queued == 0 && len(dropped) == 0 {
 		w.WriteHeader(http.StatusOK)
 		_, _ = fmt.Fprintf(w, "received: %d trigger(s) fired\n", fired)
 		return
@@ -176,6 +178,9 @@ func (s *service) serveWebhook(w http.ResponseWriter, r *http.Request) {
 	// (each drop is in that trigger's log too).
 	w.WriteHeader(http.StatusAccepted)
 	msg := fmt.Sprintf("received: %d fired, %d queued", fired, queued)
+	if workflows > 0 {
+		msg += fmt.Sprintf(", %d workflow firing(s) accepted", workflows)
+	}
 	if len(dropped) > 0 {
 		msg += fmt.Sprintf("; dropped, their queues full: %s", strings.Join(dropped, ", "))
 	}

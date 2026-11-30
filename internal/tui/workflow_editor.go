@@ -1,0 +1,396 @@
+package tui
+
+import (
+	"context"
+	"fmt"
+	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
+	"github.com/BenjaminBenetti/fleet-man/internal/protoconv"
+	"google.golang.org/protobuf/proto"
+	"maps"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/BenjaminBenetti/fleet-man/internal/fleet"
+	"github.com/charmbracelet/bubbles/textinput"
+	tea "github.com/charmbracelet/bubbletea"
+)
+
+type workflowField struct {
+	label, initial string
+	choices        []string
+}
+type workflowEditor struct {
+	fleet, selected, original, message string
+	base, draft                        fleet.Workflow
+	dirty                              bool
+	op                                 string
+	fields                             []workflowField
+	values                             []string
+	choice                             int
+	input                              textinput.Model
+	history                            workflowHistory
+}
+
+func (p *fleetPage) openWorkflowEditor(m *model, name string, idx int) tea.Cmd {
+	f := m.st.Fleets[name]
+	if f == nil {
+		return nil
+	}
+	e := workflowEditor{fleet: name, draft: fleet.Workflow{Stages: map[string]fleet.WorkflowStage{}}, input: newAutomationInput()}
+	if idx >= 0 {
+		if idx >= len(f.Settings.Workflows) {
+			return nil
+		}
+		w := f.Settings.Workflows[idx]
+		e.base = w
+		e.draft = w.Clone()
+		e.selected = w.EntryStage
+		e.original = w.Name
+	}
+	p.workflowEditor = e
+	p.mode = viewWorkflow
+	m.message = ""
+	if idx < 0 {
+		return p.workflowEditor.form("name", workflowField{label: "Workflow name"})
+	}
+	return nil
+}
+
+func (e *workflowEditor) form(op string, fields ...workflowField) tea.Cmd {
+	for _, f := range fields {
+		if f.choices != nil && len(f.choices) == 0 {
+			e.message = "No available choices for " + f.label
+			return nil
+		}
+	}
+	e.op = op
+	e.fields = fields
+	e.values = nil
+	e.message = ""
+	return e.nextField()
+}
+func (e *workflowEditor) nextField() tea.Cmd {
+	f := e.fields[len(e.values)]
+	e.choice = 0
+	if f.choices != nil {
+		if i := slices.Index(f.choices, f.initial); i >= 0 {
+			e.choice = i
+		}
+		e.input.Blur()
+		return nil
+	}
+	e.input.SetValue(f.initial)
+	e.input.CursorEnd()
+	return e.input.Focus()
+}
+
+func (p *fleetPage) updateWorkflowEditor(m *model, msg tea.Msg) tea.Cmd {
+	e := &p.workflowEditor
+	if e.history.open {
+		return p.updateWorkflowHistory(m, msg)
+	}
+	key, ok := msg.(tea.KeyMsg)
+	if !ok {
+		return nil
+	}
+	if e.op != "" {
+		if key.String() == "esc" {
+			e.op = ""
+			e.input.Blur()
+			return nil
+		}
+		field := e.fields[len(e.values)]
+		if key.String() == "enter" {
+			value := strings.TrimSpace(e.input.Value())
+			if field.choices != nil {
+				value = field.choices[e.choice]
+			}
+			if value == "" {
+				e.message = "Enter a value for " + field.label
+				return nil
+			}
+			if e.op == "return" && len(e.values) == 3 {
+				if n, err := strconv.ParseInt(value, 10, 32); err != nil || n <= 0 {
+					e.message = "Maximum returns must be a positive integer"
+					return nil
+				}
+			}
+			if e.op == "add" && len(e.values) == 1 {
+				if _, ok := fleet.WorkflowSource("stages."+value+".output", "stages"); !ok {
+					e.message = "Use letters, digits, underscores or hyphens for the stage ID, starting with a letter or underscore"
+					return nil
+				}
+			}
+			e.values = append(e.values, value)
+			if len(e.values) < len(e.fields) {
+				return e.nextField()
+			}
+			if e.op == "discard" {
+				p.mode = viewNormal
+				return nil
+			}
+			if err := e.applyEdit(); err != nil {
+				e.message = err.Error()
+				e.values = e.values[:len(e.values)-1]
+				return nil
+			}
+			e.op = ""
+			e.input.Blur()
+			e.message = ""
+			e.dirty = true
+			return nil
+		}
+		if field.choices != nil {
+			switch key.String() {
+			case "down", "j":
+				e.choice = min(len(field.choices)-1, e.choice+1)
+			case "up", "k":
+				e.choice = max(0, e.choice-1)
+			}
+			return nil
+		}
+		var cmd tea.Cmd
+		e.input, cmd = e.input.Update(key)
+		return cmd
+	}
+	f := m.st.Fleets[e.fleet]
+	if f == nil {
+		p.mode = viewNormal
+		return nil
+	}
+	ids := workflowStageOrder(e.draft)
+	pos := slices.Index(ids, e.selected)
+	stage := e.draft.Stages[e.selected]
+	choose := func(label string, values []string) workflowField {
+		return workflowField{label: label, choices: append([]string{}, values...)}
+	}
+	typed := func(label, initial string) workflowField { return workflowField{label: label, initial: initial} }
+	agents := make([]string, 0, len(f.Settings.Agents))
+	for _, a := range f.Settings.Agents {
+		agents = append(agents, a.Name)
+	}
+	switch key.String() {
+	case "esc", "q":
+		if e.dirty {
+			return e.form("discard", choose("Discard unsaved changes? Esc keeps editing", []string{"Discard and close"}))
+		}
+		p.mode = viewNormal
+	case "s", "ctrl+s":
+		existing, exists := fleet.FindWorkflow(f.Settings.Workflows, e.draft.Name)
+		if exists && e.original == "" {
+			e.message = "A workflow already has that name"
+			return nil
+		}
+		if e.original != "" && (!exists || !proto.Equal(protoconv.WorkflowsToProto([]fleet.Workflow{e.base})[0], protoconv.WorkflowsToProto([]fleet.Workflow{existing})[0])) {
+			e.message = "This workflow changed in another editor. Reopen it to load the saved version."
+			return nil
+		}
+		set, err := fleet.UpsertWorkflow(f.Settings, e.draft)
+		if err == nil {
+			var warnings []string
+			err = mutate(func(ctx context.Context, svc fleetgrpc.FleetServiceClient) error {
+				res, err := svc.SetFleetSettings(ctx, &fleetgrpc.SetFleetSettingsRequest{Fleet: e.fleet, Settings: protoconv.FleetSettingsToProto(set), ExpectedSettings: protoconv.FleetSettingsToProto(f.Settings)})
+				warnings = res.GetWarnings()
+				return err
+			})
+			if err == nil {
+				f.Settings = set
+				p.noteSaveWarnings(m, warnings)
+				p.buildRows(m)
+			}
+		}
+		if err != nil {
+			e.message = err.Error()
+			return nil
+		}
+		e.original = e.draft.Name
+		e.base = e.draft.Clone()
+		e.draft = e.draft.Clone()
+		e.dirty = false
+		e.message = "Saved " + e.draft.Name
+	case "H":
+		if e.original != "" {
+			return p.openWorkflowHistory()
+		}
+	case "a":
+		return e.form("add", choose("Agent definition", agents), typed("New stage ID", ""))
+	case "n":
+		if e.original == "" {
+			return e.form("name", typed("Workflow name", e.draft.Name))
+		}
+	case "left", "up", "k":
+		if pos > 0 {
+			e.selected = ids[pos-1]
+		}
+	case "right", "down", "j", "tab":
+		if pos+1 < len(ids) {
+			e.selected = ids[pos+1]
+		}
+	default:
+		if pos < 0 {
+			return nil
+		}
+		switch key.String() {
+		case "g":
+			return e.form("agent", choose("Agent definition", agents))
+		case "e":
+			e.draft.EntryStage = e.selected
+			e.dirty = true
+		case "c":
+			targets := slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return e.draft.Ancestors(e.selected)[id] })
+			return e.form("connect", choose("Connect "+e.selected+" output to stage", targets), typed("Receiving input name", ""))
+		case "i":
+			return e.form("payload", typed("Name for the trigger payload", "event"))
+		case "b":
+			return e.form("previous", choose("Previous output for "+e.selected, ids), typed("Return input name", ""))
+		case "r":
+			targets := slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return id == e.selected || !e.draft.Ancestors(e.selected)[id] })
+			return e.form("return", typed("Switch field", switchField(stage)), typed("Matching value", "reject"), choose("Return to stage", targets), typed("Maximum returns", "2"), choose("On limit", []string{"needs_attention", "failed", "succeeded"}))
+		case "f":
+			return e.form("finish", typed("Switch field", switchField(stage)), typed("Matching value", "approve"), choose("Finish outcome", []string{"succeeded", "needs_attention", "failed"}))
+		case "x":
+			var links []string
+			for _, k := range slices.Sorted(maps.Keys(stage.Inputs)) {
+				links = append(links, "input "+k)
+			}
+			for _, k := range slices.Sorted(maps.Keys(stage.ReturnInputs)) {
+				links = append(links, "previous "+k)
+			}
+			for _, k := range slices.Sorted(maps.Keys(stage.Routes)) {
+				links = append(links, "route "+k)
+			}
+			return e.form("unlink", choose("Remove binding or route", links))
+		case "d":
+			return e.form("delete", choose("Remove stage and its connections?", []string{e.selected}))
+		}
+	}
+	return nil
+}
+
+func switchField(s fleet.WorkflowStage) string {
+	if s.SwitchOn != "" {
+		return s.SwitchOn
+	}
+	return "output.decision"
+}
+
+func (e *workflowEditor) applyEdit() error {
+	v := e.values
+	id := e.selected
+	s := e.draft.Stages[id]
+	switch e.op {
+	case "name":
+		e.draft.Name = v[0]
+		return nil
+	case "add":
+		id = v[1]
+		if _, dup := e.draft.Stages[id]; dup {
+			return fmt.Errorf("stage %s already exists", id)
+		}
+		s = fleet.WorkflowStage{Agent: v[0], Inputs: map[string]string{}}
+		if len(e.draft.Stages) == 0 {
+			e.draft.EntryStage = id
+			s.Inputs["event"] = "run.trigger_payload"
+		}
+		e.selected = id
+	case "agent":
+		s.Agent = v[0]
+	case "connect", "payload", "previous":
+		var ref, k string
+		switch e.op {
+		case "connect":
+			ref = "stages." + id + ".output"
+			id = v[0]
+			s = e.draft.Stages[id]
+			k = v[1]
+		case "payload":
+			k = v[0]
+			ref = "run.trigger_payload"
+		case "previous":
+			k = v[1]
+			ref = "previous." + v[0] + ".output"
+		}
+		if _, ok := s.Inputs[k]; ok {
+			return fmt.Errorf("input %s exists; unlink it to replace it", k)
+		}
+		if _, ok := s.ReturnInputs[k]; ok {
+			return fmt.Errorf("return input %s already exists", k)
+		}
+		if e.op == "previous" {
+			if s.ReturnInputs == nil {
+				s.ReturnInputs = map[string]string{}
+			}
+			s.ReturnInputs[k] = ref
+		} else {
+			if s.Inputs == nil {
+				s.Inputs = map[string]string{}
+			}
+			s.Inputs[k] = ref
+		}
+	case "return", "finish":
+		route := fleet.WorkflowRoute{}
+		if e.op == "return" {
+			n, err := strconv.ParseInt(v[3], 10, 32)
+			if err != nil || n <= 0 {
+				return fmt.Errorf("maximum returns must be a positive integer")
+			}
+			route.ReturnTo = v[2]
+			route.MaxReturns = fleet.ReturnLimit(n)
+			route.OnLimit = v[4]
+		} else {
+			route.Finish = v[2]
+		}
+		s.SwitchOn = v[0]
+		if s.Routes == nil {
+			s.Routes = map[string]fleet.WorkflowRoute{}
+		}
+		s.Routes[v[1]] = route
+	case "unlink":
+		kind, k, _ := strings.Cut(v[0], " ")
+		switch kind {
+		case "input":
+			delete(s.Inputs, k)
+		case "previous":
+			delete(s.ReturnInputs, k)
+		case "route":
+			delete(s.Routes, k)
+			if len(s.Routes) == 0 {
+				s.SwitchOn = ""
+			}
+		}
+	case "delete":
+		delete(e.draft.Stages, id)
+		for other, t := range e.draft.Stages {
+			for k, ref := range t.Inputs {
+				if ref == "stages."+id+".output" {
+					delete(t.Inputs, k)
+				}
+			}
+			for k, ref := range t.ReturnInputs {
+				if ref == "previous."+id+".output" {
+					delete(t.ReturnInputs, k)
+				}
+			}
+			for k, r := range t.Routes {
+				if r.ReturnTo == id {
+					delete(t.Routes, k)
+				}
+			}
+			if len(t.Routes) == 0 {
+				t.SwitchOn = ""
+			}
+			e.draft.Stages[other] = t
+		}
+		e.selected = ""
+		if ids := workflowStageOrder(e.draft); len(ids) > 0 {
+			e.selected = ids[0]
+		}
+		if e.draft.EntryStage == id {
+			e.draft.EntryStage = e.selected
+		}
+		return nil
+	}
+	e.draft.Stages[id] = s
+	return nil
+}

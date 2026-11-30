@@ -44,9 +44,13 @@ func newTriggerListCmd() *cobra.Command {
 				return err
 			}
 			w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
-			fmt.Fprintln(w, "NAME\tTYPE\tAGENTS\tDETAIL")
+			fmt.Fprintln(w, "NAME\tTYPE\tTARGET\tDETAIL")
 			for _, t := range settings.Triggers {
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", t.Name, t.Type, strings.Join(t.AgentNames, ","), triggerDetail(t))
+				target := strings.Join(t.AgentNames, ",")
+				if t.Workflow != "" {
+					target = "workflow " + t.Workflow
+				}
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", t.Name, t.Type, target, triggerDetail(t))
 			}
 			return w.Flush()
 		},
@@ -56,6 +60,7 @@ func newTriggerListCmd() *cobra.Command {
 // triggerFlags are the per-field flags shared by create and edit.
 type triggerFlags struct {
 	triggerType string
+	workflow    string
 	agents      []string
 	prompt      string
 	cron        string
@@ -70,7 +75,8 @@ type triggerFlags struct {
 func (tf *triggerFlags) bind(cmd *cobra.Command, typeDefault, filterDefault string) {
 	f := cmd.Flags()
 	f.StringVar(&tf.triggerType, "type", typeDefault, "trigger type: schedule, webhook, or bash")
-	f.StringArrayVar(&tf.agents, "agent", nil, "agent to activate (repeatable; at least one required)")
+	f.StringVar(&tf.workflow, "workflow", "", "named workflow to start")
+	f.StringArrayVar(&tf.agents, "agent", nil, "agent to activate (repeatable; select agents or use --workflow)")
 	f.StringVar(&tf.prompt, "prompt", "", "prompt fed to the agents via ${PROMPT}")
 	f.StringVar(&tf.cron, "cron", "", "5-field cron expression (schedule and bash types)")
 	f.StringVar(&tf.script, "script", "", "bash command run when the cron is due; zero exit fires, stdout is the payload (bash type)")
@@ -92,6 +98,13 @@ func (tf *triggerFlags) apply(cmd *cobra.Command, t *fleet.Trigger, onlyChanged 
 		}
 	}
 	set("type", func() { t.Type = fleet.TriggerType(tf.triggerType) })
+	if onlyChanged && cmd.Flags().Changed("workflow") {
+		t.AgentNames = nil
+	}
+	if onlyChanged && cmd.Flags().Changed("agent") {
+		t.Workflow = ""
+	}
+	set("workflow", func() { t.Workflow = tf.workflow })
 	set("agent", func() { t.AgentNames = tf.agents })
 	set("prompt", func() { t.Prompt = tf.prompt })
 	set("cron", func() { t.Cron = tf.cron })

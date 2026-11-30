@@ -35,7 +35,7 @@ func pinArity[T any](t *testing.T, want int) {
 }
 
 func TestTriggerWirePlacement(t *testing.T) {
-	pinArity[fleet.Trigger](t, 12)
+	pinArity[fleet.Trigger](t, 13)
 
 	pt := TriggersToProto([]fleet.Trigger{{
 		Name:        "nm",
@@ -45,6 +45,7 @@ func TestTriggerWirePlacement(t *testing.T) {
 		Cron:        "cr",
 		Script:      "sc",
 		WebhookName: "wh",
+		Workflow:    "wf",
 		FilterType:  fleet.WebhookFilterJSONPath,
 		Regex:       "rx",
 		JSONPath:    "jp",
@@ -52,7 +53,7 @@ func TestTriggerWirePlacement(t *testing.T) {
 		Disabled:    true,
 	}})[0]
 	if pt.GetName() != "nm" || pt.GetType() != "webhook" || pt.GetPrompt() != "pr" ||
-		pt.GetCron() != "cr" || pt.GetScript() != "sc" || pt.GetWebhookName() != "wh" ||
+		pt.GetWorkflow() != "wf" || pt.GetCron() != "cr" || pt.GetScript() != "sc" || pt.GetWebhookName() != "wh" ||
 		pt.GetFilterType() != "jsonpath" || pt.GetRegex() != "rx" ||
 		pt.GetJsonPath() != "jp" || pt.GetJsonValue() != "jv" || !pt.GetDisabled() ||
 		len(pt.GetAgentNames()) != 2 || pt.GetAgentNames()[0] != "a1" {
@@ -73,28 +74,28 @@ func TestAgentWirePlacement(t *testing.T) {
 }
 
 func TestInstanceWirePlacement(t *testing.T) {
-	pinArity[fleet.Instance](t, 16)
+	pinArity[fleet.Instance](t, 17)
 
 	created := time.Unix(1720000000, 0).UTC()
 	pi := InstanceToProto(&fleet.Instance{
 		Name: "nm", DisplayName: "dn", ContainerID: "ci", Config: "cf",
 		WorkspaceDir: "wd", CreatedAt: created, Status: fleet.StatusRunning,
 		Error: "er", Backend: fleet.BackendCodespaces, Tag: "tg", Color: "co",
-		Branch: "br", LastBranch: "lb", Automated: true, KubeCluster: "kc", KubeKey: "kk",
+		Branch: "br", LastBranch: "lb", WorkflowRun: "wr", Automated: true, KubeCluster: "kc", KubeKey: "kk",
 	})
 	if pi.GetName() != "nm" || pi.GetDisplayName() != "dn" || pi.GetContainerId() != "ci" ||
 		pi.GetConfig() != "cf" || pi.GetWorkspaceDir() != "wd" ||
 		pi.GetStatus() != fleetgrpc.InstanceStatus_INSTANCE_STATUS_RUNNING ||
 		pi.GetError() != "er" || pi.GetBackend() != fleetgrpc.BackendType_BACKEND_TYPE_CODESPACES ||
 		pi.GetTag() != "tg" || pi.GetColor() != "co" || pi.GetBranch() != "br" ||
-		pi.GetLastBranch() != "lb" || !pi.GetAutomated() || !pi.GetCreatedAt().AsTime().Equal(created) ||
+		pi.GetWorkflowRun() != "wr" || pi.GetLastBranch() != "lb" || !pi.GetAutomated() || !pi.GetCreatedAt().AsTime().Equal(created) ||
 		pi.GetKubeCluster() != "kc" || pi.GetKubeKey() != "kk" {
 		t.Fatalf("instance wire placement wrong: %+v", pi)
 	}
 }
 
 func TestFleetSettingsWirePlacement(t *testing.T) {
-	pinArity[fleet.FleetSettings](t, 19)
+	pinArity[fleet.FleetSettings](t, 20)
 	pinArity[fleet.LayoutPreset](t, 3)
 	pinArity[fleet.CoderParameter](t, 6)
 
@@ -110,6 +111,7 @@ func TestFleetSettingsWirePlacement(t *testing.T) {
 		LayoutPresets:          []fleet.LayoutPreset{{Name: "lp", Layout: "ly", PaneCommands: []string{"pc"}}},
 		Agents:                 []fleet.Agent{{Name: "ag"}},
 		Triggers:               []fleet.Trigger{{Name: "tr"}},
+		Workflows:              []fleet.Workflow{{Name: "wf", EntryStage: "start", Stages: map[string]fleet.WorkflowStage{"start": {Agent: "ag", Inputs: map[string]string{"event": "run.trigger_payload"}}}}},
 		CoderParameters: []fleet.CoderParameter{{
 			Name: "pn", Value: "pv", DefaultValue: "pd", DisplayName: "pl", Description: "pe", Type: "py",
 		}},
@@ -122,6 +124,9 @@ func TestFleetSettingsWirePlacement(t *testing.T) {
 	}
 	if lp := ps.GetLayoutPresets()[0]; lp.GetName() != "lp" || lp.GetLayout() != "ly" || lp.GetPaneCommands()[0] != "pc" {
 		t.Fatalf("layout preset wire placement wrong: %+v", lp)
+	}
+	if w := ps.GetWorkflows()[0]; w.GetName() != "wf" || w.GetEntryStage() != "start" || w.GetStages()["start"].GetAgent() != "ag" || w.GetStages()["start"].GetInputs()["event"] != "run.trigger_payload" {
+		t.Fatalf("workflow wire placement wrong: %+v", w)
 	}
 	if ps.GetAgents()[0].GetName() != "ag" || ps.GetTriggers()[0].GetName() != "tr" {
 		t.Fatalf("agent/trigger list wire placement wrong: %+v", ps)

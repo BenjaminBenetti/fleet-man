@@ -32,6 +32,8 @@ type Instance struct {
 	// (issue #188), as opposed to one a user created. Set once at creation and
 	// never cleared; the TUI shows a marker in front of its name.
 	Automated bool `json:"automated,omitempty"`
+	// WorkflowRun identifies the workflow journal that owns this instance.
+	WorkflowRun string `json:"workflow_run,omitempty"`
 	// KubeCluster is the cluster connection (KubeCluster.ID) a Kubernetes
 	// instance runs on; empty for every other backend.
 	KubeCluster string `json:"kube_cluster,omitempty"`

@@ -173,6 +173,20 @@ func (fleetPage *fleetPage) updateConfirmDeleteAutomation(m *model, msg tea.Msg)
 	case "y", "Y", "enter":
 		fleetPage.mode = viewNormal
 		d := fleetPage.autoDel
+		if d.kind == rowWorkflow {
+			f := m.st.Fleets[d.fleet]
+			if f == nil {
+				return nil
+			}
+			s, err := fleet.DeleteWorkflow(f.Settings, d.name)
+			if err == nil {
+				err = fleetPage.persistAutomationSettings(m, d.fleet, s)
+			}
+			if err != nil {
+				m.message = err.Error()
+			}
+			return nil
+		}
 		if d.kind == rowAgent {
 			return fleetPage.deleteAgent(m, d.fleet, d.idx)
 		}
@@ -263,6 +277,9 @@ func (fleetPage *fleetPage) renderConfirmDeleteAutomationDialog(m *model) string
 	var b strings.Builder
 	b.WriteString("\n")
 	noun := "trigger"
+	if fleetPage.autoDel.kind == rowWorkflow {
+		noun = "workflow"
+	}
 	if fleetPage.autoDel.kind == rowAgent {
 		noun = "agent"
 	}

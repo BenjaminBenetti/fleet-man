@@ -1033,11 +1033,13 @@ func (x *DestroyFleetRequest) GetName() string {
 // full FleetSettings keeps presence semantics (e.g. prefer_fleet_launch
 // tri-state) intact.
 type SetFleetSettingsRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Fleet         string                 `protobuf:"bytes,1,opt,name=fleet,proto3" json:"fleet,omitempty"`
-	Settings      *FleetSettings         `protobuf:"bytes,2,opt,name=settings,proto3" json:"settings,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Fleet    string                 `protobuf:"bytes,1,opt,name=fleet,proto3" json:"fleet,omitempty"`
+	Settings *FleetSettings         `protobuf:"bytes,2,opt,name=settings,proto3" json:"settings,omitempty"`
+	// Compare the settings read by an editor before replacing them.
+	ExpectedSettings *FleetSettings `protobuf:"bytes,3,opt,name=expected_settings,json=expectedSettings,proto3" json:"expected_settings,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *SetFleetSettingsRequest) Reset() {
@@ -1080,6 +1082,13 @@ func (x *SetFleetSettingsRequest) GetFleet() string {
 func (x *SetFleetSettingsRequest) GetSettings() *FleetSettings {
 	if x != nil {
 		return x.Settings
+	}
+	return nil
+}
+
+func (x *SetFleetSettingsRequest) GetExpectedSettings() *FleetSettings {
+	if x != nil {
+		return x.ExpectedSettings
 	}
 	return nil
 }
@@ -1375,6 +1384,370 @@ func (x *MutationReply) GetWarnings() []string {
 	return nil
 }
 
+type StartWorkflowRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Fleet         string                 `protobuf:"bytes,1,opt,name=fleet,proto3" json:"fleet,omitempty"`
+	Workflow      string                 `protobuf:"bytes,2,opt,name=workflow,proto3" json:"workflow,omitempty"`
+	InputJson     []byte                 `protobuf:"bytes,3,opt,name=input_json,json=inputJson,proto3" json:"input_json,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StartWorkflowRequest) Reset() {
+	*x = StartWorkflowRequest{}
+	mi := &file_control_proto_msgTypes[25]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StartWorkflowRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StartWorkflowRequest) ProtoMessage() {}
+
+func (x *StartWorkflowRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_control_proto_msgTypes[25]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StartWorkflowRequest.ProtoReflect.Descriptor instead.
+func (*StartWorkflowRequest) Descriptor() ([]byte, []int) {
+	return file_control_proto_rawDescGZIP(), []int{25}
+}
+
+func (x *StartWorkflowRequest) GetFleet() string {
+	if x != nil {
+		return x.Fleet
+	}
+	return ""
+}
+
+func (x *StartWorkflowRequest) GetWorkflow() string {
+	if x != nil {
+		return x.Workflow
+	}
+	return ""
+}
+
+func (x *StartWorkflowRequest) GetInputJson() []byte {
+	if x != nil {
+		return x.InputJson
+	}
+	return nil
+}
+
+type StartWorkflowReply struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	RunId         string                 `protobuf:"bytes,1,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StartWorkflowReply) Reset() {
+	*x = StartWorkflowReply{}
+	mi := &file_control_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StartWorkflowReply) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StartWorkflowReply) ProtoMessage() {}
+
+func (x *StartWorkflowReply) ProtoReflect() protoreflect.Message {
+	mi := &file_control_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StartWorkflowReply.ProtoReflect.Descriptor instead.
+func (*StartWorkflowReply) Descriptor() ([]byte, []int) {
+	return file_control_proto_rawDescGZIP(), []int{26}
+}
+
+func (x *StartWorkflowReply) GetRunId() string {
+	if x != nil {
+		return x.RunId
+	}
+	return ""
+}
+
+type GetWorkflowRunRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Fleet         string                 `protobuf:"bytes,1,opt,name=fleet,proto3" json:"fleet,omitempty"`
+	RunId         string                 `protobuf:"bytes,2,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetWorkflowRunRequest) Reset() {
+	*x = GetWorkflowRunRequest{}
+	mi := &file_control_proto_msgTypes[27]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetWorkflowRunRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetWorkflowRunRequest) ProtoMessage() {}
+
+func (x *GetWorkflowRunRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_control_proto_msgTypes[27]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetWorkflowRunRequest.ProtoReflect.Descriptor instead.
+func (*GetWorkflowRunRequest) Descriptor() ([]byte, []int) {
+	return file_control_proto_rawDescGZIP(), []int{27}
+}
+
+func (x *GetWorkflowRunRequest) GetFleet() string {
+	if x != nil {
+		return x.Fleet
+	}
+	return ""
+}
+
+func (x *GetWorkflowRunRequest) GetRunId() string {
+	if x != nil {
+		return x.RunId
+	}
+	return ""
+}
+
+type GetWorkflowRunReply struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	RunJson       []byte                 `protobuf:"bytes,1,opt,name=run_json,json=runJson,proto3" json:"run_json,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetWorkflowRunReply) Reset() {
+	*x = GetWorkflowRunReply{}
+	mi := &file_control_proto_msgTypes[28]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetWorkflowRunReply) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetWorkflowRunReply) ProtoMessage() {}
+
+func (x *GetWorkflowRunReply) ProtoReflect() protoreflect.Message {
+	mi := &file_control_proto_msgTypes[28]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetWorkflowRunReply.ProtoReflect.Descriptor instead.
+func (*GetWorkflowRunReply) Descriptor() ([]byte, []int) {
+	return file_control_proto_rawDescGZIP(), []int{28}
+}
+
+func (x *GetWorkflowRunReply) GetRunJson() []byte {
+	if x != nil {
+		return x.RunJson
+	}
+	return nil
+}
+
+type ListWorkflowRunsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Fleet         string                 `protobuf:"bytes,1,opt,name=fleet,proto3" json:"fleet,omitempty"`
+	Workflow      string                 `protobuf:"bytes,2,opt,name=workflow,proto3" json:"workflow,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListWorkflowRunsRequest) Reset() {
+	*x = ListWorkflowRunsRequest{}
+	mi := &file_control_proto_msgTypes[29]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListWorkflowRunsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListWorkflowRunsRequest) ProtoMessage() {}
+
+func (x *ListWorkflowRunsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_control_proto_msgTypes[29]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListWorkflowRunsRequest.ProtoReflect.Descriptor instead.
+func (*ListWorkflowRunsRequest) Descriptor() ([]byte, []int) {
+	return file_control_proto_rawDescGZIP(), []int{29}
+}
+
+func (x *ListWorkflowRunsRequest) GetFleet() string {
+	if x != nil {
+		return x.Fleet
+	}
+	return ""
+}
+
+func (x *ListWorkflowRunsRequest) GetWorkflow() string {
+	if x != nil {
+		return x.Workflow
+	}
+	return ""
+}
+
+type WorkflowRunSummary struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	RunId         string                 `protobuf:"bytes,1,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	Workflow      string                 `protobuf:"bytes,2,opt,name=workflow,proto3" json:"workflow,omitempty"`
+	Status        string                 `protobuf:"bytes,3,opt,name=status,proto3" json:"status,omitempty"`
+	Started       string                 `protobuf:"bytes,4,opt,name=started,proto3" json:"started,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WorkflowRunSummary) Reset() {
+	*x = WorkflowRunSummary{}
+	mi := &file_control_proto_msgTypes[30]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WorkflowRunSummary) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WorkflowRunSummary) ProtoMessage() {}
+
+func (x *WorkflowRunSummary) ProtoReflect() protoreflect.Message {
+	mi := &file_control_proto_msgTypes[30]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WorkflowRunSummary.ProtoReflect.Descriptor instead.
+func (*WorkflowRunSummary) Descriptor() ([]byte, []int) {
+	return file_control_proto_rawDescGZIP(), []int{30}
+}
+
+func (x *WorkflowRunSummary) GetRunId() string {
+	if x != nil {
+		return x.RunId
+	}
+	return ""
+}
+
+func (x *WorkflowRunSummary) GetWorkflow() string {
+	if x != nil {
+		return x.Workflow
+	}
+	return ""
+}
+
+func (x *WorkflowRunSummary) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
+func (x *WorkflowRunSummary) GetStarted() string {
+	if x != nil {
+		return x.Started
+	}
+	return ""
+}
+
+type ListWorkflowRunsReply struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Runs          []*WorkflowRunSummary  `protobuf:"bytes,1,rep,name=runs,proto3" json:"runs,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListWorkflowRunsReply) Reset() {
+	*x = ListWorkflowRunsReply{}
+	mi := &file_control_proto_msgTypes[31]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListWorkflowRunsReply) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListWorkflowRunsReply) ProtoMessage() {}
+
+func (x *ListWorkflowRunsReply) ProtoReflect() protoreflect.Message {
+	mi := &file_control_proto_msgTypes[31]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListWorkflowRunsReply.ProtoReflect.Descriptor instead.
+func (*ListWorkflowRunsReply) Descriptor() ([]byte, []int) {
+	return file_control_proto_rawDescGZIP(), []int{31}
+}
+
+func (x *ListWorkflowRunsReply) GetRuns() []*WorkflowRunSummary {
+	if x != nil {
+		return x.Runs
+	}
+	return nil
+}
+
 var File_control_proto protoreflect.FileDescriptor
 
 const file_control_proto_rawDesc = "" +
@@ -1437,10 +1810,11 @@ const file_control_proto_rawDesc = "" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
 	"\x06remote\x18\x02 \x01(\tR\x06remote\")\n" +
 	"\x13DestroyFleetRequest\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name\"e\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\"\xac\x01\n" +
 	"\x17SetFleetSettingsRequest\x12\x14\n" +
 	"\x05fleet\x18\x01 \x01(\tR\x05fleet\x124\n" +
-	"\bsettings\x18\x02 \x01(\v2\x18.fleetgrpc.FleetSettingsR\bsettings\"\xcb\x01\n" +
+	"\bsettings\x18\x02 \x01(\v2\x18.fleetgrpc.FleetSettingsR\bsettings\x12E\n" +
+	"\x11expected_settings\x18\x03 \x01(\v2\x18.fleetgrpc.FleetSettingsR\x10expectedSettings\"\xcb\x01\n" +
 	"\x1aSetInstanceMetadataRequest\x12\x14\n" +
 	"\x05fleet\x18\x01 \x01(\tR\x05fleet\x12\x1a\n" +
 	"\binstance\x18\x02 \x01(\tR\binstance\x12&\n" +
@@ -1461,7 +1835,29 @@ const file_control_proto_rawDesc = "" +
 	"\aversion\x18\x01 \x01(\tR\aversion\"S\n" +
 	"\rMutationReply\x12&\n" +
 	"\x05state\x18\x01 \x01(\v2\x10.fleetgrpc.StateR\x05state\x12\x1a\n" +
-	"\bwarnings\x18\x02 \x03(\tR\bwarningsB:Z8github.com/BenjaminBenetti/fleet-man/fleetgrpc;fleetgrpcb\x06proto3"
+	"\bwarnings\x18\x02 \x03(\tR\bwarnings\"g\n" +
+	"\x14StartWorkflowRequest\x12\x14\n" +
+	"\x05fleet\x18\x01 \x01(\tR\x05fleet\x12\x1a\n" +
+	"\bworkflow\x18\x02 \x01(\tR\bworkflow\x12\x1d\n" +
+	"\n" +
+	"input_json\x18\x03 \x01(\fR\tinputJson\"+\n" +
+	"\x12StartWorkflowReply\x12\x15\n" +
+	"\x06run_id\x18\x01 \x01(\tR\x05runId\"D\n" +
+	"\x15GetWorkflowRunRequest\x12\x14\n" +
+	"\x05fleet\x18\x01 \x01(\tR\x05fleet\x12\x15\n" +
+	"\x06run_id\x18\x02 \x01(\tR\x05runId\"0\n" +
+	"\x13GetWorkflowRunReply\x12\x19\n" +
+	"\brun_json\x18\x01 \x01(\fR\arunJson\"K\n" +
+	"\x17ListWorkflowRunsRequest\x12\x14\n" +
+	"\x05fleet\x18\x01 \x01(\tR\x05fleet\x12\x1a\n" +
+	"\bworkflow\x18\x02 \x01(\tR\bworkflow\"y\n" +
+	"\x12WorkflowRunSummary\x12\x15\n" +
+	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x1a\n" +
+	"\bworkflow\x18\x02 \x01(\tR\bworkflow\x12\x16\n" +
+	"\x06status\x18\x03 \x01(\tR\x06status\x12\x18\n" +
+	"\astarted\x18\x04 \x01(\tR\astarted\"J\n" +
+	"\x15ListWorkflowRunsReply\x121\n" +
+	"\x04runs\x18\x01 \x03(\v2\x1d.fleetgrpc.WorkflowRunSummaryR\x04runsB:Z8github.com/BenjaminBenetti/fleet-man/fleetgrpc;fleetgrpcb\x06proto3"
 
 var (
 	file_control_proto_rawDescOnce sync.Once
@@ -1475,7 +1871,7 @@ func file_control_proto_rawDescGZIP() []byte {
 	return file_control_proto_rawDescData
 }
 
-var file_control_proto_msgTypes = make([]protoimpl.MessageInfo, 25)
+var file_control_proto_msgTypes = make([]protoimpl.MessageInfo, 32)
 var file_control_proto_goTypes = []any{
 	(*HelloRequest)(nil),               // 0: fleetgrpc.HelloRequest
 	(*HelloReply)(nil),                 // 1: fleetgrpc.HelloReply
@@ -1502,27 +1898,36 @@ var file_control_proto_goTypes = []any{
 	(*DeleteGroupLayoutRequest)(nil),   // 22: fleetgrpc.DeleteGroupLayoutRequest
 	(*SetLastSeenVersionRequest)(nil),  // 23: fleetgrpc.SetLastSeenVersionRequest
 	(*MutationReply)(nil),              // 24: fleetgrpc.MutationReply
-	(*timestamppb.Timestamp)(nil),      // 25: google.protobuf.Timestamp
-	(*State)(nil),                      // 26: fleetgrpc.State
-	(*InstanceRuntime)(nil),            // 27: fleetgrpc.InstanceRuntime
-	(*JobSummary)(nil),                 // 28: fleetgrpc.JobSummary
-	(*FleetSettings)(nil),              // 29: fleetgrpc.FleetSettings
-	(*GroupLayout)(nil),                // 30: fleetgrpc.GroupLayout
+	(*StartWorkflowRequest)(nil),       // 25: fleetgrpc.StartWorkflowRequest
+	(*StartWorkflowReply)(nil),         // 26: fleetgrpc.StartWorkflowReply
+	(*GetWorkflowRunRequest)(nil),      // 27: fleetgrpc.GetWorkflowRunRequest
+	(*GetWorkflowRunReply)(nil),        // 28: fleetgrpc.GetWorkflowRunReply
+	(*ListWorkflowRunsRequest)(nil),    // 29: fleetgrpc.ListWorkflowRunsRequest
+	(*WorkflowRunSummary)(nil),         // 30: fleetgrpc.WorkflowRunSummary
+	(*ListWorkflowRunsReply)(nil),      // 31: fleetgrpc.ListWorkflowRunsReply
+	(*timestamppb.Timestamp)(nil),      // 32: google.protobuf.Timestamp
+	(*State)(nil),                      // 33: fleetgrpc.State
+	(*InstanceRuntime)(nil),            // 34: fleetgrpc.InstanceRuntime
+	(*JobSummary)(nil),                 // 35: fleetgrpc.JobSummary
+	(*FleetSettings)(nil),              // 36: fleetgrpc.FleetSettings
+	(*GroupLayout)(nil),                // 37: fleetgrpc.GroupLayout
 }
 var file_control_proto_depIdxs = []int32{
-	25, // 0: fleetgrpc.HelloReply.started_at:type_name -> google.protobuf.Timestamp
+	32, // 0: fleetgrpc.HelloReply.started_at:type_name -> google.protobuf.Timestamp
 	14, // 1: fleetgrpc.GetCacheUsageReply.caches:type_name -> fleetgrpc.CacheUsage
-	26, // 2: fleetgrpc.GetStateReply.state:type_name -> fleetgrpc.State
-	27, // 3: fleetgrpc.GetStateReply.runtime:type_name -> fleetgrpc.InstanceRuntime
-	28, // 4: fleetgrpc.GetStateReply.active_jobs:type_name -> fleetgrpc.JobSummary
-	29, // 5: fleetgrpc.SetFleetSettingsRequest.settings:type_name -> fleetgrpc.FleetSettings
-	30, // 6: fleetgrpc.SetGroupLayoutRequest.layout:type_name -> fleetgrpc.GroupLayout
-	26, // 7: fleetgrpc.MutationReply.state:type_name -> fleetgrpc.State
-	8,  // [8:8] is the sub-list for method output_type
-	8,  // [8:8] is the sub-list for method input_type
-	8,  // [8:8] is the sub-list for extension type_name
-	8,  // [8:8] is the sub-list for extension extendee
-	0,  // [0:8] is the sub-list for field type_name
+	33, // 2: fleetgrpc.GetStateReply.state:type_name -> fleetgrpc.State
+	34, // 3: fleetgrpc.GetStateReply.runtime:type_name -> fleetgrpc.InstanceRuntime
+	35, // 4: fleetgrpc.GetStateReply.active_jobs:type_name -> fleetgrpc.JobSummary
+	36, // 5: fleetgrpc.SetFleetSettingsRequest.settings:type_name -> fleetgrpc.FleetSettings
+	36, // 6: fleetgrpc.SetFleetSettingsRequest.expected_settings:type_name -> fleetgrpc.FleetSettings
+	37, // 7: fleetgrpc.SetGroupLayoutRequest.layout:type_name -> fleetgrpc.GroupLayout
+	33, // 8: fleetgrpc.MutationReply.state:type_name -> fleetgrpc.State
+	30, // 9: fleetgrpc.ListWorkflowRunsReply.runs:type_name -> fleetgrpc.WorkflowRunSummary
+	10, // [10:10] is the sub-list for method output_type
+	10, // [10:10] is the sub-list for method input_type
+	10, // [10:10] is the sub-list for extension type_name
+	10, // [10:10] is the sub-list for extension extendee
+	0,  // [0:10] is the sub-list for field type_name
 }
 
 func init() { file_control_proto_init() }
@@ -1541,7 +1946,7 @@ func file_control_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_control_proto_rawDesc), len(file_control_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   25,
+			NumMessages:   32,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

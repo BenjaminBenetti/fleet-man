@@ -138,7 +138,9 @@ type service struct {
 	automationOnce sync.Once
 	// schedulerWake asks the scheduler to look at its queues and status
 	// again (a settings change) without waiting for its next tick.
-	schedulerWake chan struct{}
+	schedulerWake   chan struct{}
+	workflowMu      sync.Mutex
+	workflowWorkers map[string]bool
 }
 
 // limiter is the service's automation limiter.

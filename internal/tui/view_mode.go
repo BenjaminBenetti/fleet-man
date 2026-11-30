@@ -34,6 +34,7 @@ const (
 	viewChooseBrowserLaunch
 	viewArmadaSelect
 	viewChoosePR
+	viewWorkflow
 	viewAutomationTrigger
 	viewAutomationAgent
 	viewConfirmDeleteAutomation

@@ -2,6 +2,7 @@ package fleet
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 )
 
@@ -77,6 +78,17 @@ func UpdateAgent(s FleetSettings, name string, updated Agent) (FleetSettings, er
 	newAgents[idx] = norm
 	s.Agents = newAgents
 	if oldName != norm.Name {
+		s.Workflows = slices.Clone(s.Workflows)
+		for i, w := range s.Workflows {
+			w.Stages = maps.Clone(w.Stages)
+			for id, stage := range w.Stages {
+				if stage.Agent == oldName {
+					stage.Agent = norm.Name
+					w.Stages[id] = stage
+				}
+			}
+			s.Workflows[i] = w
+		}
 		s.Triggers = renameAgentInTriggers(s.Triggers, oldName, norm.Name)
 	}
 	return s, nil
@@ -94,6 +106,13 @@ func DeleteAgent(s FleetSettings, name string) (FleetSettings, error) {
 			return s, fmt.Errorf("agent %q is referenced by trigger %q; remove it from that trigger first", name, t.Name)
 		}
 	}
+	for _, w := range s.Workflows {
+		for id, stage := range w.Stages {
+			if stage.Agent == name {
+				return s, fmt.Errorf("agent %q referenced by workflow %q stage %s", name, w.Name, id)
+			}
+		}
+	}
 	s.Agents = removeAgentAt(s.Agents, idx)
 	return s, nil
 }
@@ -102,7 +121,7 @@ func DeleteAgent(s FleetSettings, name string) (FleetSettings, error) {
 // use. The trigger is validated against s.Agents (every referenced agent must
 // exist).
 func AddTrigger(s FleetSettings, t Trigger) (FleetSettings, error) {
-	norm, err := NormalizeTrigger(t, agentNameSet(s.Agents))
+	norm, err := NormalizeTrigger(t, agentNameSet(s.Agents), s.Workflows...)
 	if err != nil {
 		return s, err
 	}
@@ -121,7 +140,7 @@ func UpdateTrigger(s FleetSettings, name string, updated Trigger) (FleetSettings
 	if idx < 0 {
 		return s, fmt.Errorf("trigger %q not found", name)
 	}
-	norm, err := NormalizeTrigger(updated, agentNameSet(s.Agents))
+	norm, err := NormalizeTrigger(updated, agentNameSet(s.Agents), s.Workflows...)
 	if err != nil {
 		return s, err
 	}

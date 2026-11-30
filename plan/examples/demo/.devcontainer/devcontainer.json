@@ -1,0 +1,5 @@
+{
+  "name": "Fleet workflow examples",
+  "build": { "dockerfile": "Dockerfile" },
+  "remoteUser": "root"
+}

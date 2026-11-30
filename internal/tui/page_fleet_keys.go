@@ -139,7 +139,7 @@ func (fleetPage *fleetPage) updateNormal(m *model, msg tea.Msg) tea.Cmd {
 					}
 				case rowSession, rowNewSession, rowSettings, rowLeaveFocus,
 					rowAutomationTriggers, rowAutomationAgents, rowTrigger, rowAgent,
-					rowNewTrigger, rowNewAgent:
+					rowNewTrigger, rowNewAgent, rowWorkflow, rowNewWorkflow, rowAutomationWorkflows:
 					return fleetPage.handleEnter(m)
 				}
 			}
@@ -211,10 +211,10 @@ func (fleetPage *fleetPage) updateNormal(m *model, msg tea.Msg) tea.Cmd {
 			if r == nil || r.kind == rowSettings || r.kind == rowLeaveFocus || r.kind == rowNewSession {
 				break
 			}
-			if r.kind == rowTrigger || r.kind == rowAgent {
+			if r.kind == rowWorkflow || r.kind == rowTrigger || r.kind == rowAgent {
 				return fleetPage.openConfirmDeleteAutomation(m, r)
 			}
-			if r.kind == rowAutomationTriggers || r.kind == rowAutomationAgents || r.kind == rowNewTrigger || r.kind == rowNewAgent {
+			if r.kind == rowNewWorkflow || r.kind == rowAutomationWorkflows || r.kind == rowAutomationTriggers || r.kind == rowAutomationAgents || r.kind == rowNewTrigger || r.kind == rowNewAgent {
 				break
 			}
 			if r.kind == rowSession {
@@ -244,6 +244,9 @@ func (fleetPage *fleetPage) updateNormal(m *model, msg tea.Msg) tea.Cmd {
 			// In a fleet's automation view, 'a' adds a trigger or an agent
 			// (depending on which group the cursor sits in) rather than an
 			// instance, which would make no sense here.
+			if r.kind == rowNewWorkflow || r.kind == rowAutomationWorkflows || r.kind == rowWorkflow {
+				return fleetPage.openWorkflowEditor(m, r.fleetName, -1)
+			}
 			if kind, ok := fleetPage.automationAddTarget(r); ok {
 				if kind == rowAgent {
 					return fleetPage.openAddAgentDialog(m, r.fleetName)
@@ -330,6 +333,10 @@ func (fleetPage *fleetPage) updateNormal(m *model, msg tea.Msg) tea.Cmd {
 					return fleetPage.openEditFleetDialog(m)
 				case rowTrigger:
 					return fleetPage.openEditTriggerDialog(m, r.fleetName, r.autoIdx)
+				case rowWorkflow:
+					return fleetPage.openWorkflowEditor(m, r.fleetName, r.autoIdx)
+				case rowNewWorkflow, rowAutomationWorkflows:
+					return nil
 				case rowAgent:
 					return fleetPage.openEditAgentDialog(m, r.fleetName, r.autoIdx)
 				case rowAutomationTriggers, rowAutomationAgents, rowNewTrigger, rowNewAgent:
@@ -565,6 +572,13 @@ func (fleetPage *fleetPage) handleEnter(m *model) tea.Cmd {
 		fleetPage.collapsed[name] = !fleetPage.collapsed[name]
 		fleetPage.buildRows(m)
 
+	case rowWorkflow:
+		return fleetPage.openWorkflowEditor(m, r.fleetName, r.autoIdx)
+	case rowNewWorkflow:
+		return fleetPage.openWorkflowEditor(m, r.fleetName, -1)
+	case rowAutomationWorkflows:
+		fleetPage.autoCollapsed["workflow:"+r.fleetName] = !fleetPage.autoCollapsed["workflow:"+r.fleetName]
+		fleetPage.buildRows(m)
 	case rowAutomationTriggers:
 		fleetPage.autoCollapsed["trig:"+r.fleetName] = !fleetPage.autoCollapsed["trig:"+r.fleetName]
 		fleetPage.buildRows(m)
@@ -771,6 +785,12 @@ func (fleetPage *fleetPage) contextualHelpKeysBase(m *model) []string {
 			addHint, "n: new fleet", "d: delete fleet", "r: refresh", "q: quit",
 		})
 
+	case rowWorkflow:
+		return []string{"enter/e: graph editor", "a: add workflow", "d: delete", "m: instances"}
+	case rowNewWorkflow:
+		return []string{"enter: add workflow", "m: instances"}
+	case rowAutomationWorkflows:
+		return []string{"enter: expand/collapse", "a: add workflow", "m: instances"}
 	case rowAutomationTriggers, rowAutomationAgents:
 		noun := "trigger"
 		if r.kind == rowAutomationAgents {

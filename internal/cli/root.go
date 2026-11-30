@@ -69,6 +69,7 @@ func NewRootCmd() *cobra.Command {
 		newGatewayCmd(),
 		newAgentCmd(),
 		newTriggerCmd(),
+		newWorkflowCmd(),
 		newClusterCmd(),
 		newSyncCmd(),
 		newMountCmd(),

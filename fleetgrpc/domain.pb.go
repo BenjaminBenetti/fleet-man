@@ -239,7 +239,8 @@ type Instance struct {
 	// (issue #188). Plain bool: false == "not automated" == user-created, like the
 	// FleetSettings *Mount flags — the zero value carries the common case, so no
 	// optional is needed.
-	Automated bool `protobuf:"varint,31,opt,name=automated,proto3" json:"automated,omitempty"`
+	Automated   bool   `protobuf:"varint,31,opt,name=automated,proto3" json:"automated,omitempty"`
+	WorkflowRun string `protobuf:"bytes,36,opt,name=workflow_run,json=workflowRun,proto3" json:"workflow_run,omitempty"`
 	// The cluster connection (KubeCluster.id) a KUBERNETES instance runs on
 	// (JSON kube_cluster,omitempty). Empty for every other backend — optional.
 	KubeCluster *string `protobuf:"bytes,33,opt,name=kube_cluster,json=kubeCluster,proto3,oneof" json:"kube_cluster,omitempty"`
@@ -388,6 +389,13 @@ func (x *Instance) GetAutomated() bool {
 	return false
 }
 
+func (x *Instance) GetWorkflowRun() string {
+	if x != nil {
+		return x.WorkflowRun
+	}
+	return ""
+}
+
 func (x *Instance) GetKubeCluster() string {
 	if x != nil && x.KubeCluster != nil {
 		return *x.KubeCluster
@@ -494,6 +502,7 @@ type FleetSettings struct {
 	// keeps its .mnt folder. Any caller that may set the fleet's settings sets
 	// it, local or remote, like a cluster's kubeconfig paths.
 	CustomMountHostFolders map[string]string `protobuf:"bytes,19,rep,name=custom_mount_host_folders,json=customMountHostFolders,proto3" json:"custom_mount_host_folders,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	Workflows              []*Workflow       `protobuf:"bytes,20,rep,name=workflows,proto3" json:"workflows,omitempty"`
 	unknownFields          protoimpl.UnknownFields
 	sizeCache              protoimpl.SizeCache
 }
@@ -661,6 +670,217 @@ func (x *FleetSettings) GetCustomMountHostFolders() map[string]string {
 	return nil
 }
 
+func (x *FleetSettings) GetWorkflows() []*Workflow {
+	if x != nil {
+		return x.Workflows
+	}
+	return nil
+}
+
+type Workflow struct {
+	state         protoimpl.MessageState    `protogen:"open.v1"`
+	Name          string                    `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	EntryStage    string                    `protobuf:"bytes,2,opt,name=entry_stage,json=entryStage,proto3" json:"entry_stage,omitempty"`
+	Stages        map[string]*WorkflowStage `protobuf:"bytes,3,rep,name=stages,proto3" json:"stages,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Workflow) Reset() {
+	*x = Workflow{}
+	mi := &file_domain_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Workflow) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Workflow) ProtoMessage() {}
+
+func (x *Workflow) ProtoReflect() protoreflect.Message {
+	mi := &file_domain_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Workflow.ProtoReflect.Descriptor instead.
+func (*Workflow) Descriptor() ([]byte, []int) {
+	return file_domain_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *Workflow) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *Workflow) GetEntryStage() string {
+	if x != nil {
+		return x.EntryStage
+	}
+	return ""
+}
+
+func (x *Workflow) GetStages() map[string]*WorkflowStage {
+	if x != nil {
+		return x.Stages
+	}
+	return nil
+}
+
+type WorkflowStage struct {
+	state         protoimpl.MessageState    `protogen:"open.v1"`
+	Agent         string                    `protobuf:"bytes,1,opt,name=agent,proto3" json:"agent,omitempty"`
+	Inputs        map[string]string         `protobuf:"bytes,2,rep,name=inputs,proto3" json:"inputs,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	ReturnInputs  map[string]string         `protobuf:"bytes,3,rep,name=return_inputs,json=returnInputs,proto3" json:"return_inputs,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	SwitchOn      string                    `protobuf:"bytes,4,opt,name=switch_on,json=switchOn,proto3" json:"switch_on,omitempty"`
+	Routes        map[string]*WorkflowRoute `protobuf:"bytes,5,rep,name=routes,proto3" json:"routes,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WorkflowStage) Reset() {
+	*x = WorkflowStage{}
+	mi := &file_domain_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WorkflowStage) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WorkflowStage) ProtoMessage() {}
+
+func (x *WorkflowStage) ProtoReflect() protoreflect.Message {
+	mi := &file_domain_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WorkflowStage.ProtoReflect.Descriptor instead.
+func (*WorkflowStage) Descriptor() ([]byte, []int) {
+	return file_domain_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *WorkflowStage) GetAgent() string {
+	if x != nil {
+		return x.Agent
+	}
+	return ""
+}
+
+func (x *WorkflowStage) GetInputs() map[string]string {
+	if x != nil {
+		return x.Inputs
+	}
+	return nil
+}
+
+func (x *WorkflowStage) GetReturnInputs() map[string]string {
+	if x != nil {
+		return x.ReturnInputs
+	}
+	return nil
+}
+
+func (x *WorkflowStage) GetSwitchOn() string {
+	if x != nil {
+		return x.SwitchOn
+	}
+	return ""
+}
+
+func (x *WorkflowStage) GetRoutes() map[string]*WorkflowRoute {
+	if x != nil {
+		return x.Routes
+	}
+	return nil
+}
+
+type WorkflowRoute struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Finish        string                 `protobuf:"bytes,1,opt,name=finish,proto3" json:"finish,omitempty"`
+	ReturnTo      string                 `protobuf:"bytes,2,opt,name=return_to,json=returnTo,proto3" json:"return_to,omitempty"`
+	MaxReturns    int32                  `protobuf:"varint,3,opt,name=max_returns,json=maxReturns,proto3" json:"max_returns,omitempty"`
+	OnLimit       string                 `protobuf:"bytes,4,opt,name=on_limit,json=onLimit,proto3" json:"on_limit,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WorkflowRoute) Reset() {
+	*x = WorkflowRoute{}
+	mi := &file_domain_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WorkflowRoute) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WorkflowRoute) ProtoMessage() {}
+
+func (x *WorkflowRoute) ProtoReflect() protoreflect.Message {
+	mi := &file_domain_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WorkflowRoute.ProtoReflect.Descriptor instead.
+func (*WorkflowRoute) Descriptor() ([]byte, []int) {
+	return file_domain_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *WorkflowRoute) GetFinish() string {
+	if x != nil {
+		return x.Finish
+	}
+	return ""
+}
+
+func (x *WorkflowRoute) GetReturnTo() string {
+	if x != nil {
+		return x.ReturnTo
+	}
+	return ""
+}
+
+func (x *WorkflowRoute) GetMaxReturns() int32 {
+	if x != nil {
+		return x.MaxReturns
+	}
+	return 0
+}
+
+func (x *WorkflowRoute) GetOnLimit() string {
+	if x != nil {
+		return x.OnLimit
+	}
+	return ""
+}
+
 // CoderParameter mirrors internal/fleet.CoderParameter — one Coder template
 // parameter binding. name+value are always present; the remaining fields are
 // template-derived metadata (JSON `,omitempty`) and so are optional. (Moved
@@ -680,7 +900,7 @@ type CoderParameter struct {
 
 func (x *CoderParameter) Reset() {
 	*x = CoderParameter{}
-	mi := &file_domain_proto_msgTypes[2]
+	mi := &file_domain_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -692,7 +912,7 @@ func (x *CoderParameter) String() string {
 func (*CoderParameter) ProtoMessage() {}
 
 func (x *CoderParameter) ProtoReflect() protoreflect.Message {
-	mi := &file_domain_proto_msgTypes[2]
+	mi := &file_domain_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -705,7 +925,7 @@ func (x *CoderParameter) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CoderParameter.ProtoReflect.Descriptor instead.
 func (*CoderParameter) Descriptor() ([]byte, []int) {
-	return file_domain_proto_rawDescGZIP(), []int{2}
+	return file_domain_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *CoderParameter) GetName() string {
@@ -771,7 +991,7 @@ type LayoutPreset struct {
 
 func (x *LayoutPreset) Reset() {
 	*x = LayoutPreset{}
-	mi := &file_domain_proto_msgTypes[3]
+	mi := &file_domain_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -783,7 +1003,7 @@ func (x *LayoutPreset) String() string {
 func (*LayoutPreset) ProtoMessage() {}
 
 func (x *LayoutPreset) ProtoReflect() protoreflect.Message {
-	mi := &file_domain_proto_msgTypes[3]
+	mi := &file_domain_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -796,7 +1016,7 @@ func (x *LayoutPreset) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LayoutPreset.ProtoReflect.Descriptor instead.
 func (*LayoutPreset) Descriptor() ([]byte, []int) {
-	return file_domain_proto_rawDescGZIP(), []int{3}
+	return file_domain_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *LayoutPreset) GetName() string {
@@ -840,7 +1060,7 @@ type Agent struct {
 
 func (x *Agent) Reset() {
 	*x = Agent{}
-	mi := &file_domain_proto_msgTypes[4]
+	mi := &file_domain_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -852,7 +1072,7 @@ func (x *Agent) String() string {
 func (*Agent) ProtoMessage() {}
 
 func (x *Agent) ProtoReflect() protoreflect.Message {
-	mi := &file_domain_proto_msgTypes[4]
+	mi := &file_domain_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -865,7 +1085,7 @@ func (x *Agent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Agent.ProtoReflect.Descriptor instead.
 func (*Agent) Descriptor() ([]byte, []int) {
-	return file_domain_proto_rawDescGZIP(), []int{4}
+	return file_domain_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *Agent) GetName() string {
@@ -929,13 +1149,14 @@ type Trigger struct {
 	// script is the bash command a bash trigger runs each time its cron is due; a
 	// zero exit fires the agents and the command's stdout is the event payload.
 	Script        string `protobuf:"bytes,12,opt,name=script,proto3" json:"script,omitempty"`
+	Workflow      string `protobuf:"bytes,13,opt,name=workflow,proto3" json:"workflow,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Trigger) Reset() {
 	*x = Trigger{}
-	mi := &file_domain_proto_msgTypes[5]
+	mi := &file_domain_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -947,7 +1168,7 @@ func (x *Trigger) String() string {
 func (*Trigger) ProtoMessage() {}
 
 func (x *Trigger) ProtoReflect() protoreflect.Message {
-	mi := &file_domain_proto_msgTypes[5]
+	mi := &file_domain_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -960,7 +1181,7 @@ func (x *Trigger) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Trigger.ProtoReflect.Descriptor instead.
 func (*Trigger) Descriptor() ([]byte, []int) {
-	return file_domain_proto_rawDescGZIP(), []int{5}
+	return file_domain_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *Trigger) GetName() string {
@@ -1047,6 +1268,13 @@ func (x *Trigger) GetScript() string {
 	return ""
 }
 
+func (x *Trigger) GetWorkflow() string {
+	if x != nil {
+		return x.Workflow
+	}
+	return ""
+}
+
 // Fleet mirrors internal/fleet.Fleet. Settings is a NESTED message (not inlined)
 // so FleetSettings' tri-state presence stays self-contained; a nil Settings ==
 // zero settings. Instances ([]*Instance) -> repeated.
@@ -1062,7 +1290,7 @@ type Fleet struct {
 
 func (x *Fleet) Reset() {
 	*x = Fleet{}
-	mi := &file_domain_proto_msgTypes[6]
+	mi := &file_domain_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1074,7 +1302,7 @@ func (x *Fleet) String() string {
 func (*Fleet) ProtoMessage() {}
 
 func (x *Fleet) ProtoReflect() protoreflect.Message {
-	mi := &file_domain_proto_msgTypes[6]
+	mi := &file_domain_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1087,7 +1315,7 @@ func (x *Fleet) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Fleet.ProtoReflect.Descriptor instead.
 func (*Fleet) Descriptor() ([]byte, []int) {
-	return file_domain_proto_rawDescGZIP(), []int{6}
+	return file_domain_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *Fleet) GetName() string {
@@ -1137,7 +1365,7 @@ type GroupLayout struct {
 
 func (x *GroupLayout) Reset() {
 	*x = GroupLayout{}
-	mi := &file_domain_proto_msgTypes[7]
+	mi := &file_domain_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1149,7 +1377,7 @@ func (x *GroupLayout) String() string {
 func (*GroupLayout) ProtoMessage() {}
 
 func (x *GroupLayout) ProtoReflect() protoreflect.Message {
-	mi := &file_domain_proto_msgTypes[7]
+	mi := &file_domain_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1162,7 +1390,7 @@ func (x *GroupLayout) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GroupLayout.ProtoReflect.Descriptor instead.
 func (*GroupLayout) Descriptor() ([]byte, []int) {
-	return file_domain_proto_rawDescGZIP(), []int{7}
+	return file_domain_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *GroupLayout) GetGroupId() string {
@@ -1221,7 +1449,7 @@ type State struct {
 
 func (x *State) Reset() {
 	*x = State{}
-	mi := &file_domain_proto_msgTypes[8]
+	mi := &file_domain_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1233,7 +1461,7 @@ func (x *State) String() string {
 func (*State) ProtoMessage() {}
 
 func (x *State) ProtoReflect() protoreflect.Message {
-	mi := &file_domain_proto_msgTypes[8]
+	mi := &file_domain_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1246,7 +1474,7 @@ func (x *State) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use State.ProtoReflect.Descriptor instead.
 func (*State) Descriptor() ([]byte, []int) {
-	return file_domain_proto_rawDescGZIP(), []int{8}
+	return file_domain_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *State) GetFleets() map[string]*Fleet {
@@ -1274,7 +1502,7 @@ var File_domain_proto protoreflect.FileDescriptor
 
 const file_domain_proto_rawDesc = "" +
 	"\n" +
-	"\fdomain.proto\x12\tfleetgrpc\x1a\x1fgoogle/protobuf/timestamp.proto\"\x87\x06\n" +
+	"\fdomain.proto\x12\tfleetgrpc\x1a\x1fgoogle/protobuf/timestamp.proto\"\xaa\x06\n" +
 	"\bInstance\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12&\n" +
 	"\fdisplay_name\x18\x02 \x01(\tH\x00R\vdisplayName\x88\x01\x01\x12&\n" +
@@ -1291,7 +1519,8 @@ const file_domain_proto_rawDesc = "" +
 	"\x05color\x18\v \x01(\tH\x06R\x05color\x88\x01\x01\x12\x1b\n" +
 	"\x06branch\x18\f \x01(\tH\aR\x06branch\x88\x01\x01\x12\x1a\n" +
 	"\bwarnings\x18\r \x03(\tR\bwarnings\x12\x1c\n" +
-	"\tautomated\x18\x1f \x01(\bR\tautomated\x12&\n" +
+	"\tautomated\x18\x1f \x01(\bR\tautomated\x12!\n" +
+	"\fworkflow_run\x18$ \x01(\tR\vworkflowRun\x12&\n" +
 	"\fkube_cluster\x18! \x01(\tH\bR\vkubeCluster\x88\x01\x01\x12\x1e\n" +
 	"\bkube_key\x18\" \x01(\tH\tR\akubeKey\x88\x01\x01\x12$\n" +
 	"\vlast_branch\x18# \x01(\tH\n" +
@@ -1307,7 +1536,7 @@ const file_domain_proto_rawDesc = "" +
 	"\a_branchB\x0f\n" +
 	"\r_kube_clusterB\v\n" +
 	"\t_kube_keyB\x0e\n" +
-	"\f_last_branchJ\x04\b\x0e\x10\x1fJ\x04\b \x10!\"\xbb\b\n" +
+	"\f_last_branchJ\x04\b\x0e\x10\x1fJ\x04\b \x10!\"\xee\b\n" +
 	"\rFleetSettings\x12*\n" +
 	"\x11claude_code_mount\x18\x01 \x01(\bR\x0fclaudeCodeMount\x12\x1f\n" +
 	"\vcodex_mount\x18\x02 \x01(\bR\n" +
@@ -1329,7 +1558,8 @@ const file_domain_proto_rawDesc = "" +
 	"\x14coder_workspace_name\x18\x10 \x01(\tH\x04R\x12coderWorkspaceName\x88\x01\x01\x12D\n" +
 	"\x10coder_parameters\x18\x11 \x03(\v2\x19.fleetgrpc.CoderParameterR\x0fcoderParameters\x12\x1b\n" +
 	"\tfleet_mcp\x18\x12 \x01(\bR\bfleetMcp\x12o\n" +
-	"\x19custom_mount_host_folders\x18\x13 \x03(\v24.fleetgrpc.FleetSettings.CustomMountHostFoldersEntryR\x16customMountHostFolders\x1aI\n" +
+	"\x19custom_mount_host_folders\x18\x13 \x03(\v24.fleetgrpc.FleetSettings.CustomMountHostFoldersEntryR\x16customMountHostFolders\x121\n" +
+	"\tworkflows\x18\x14 \x03(\v2\x13.fleetgrpc.WorkflowR\tworkflows\x1aI\n" +
 	"\x1bCustomMountHostFoldersEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\v\n" +
@@ -1337,7 +1567,36 @@ const file_domain_proto_rawDesc = "" +
 	"\x14_prefer_fleet_launchB\x11\n" +
 	"\x0f_coder_templateB\x0f\n" +
 	"\r_coder_presetB\x17\n" +
-	"\x15_coder_workspace_name\"\x88\x02\n" +
+	"\x15_coder_workspace_name\"\xcd\x01\n" +
+	"\bWorkflow\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1f\n" +
+	"\ventry_stage\x18\x02 \x01(\tR\n" +
+	"entryStage\x127\n" +
+	"\x06stages\x18\x03 \x03(\v2\x1f.fleetgrpc.Workflow.StagesEntryR\x06stages\x1aS\n" +
+	"\vStagesEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12.\n" +
+	"\x05value\x18\x02 \x01(\v2\x18.fleetgrpc.WorkflowStageR\x05value:\x028\x01\"\xe0\x03\n" +
+	"\rWorkflowStage\x12\x14\n" +
+	"\x05agent\x18\x01 \x01(\tR\x05agent\x12<\n" +
+	"\x06inputs\x18\x02 \x03(\v2$.fleetgrpc.WorkflowStage.InputsEntryR\x06inputs\x12O\n" +
+	"\rreturn_inputs\x18\x03 \x03(\v2*.fleetgrpc.WorkflowStage.ReturnInputsEntryR\freturnInputs\x12\x1b\n" +
+	"\tswitch_on\x18\x04 \x01(\tR\bswitchOn\x12<\n" +
+	"\x06routes\x18\x05 \x03(\v2$.fleetgrpc.WorkflowStage.RoutesEntryR\x06routes\x1a9\n" +
+	"\vInputsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a?\n" +
+	"\x11ReturnInputsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1aS\n" +
+	"\vRoutesEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12.\n" +
+	"\x05value\x18\x02 \x01(\v2\x18.fleetgrpc.WorkflowRouteR\x05value:\x028\x01\"\x80\x01\n" +
+	"\rWorkflowRoute\x12\x16\n" +
+	"\x06finish\x18\x01 \x01(\tR\x06finish\x12\x1b\n" +
+	"\treturn_to\x18\x02 \x01(\tR\breturnTo\x12\x1f\n" +
+	"\vmax_returns\x18\x03 \x01(\x05R\n" +
+	"maxReturns\x12\x19\n" +
+	"\bon_limit\x18\x04 \x01(\tR\aonLimit\"\x88\x02\n" +
 	"\x0eCoderParameter\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value\x12(\n" +
@@ -1358,7 +1617,7 @@ const file_domain_proto_rawDesc = "" +
 	"\acommand\x18\x02 \x01(\tR\acommand\x12#\n" +
 	"\rsystem_prompt\x18\x04 \x01(\tR\fsystemPrompt\x120\n" +
 	"\abackend\x18\x05 \x01(\x0e2\x16.fleetgrpc.BackendTypeR\abackend\x12!\n" +
-	"\fkube_cluster\x18\a \x01(\tR\vkubeClusterJ\x04\b\x03\x10\x04J\x04\b\x06\x10\a\"\xc8\x02\n" +
+	"\fkube_cluster\x18\a \x01(\tR\vkubeClusterJ\x04\b\x03\x10\x04J\x04\b\x06\x10\a\"\xe4\x02\n" +
 	"\aTrigger\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
 	"\x04type\x18\x02 \x01(\tR\x04type\x12\x1f\n" +
@@ -1375,7 +1634,8 @@ const file_domain_proto_rawDesc = "" +
 	"json_value\x18\n" +
 	" \x01(\tR\tjsonValue\x12\x1a\n" +
 	"\bdisabled\x18\v \x01(\bR\bdisabled\x12\x16\n" +
-	"\x06script\x18\f \x01(\tR\x06script\"\xa2\x01\n" +
+	"\x06script\x18\f \x01(\tR\x06script\x12\x1a\n" +
+	"\bworkflow\x18\r \x01(\tR\bworkflow\"\xa2\x01\n" +
 	"\x05Fleet\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
 	"\x06remote\x18\x02 \x01(\tR\x06remote\x124\n" +
@@ -1432,45 +1692,59 @@ func file_domain_proto_rawDescGZIP() []byte {
 }
 
 var file_domain_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_domain_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
+var file_domain_proto_msgTypes = make([]protoimpl.MessageInfo, 19)
 var file_domain_proto_goTypes = []any{
 	(InstanceStatus)(0),           // 0: fleetgrpc.InstanceStatus
 	(BackendType)(0),              // 1: fleetgrpc.BackendType
 	(*Instance)(nil),              // 2: fleetgrpc.Instance
 	(*FleetSettings)(nil),         // 3: fleetgrpc.FleetSettings
-	(*CoderParameter)(nil),        // 4: fleetgrpc.CoderParameter
-	(*LayoutPreset)(nil),          // 5: fleetgrpc.LayoutPreset
-	(*Agent)(nil),                 // 6: fleetgrpc.Agent
-	(*Trigger)(nil),               // 7: fleetgrpc.Trigger
-	(*Fleet)(nil),                 // 8: fleetgrpc.Fleet
-	(*GroupLayout)(nil),           // 9: fleetgrpc.GroupLayout
-	(*State)(nil),                 // 10: fleetgrpc.State
-	nil,                           // 11: fleetgrpc.FleetSettings.CustomMountHostFoldersEntry
-	nil,                           // 12: fleetgrpc.State.FleetsEntry
-	nil,                           // 13: fleetgrpc.State.GroupLayoutsEntry
-	(*timestamppb.Timestamp)(nil), // 14: google.protobuf.Timestamp
+	(*Workflow)(nil),              // 4: fleetgrpc.Workflow
+	(*WorkflowStage)(nil),         // 5: fleetgrpc.WorkflowStage
+	(*WorkflowRoute)(nil),         // 6: fleetgrpc.WorkflowRoute
+	(*CoderParameter)(nil),        // 7: fleetgrpc.CoderParameter
+	(*LayoutPreset)(nil),          // 8: fleetgrpc.LayoutPreset
+	(*Agent)(nil),                 // 9: fleetgrpc.Agent
+	(*Trigger)(nil),               // 10: fleetgrpc.Trigger
+	(*Fleet)(nil),                 // 11: fleetgrpc.Fleet
+	(*GroupLayout)(nil),           // 12: fleetgrpc.GroupLayout
+	(*State)(nil),                 // 13: fleetgrpc.State
+	nil,                           // 14: fleetgrpc.FleetSettings.CustomMountHostFoldersEntry
+	nil,                           // 15: fleetgrpc.Workflow.StagesEntry
+	nil,                           // 16: fleetgrpc.WorkflowStage.InputsEntry
+	nil,                           // 17: fleetgrpc.WorkflowStage.ReturnInputsEntry
+	nil,                           // 18: fleetgrpc.WorkflowStage.RoutesEntry
+	nil,                           // 19: fleetgrpc.State.FleetsEntry
+	nil,                           // 20: fleetgrpc.State.GroupLayoutsEntry
+	(*timestamppb.Timestamp)(nil), // 21: google.protobuf.Timestamp
 }
 var file_domain_proto_depIdxs = []int32{
-	14, // 0: fleetgrpc.Instance.created_at:type_name -> google.protobuf.Timestamp
+	21, // 0: fleetgrpc.Instance.created_at:type_name -> google.protobuf.Timestamp
 	0,  // 1: fleetgrpc.Instance.status:type_name -> fleetgrpc.InstanceStatus
 	1,  // 2: fleetgrpc.Instance.backend:type_name -> fleetgrpc.BackendType
-	5,  // 3: fleetgrpc.FleetSettings.layout_presets:type_name -> fleetgrpc.LayoutPreset
-	6,  // 4: fleetgrpc.FleetSettings.agents:type_name -> fleetgrpc.Agent
-	7,  // 5: fleetgrpc.FleetSettings.triggers:type_name -> fleetgrpc.Trigger
-	4,  // 6: fleetgrpc.FleetSettings.coder_parameters:type_name -> fleetgrpc.CoderParameter
-	11, // 7: fleetgrpc.FleetSettings.custom_mount_host_folders:type_name -> fleetgrpc.FleetSettings.CustomMountHostFoldersEntry
-	1,  // 8: fleetgrpc.Agent.backend:type_name -> fleetgrpc.BackendType
-	3,  // 9: fleetgrpc.Fleet.settings:type_name -> fleetgrpc.FleetSettings
-	2,  // 10: fleetgrpc.Fleet.instances:type_name -> fleetgrpc.Instance
-	12, // 11: fleetgrpc.State.fleets:type_name -> fleetgrpc.State.FleetsEntry
-	13, // 12: fleetgrpc.State.group_layouts:type_name -> fleetgrpc.State.GroupLayoutsEntry
-	8,  // 13: fleetgrpc.State.FleetsEntry.value:type_name -> fleetgrpc.Fleet
-	9,  // 14: fleetgrpc.State.GroupLayoutsEntry.value:type_name -> fleetgrpc.GroupLayout
-	15, // [15:15] is the sub-list for method output_type
-	15, // [15:15] is the sub-list for method input_type
-	15, // [15:15] is the sub-list for extension type_name
-	15, // [15:15] is the sub-list for extension extendee
-	0,  // [0:15] is the sub-list for field type_name
+	8,  // 3: fleetgrpc.FleetSettings.layout_presets:type_name -> fleetgrpc.LayoutPreset
+	9,  // 4: fleetgrpc.FleetSettings.agents:type_name -> fleetgrpc.Agent
+	10, // 5: fleetgrpc.FleetSettings.triggers:type_name -> fleetgrpc.Trigger
+	7,  // 6: fleetgrpc.FleetSettings.coder_parameters:type_name -> fleetgrpc.CoderParameter
+	14, // 7: fleetgrpc.FleetSettings.custom_mount_host_folders:type_name -> fleetgrpc.FleetSettings.CustomMountHostFoldersEntry
+	4,  // 8: fleetgrpc.FleetSettings.workflows:type_name -> fleetgrpc.Workflow
+	15, // 9: fleetgrpc.Workflow.stages:type_name -> fleetgrpc.Workflow.StagesEntry
+	16, // 10: fleetgrpc.WorkflowStage.inputs:type_name -> fleetgrpc.WorkflowStage.InputsEntry
+	17, // 11: fleetgrpc.WorkflowStage.return_inputs:type_name -> fleetgrpc.WorkflowStage.ReturnInputsEntry
+	18, // 12: fleetgrpc.WorkflowStage.routes:type_name -> fleetgrpc.WorkflowStage.RoutesEntry
+	1,  // 13: fleetgrpc.Agent.backend:type_name -> fleetgrpc.BackendType
+	3,  // 14: fleetgrpc.Fleet.settings:type_name -> fleetgrpc.FleetSettings
+	2,  // 15: fleetgrpc.Fleet.instances:type_name -> fleetgrpc.Instance
+	19, // 16: fleetgrpc.State.fleets:type_name -> fleetgrpc.State.FleetsEntry
+	20, // 17: fleetgrpc.State.group_layouts:type_name -> fleetgrpc.State.GroupLayoutsEntry
+	5,  // 18: fleetgrpc.Workflow.StagesEntry.value:type_name -> fleetgrpc.WorkflowStage
+	6,  // 19: fleetgrpc.WorkflowStage.RoutesEntry.value:type_name -> fleetgrpc.WorkflowRoute
+	11, // 20: fleetgrpc.State.FleetsEntry.value:type_name -> fleetgrpc.Fleet
+	12, // 21: fleetgrpc.State.GroupLayoutsEntry.value:type_name -> fleetgrpc.GroupLayout
+	22, // [22:22] is the sub-list for method output_type
+	22, // [22:22] is the sub-list for method input_type
+	22, // [22:22] is the sub-list for extension type_name
+	22, // [22:22] is the sub-list for extension extendee
+	0,  // [0:22] is the sub-list for field type_name
 }
 
 func init() { file_domain_proto_init() }
@@ -1480,15 +1754,15 @@ func file_domain_proto_init() {
 	}
 	file_domain_proto_msgTypes[0].OneofWrappers = []any{}
 	file_domain_proto_msgTypes[1].OneofWrappers = []any{}
-	file_domain_proto_msgTypes[2].OneofWrappers = []any{}
-	file_domain_proto_msgTypes[8].OneofWrappers = []any{}
+	file_domain_proto_msgTypes[5].OneofWrappers = []any{}
+	file_domain_proto_msgTypes[11].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_domain_proto_rawDesc), len(file_domain_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   12,
+			NumMessages:   19,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

@@ -1,0 +1,37 @@
+name: Review brief
+entry_stage: summarize
+
+stages:
+  summarize:
+    agent: summarizer
+    inputs:
+      event: run.trigger_payload
+    return_inputs:
+      submission: previous.summarize.output
+      code_review: previous.code_review.output
+      test_review: previous.test_review.output
+      review: previous.combine.output
+
+  code_review:
+    agent: code-reviewer
+    inputs:
+      submission: stages.summarize.output
+
+  test_review:
+    agent: test-reviewer
+    inputs:
+      submission: stages.summarize.output
+
+  combine:
+    agent: review-combiner
+    inputs:
+      submission: stages.summarize.output
+      code_review: stages.code_review.output
+      test_review: stages.test_review.output
+    switch_on: output.decision
+    routes:
+      approve: { finish: succeeded }
+      reject:
+        return_to: summarize
+        max_returns: 2
+        on_limit: needs_attention

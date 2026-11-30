@@ -128,8 +128,9 @@ type Trigger struct {
 	// interpreted per type (struct composition via a flat record).
 	Type TriggerType `json:"type"`
 
-	// AgentNames are the agents this trigger activates (each must name an Agent
-	// in the same fleet). At least one is required.
+	// Workflow is the named workflow this trigger starts.
+	Workflow string `json:"workflow,omitempty"`
+	// AgentNames are the direct targets when Workflow is empty.
 	AgentNames []string `json:"agentNames,omitempty"`
 
 	// Prompt is fed to the activated agents (into ${PROMPT}).
@@ -247,14 +248,21 @@ func (s FleetSettings) NormalizeAgents(in []Agent) ([]Agent, error) {
 // names and returns its canonical form. Fields not relevant to the trigger's
 // type are cleared so the persisted record stays clean (e.g. a schedule trigger
 // never carries stale webhook fields).
-func NormalizeTrigger(t Trigger, agentNames map[string]struct{}) (Trigger, error) {
+func NormalizeTrigger(t Trigger, agentNames map[string]struct{}, workflows ...Workflow) (Trigger, error) {
 	t.Name = strings.TrimSpace(t.Name)
 	if t.Name == "" {
 		return Trigger{}, fmt.Errorf("trigger name is empty")
 	}
 
 	// Validate + dedup the agent references.
-	if len(t.AgentNames) == 0 {
+	if t.Workflow != "" {
+		if len(t.AgentNames) > 0 {
+			return Trigger{}, fmt.Errorf("trigger %q must select either a workflow or agents", t.Name)
+		}
+		if _, ok := FindWorkflow(workflows, t.Workflow); !ok {
+			return Trigger{}, fmt.Errorf("trigger %q references unknown workflow %q", t.Name, t.Workflow)
+		}
+	} else if len(t.AgentNames) == 0 {
 		return Trigger{}, fmt.Errorf("trigger %q activates no agents", t.Name)
 	}
 	seenAgent := make(map[string]struct{}, len(t.AgentNames))
@@ -273,7 +281,7 @@ func NormalizeTrigger(t Trigger, agentNames map[string]struct{}) (Trigger, error
 		seenAgent[name] = struct{}{}
 		agents = append(agents, name)
 	}
-	if len(agents) == 0 {
+	if len(agents) == 0 && t.Workflow == "" {
 		return Trigger{}, fmt.Errorf("trigger %q activates no agents", t.Name)
 	}
 	t.AgentNames = agents
@@ -337,7 +345,7 @@ func NormalizeTrigger(t Trigger, agentNames map[string]struct{}) (Trigger, error
 // NormalizeTriggers validates every trigger against the agents it may reference
 // and returns the normalized list (input order preserved). Duplicate trigger
 // names are rejected. agents is the fleet's (already-normalized) agent list.
-func NormalizeTriggers(in []Trigger, agents []Agent) ([]Trigger, error) {
+func NormalizeTriggers(in []Trigger, agents []Agent, workflows ...Workflow) ([]Trigger, error) {
 	if len(in) == 0 {
 		return nil, nil
 	}
@@ -351,7 +359,7 @@ func NormalizeTriggers(in []Trigger, agents []Agent) ([]Trigger, error) {
 	out := make([]Trigger, 0, len(in))
 	seen := make(map[string]struct{}, len(in))
 	for _, raw := range in {
-		norm, err := NormalizeTrigger(raw, agentNames)
+		norm, err := NormalizeTrigger(raw, agentNames, workflows...)
 		if err != nil {
 			return nil, err
 		}

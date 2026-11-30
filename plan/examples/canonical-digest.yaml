@@ -1,0 +1,7 @@
+name: Canonical digest
+entry_stage: digest
+stages:
+  digest:
+    agent: checksum
+    inputs:
+      document: run.trigger_payload

@@ -197,6 +197,18 @@ func (fleetPage *fleetPage) appendAutomationRows(name string, f *fleet.Fleet) {
 		}
 		fleetPage.rows = append(fleetPage.rows, row{kind: rowNewAgent, fleetName: name})
 	}
+	fleetPage.appendWorkflowRows(name, f)
+}
+
+func (fleetPage *fleetPage) appendWorkflowRows(name string, f *fleet.Fleet) {
+	fleetPage.rows = append(fleetPage.rows, row{kind: rowAutomationWorkflows, fleetName: name})
+	if fleetPage.autoCollapsed["workflow:"+name] {
+		return
+	}
+	for i := range f.Settings.Workflows {
+		fleetPage.rows = append(fleetPage.rows, row{kind: rowWorkflow, fleetName: name, autoIdx: i})
+	}
+	fleetPage.rows = append(fleetPage.rows, row{kind: rowNewWorkflow, fleetName: name})
 }
 
 func (fleetPage *fleetPage) triggersCollapsed(fleet string) bool {

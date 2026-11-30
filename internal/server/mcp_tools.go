@@ -130,23 +130,26 @@ func registerMCPTools(srv *mcp.Server, s *service) {
 	// --- automation (agents & triggers) ---
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "fleet_automation_list",
-		Description: "Read a fleet's automation config: its agents (automation workers) and triggers (what fires them). Returns {agents, triggers}; each agent also says how many of its runs are queued and running, and login: why the automation login check refuses its firings (a Kubernetes agent whose tool was never logged in for the fleet on its cluster), absent when they may run.",
+		Description: "Read a fleet's automation agents, workflows and triggers. Returns the definitions and references; each agent also says how many of its runs are queued and running, and login: why the automation login check refuses its firings (a Kubernetes agent whose tool was never logged in for the fleet on its cluster), absent when they may run.",
 	}, s.mcpAutomationList)
+	mcp.AddTool(srv, &mcp.Tool{Name: "fleet_workflow_apply", Description: "Create or update a named workflow using its YAML definition and the fleet's existing agents."}, s.mcpWorkflowApply)
+	mcp.AddTool(srv, &mcp.Tool{Name: "fleet_workflow_delete", Description: "Remove a workflow definition from a fleet. Triggers referencing it must be updated first."}, s.mcpWorkflowDelete)
+
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "fleet_agent_create",
 		Description: "Create an automation agent in a fleet: a worker definition (launch command, system prompt, env backend or Kubernetes cluster) that triggers activate. Returns the fleet's resulting automation config.",
 	}, s.mcpAgentCreate)
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "fleet_agent_update",
-		Description: "Update an existing automation agent. Only the fields you pass change (omit one to keep its current value); use new_name to rename (trigger references follow). Returns the resulting automation config.",
+		Description: "Update an existing automation agent. Only the fields you pass change (omit one to keep its current value); use new_name to rename (trigger and workflow references follow). Returns the resulting automation config.",
 	}, s.mcpAgentUpdate)
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "fleet_agent_delete",
-		Description: "Delete an automation agent. Fails if a trigger still references it — detach it from that trigger first. Returns the resulting automation config.",
+		Description: "Delete an automation agent. Fails if a trigger or workflow still references it — detach it from that trigger first. Returns the resulting automation config.",
 	}, s.mcpAgentDelete)
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "fleet_trigger_create",
-		Description: "Create an automation trigger in a fleet: it activates one or more agents (with a prompt) on a cron schedule, a gateway webhook event, or a cron-polled bash command that exits zero. Returns the fleet's resulting automation config.",
+		Description: "Create an automation trigger in a fleet: it starts a named workflow or activates one or more agents (with a prompt) on a cron schedule, a gateway webhook event, or a cron-polled bash command that exits zero. Returns the fleet's resulting automation config.",
 	}, s.mcpTriggerCreate)
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "fleet_trigger_update",
