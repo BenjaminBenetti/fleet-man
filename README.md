@@ -246,6 +246,8 @@ instances and their sessions, automation and workflows, port forwards, clusters,
 the armada and every setting. It talks to the same daemon, so a TUI and a GUI
 can be open side by side, and sessions and their pane layouts are shared.
 
+![Terminals docked above the workflow editor](docs/gui/workspace.png)
+
 - **Docking.** Every view is a panel: drag its tab to split, stack or float it,
   or pop it out into a window of its own. Arrangements are kept per daemon, and
   can be saved under a name (`Ctrl+Shift+P` → *Save layout…*).

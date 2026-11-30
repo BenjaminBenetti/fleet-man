@@ -222,11 +222,27 @@ function Canvas(p: GraphProps) {
   const edges = useMemo(() => buildEdges(p.workflow), [p.workflow]);
   const count = Object.keys(p.workflow.stages).length;
   const ready = useNodesInitialized();
+  // The whole graph shows until the user moves the view.
+  const moved = useRef(false);
+  const arranged = !Object.keys(p.positions ?? {}).length;
   useEffect(() => {
     if (!ready || !count) return;
+    moved.current = false;
     const t = setTimeout(() => void flow.fitView({ ...FIT, duration: 200 }), 30);
     return () => clearTimeout(t);
-  }, [p.workflow.name, count, ready]);
+  }, [p.workflow.name, count, ready, arranged]);
+  useEffect(() => {
+    let t: ReturnType<typeof setTimeout> | undefined;
+    const size = new ResizeObserver(() => {
+      clearTimeout(t);
+      t = setTimeout(() => !moved.current && void flow.fitView(FIT), 60);
+    });
+    size.observe(wrap.current!);
+    return () => {
+      clearTimeout(t);
+      size.disconnect();
+    };
+  }, []);
 
   const point = (e: { clientX: number; clientY: number }) => flow.screenToFlowPosition({ x: e.clientX, y: e.clientY });
   const valid = (c: Connection | Edge) => !p.canConnect || p.canConnect(c.source === TRIGGER ? "" : c.source, c.target, c.sourceHandle === "loop");
@@ -256,6 +272,7 @@ function Canvas(p: GraphProps) {
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
         onNodesChange={onNodesChange}
+        onMoveEnd={(e) => e && (moved.current = true)}
         onNodeDragStop={(_e, _n, moved) => p.onMove?.(Object.fromEntries(moved.map((n) => [n.id, n.position])))}
         onNodeClick={(_e, n) => n.id !== TRIGGER && p.onSelect?.(n.id)}
         onPaneClick={() => p.onSelect?.(undefined)}
