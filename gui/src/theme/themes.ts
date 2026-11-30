@@ -56,12 +56,13 @@ export const THEMES: readonly ThemeSpec[] = [
       family: "Gruvbox", dark: false, border: "#d5c4a1", fg: "#3c3836", muted: "#7c6f64", accent: "#af3a03",
       red: "#9d0006", orange: "#af3a03", yellow: "#b57614", green: "#79740e", cyan: "#427b58", blue: "#076678", purple: "#8f3f71", pink: "#b16286",
     };
-    const darkAnsi = (bg: string) => ansi(`${bg} #cc241d #98971a #d79921 #458588 #b16286 #689d6a #a89984 #928374 #fb4934 #b8bb26 #fabd2f #83a598 #d3869b #8ec07c #ebdbb2`);
+    const darkAnsi = (bg: string, red = "#cc241d", brightRed = "#fb4934") => ansi(`${bg} ${red} #98971a #d79921 #458588 #b16286 #689d6a #a89984 #928374 ${brightRed} #b8bb26 #fabd2f #83a598 #d3869b #8ec07c #ebdbb2`);
     const lightAnsi = (bg: string) => ansi(`${bg} #cc241d #98971a #d79921 #458588 #b16286 #689d6a #7c6f64 #928374 #9d0006 #79740e #b57614 #076678 #8f3f71 #427b58 #3c3836`);
     return [
       { id: "gruvbox-dark-hard", name: "Gruvbox Dark Hard", description: "Higher contrast, warm gray & orange", ...dark, bg: "#1d2021", panel: "#222425", card: "#282828", ansi: darkAnsi("#1d2021") },
       { id: "gruvbox-dark", name: "Gruvbox Dark Medium", description: "Default contrast, warm gray & orange", ...dark, bg: "#282828", panel: "#2e2c2b", card: "#32302f", ansi: darkAnsi("#282828") },
-      { id: "gruvbox-dark-soft", name: "Gruvbox Dark Soft", description: "Lower contrast, warm gray & orange", ...dark, bg: "#32302f", panel: "#383533", card: "#3c3836", border: "#5a524c", ansi: darkAnsi("#32302f") },
+      // Pinker reds: the palette's own are harsh on this background, and dim.
+      { id: "gruvbox-dark-soft", name: "Gruvbox Dark Soft", description: "Lower contrast, warm gray & orange", ...dark, bg: "#32302f", panel: "#383533", card: "#3c3836", border: "#5a524c", ansi: darkAnsi("#32302f", "#e2686f", "#f7858b") },
       { id: "gruvbox-light-hard", name: "Gruvbox Light Hard", description: "Higher contrast, warm cream & orange", ...light, bg: "#f9f5d7", panel: "#f6efcb", card: "#fdfae6", ansi: lightAnsi("#f9f5d7") },
       { id: "gruvbox-light", name: "Gruvbox Light Medium", description: "Default contrast, warm cream & orange", ...light, bg: "#fbf1c7", panel: "#f2e5bc", card: "#fdf6d8", ansi: lightAnsi("#fbf1c7") },
       { id: "gruvbox-light-soft", name: "Gruvbox Light Soft", description: "Lower contrast, warm cream & orange", ...light, bg: "#f2e5bc", panel: "#ebdbb2", card: "#f7edcb", border: "#cdbb96", ansi: lightAnsi("#f2e5bc") },

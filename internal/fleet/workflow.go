@@ -13,6 +13,8 @@ import (
 )
 
 // A stage's named inputs are its forward edges. Returns are the only cycles.
+// Stages start when their inputs are there: the entry stage, and those that only
+// read the trigger payload, start with the run.
 type Workflow struct {
 	Name       string                   `json:"name" yaml:"name"`
 	EntryStage string                   `json:"entry_stage" yaml:"entry_stage"`
@@ -112,7 +114,9 @@ func (w Workflow) Validate(agents []Agent) error {
 		if _, ok := FindAgent(agents, st.Agent); !ok {
 			return fmt.Errorf("stage %s: unknown agent %q", id, st.Agent)
 		}
+		connected := id == w.EntryStage
 		for k, ref := range st.Inputs {
+			connected = true
 			if strings.TrimSpace(k) == "" {
 				return fmt.Errorf("stage %s: empty input name", id)
 			}
@@ -130,8 +134,8 @@ func (w Workflow) Validate(agents []Agent) error {
 				return fmt.Errorf("cycle between stages %s and %s", src, id)
 			}
 		}
-		if !w.Ancestors(id)[w.EntryStage] {
-			return fmt.Errorf("stage %s is unreachable from entry %s", id, w.EntryStage)
+		if !connected {
+			return fmt.Errorf("stage %s has no inputs: let it read another stage's result or the trigger payload", id)
 		}
 		for k, ref := range st.ReturnInputs {
 			if _, dup := st.Inputs[k]; dup || strings.TrimSpace(k) == "" {

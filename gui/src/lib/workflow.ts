@@ -68,6 +68,9 @@ export function levels(w: Workflow): string[][] {
   return out.map((l) => l ?? []);
 }
 
+/** The stages that start with the run: they read no other stage's result. */
+export const starts = (w: Workflow) => levels(w)[0] ?? [];
+
 export const stageOrder = (w: Workflow) => levels(w).flat();
 
 /** The stages that may read a stage's result. */

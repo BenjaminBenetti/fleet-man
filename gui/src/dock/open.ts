@@ -4,13 +4,13 @@ import { openPanel, panelId, type OpenOptions } from "./dock";
 
 let n = Date.now() % 100000;
 
-export const openExplorer = () => openPanel("explorer", {}, "Explorer");
-export const openDashboard = () => openPanel("dashboard", {}, "Dashboard");
-export const openInspector = () => openPanel("inspector", {}, "Inspector");
-export const openActivity = () => openPanel("activity", {}, "Activity");
-export const openPorts = () => openPanel("ports", {}, "Port forwards");
-export const openArmada = () => openPanel("armada", {}, "Armada");
-export const openSettings = (section?: string) => openPanel("settings", { section }, "Settings");
+export const openExplorer = (o?: OpenOptions) => openPanel("explorer", {}, "Explorer", o);
+export const openDashboard = (o?: OpenOptions) => openPanel("dashboard", {}, "Dashboard", o);
+export const openInspector = (o?: OpenOptions) => openPanel("inspector", {}, "Inspector", o);
+export const openActivity = (o?: OpenOptions) => openPanel("activity", {}, "Activity", o);
+export const openPorts = (o?: OpenOptions) => openPanel("ports", {}, "Port forwards", o);
+export const openArmada = (o?: OpenOptions) => openPanel("armada", {}, "Armada", o);
+export const openSettings = (section?: string, o?: OpenOptions) => openPanel("settings", { section }, "Settings", o);
 export const openFleet = (fleet: string, section?: string) => openPanel("fleet", { fleet, section }, `${fleet} settings`);
 export const openAutomation = (fleet: string, o?: OpenOptions) => openPanel("automation", { fleet }, `${fleet} automation`, o);
 

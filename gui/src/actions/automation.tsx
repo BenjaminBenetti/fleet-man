@@ -8,6 +8,7 @@ import { notify } from "../store/ui";
 import { confirm, type MenuItem } from "../ui/overlay";
 import { KeyRound, History, Pause, Play, ScrollText, Trash2 } from "lucide-react";
 import { openAutomationItem, openRuns, openTriggerLogs, openWorkflow } from "../dock/open";
+import { startRun } from "../panels/runs";
 import { createInstance } from "./instances";
 import { openGroup } from "./sessions";
 import { groupOf } from "../lib/sessions";
@@ -79,7 +80,7 @@ export function itemMenu(fleet: string, list: List, name: string): MenuItem[] {
         ]
       : []),
     ...(a ? [{ label: "Log in", icon: <KeyRound size={14} />, hint: "L", disabled: !agentStatus(data().automation, fleet, name)?.login, run: () => void logIn(fleet, a) }] : []),
-    ...(list === "workflows" ? [{ label: "Runs", icon: <History size={14} />, hint: "H", run: () => openRuns(fleet, name) }] : []),
+    ...(list === "workflows" ? [{ label: "Run…", icon: <Play size={14} />, run: () => startRun(fleet, name) }, { label: "Runs", icon: <History size={14} />, hint: "H", run: () => openRuns(fleet, name) }] : []),
     { separator: true },
     { label: "Delete…", icon: <Trash2 size={14} />, hint: "d", danger: true, run: () => void deleteItem(fleet, kindOf(list), name) },
   ];

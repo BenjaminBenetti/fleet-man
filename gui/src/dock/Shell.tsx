@@ -2,9 +2,10 @@ import { DockviewReact, type DockviewReadyEvent, type IDockviewHeaderActionsProp
 import "dockview-react/dist/styles/dockview.css";
 import { AppWindow, Bot, Columns2, ExternalLink, Maximize2, Minimize2, PanelBottom, Plus, Rows2, SquareTerminal, X, type LucideIcon } from "lucide-react";
 import { Activity as ActivityIcon, FileText, Folder, Info, LayoutDashboard, Network, Play, Settings, Ship, Workflow, FolderTree } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ComponentType } from "react";
 import { openInstance } from "../actions/instances";
+import { openItems } from "../actions/menus";
 import { openGroup, openSessionGroup, groupsOf } from "../actions/sessions";
 import { commands } from "../commands";
 import { colorVar, displayName, isRunning } from "../lib/instance";
@@ -16,7 +17,7 @@ import { detachPane, groupController } from "../term/group";
 import { Button, cx, Dot, IconButton, Kbd } from "../ui/basic";
 import { dragged, endDrag } from "../ui/dnd";
 import { installTooltips, openMenu, type MenuItem } from "../ui/overlay";
-import { dockApi, dockPanel, floatPanel, holdUnload, kindOf, popout, requestClose, restoreDock, setDockApi, storeDock, switchLayout, type PanelKind } from "./dock";
+import { dockApi, dockPanel, floatPanel, holdUnload, kindOf, popout, requestClose, restoreDock, setDockApi, storeDock, switchLayout, type OpenOptions, type PanelKind } from "./dock";
 import { PANELS } from "./registry";
 import { splitPane } from "../panels/group";
 
@@ -113,25 +114,42 @@ function GroupActions({ activePanel, api, group }: IDockviewHeaderActionsProps) 
   );
 }
 
-function AddTab({ group }: IDockviewHeaderActionsProps) {
-  return <IconButton size="sm" className="add-tab" tip="Open…" icon={<Plus size={14} />} onClick={(e) => openMenu(e.currentTarget, addMenu(group.activePanel?.id))} />;
+function AddTab({ group, activePanel }: IDockviewHeaderActionsProps) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const active = activePanel?.id;
+  useEffect(() => {
+    const bar = ref.current?.closest(".dv-tabs-and-actions-container")?.querySelector<HTMLElement>(".dv-tabs-container");
+    const win = bar?.ownerDocument.defaultView;
+    if (!bar || !win) return;
+    // The active tab stays in view, whatever room the bar has.
+    const show = () => {
+      const tab = bar.querySelector<HTMLElement>(":scope > .dv-active-tab");
+      if (!tab) return;
+      const end = tab.offsetLeft + tab.offsetWidth - bar.clientWidth;
+      bar.scrollLeft = Math.min(tab.offsetLeft, Math.max(end, bar.scrollLeft));
+    };
+    const sized = new win.ResizeObserver(show);
+    sized.observe(bar);
+    const timer = setTimeout(show, 0);
+    return () => {
+      sized.disconnect();
+      clearTimeout(timer);
+    };
+  }, [group, active]);
+  return (
+    <span ref={ref}>
+      <IconButton size="sm" className="add-tab" tip="Open…" icon={<Plus size={14} />} onClick={(e) => openMenu(e.currentTarget, addMenu({ into: group.id }))} />
+    </span>
+  );
 }
 
-/** What a tab bar's + offers. */
-function addMenu(beside: string | undefined): MenuItem[] {
+/** What a tab bar's + offers, all of it opening in that tab bar. */
+function addMenu(at: OpenOptions): MenuItem[] {
   const fleets = Object.values(ui().prefsLoaded ? (useData.getState().state?.fleets ?? {}) : {}).sort((a, b) => (a.name < b.name ? -1 : 1));
-  const o = beside ? { beside, direction: "within" as const } : undefined;
   return [
-    ...fleets.slice(0, 12).map((f) => ({
-      label: f.name,
-      items: f.instances.length
-        ? f.instances.map((i) => ({ label: i.displayName || i.name, run: () => openInstance({ fleet: f.name, instance: i.name }, o) }))
-        : [{ label: "No instances", disabled: true }],
-    })),
+    ...fleets.map((f) => ({ label: f.name, icon: <Folder size={14} />, items: openItems(f, at) })),
     { separator: true },
-    ...commands()
-      .filter((c) => c.panel)
-      .map((c) => ({ label: c.title, icon: c.icon, hint: c.keys, run: c.run })),
+    ...commands().flatMap((c) => (c.panel ? { label: c.title, icon: c.icon, hint: c.keys, run: () => c.panel?.(at) } : [])),
   ];
 }
 
@@ -193,9 +211,8 @@ export function Dock() {
       const d = "dataTransfer" in ev.nativeEvent ? dragged(ev.nativeEvent) : undefined;
       endDrag();
       if (!d) return;
-      const beside = ev.group?.activePanel?.id;
       const direction = ({ left: "left", right: "right", top: "above", bottom: "below", center: "within" } as const)[ev.position];
-      const at = beside ? { beside, direction } : {};
+      const at = ev.group ? { into: ev.group.id, direction } : {};
       if (d.kind === "instance") d.refs.forEach((r) => openInstance(r, at));
       if (d.kind === "session") {
         const g = groupsOf(d.ref).find((x) => x.id === d.group && x.grouped === d.grouped);

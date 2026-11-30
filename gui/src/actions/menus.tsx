@@ -5,20 +5,20 @@ import type { KeyboardEvent } from "react";
 import { copyText, host } from "../api/host";
 import type { Fleet } from "../api/proto.gen";
 import { openAutomation, openFleet, openWorkflow } from "../dock/open";
-import { INSTANCE_COLORS, colorVar, isBusy, isRunning, isStopped, parseRef, prTag, refKey, type Ref } from "../lib/instance";
-import type { SessionGroup } from "../lib/sessions";
+import { INSTANCE_COLORS, STATUS, colorVar, displayName, isBusy, isRunning, isStopped, parseRef, prTag, refKey, type Ref } from "../lib/instance";
+import { groupLabel, type SessionGroup } from "../lib/sessions";
 import { currentInstance, data, instanceIn } from "../store/data";
 import { attempt, notify, setPrefs, ui, useUI, type Selection } from "../store/ui";
 import { newFleet } from "../dialogs/newFleet";
 import { confirm, prompt, type MenuItem } from "../ui/overlay";
 import { bridge } from "../api/client";
 import {
-  cloneInstance, copyIn, deleteFleet, deleteInstances, editInstance, newInstance, newSession, openBrowser, openEditor, openInstance, openPr, openTerminal, plainShell, portForward, quickSession, rebuildInstance, refresh,
+  cloneInstance, copyIn, deleteFleet, deleteInstances, editInstance, needsRecovery, newInstance, newSession, openBrowser, openEditor, openInstance, openPr, openTerminal, plainShell, portForward, quickSession, rebuildInstance, refresh,
   setColor, shipPr, showLogs, startInstance, stopInstance, tagInstance, toggleInstance,
 } from "./instances";
 import { deleteGroup, groupIsOpen, groupsOf, openSessionGroup, renameGroup } from "./sessions";
-import { closePanels } from "../dock/dock";
-
+import { closePanels, type OpenOptions } from "../dock/dock";
+import { Dot } from "../ui/basic";
 
 /** Instances an action applies to: the marked ones when it was asked on one of them. */
 export function targetsOf(r: Ref): Ref[] {
@@ -28,8 +28,8 @@ export function targetsOf(r: Ref): Ref[] {
 
 const each = (refs: Ref[], fn: (r: Ref) => void) => () => refs.forEach(fn);
 
-export function instanceMenu(r: Ref): MenuItem[] {
-  const refs = targetsOf(r);
+/** `refs` are the instances it acts on. */
+export function instanceMenu(r: Ref, refs = targetsOf(r)): MenuItem[] {
   const i = instanceIn(data().state, r);
   if (!i) return [];
   if (refs.length > 1) {
@@ -154,6 +154,36 @@ export function toggleAuto(fleet: string): void {
 
 export function toggleFocus(fleet: string): void {
   useUI.setState({ focusFleet: ui().focusFleet === fleet ? undefined : fleet });
+}
+
+/** The instances of a fleet, and the sessions of each, to open in a place. */
+export function openItems(f: Fleet, at: OpenOptions): MenuItem[] {
+  if (!f.instances.length) return [{ label: "No instances", disabled: true }];
+  return f.instances.map((i) => {
+    const r = { fleet: f.name, instance: i.name };
+    const item = { label: displayName(i), icon: <Dot tone={STATUS[i.status].tone} />, hint: isRunning(i) ? undefined : STATUS[i.status].word };
+    return needsRecovery(r, i) ? { ...item, run: () => openInstance(r) } : { ...item, items: sessionItems(r, at) };
+  });
+}
+
+function sessionItems(r: Ref, at: OpenOptions): MenuItem[] {
+  const i = currentInstance(r);
+  const running = isRunning(i);
+  return [
+    ...(running ? groupsOf(r) : []).map((g) => {
+      const open = groupIsOpen(r, g);
+      return {
+        label: `${groupLabel(g)}${g.shipUrl ? " 🚢" : ""}`,
+        icon: open ? <Dot tone="success" /> : <SquareTerminal size={14} />,
+        hint: g.dead ? "saved" : open ? "open" : undefined,
+        tip: g.dead ? "Saved, not running: opening it starts it again" : open ? "Moves it here" : undefined,
+        run: () => openSessionGroup(r, g, at),
+      };
+    }),
+    ...(isStopped(i) ? [{ label: "Start", icon: <Play size={14} />, run: () => void startInstance(r) }] : []),
+    { separator: true },
+    { label: "New session…", icon: <Plus size={14} />, ...(running ? {} : { disabled: true, tip: "The instance is not running" }), run: () => newSession(r, at) },
+  ];
 }
 
 export function sessionMenu(r: Ref, g: SessionGroup): MenuItem[] {

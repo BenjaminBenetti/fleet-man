@@ -7,7 +7,7 @@ import {
 import "@xyflow/react/dist/style.css";
 import { Bot, CornerDownLeft, Flag, GitFork, Zap } from "lucide-react";
 import { memo, useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent, type ReactNode } from "react";
-import type { Workflow } from "../api/proto.gen";
+import type { Workflow, WorkflowStage } from "../api/proto.gen";
 import * as wf from "../lib/workflow";
 import { cx, Spinner } from "../ui/basic";
 import { dragged } from "../ui/dnd";
@@ -192,6 +192,9 @@ function buildEdges(w: Workflow): Edge[] {
   return out;
 }
 
+const fed = (s: WorkflowStage) => Object.values(s.inputs).includes(wf.PAYLOAD);
+const middle = (at: number[]) => (at.length ? (Math.min(...at) + Math.max(...at)) / 2 : 0);
+
 function Canvas(p: GraphProps) {
   const flow = useReactFlow();
   const wrap = useRef<HTMLDivElement>(null);
@@ -212,7 +215,7 @@ function Canvas(p: GraphProps) {
       } satisfies StageData,
     }));
     if (nodes.length) {
-      const at = p.positions?.[TRIGGER] ?? { x: Math.min(...nodes.map((n) => n.position.x)) - 220, y: (nodes.find((n) => n.id === p.workflow.entryStage)?.position.y ?? 0) + 14 };
+      const at = p.positions?.[TRIGGER] ?? { x: Math.min(...nodes.map((n) => n.position.x)) - 220, y: middle(nodes.filter((n) => fed(p.workflow.stages[n.id]!)).map((n) => n.position.y)) + 14 };
       nodes.push({ id: TRIGGER, type: "trigger", position: at, data: {}, draggable: !!p.onMove, deletable: false, selectable: false });
     }
     return nodes;

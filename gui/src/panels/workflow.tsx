@@ -364,7 +364,7 @@ export function WorkflowPanel({ params, api }: IDockviewPanelProps<{ fleet: stri
               <Field label="Workflow name" hint={base ? "Triggers name it, so it stays" : undefined}>
                 <Input value={draft.name} disabled={!!base} placeholder="workflow-name" maxLength={1024} onValue={(v) => setDraft({ ...draft, name: v })} />
               </Field>
-              <p className="muted">{Object.keys(draft.stages).length === 1 ? "1 stage" : `${Object.keys(draft.stages).length} stages`}{draft.entryStage && `, starting with ${draft.entryStage}`}. Select one to edit it.</p>
+              <p className="muted">{Object.keys(draft.stages).length === 1 ? "1 stage" : `${Object.keys(draft.stages).length} stages`}{draft.entryStage && `, starting with ${wf.starts(draft).join(", ")}`}. Select one to edit it.</p>
               <p className="faint">Drag from a stage's right edge to send its result on, or from its lower edge to loop back to an earlier stage. Dropping on the empty canvas adds a stage.</p>
             </div>
           )}

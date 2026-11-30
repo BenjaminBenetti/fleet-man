@@ -56,10 +56,10 @@ export function setDockApi(a: DockviewApi): void {
  * the grid would share the space out between all of them. */
 function keepSides(a: DockviewApi): void {
   const width = new Map<string, number>();
-  const sides = () => ["explorer", "inspector"].flatMap((k) => a.getPanel(k)?.group ?? []).filter((g) => g.api.location.type === "grid" && !isMain(g));
+  const sides = () => ["explorer", "inspector"].flatMap((k) => a.getPanel(k)?.group ?? []).filter((g) => g.api.location.type === "grid" && isSidebar(g));
   const remember = () => sides().forEach((g) => g.api.width > 0 && width.set(g.id, g.api.width));
   const restore = () => {
-    if (!a.groups.some((g) => g.api.location.type === "grid" && isMain(g))) return;
+    if (!a.groups.some((g) => g.api.location.type === "grid" && !isSidebar(g))) return;
     for (const g of sides()) {
       const w = width.get(g.id);
       if (w && Math.abs(w - g.api.width) > 1) g.api.setSize({ width: w });
@@ -86,8 +86,16 @@ let rememberSides = (): void => undefined;
 
 export const kindOf = (p: IDockviewPanel | { id: string }): PanelKind => p.id.split("|", 1)[0] as PanelKind;
 
+/** A group that a side panel started: it stays one with other tabs added. */
+function isSidebar(g: DockviewGroupPanel): boolean {
+  const first = g.panels[0];
+  return !!first && kindOf(first) in SIDE;
+}
+
+/** Whether panels open here unasked. What is opened from the explorer must not
+ * cover it. */
 function isMain(g: DockviewGroupPanel): boolean {
-  return g.panels.length === 0 || g.panels.some((p) => !(kindOf(p) in SIDE));
+  return !isSidebar(g) && !(g.activePanel && kindOf(g.activePanel) === "explorer");
 }
 
 /** A panel's identity: opening the same one again raises it. */
@@ -113,8 +121,11 @@ export function panelId<K extends PanelKind>(kind: K, p: PanelParams[K]): string
 }
 
 export interface OpenOptions {
-  /** Next to this panel instead of in the main area. */
+  /** In this group instead of the main area. */
+  into?: string;
+  /** In this panel's group. */
   beside?: string;
+  /** On this side of the group, or as a tab of it. */
   direction?: "left" | "right" | "above" | "below" | "within";
   floating?: boolean;
   popout?: boolean;
@@ -129,16 +140,37 @@ function mainGroup(): DockviewGroupPanel | undefined {
   return groups.find((g) => g.id === lastMain) ?? groups.find((g) => g.api.location.type === "grid") ?? groups[0];
 }
 
+/** The group that the options ask for. */
+function askedGroup(o: OpenOptions): DockviewGroupPanel | undefined {
+  return (o.into ? api?.groups.find((g) => g.id === o.into) : undefined) ?? (o.beside ? api?.getPanel(o.beside)?.group : undefined);
+}
+
+const DROP = { left: "left", right: "right", above: "top", below: "bottom", within: "center" } as const;
+
+/** Moves an open panel to where the options ask for it. */
+function move(p: IDockviewPanel, o: OpenOptions): void {
+  const group = askedGroup(o);
+  const direction = o.direction ?? "within";
+  if (o.floating) {
+    if (p.api.location.type !== "floating") floatPanel(p);
+  } else if (o.popout) {
+    if (p.api.location.type !== "popout") void popout(p);
+  } else if (group && (group !== p.group || (direction !== "within" && group.panels.length > 1))) {
+    p.api.moveTo({ group, position: DROP[direction] });
+  }
+}
+
 /** The panels opened by the user, as opposed to those a layout brought back. */
 export const opened = new Set<string>();
 
-/** Opens a panel, or raises it when it is open. */
+/** Opens a panel, or raises it when it is open, moving it where it is asked for. */
 export function openPanel<K extends PanelKind>(kind: K, params: PanelParams[K], title: string, opts: OpenOptions = {}): IDockviewPanel | undefined {
   if (!api) return undefined;
   const id = panelId(kind, params);
   const existing = api.getPanel(id);
   if (existing) {
     existing.api.updateParameters(params as Record<string, unknown>);
+    move(existing, opts);
     if (!opts.inactive) {
       existing.api.setActive();
       windowOf(existing)?.focus();
@@ -146,10 +178,11 @@ export function openPanel<K extends PanelKind>(kind: K, params: PanelParams[K], 
     return existing;
   }
   opened.add(id);
-  const side = SIDE[kind];
+  const asked = askedGroup(opts);
+  const side = asked ? undefined : SIDE[kind];
   let position: Parameters<DockviewApi["addPanel"]>[0]["position"];
-  if (opts.beside && api.getPanel(opts.beside)) {
-    position = { referencePanel: opts.beside, direction: opts.direction ?? "within" };
+  if (asked) {
+    position = { referenceGroup: asked, direction: opts.direction ?? "within" };
   } else if (side === "below" && mainGroup()) {
     position = { referenceGroup: mainGroup()!, direction: "below" };
   } else if (side) {
@@ -171,7 +204,7 @@ export function openPanel<K extends PanelKind>(kind: K, params: PanelParams[K], 
     inactive: opts.inactive,
     ...(opts.floating ? { floating: { width: 720, height: 460 } } : { position }),
   } as Parameters<DockviewApi["addPanel"]>[0]);
-  if (side && !opts.floating && position && "direction" in position && !opts.beside) {
+  if (side && !opts.floating && position && "direction" in position) {
     panel.group.api.setSize(SIZE[kind] ?? {});
     rememberSides();
   }

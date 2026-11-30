@@ -215,7 +215,7 @@ initial user prompt. An explicit launch command takes precedence.
 
 ## Workflows
 
-Open **Automation → workflows** to build a graph in the right pane, or apply its YAML with `fleet workflow apply`. Click a stage’s **[+]** and its destination, or drag between them. Fleet uses the source stage’s name as the input key. Click that key on the receiving stage to rename it. **Decision** adds finish or loop-back rules. Several agents can consume the same output, a join waits for every named input, and a decision can send feedback to an earlier stage for a bounded number of revisions. Start runs manually or from an existing trigger with `--workflow`. Inspect the saved inputs, outputs, and decisions using `fleet workflow inspect` or **H** in the graph editor. [TUI walkthrough with screenshots](docs/workflows/walkthrough.md) · [Runnable workflow examples](plan/examples/README.md)
+Open **Automation → workflows** to build a graph in the right pane, or apply its YAML with `fleet workflow apply`. Click a stage’s **[+]** and its destination, or drag between them. Fleet uses the source stage’s name as the input key. Click that key on the receiving stage to rename it. **Decision** adds finish or loop-back rules. Stages that read the trigger payload start together, several agents can consume the same output, a join waits for every named input, and a decision can send feedback to an earlier stage for a bounded number of revisions. Start runs manually or from an existing trigger with `--workflow`. Inspect the saved inputs, outputs, and decisions using `fleet workflow inspect` or **H** in the graph editor. [TUI walkthrough with screenshots](docs/workflows/walkthrough.md) · [Runnable workflow examples](plan/examples/README.md)
 
 ## TUI Keybindings
 
@@ -255,12 +255,15 @@ can be open side by side, and sessions and their pane layouts are shared.
   should open, a pane to another place or session, an agent onto a workflow or a
   trigger, and layouts, triggers and remotes into order. Drop files on a
   terminal or an instance to copy them in.
+- **Images for agents.** Paste a screenshot (`Ctrl+V` or `Ctrl+Shift+V`) or drop
+  an image on a terminal, and the coding agent in it gets it as an attachment.
+  Shells and editors keep their own `Ctrl+V`.
 - **Themes.** 64 of them — Graphite, Gruvbox, Catppuccin, Tokyo Night, Solarized,
   Nord, Dracula, Rosé Pine, Kanagawa, Everforest, GitHub and more — plus separate
   light and dark choices that follow the system (`Ctrl+Shift+T`).
-- **Keys.** `Ctrl+Shift+P` runs any command, `Ctrl+K` (`Ctrl+Shift+K` in a
-  terminal) goes to an instance or session, and the explorer takes the TUI's
-  keys. `Ctrl+/` lists them all.
+- **Keys.** `Ctrl+Shift+P` runs any command on any instance, `Ctrl+K`
+  (`Ctrl+Shift+K` in a terminal) goes to an instance or session, and the explorer
+  takes the TUI's keys. `Ctrl+/` lists them all.
 
 The command returns once the window is open (`-f` stays attached); running it
 again raises the open window. Electron is downloaded, checked against a pinned

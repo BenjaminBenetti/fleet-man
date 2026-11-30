@@ -185,6 +185,8 @@
 .wf-label.is-loop { color: var(--warning); }
 .wf-label.is-previous { color: var(--info); }
 .wf-node { width: 220px; border: 1.5px solid var(--border); border-radius: 13px; background: var(--card); font-size: 12.5px; transition: border-color 0.12s, opacity 0.12s; }
+.wf-canvas .react-flow__node-stage { cursor: pointer; }
+.wf-canvas .react-flow__node-stage.dragging { cursor: grabbing; }
 .wf-node:hover { border-color: var(--border-strong); }
 .wf-node.is-selected { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent); }
 .wf-node.is-dim { opacity: 0.35; }
