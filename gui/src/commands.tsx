@@ -5,7 +5,7 @@ import { bridge } from "./api/client";
 import { mac } from "./api/host";
 import { cycleGroups, openSessionGroup, groupsOf } from "./actions/sessions";
 import { newInstance, newSession, openInstance, refresh, toggleInstance, stopInstance, startInstance } from "./actions/instances";
-import { deleteLayout, dockApi, findPanel, kindOf, leave, popout, requestClose, saveLayout, switchLayout } from "./dock/dock";
+import { deleteLayout, dockApi, findPanel, kindOf, leave, popout, requestClose, saveLayout, switchLayout, type OpenOptions } from "./dock/dock";
 import { openActivity, openArmada, openAutomation, openDashboard, openExplorer, openFleet, openInspector, openLocal, openLogs, openPorts, openSettings, openWorkflow } from "./dock/open";
 import { newFleet } from "./dialogs/newFleet";
 import { showKeys } from "./dialogs/keys";
@@ -26,8 +26,8 @@ export interface Command {
   icon?: ReactNode;
   /** Its shortcut, as shown. */
   keys?: string;
-  /** A panel the + of a tab bar offers. */
-  panel?: boolean;
+  /** Opens the panel that the + of a tab bar offers. */
+  panel?: (at: OpenOptions) => void;
   /** Extra words the palette finds it by. */
   words?: string;
   run: () => void;
@@ -81,13 +81,13 @@ export function commands(): Command[] {
   const fleet = currentFleet();
   const focused = c?.focused;
   const list: (Command | false | "" | undefined)[] = [
-    { id: "explorer", title: "Explorer", group: "Panels", icon: <FolderTree size={14} />, keys: `${MS}X`, panel: true, run: openExplorer },
-    { id: "dashboard", title: "Dashboard", group: "Panels", icon: <LayoutDashboard size={14} />, panel: true, run: openDashboard },
-    { id: "inspector", title: "Inspector", group: "Panels", icon: <Info size={14} />, panel: true, run: openInspector },
-    { id: "activity", title: "Activity", group: "Panels", icon: <Activity size={14} />, panel: true, words: "jobs messages log", run: openActivity },
-    { id: "ports", title: "Port forwards", group: "Panels", icon: <Network size={14} />, panel: true, run: openPorts },
-    { id: "armada", title: "Armada", group: "Panels", icon: <Anchor size={14} />, panel: true, words: "remote fleets switch", run: openArmada },
-    { id: "settings", title: "Settings", group: "Panels", icon: <Settings size={14} />, keys: `${M},`, panel: true, run: () => void openSettings() },
+    { id: "explorer", title: "Explorer", group: "Panels", icon: <FolderTree size={14} />, keys: `${MS}X`, panel: openExplorer, run: openExplorer },
+    { id: "dashboard", title: "Dashboard", group: "Panels", icon: <LayoutDashboard size={14} />, panel: openDashboard, run: openDashboard },
+    { id: "inspector", title: "Inspector", group: "Panels", icon: <Info size={14} />, panel: openInspector, run: openInspector },
+    { id: "activity", title: "Activity", group: "Panels", icon: <Activity size={14} />, panel: openActivity, words: "jobs messages log", run: openActivity },
+    { id: "ports", title: "Port forwards", group: "Panels", icon: <Network size={14} />, panel: openPorts, run: openPorts },
+    { id: "armada", title: "Armada", group: "Panels", icon: <Anchor size={14} />, panel: openArmada, words: "remote fleets switch", run: openArmada },
+    { id: "settings", title: "Settings", group: "Panels", icon: <Settings size={14} />, keys: `${M},`, panel: (at) => openSettings(undefined, at), run: () => void openSettings() },
     ...PAGES.map(([id, title, Icon, words]) => ({ id: `settings.${id}`, title: `Settings: ${title}`, group: "Settings", words, icon: <Icon size={14} />, run: () => void openSettings(id) })),
     { id: "theme", title: "Choose a theme…", group: "Appearance", icon: <Palette size={14} />, keys: `${MS}T`, words: "color dark light", run: () => pickTheme() },
     ...allThemes().map((t) => ({ id: `theme.${t.id}`, title: `Theme: ${t.name}`, group: "Appearance", words: `${t.family} ${t.description}`, run: () => setPrefs({ theme: t.id, followSystem: false }) })),

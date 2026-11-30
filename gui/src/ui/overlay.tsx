@@ -6,6 +6,7 @@ import { create } from "zustand";
 import { Boundary } from "../dock/Boundary";
 import { closeDialog, dismissToast, openDialog, ui, useUI, type Message } from "../store/ui";
 import { Button, cx, Field, IconButton, Input, Spinner } from "./basic";
+import { beside, trimSeparators, type MenuSide } from "./menuLayout";
 
 // ---- dialogs -------------------------------------------------------------------
 
@@ -264,9 +265,10 @@ interface MenuState {
 
 const useMenu = create<MenuState>(() => ({}));
 
-/** Opens a menu at the pointer, or under an element. */
+/** Opens a menu at the pointer, or under an element. Separators that separate
+ * nothing are left out. */
 export function openMenu(at: ReactMouseEvent | HTMLElement, items: MenuItem[]): void {
-  const usableItems = items.filter((i, n) => !(i.separator && (n === 0 || n === items.length - 1)));
+  const usableItems = trimSeparators(items);
   if ("clientX" in at) {
     at.preventDefault();
     at.stopPropagation();
@@ -299,18 +301,45 @@ export function MenuHost() {
   );
 }
 
-function MenuList({ x, y, items, close, minWidth, nested }: { x: number; y: number; items: MenuItem[]; close: () => void; minWidth?: number; nested?: boolean }) {
+/** A submenu: the item it belongs to, the side it prefers, and the way back. */
+interface Nested {
+  item: { left: number; right: number };
+  side: MenuSide;
+  /** Opened by the keyboard, which moves into it. */
+  keys: boolean;
+  enter: () => void;
+  back: () => void;
+}
+
+function MenuList({ x, y, items, close, minWidth, nested }: { x: number; y: number; items: MenuItem[]; close: () => void; minWidth?: number; nested?: Nested }) {
   const ref = useRef<HTMLDivElement>(null);
   const previous = useRef<HTMLElement | null>(null);
-  const [pos, setPos] = useState({ x, y });
-  const [sub, setSub] = useState<{ index: number; x: number; y: number }>();
+  const [pos, setPos] = useState<{ x: number; y: number; side: MenuSide }>({ x, y, side: nested?.side ?? "right" });
+  const [sub, setSub] = useState<{ index: number; left: number; right: number; y: number; keys: boolean }>();
+  const aim = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(aim.current), []);
+  const openSub = (i: number, el: HTMLElement, keys = false) => {
+    clearTimeout(aim.current);
+    const r = el.getBoundingClientRect();
+    setSub({ index: i, left: r.left, right: r.right, y: r.top - 5, keys });
+  };
+  // On the way to an open submenu the pointer crosses other items.
+  const hover = (fn: () => void) => {
+    clearTimeout(aim.current);
+    if (sub) aim.current = setTimeout(fn, 140);
+    else fn();
+  };
   useLayoutEffect(() => {
     const el = ref.current;
     const win = el?.ownerDocument.defaultView;
     if (!el || !win) return;
     const r = el.getBoundingClientRect();
-    setPos({ x: Math.max(6, Math.min(x, win.innerWidth - r.width - 6)), y: Math.max(6, Math.min(y, win.innerHeight - r.height - 6)) });
-    if (nested) return;
+    const at = nested ? beside(nested.item, r.width, win.innerWidth, nested.side) : { x, side: "right" as const };
+    setPos({ x: Math.max(6, Math.min(at.x, win.innerWidth - r.width - 6)), y: Math.max(6, Math.min(y, win.innerHeight - r.height - 6)), side: at.side });
+    if (nested) {
+      if (nested.keys) el.querySelector<HTMLElement>(":scope > button:not([disabled])")?.focus();
+      return;
+    }
     if (!el.contains(el.ownerDocument.activeElement)) previous.current = el.ownerDocument.activeElement as HTMLElement | null;
     el.focus();
   }, [x, y]);
@@ -331,11 +360,13 @@ function MenuList({ x, y, items, close, minWidth, nested }: { x: number; y: numb
     if (e.key === "Escape") close();
     else if (e.key === "ArrowDown") buttons[(at + 1) % buttons.length]?.focus();
     else if (e.key === "ArrowUp") buttons[(at - 1 + buttons.length) % buttons.length]?.focus();
+    else if (e.key === "ArrowRight" && buttons[at]?.hasAttribute("aria-haspopup")) buttons[at].click();
+    else if (e.key === "ArrowLeft" && nested) nested.back();
     else return;
     e.preventDefault();
   };
   return (
-    <div ref={ref} tabIndex={-1} className="menu" style={{ left: pos.x, top: pos.y, minWidth }} onKeyDown={move}>
+    <div ref={ref} tabIndex={-1} className="menu" style={{ left: pos.x, top: pos.y, minWidth }} onKeyDown={move} onMouseEnter={nested?.enter}>
       {items.map((it, i) => {
         if (it.separator) return <div key={i} className="menu-sep" />;
         if (it.heading) return <div key={i} className="menu-heading">{it.heading}</div>;
@@ -343,19 +374,19 @@ function MenuList({ x, y, items, close, minWidth, nested }: { x: number; y: numb
           <button
             key={i}
             type="button"
-            className={cx("menu-item", it.danger && "is-danger")}
+            className={cx("menu-item", it.danger && "is-danger", sub?.index === i && "is-open")}
             disabled={it.disabled}
             data-tip={it.tip}
+            data-item={i}
+            aria-haspopup={it.items ? "menu" : undefined}
             onMouseEnter={(e) => {
-              if (!it.items) return setSub(undefined);
-              const r = e.currentTarget.getBoundingClientRect();
-              setSub({ index: i, x: r.right + 2, y: r.top - 5 });
+              const el = e.currentTarget;
+              if (sub?.index === i) clearTimeout(aim.current);
+              else hover(() => (it.items ? openSub(i, el) : setSub(undefined)));
             }}
             onClick={(e) => {
-              if (it.items) {
-                const r = e.currentTarget.getBoundingClientRect();
-                return setSub({ index: i, x: r.right + 2, y: r.top - 5 });
-              }
+              // A click that no pointer made is the keyboard's.
+              if (it.items) return openSub(i, e.currentTarget, e.detail === 0);
               close();
               it.run?.();
             }}
@@ -367,7 +398,25 @@ function MenuList({ x, y, items, close, minWidth, nested }: { x: number; y: numb
           </button>
         );
       })}
-      {sub && items[sub.index]?.items && <MenuList x={sub.x} y={sub.y} items={items[sub.index]!.items!} close={close} nested />}
+      {sub && items[sub.index]?.items && (
+        <MenuList
+          key={`${sub.index}${sub.keys}`}
+          x={sub.right + 2}
+          y={sub.y}
+          items={items[sub.index]!.items!}
+          close={close}
+          nested={{
+            item: sub,
+            side: pos.side,
+            keys: sub.keys,
+            enter: () => clearTimeout(aim.current),
+            back: () => {
+              ref.current?.querySelector<HTMLElement>(`:scope > [data-item="${sub.index}"]`)?.focus();
+              setSub(undefined);
+            },
+          }}
+        />
+      )}
     </div>
   );
 }

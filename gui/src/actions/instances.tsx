@@ -232,10 +232,13 @@ export async function newInstance(fleet: string): Promise<void> {
 // ---- open --------------------------------------------------------------------------
 
 /** What opening an instance does: its shell, or why it has none. */
+/** The error the recovery dialog explains when the instance is opened. */
+export const needsRecovery = (r: Ref, i: Instance): KubeError | undefined => recoveryError(i) ?? podRecoveryError(i, data().runtime[refKey(r)]);
+
 export function openInstance(r: Ref, opts?: OpenOptions): void {
   const i = found(r);
   if (!i) return;
-  const kube = recoveryError(i) ?? podRecoveryError(i, data().runtime[refKey(r)]);
+  const kube = needsRecovery(r, i);
   if (kube) return openRecovery(r, kube);
   openInstanceShell(r, opts);
 }
@@ -244,11 +247,11 @@ export function openRecovery(r: Ref, error: KubeError, focus?: "retry", cluster?
   openDialog((close) => <KubeRecoveryDialog r={r} error={error} focus={focus} cluster={cluster} onClose={close} />);
 }
 
-export function newSession(r: Ref): void {
+export function newSession(r: Ref, at?: OpenOptions): void {
   const i = found(r);
   if (!i) return;
   if (!isRunning(i)) return notify("warning", "Instance must be running to create sessions");
-  openDialog((close) => <NewSessionDialog r={r} onClose={close} />);
+  openDialog((close) => <NewSessionDialog r={r} at={at} onClose={close} />);
 }
 
 /** A session with a name of its own, at once. */

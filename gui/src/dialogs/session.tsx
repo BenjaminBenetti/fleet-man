@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { errorText } from "../api/client";
 import { createSession, groupsOf, openGroup } from "../actions/sessions";
+import type { OpenOptions } from "../dock/dock";
 import { refKey, type Ref } from "../lib/instance";
 import { nextSessionName, sessionNameProblem } from "../lib/sessions";
 import { useFleet } from "../store/data";
@@ -8,7 +9,7 @@ import { Button, CheckBox, cx, Field, Input } from "../ui/basic";
 import { Dialog } from "../ui/overlay";
 import { LayoutThumb } from "./layouts";
 
-export function NewSessionDialog({ r, onClose }: { r: Ref; onClose: () => void }) {
+export function NewSessionDialog({ r, at, onClose }: { r: Ref; at?: OpenOptions; onClose: () => void }) {
   const presets = useFleet(r.fleet)?.settings?.layoutPresets ?? [];
   const [name, setName] = useState("");
   const [picked, setPreset] = useState("");
@@ -21,7 +22,7 @@ export function NewSessionDialog({ r, onClose }: { r: Ref; onClose: () => void }
     try {
       const gid = await createSession(r, name, preset);
       onClose();
-      if (open) openGroup(r, gid, true);
+      if (open) openGroup(r, gid, true, at);
     } catch (e) {
       setProblem(`Failed to create session: ${errorText(e)}`);
       setBusy(false);
