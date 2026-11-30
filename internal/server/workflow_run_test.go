@@ -70,6 +70,62 @@ func TestWorkflowRejectLimitAndJoinedInputs(t *testing.T) {
 	}
 }
 
+// Stages that read the trigger payload start together, whichever is the entry,
+// and one that reads both their results waits for the two.
+func TestWorkflowParallelStarts(t *testing.T) {
+	w, err := fleet.ParseWorkflow([]byte(`
+name: parallel
+entry_stage: a
+stages:
+  a:
+    agent: worker
+    inputs: {event: run.trigger_payload}
+    return_inputs: {again: previous.join.output}
+  b:
+    agent: worker
+    inputs: {event: run.trigger_payload}
+  join:
+    agent: worker
+    inputs: {a: stages.a.output, b: stages.b.output}
+    switch_on: output.decision
+    routes:
+      accept: {finish: succeeded}
+      reject: {return_to: a, max_returns: 1, on_limit: needs_attention}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Validate([]fleet.Agent{{Name: "worker"}}); err != nil {
+		t.Fatal(err)
+	}
+	r := &workflowRun{ID: "112233445566778899aabbcc", Definition: w, Round: 1, Status: "running", Current: map[string]int{}, Returns: map[string]int32{}, Payload: json.RawMessage(`{"pr":42}`)}
+	r.ready("", nil)
+	if len(r.Visits) != 2 || r.Visits[0].Stage != "a" || r.Visits[1].Stage != "b" || string(r.Visits[1].Inputs["event"]) != `{"pr":42}` {
+		t.Fatalf("started %+v", r.Visits)
+	}
+	r.published(r.Visits[r.Current["b"]], []byte(`{"from":"b"}`))
+	if _, early := r.Current["join"]; early || r.Status != "running" {
+		t.Fatal("join dispatched with only one result")
+	}
+	r.published(r.Visits[r.Current["a"]], []byte(`{"from":"a1"}`))
+	if v := r.Visits[r.Current["join"]]; string(v.Inputs["a"]) != `{"from":"a1"}` || string(v.Inputs["b"]) != `{"from":"b"}` {
+		t.Fatalf("join reads %s", v.Inputs)
+	}
+	// A loop back to one start keeps the other's result.
+	r.published(r.Visits[r.Current["join"]], []byte(`{"decision":"reject"}`))
+	if v := r.Visits[r.Current["a"]]; v.Round != 2 || string(v.Inputs["again"]) != `{"decision":"reject"}` {
+		t.Fatalf("returned to %+v", v)
+	}
+	r.published(r.Visits[r.Current["a"]], []byte(`{"from":"a2"}`))
+	if v := r.Visits[r.Current["join"]]; string(v.Inputs["a"]) != `{"from":"a2"}` || string(v.Inputs["b"]) != `{"from":"b"}` {
+		t.Fatalf("second join reads %s", v.Inputs)
+	}
+	r.published(r.Visits[r.Current["join"]], []byte(`{"decision":"accept"}`))
+	if r.Status != "succeeded" || len(r.Visits) != 5 {
+		t.Fatalf("%s after %d visits", r.Status, len(r.Visits))
+	}
+}
+
 func TestWorkflowUnknownDecisionPreservesReview(t *testing.T) {
 	r := reviewFixture(t)
 	for _, stage := range []string{"summarize", "code_review", "test_review"} {

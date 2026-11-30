@@ -6,6 +6,33 @@ import (
 	"testing"
 )
 
+// A workflow may start with several stages, but not with one that reads nothing.
+func TestWorkflowStarts(t *testing.T) {
+	agents := []Agent{{Name: "a"}}
+	stages := func(second map[string]string) Workflow {
+		return Workflow{Name: "wf", EntryStage: "one", Stages: map[string]WorkflowStage{
+			"one":  {Agent: "a"},
+			"two":  {Agent: "a", Inputs: second},
+			"join": {Agent: "a", Inputs: map[string]string{"one": "stages.one.output", "two": "stages.two.output"}},
+		}}
+	}
+	if err := stages(map[string]string{"event": "run.trigger_payload"}).Validate(agents); err != nil {
+		t.Errorf("a second stage that reads the payload: %v", err)
+	}
+	if err := stages(map[string]string{"first": "stages.one.output", "event": "run.trigger_payload"}).Validate(agents); err != nil {
+		t.Errorf("a stage that reads a result and the payload: %v", err)
+	}
+	err := stages(nil).Validate(agents)
+	if err == nil || !strings.Contains(err.Error(), "stage two has no inputs") {
+		t.Errorf("a stage that reads nothing: %v", err)
+	}
+	w := stages(map[string]string{"event": "run.trigger_payload"})
+	w.EntryStage = "join"
+	if err := w.Validate(agents); err == nil {
+		t.Error("accepted an entry that waits for other stages")
+	}
+}
+
 func TestWorkflowYAMLStrictAndScoped(t *testing.T) {
 	data, err := os.ReadFile("../../plan/examples/review-brief.yaml")
 	if err != nil {
