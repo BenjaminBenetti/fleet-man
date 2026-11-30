@@ -59,6 +59,13 @@ func (b *Bridge) groupMembers(ctx context.Context, ref instanceRef, group string
 
 func exactTarget(session string) string { return shellquote.Single("=" + session) }
 
+// frontScript lists a pane's foreground programs. tmux knows only the one that
+// leads them, which is the shell for what "sh -c" runs.
+const frontScript = `c=$(tmux display-message -p -t %s '#{pane_tty} #{pane_current_command}' 2>&1) || { echo "$c"; exit 1; }
+tty=${c%%%% *}
+ps -o stat=,comm= -t "${tty#/dev/}" 2>/dev/null | awk '$1 ~ /\+/ { print $2 }'
+echo "${c#* }"`
+
 func validSessionName(name string) error {
 	if name == "" {
 		return errors.New("Name cannot be empty") //nolint:staticcheck // shown as is
@@ -166,6 +173,18 @@ func (b *Bridge) registerSessions() {
 			renamed[name] = next
 		}
 		return map[string]any{"group": to, "sessions": renamed}, nil
+	})
+	// The programs in front, by their names in the instance.
+	b.on("session.commands", func(c *Call, raw json.RawMessage) (any, error) {
+		var p struct {
+			instanceRef
+			Session string `json:"session"`
+		}
+		if err := bind(raw, &p); err != nil {
+			return nil, err
+		}
+		out, err := b.runScript(c.ctx, p.instanceRef, fmt.Sprintf(frontScript, shellquote.Single("="+p.Session+":")))
+		return map[string][]string{"commands": strings.Fields(out)}, err
 	})
 	b.on("session.kill", func(c *Call, raw json.RawMessage) (any, error) {
 		var p struct {

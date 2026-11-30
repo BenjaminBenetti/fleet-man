@@ -167,7 +167,10 @@ body.popout .dv-groupview { border-radius: 0; border: 0; }
 .pane-actions { display: flex; opacity: 0; }
 .pane:hover .pane-actions, .is-focused .pane-actions { opacity: 1; }
 .term-host { flex: 1; min-height: 0; min-width: 0; padding: 6px 4px 4px 8px; overflow: hidden; }
-.term { width: 100%; height: 100%; }
+.term { width: 100%; height: 100%; position: relative; }
+.term-host { position: relative; }
+.term-host.is-over::after { content: "Drop to attach"; position: absolute; inset: 4px; z-index: 6; display: grid; place-items: center; border-radius: 9px; border: 1.5px solid var(--accent); background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--text-strong); font-weight: 600; pointer-events: none; }
+.term-wait { position: absolute; right: 10px; bottom: 10px; z-index: 6; max-width: calc(100% - 20px); padding: 5px 11px; border-radius: 999px; border: 1px solid var(--border); background: var(--panel); color: var(--text); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; box-shadow: 0 6px 20px var(--shadow); pointer-events: none; }
 .term .xterm { height: 100%; }
 .term .xterm-viewport { background: transparent !important; }
 .pane-note { position: absolute; right: 12px; bottom: 10px; display: flex; gap: 8px; align-items: center; padding: 5px 10px; border-radius: 9px; background: var(--raised); color: var(--muted); font-size: 12px; }

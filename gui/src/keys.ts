@@ -7,6 +7,7 @@ import { openPalette } from "./ui/Palette";
 import { hasDialog, ui } from "./store/ui";
 import { groupController } from "./term/group";
 import { setTerminalKeys, type FleetTerminal } from "./term/terminal";
+import { ctrlV } from "./term/attach";
 import { openFind } from "./panels/group";
 import { closeActivePanel, focusTree, stepTab } from "./dock/focus";
 
@@ -73,6 +74,7 @@ function shortcut(e: KeyboardEvent, t?: FleetTerminal): boolean {
       return true;
     }
     if (key === "Tab") return stepTab(e.shiftKey ? -1 : 1), true;
+    if (!e.shiftKey && key === "v" && t?.source.method === "pty.attach" && t.source.params["session"]) return void ctrlV(t), true;
     // Outside of terminals, where it is readline's.
     if (!mac && !t && !e.shiftKey && key === "k") return openPalette("go"), true;
     // Detach, as in the TUI.

@@ -9,6 +9,12 @@ export interface Host {
   showItem(path: string): Promise<void>;
   writeClipboard(text: string, selection?: boolean): Promise<void>;
   readClipboard(selection?: boolean): Promise<string>;
+  /** The images that were copied, as files of this machine: copied files as they
+   * are, a picture in a temporary file. Nothing when text was copied. */
+  clipboardImages(): Promise<string[]>;
+  saveTemp(name: string, data: Uint8Array): Promise<string>;
+  /** Removes a temporary file, and leaves any other alone. */
+  removeTemp(path: string): Promise<void>;
   pick(opts: { directory?: boolean; title?: string; multiple?: boolean }): Promise<string[]>;
   saveText(name: string, text: string): Promise<string>;
   openText(): Promise<{ path: string; text: string } | undefined>;

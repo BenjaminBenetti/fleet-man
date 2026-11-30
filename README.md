@@ -255,12 +255,15 @@ can be open side by side, and sessions and their pane layouts are shared.
   should open, a pane to another place or session, an agent onto a workflow or a
   trigger, and layouts, triggers and remotes into order. Drop files on a
   terminal or an instance to copy them in.
+- **Images for agents.** Paste a screenshot (`Ctrl+V` or `Ctrl+Shift+V`) or drop
+  an image on a terminal, and the coding agent in it gets it as an attachment.
+  Shells and editors keep their own `Ctrl+V`.
 - **Themes.** 64 of them — Graphite, Gruvbox, Catppuccin, Tokyo Night, Solarized,
   Nord, Dracula, Rosé Pine, Kanagawa, Everforest, GitHub and more — plus separate
   light and dark choices that follow the system (`Ctrl+Shift+T`).
-- **Keys.** `Ctrl+Shift+P` runs any command, `Ctrl+K` (`Ctrl+Shift+K` in a
-  terminal) goes to an instance or session, and the explorer takes the TUI's
-  keys. `Ctrl+/` lists them all.
+- **Keys.** `Ctrl+Shift+P` runs any command on any instance, `Ctrl+K`
+  (`Ctrl+Shift+K` in a terminal) goes to an instance or session, and the explorer
+  takes the TUI's keys. `Ctrl+/` lists them all.
 
 The command returns once the window is open (`-f` stays attached); running it
 again raises the open window. Electron is downloaded, checked against a pinned

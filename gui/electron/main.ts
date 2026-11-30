@@ -3,10 +3,12 @@
 // one); the renderer talks to it over a loopback WebSocket.
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, net, protocol, screen, session, shell, webFrameMain } from "electron";
 import type { IpcMainEvent, IpcMainInvokeEvent, MenuItemConstructorOptions, WebContents } from "electron";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, normalize, sep } from "node:path";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
+import { copiedImages, FILE_LISTS } from "./clipboard";
 
 const ws = process.env["FLEET_GUI_WS"] ?? "";
 const dir = process.env["FLEET_GUI_DIR"] ?? join(app.getPath("home"), ".fleet", "gui");
@@ -219,6 +221,44 @@ handle("show-item", (_win, path: string) => shell.showItemInFolder(path));
 const board = (selection: boolean) => (selection && process.platform === "linux" ? clipboard.selection : clipboard);
 handle("clipboard-write", (_win, text: string, selection: boolean) => board(selection).writeText(text));
 handle("clipboard-read", (_win, selection: boolean) => board(selection).readText());
+
+// Pictures that are on their way into an instance.
+let tempDir = "";
+function saveTemp(name: string, data: Uint8Array): string {
+  tempDir ||= mkdtempSync(join(tmpdir(), "fleet-gui-"));
+  const path = join(mkdtempSync(join(tempDir, "t-")), name.replace(/[^\w.-]+/g, "_").slice(-80));
+  writeFileSync(path, data, { mode: 0o600 });
+  return path;
+}
+app.on("quit", () => tempDir && rmSync(tempDir, { recursive: true, force: true }));
+handle("temp-save", (_win, name: string, data: Uint8Array) => saveTemp(name, data));
+handle("temp-remove", (_win, path: string) => {
+  const own = dirname(normalize(path));
+  if (tempDir && dirname(own) === tempDir) rmSync(own, { recursive: true, force: true });
+});
+handle("clipboard-images", async () => {
+  const lists = await Promise.all(FILE_LISTS.map((f) => clipboardData(f)));
+  const text = await clipboard.readText().catch(() => "");
+  const files = copiedImages([...lists.map((l) => l?.toString("utf8") ?? ""), text]);
+  if (files.length || text) return files;
+  const png = await clipboardData("image/png");
+  return png?.length ? [saveTemp("image.png", png)] : [];
+});
+async function clipboardData(type: string): Promise<Buffer | undefined> {
+  for (const type_ of [type, `electron application/osclipboard;format="${type}"`]) {
+    try {
+      if (!(await clipboard.has(type_))) continue;
+      for (const item of await clipboard.read()) {
+        if (!item.types.includes(type_)) continue;
+        const data = await item.getType(type_);
+        if (data instanceof Blob && data.size) return Buffer.from(await data.arrayBuffer());
+      }
+    } catch (e) {
+      console.error("clipboard:", type_, e);
+    }
+  }
+  return undefined;
+}
 handle("pick", async (win, opts: { directory?: boolean; title?: string; multiple?: boolean }) => {
   const r = await dialog.showOpenDialog(win, {
     title: opts.title,

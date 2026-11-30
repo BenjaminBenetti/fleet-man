@@ -25,6 +25,7 @@ const TERM: [string, string][] = [
   ["Ctrl+PgUp  Ctrl+PgDn", "Previous, next session of the instance"],
   ["Ctrl+X c", "New tab"],
   [mac ? "⌘ click" : "Ctrl+click", "Open a link"],
+  [mac ? "⌘V  Ctrl+V" : "Ctrl+V  Ctrl+Shift+V", "Attach a copied image in a coding agent"],
   ["Middle click", "Paste the selection"],
   ["Shift+drag", "Select when the program has the mouse"],
 ];

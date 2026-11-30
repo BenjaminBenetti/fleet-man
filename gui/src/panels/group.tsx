@@ -2,8 +2,7 @@ import { AppWindow, Columns2, Copy, Maximize2, Minimize2, MoreHorizontal, Rotate
 import type { IDockviewPanelProps } from "dockview-react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { DragEvent } from "react";
-import { pathOf } from "../api/host";
-import { copyIn, newSession, showLogs } from "../actions/instances";
+import { newSession, showLogs } from "../actions/instances";
 import { openGroup, createSession, liveSessions } from "../actions/sessions";
 import { dockApi, opened, popout } from "../dock/dock";
 import { displayName, isRunning, STATUS, type Ref } from "../lib/instance";
@@ -11,6 +10,7 @@ import { leaves } from "../lib/splitTree";
 import { useData, useInstance } from "../store/data";
 import { attempt, select, ui } from "../store/ui";
 import { detachPane, GroupController } from "../term/group";
+import { attachFiles, pathsOf } from "../term/attach";
 import type { FleetTerminal, TermState } from "../term/terminal";
 import { Button, cx, Empty, IconButton, Input, Spinner } from "../ui/basic";
 import { dragged, endDrag, hasFiles, startDrag, type Zone } from "../ui/dnd";
@@ -85,19 +85,12 @@ export function GroupPanel({ params, api }: IDockviewPanelProps<Params>) {
 function GroupView({ ctl, panel }: { ctl: GroupController; panel: IDockviewPanelProps<Params>["api"] }) {
   useSyncExternalStore(ctl.subscribe, ctl.snapshot);
   const accept = (e: DragEvent, session: string): boolean | "center" => {
-    if (hasFiles(e)) return "center";
     const p = dragged(e);
     if (p?.kind !== "pane") return false;
     if (p.ref.fleet !== ctl.ref.fleet || p.ref.instance !== ctl.ref.instance) return false;
     return p.key === ctl.key ? p.session !== session : ctl.grouped;
   };
   const drop = (e: DragEvent, session: string, zone: Zone) => {
-    if (hasFiles(e)) {
-      const doc = e.currentTarget.ownerDocument;
-      const paths = [...e.dataTransfer.files].map((f) => pathOf(f, doc)).filter(Boolean);
-      void dropFiles(ctl, session, paths);
-      return;
-    }
     const p = dragged(e);
     endDrag();
     if (p?.kind !== "pane") return;
@@ -117,12 +110,6 @@ function GroupView({ ctl, panel }: { ctl: GroupController; panel: IDockviewPanel
       pane={(p) => <Pane ctl={ctl} session={p.session} many={many} panel={panel} />}
     />
   );
-}
-
-/** Copies dropped files in and types where they went. */
-async function dropFiles(ctl: GroupController, session: string, paths: string[]): Promise<void> {
-  const done = await copyIn(ctl.ref, paths, "/tmp/");
-  if (done.length) ctl.terminals.get(session)?.paste(`${done.map((p) => (/[^\w./-]/.test(p) ? `'${p.replaceAll("'", "'\\''")}'` : p)).join(" ")} `);
 }
 
 export async function splitPane(ctl: GroupController, session: string, side: "right" | "bottom"): Promise<void> {
@@ -210,6 +197,7 @@ async function popoutPanel(panel: IDockviewPanelProps["api"]): Promise<void> {
 
 export function TermHost({ t, onMenu }: { t: FleetTerminal; onMenu?: () => MenuItem[] }) {
   const host = useRef<HTMLDivElement>(null);
+  const [over, setOver] = useState(false);
   useEffect(() => {
     const el = host.current;
     if (el) t.mount(el);
@@ -217,7 +205,23 @@ export function TermHost({ t, onMenu }: { t: FleetTerminal; onMenu?: () => MenuI
   return (
     <div
       ref={host}
-      className="term-host"
+      className={cx("term-host", over && "is-over")}
+      onDragOver={(e) => {
+        if (!hasFiles(e)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        e.dataTransfer.dropEffect = "copy";
+        setOver(true);
+      }}
+      onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setOver(false)}
+      onDrop={(e) => {
+        setOver(false);
+        if (!hasFiles(e)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        t.focus();
+        void attachFiles(t, pathsOf([...e.dataTransfer.files], e.currentTarget.ownerDocument));
+      }}
       onContextMenu={(e) => {
         // The program has the mouse unless shift is held.
         if (t.term.modes.mouseTrackingMode !== "none" && !e.shiftKey) return e.preventDefault();

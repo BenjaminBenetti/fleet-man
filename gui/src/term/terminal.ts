@@ -10,6 +10,8 @@ import { bridge, BridgeError, errorText, type Stream } from "../api/client";
 import { host, mac } from "../api/host";
 import { ui, useUI, type Prefs } from "../store/ui";
 import { currentTheme } from "../theme/current";
+import { attachFiles, pathsOf } from "./attach";
+import { Gate, type Hold } from "./gate";
 
 export interface Source {
   method: "pty.attach" | "pty.local";
@@ -53,6 +55,10 @@ export class FleetTerminal {
   private opened = false;
   private disposed = false;
   private unsubscribe: () => void;
+  private gate = new Gate((d) => this.write(d), (text) => this.showNote(text));
+  /** What is being pasted for. */
+  private ahead?: Hold;
+  private note?: HTMLDivElement;
   state: TermState = { state: "connecting" };
   onState?: (s: TermState) => void;
   onFocus?: () => void;
@@ -101,7 +107,7 @@ export class FleetTerminal {
       }
       return true;
     });
-    this.term.onData((d) => this.send(d));
+    this.term.onData((d) => (this.ahead ? this.ahead.send(d) : this.send(d)));
     this.term.onBinary((d) => this.stream?.write(Uint8Array.from(d, (c) => c.charCodeAt(0) & 0xff)));
     this.term.onResize(({ cols, rows }) => this.stream?.feed({ resize: { cols, rows } }));
     this.term.onTitleChange((t) => this.onTitle?.(t));
@@ -128,6 +134,13 @@ export class FleetTerminal {
         e.preventDefault();
         void host.readClipboard(true).then((t) => this.paste(t));
       });
+      this.element.addEventListener("paste", (e) => {
+        const files = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith("image/"));
+        if (!files.length || e.clipboardData?.getData("text/plain")) return;
+        e.preventDefault();
+        e.stopPropagation();
+        void attachFiles(this, pathsOf(files, this.element.ownerDocument));
+      }, true);
       // The middle button pastes; it is not a click for the program.
       this.element.addEventListener("mousedown", (e) => e.button === 1 && host.init.platform === "linux" && e.stopPropagation(), true);
     }
@@ -196,6 +209,33 @@ export class FleetTerminal {
   }
 
   send(d: string): void {
+    this.gate.send(d);
+  }
+
+  /** Keeps what is typed until something that goes before it is there. */
+  hold(text: string): Hold {
+    return this.gate.hold(text);
+  }
+
+  /** Pastes ahead of what is kept back. */
+  pasteIn(h: Hold, text: string): void {
+    if (this.disposed) return;
+    this.ahead = h;
+    this.term.paste(text);
+    this.ahead = undefined;
+  }
+
+  private showNote(text: string): void {
+    this.note?.remove();
+    this.note = undefined;
+    if (!text) return;
+    this.note = this.element.ownerDocument.createElement("div");
+    this.note.className = "term-wait";
+    this.note.textContent = `${text} Esc cancels`;
+    this.element.appendChild(this.note);
+  }
+
+  private write(d: string): void {
     if (this.state.state === "running" || this.state.state === "connecting") this.stream?.write(new TextEncoder().encode(d));
   }
 
@@ -211,6 +251,8 @@ export class FleetTerminal {
   }
 
   async pasteClipboard(): Promise<void> {
+    const images = await host.clipboardImages();
+    if (images.length) return attachFiles(this, images);
     this.paste(await host.readClipboard());
   }
 
