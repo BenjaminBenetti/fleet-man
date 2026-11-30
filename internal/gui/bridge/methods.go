@@ -1,0 +1,12 @@
+package bridge
+
+// register wires up every method renderers may call.
+func (b *Bridge) register() {
+	b.on("rpc", b.rpcUnary)
+	b.onStream("rpcStream", b.rpcStream)
+	b.onStream("pty.attach", b.ptyAttach)
+	b.onStream("pty.local", b.ptyLocal)
+	b.registerSessions()
+	b.registerAutomation()
+	b.registerSystem()
+}

@@ -1,0 +1,165 @@
+// Everything the palette, the menus and the keyboard can do.
+import { Activity, Anchor, AppWindow, Bug, Columns2, FileText, FolderTree, Info, Keyboard, LayoutDashboard, LayoutTemplate, Network, Palette, Plus, RefreshCw, RotateCw, Rows2, Save, Settings, SquareTerminal, Stethoscope, Trash2, Workflow, X, ZoomIn } from "lucide-react";
+import type { ReactNode } from "react";
+import { bridge } from "./api/client";
+import { mac } from "./api/host";
+import { cycleGroups, openSessionGroup, groupsOf } from "./actions/sessions";
+import { newInstance, newSession, openInstance, refresh, toggleInstance, stopInstance, startInstance } from "./actions/instances";
+import { deleteLayout, dockApi, findPanel, kindOf, leave, popout, requestClose, saveLayout, switchLayout } from "./dock/dock";
+import { openActivity, openArmada, openAutomation, openDashboard, openExplorer, openFleet, openInspector, openLocal, openLogs, openPorts, openSettings, openWorkflow } from "./dock/open";
+import { newFleet } from "./dialogs/newFleet";
+import { showKeys } from "./dialogs/keys";
+import { pickTheme } from "./dialogs/themes";
+import { displayName, isRunning, isStopped, type Ref } from "./lib/instance";
+import { data, isRemote } from "./store/data";
+import { notify, selectedRef, setPrefs, ui } from "./store/ui";
+import { allThemes } from "./theme/current";
+import { groupController } from "./term/group";
+import { openFind, splitPane } from "./panels/group";
+import { PAGES } from "./panels/settingsPages";
+import { choose, confirm, prompt } from "./ui/overlay";
+
+export interface Command {
+  id: string;
+  title: string;
+  group: string;
+  icon?: ReactNode;
+  /** Its shortcut, as shown. */
+  keys?: string;
+  /** A panel the + of a tab bar offers. */
+  panel?: boolean;
+  /** Extra words the palette finds it by. */
+  words?: string;
+  run: () => void;
+}
+
+const M = mac ? "⌘" : "Ctrl+";
+const MS = mac ? "⌘⇧" : "Ctrl+Shift+";
+
+/** The instance the user is in: the active panel's, else the selected one. */
+export function currentRef(): Ref | undefined {
+  const p = ui().activePanel ? dockApi()?.getPanel(ui().activePanel!) : undefined;
+  const x = p?.params as Record<string, string> | undefined;
+  if (x?.["instance"] && x["fleet"] && p && kindOf(p) !== "inspector") return { fleet: x["fleet"], instance: x["instance"] };
+  return selectedRef(ui().selection);
+}
+
+const controller = () => (ui().activeGroup ? groupController(ui().activeGroup!) : undefined);
+
+export function currentFleet(): string | undefined {
+  return currentRef()?.fleet ?? ui().selection?.fleet ?? Object.keys(data().state?.fleets ?? {}).sort()[0];
+}
+
+function zoomUi(step: number): void {
+  const next = step === 0 ? 1 : Math.round(Math.max(0.6, Math.min(2, ui().prefs.uiScale + step)) * 100) / 100;
+  setPrefs({ uiScale: next });
+}
+
+function zoomTerm(step: number): void {
+  setPrefs({ termFontSize: step === 0 ? 13 : Math.max(7, Math.min(36, ui().prefs.termFontSize + step)) });
+}
+
+export async function restartDaemon(): Promise<void> {
+  if (!(await confirm({ title: "Restart daemon", body: "Restart this machine's fleet daemon? Instances and sessions keep running.", confirm: "Restart" }))) return;
+  notify("info", "Restarting the fleet daemon…");
+  try {
+    await bridge().call("daemon.restart");
+    notify("success", "Fleet daemon restarted");
+  } catch (e) {
+    notify("error", `Restart failed: ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+
+function showMessages(): void {
+  openActivity();
+}
+
+export function commands(): Command[] {
+  const c = controller();
+  const r = currentRef();
+  const inst = r ? data().state?.fleets[r.fleet]?.instances.find((i) => i.name === r.instance) : undefined;
+  const fleet = currentFleet();
+  const focused = c?.focused;
+  const list: (Command | false | "" | undefined)[] = [
+    { id: "explorer", title: "Explorer", group: "Panels", icon: <FolderTree size={14} />, keys: `${MS}X`, panel: true, run: openExplorer },
+    { id: "dashboard", title: "Dashboard", group: "Panels", icon: <LayoutDashboard size={14} />, panel: true, run: openDashboard },
+    { id: "inspector", title: "Inspector", group: "Panels", icon: <Info size={14} />, panel: true, run: openInspector },
+    { id: "activity", title: "Activity", group: "Panels", icon: <Activity size={14} />, panel: true, words: "jobs messages log", run: openActivity },
+    { id: "ports", title: "Port forwards", group: "Panels", icon: <Network size={14} />, panel: true, run: openPorts },
+    { id: "armada", title: "Armada", group: "Panels", icon: <Anchor size={14} />, panel: true, words: "remote fleets switch", run: openArmada },
+    { id: "settings", title: "Settings", group: "Panels", icon: <Settings size={14} />, keys: `${M},`, panel: true, run: () => void openSettings() },
+    ...PAGES.map(([id, title, Icon, words]) => ({ id: `settings.${id}`, title: `Settings: ${title}`, group: "Settings", words, icon: <Icon size={14} />, run: () => void openSettings(id) })),
+    { id: "theme", title: "Choose a theme…", group: "Appearance", icon: <Palette size={14} />, keys: `${MS}T`, words: "color dark light", run: () => pickTheme() },
+    ...allThemes().map((t) => ({ id: `theme.${t.id}`, title: `Theme: ${t.name}`, group: "Appearance", words: `${t.family} ${t.description}`, run: () => setPrefs({ theme: t.id, followSystem: false }) })),
+    { id: "zoom.in", title: "Interface: larger", group: "Appearance", icon: <ZoomIn size={14} />, keys: `${M}=`, run: () => zoomUi(0.1) },
+    { id: "zoom.out", title: "Interface: smaller", group: "Appearance", keys: `${M}-`, run: () => zoomUi(-0.1) },
+    { id: "zoom.reset", title: "Interface: usual size", group: "Appearance", keys: `${M}0`, run: () => zoomUi(0) },
+    { id: "term.in", title: "Terminals: larger text", group: "Appearance", keys: `${MS}+`, run: () => zoomTerm(1) },
+    { id: "term.out", title: "Terminals: smaller text", group: "Appearance", keys: `${MS}_`, run: () => zoomTerm(-1) },
+    { id: "density", title: ui().prefs.density === "compact" ? "Comfortable density" : "Compact density", group: "Appearance", run: () => setPrefs({ density: ui().prefs.density === "compact" ? "comfortable" : "compact" }) },
+
+    { id: "fleet.new", title: "New fleet…", group: "Fleets", icon: <Plus size={14} />, run: newFleet },
+    fleet && { id: "instance.new", title: `New instance in ${fleet}…`, group: "Fleets", icon: <Plus size={14} />, keys: `${MS}N`, run: () => void newInstance(fleet) },
+    fleet && { id: "fleet.settings", title: `${fleet}: settings`, group: "Fleets", run: () => void openFleet(fleet) },
+    fleet && { id: "fleet.automation", title: `${fleet}: automation`, group: "Fleets", run: () => void openAutomation(fleet) },
+    fleet && { id: "workflow.new", title: `${fleet}: new workflow`, group: "Fleets", icon: <Workflow size={14} />, run: () => void openWorkflow(fleet, "", "New workflow") },
+    { id: "refresh", title: "Refresh", group: "Fleets", icon: <RefreshCw size={14} />, keys: "F5", run: () => void refresh() },
+    { id: "start.all", title: "Start every stopped instance", group: "Fleets", run: () => each(isStopped, (x) => void startInstance(x)) },
+    { id: "stop.all", title: "Stop every running instance…", group: "Fleets", run: () => void confirm({ title: "Stop all", body: "Stop every running instance of every fleet?", confirm: "Stop" }).then((ok) => ok && each(isRunning, (x) => void stopInstance(x))) },
+
+    r && inst && { id: "session.new", title: `${displayName(inst)}: new session…`, group: "Sessions", icon: <SquareTerminal size={14} />, keys: `${MS}S`, run: () => newSession(r) },
+    r && inst && { id: "instance.logs", title: `${displayName(inst)}: logs`, group: "Sessions", icon: <FileText size={14} />, run: () => void openLogs(r) },
+    r && inst && { id: "instance.toggle", title: `${displayName(inst)}: ${isRunning(inst) ? "stop" : "start"}`, group: "Sessions", run: () => toggleInstance(r) },
+    c && focused && { id: "pane.right", title: "Split pane right", group: "Sessions", icon: <Columns2 size={14} />, keys: `${MS}D`, run: () => void splitPane(c, focused, "right") },
+    c && focused && { id: "pane.down", title: "Split pane down", group: "Sessions", icon: <Rows2 size={14} />, keys: `${MS}E`, run: () => void splitPane(c, focused, "bottom") },
+    c && focused && { id: "pane.zoom", title: "Zoom pane", group: "Sessions", keys: `${MS}Enter`, run: () => c.zoom(focused) },
+    c && { id: "pane.balance", title: "Balance panes", group: "Sessions", run: () => c.balance() },
+    c && { id: "pane.next", title: "Next pane", group: "Sessions", keys: `${MS}]`, run: () => c.focusNext(1) },
+    c && { id: "pane.prev", title: "Previous pane", group: "Sessions", keys: `${MS}[`, run: () => c.focusNext(-1) },
+    c && focused && { id: "pane.kill", title: "End this pane's session", group: "Sessions", icon: <Trash2 size={14} />, run: () => void c.kill(focused) },
+    c && focused && { id: "pane.find", title: "Find in terminal", group: "Sessions", keys: `${MS}F`, run: () => { const t = c.terminals.get(focused); if (t) openFind(t); } },
+    r && { id: "group.next", title: "Next session of the instance", group: "Sessions", keys: "Ctrl+PgDn", run: () => cycleGroups(r, c?.group ?? "", 1) },
+    r && { id: "group.prev", title: "Previous session of the instance", group: "Sessions", keys: "Ctrl+PgUp", run: () => cycleGroups(r, c?.group ?? "", -1) },
+
+    { id: "panel.popout", title: "Move panel to a window", group: "Layout", icon: <AppWindow size={14} />, keys: `${MS}O`, run: () => withPanel((p) => void popout(p)) },
+    { id: "panel.max", title: "Maximize or restore panel", group: "Layout", keys: `${MS}M`, run: () => withPanel((p) => (p.api.isMaximized() ? p.api.exitMaximized() : p.api.maximize())) },
+    { id: "panel.close", title: "Close panel", group: "Layout", icon: <X size={14} />, keys: `${MS}W`, run: () => withPanel((p) => void requestClose(p.id)) },
+    { id: "layout.save", title: "Save layout…", group: "Layout", icon: <Save size={14} />, run: () => void prompt({ title: "Save layout", label: "Name", placeholder: "my layout" }).then((n) => n && saveLayout(n)) },
+    { id: "layout.default", title: "Restore the default layout", group: "Layout", icon: <LayoutTemplate size={14} />, run: () => void switchLayout("default") },
+    ...ui().prefs.layouts.map((l) => ({ id: `layout.${l.name}`, title: `Layout: ${l.name}`, group: "Layout", run: () => void switchLayout(l) })),
+    ui().prefs.layouts.length > 0 && { id: "layout.delete", title: "Delete a saved layout…", group: "Layout", run: () => void choose({ title: "Delete layout", items: ui().prefs.layouts.map((l) => ({ value: l.name, label: l.name })) }).then((n) => n && deleteLayout(n)) },
+
+    { id: "keys", title: "Keyboard shortcuts", group: "Help", icon: <Keyboard size={14} />, keys: `${M}/`, run: showKeys },
+    { id: "messages", title: "Message history", group: "Help", run: showMessages },
+    { id: "doctor", title: "Run fleet doctor", group: "Help", icon: <Stethoscope size={14} />, run: () => void openLocal("doctor", "Doctor") },
+    !isRemote() && { id: "daemon.logs", title: "Daemon logs", group: "Help", icon: <FileText size={14} />, run: () => void openLocal("daemon-log", "Daemon logs", "all") },
+    !isRemote() && { id: "daemon.restart", title: "Restart daemon", group: "Help", icon: <RotateCw size={14} />, run: () => void restartDaemon() },
+    { id: "reload", title: "Reload the window", group: "Help", icon: <Bug size={14} />, run: () => void leave(() => window.location.reload()) },
+    { id: "quit", title: "Quit", group: "Help", run: () => void leave(() => void bridge().call("app.quit")) },
+  ];
+  return list.filter((x): x is Command => !!x);
+}
+
+function each(match: (i: never) => boolean, fn: (r: Ref) => void): void {
+  for (const f of Object.values(data().state?.fleets ?? {})) for (const i of f.instances) if (match(i as never)) fn({ fleet: f.name, instance: i.name });
+}
+
+function withPanel(fn: (p: NonNullable<ReturnType<typeof findPanel>>) => void): void {
+  const p = ui().activePanel ? dockApi()?.getPanel(ui().activePanel!) : undefined;
+  if (p) fn(p);
+}
+
+/** Where the palette's "go to" leads. */
+export function destinations(): Command[] {
+  const out: Command[] = [];
+  for (const f of Object.values(data().state?.fleets ?? {})) {
+    for (const i of f.instances) {
+      const r = { fleet: f.name, instance: i.name };
+      out.push({ id: `go.${f.name}/${i.name}`, title: displayName(i), group: f.name, words: `${f.name} ${i.name} ${i.tag ?? ""}`, run: () => openInstance(r) });
+      if (!isRunning(i)) continue;
+      for (const g of groupsOf(r)) out.push({ id: `go.${f.name}/${i.name}/${g.id}`, title: `${displayName(i)} · ${g.id}`, group: f.name, words: `${f.name} ${i.name} session`, run: () => openSessionGroup(r, g) });
+    }
+  }
+  return out;
+}
+

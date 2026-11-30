@@ -27,6 +27,11 @@ func (c *Conn) Service() fleetgrpc.FleetServiceClient { return c.svc }
 // so this is fleetd's version, not the gateway's). Empty for a dev-build daemon.
 func (c *Conn) ServerVersion() string { return c.serverVersion }
 
+// Invoker returns the connection as the bare gRPC call surface, for a caller
+// that names its RPC at run time (the GUI bridge, which relays FleetService
+// methods by name). Like Service, it exposes no transport.
+func (c *Conn) Invoker() grpc.ClientConnInterface { return c.conn }
+
 // Close releases the underlying connection.
 func (c *Conn) Close() error { return c.conn.Close() }
 

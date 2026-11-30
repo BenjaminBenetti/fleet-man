@@ -1,0 +1,60 @@
+import { commands } from "../commands";
+import { mac } from "../api/host";
+import { openDialog } from "../store/ui";
+import { Kbd } from "../ui/basic";
+import { Dialog } from "../ui/overlay";
+
+const TREE: [string, string][] = [
+  ["↑ ↓  j k", "Move"], ["J K", "Next, previous instance"], ["→ ←  l h", "Show, hide sessions"], ["Space", "Expand or collapse"], ["Enter", "Open shell"], ["a", "New instance, session or automation"], ["n", "New fleet"],
+  ["e", "Edit"], ["s", "Start or stop"], ["d", "Delete"], ["t", "Tag"], ["r", "Rename session, refresh"], ["R", "Rebuild"], ["C", "Clone"], ["c", "VS Code"], ["b", "Browser"], ["p", "Port forwards"], ["o", "External terminal"],
+  ["L", "Logs"], ["P", "Open pull request"], ["S", "Ship pull request"], ["m", "Automations"], ["f", "Focus on one fleet"], ["/", "Filter"],
+];
+
+const MS = mac ? "⌘⇧" : "Ctrl+Shift+";
+const PANES: [string, string][] = [
+  [`${MS}D`, "Split right"], [`${MS}E`, "Split down"], [`${MS}Enter`, "Zoom"], [`${MS}[  ${MS}]`, "Previous, next pane"], [`${MS}F`, "Find"], [mac ? "⌘C  ⌘V" : "Ctrl+Shift+C  Ctrl+Shift+V", "Copy, paste"],
+];
+
+const WORKFLOW: [string, string][] = [
+  ["a", "Add a stage"], ["c", "Send the result to a stage"], ["i", "Receive the trigger payload"], ["b", "Receive a previous result"], ["f", "Finish on a value"], ["r", "Loop back on a value"],
+  ["e", "Make entry stage"], ["d", "Remove the stage"], ["s", "Save"], ["H", "Runs"], [mac ? "⌘Z  ⌘⇧Z" : "Ctrl+Z  Ctrl+Shift+Z", "Undo, redo"],
+];
+
+const TERM: [string, string][] = [
+  ["Ctrl+Q  Ctrl+O", "Close the view; the session runs on"],
+  ["Ctrl+PgUp  Ctrl+PgDn", "Previous, next session of the instance"],
+  ["Ctrl+X c", "New tab"],
+  [mac ? "⌘ click" : "Ctrl+click", "Open a link"],
+  ["Middle click", "Paste the selection"],
+  ["Shift+drag", "Select when the program has the mouse"],
+];
+
+export function showKeys(): void {
+  openDialog((close) => (
+    <Dialog title="Keyboard shortcuts" size="xl" onClose={close}>
+      <div className="keys">
+        <KeyTable title="Everywhere" rows={commands().filter((c) => c.keys && !c.id.startsWith("pane.") && !c.id.startsWith("group.")).map((c) => [c.keys!, c.title])} more={[[mac ? "⌘⇧P" : "Ctrl+Shift+P", "Everything"], [mac ? "⌘K" : "Ctrl+K, Ctrl+Shift+K", "Go to an instance or session"], ["Ctrl+Tab", "Next tab"]]} />
+        <KeyTable title="Explorer" rows={TREE} />
+        <KeyTable title="Terminals" rows={TERM} />
+        <KeyTable title="Panes" rows={PANES} />
+        <KeyTable title="Workflow editor" rows={WORKFLOW} />
+      </div>
+    </Dialog>
+  ));
+}
+
+function KeyTable({ title, rows, more = [] }: { title: string; rows: [string, string][]; more?: [string, string][] }) {
+  return (
+    <section>
+      <h3>{title}</h3>
+      <dl>
+        {[...more, ...rows].map(([k, v], i) => (
+          <div key={i}>
+            <dt>{k.split("  ").map((x) => <Kbd key={x}>{x}</Kbd>)}</dt>
+            <dd>{v}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+}

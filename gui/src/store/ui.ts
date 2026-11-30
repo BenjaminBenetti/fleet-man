@@ -1,0 +1,222 @@
+// The GUI's own state: what is selected, what is open, what the user prefers.
+import type { ReactNode } from "react";
+import { create } from "zustand";
+import { bridge, errorText } from "../api/client";
+import type { Ref } from "../lib/instance";
+import type { ThemeSpec } from "../theme/types";
+
+export type Level = "info" | "success" | "warning" | "error";
+
+export interface Message {
+  id: number;
+  level: Level;
+  text: string;
+  at: number;
+}
+
+/** A selected row of the explorer. */
+export type Selection =
+  | { kind: "fleet"; fleet: string }
+  | { kind: "instance"; fleet: string; instance: string }
+  | { kind: "session"; fleet: string; instance: string; group: string }
+  | { kind: "new-session"; fleet: string; instance: string }
+  | { kind: "automation"; fleet: string; list: "triggers" | "agents" | "workflows"; name?: string };
+
+export interface Prefs {
+  theme: string;
+  /** Follow the desktop's light or dark mode. */
+  followSystem: boolean;
+  lightTheme: string;
+  darkTheme: string;
+  customThemes: ThemeSpec[];
+  uiScale: number;
+  density: "comfortable" | "compact";
+  termFont: string;
+  termFontSize: number;
+  termLineHeight: number;
+  termCursor: "block" | "bar" | "underline";
+  termScrollback: number;
+  termWebgl: boolean;
+  copyOnSelect: boolean;
+  confirmClose: boolean;
+  notifyAgents: boolean;
+  nativeFrame: boolean;
+  /** What a click on an instance does. */
+  clickOpens: boolean;
+  layouts: SavedLayout[];
+  /** The arrangement last shown, and that of each daemon by its key. */
+  dock?: unknown;
+  docks: Record<string, unknown>;
+  expanded: Record<string, boolean>;
+  collapsedFleets: Record<string, boolean>;
+  automationMode: Record<string, boolean>;
+  /** The first-run check was read. */
+  welcomed: boolean;
+  workflowPositions: Record<string, Record<string, { x: number; y: number }>>;
+}
+
+export interface SavedLayout {
+  name: string;
+  dock: unknown;
+  /** The daemon its instance panels belong to; "" is the local one. */
+  endpoint?: string;
+}
+
+export const DEFAULT_PREFS: Prefs = {
+  theme: "graphite-dimmed",
+  followSystem: false,
+  lightTheme: "daylight",
+  darkTheme: "graphite-dimmed",
+  customThemes: [],
+  uiScale: 1,
+  density: "comfortable",
+  termFont: "",
+  termFontSize: 13,
+  termLineHeight: 1.15,
+  termCursor: "block",
+  termScrollback: 10000,
+  termWebgl: true,
+  copyOnSelect: false,
+  confirmClose: false,
+  notifyAgents: true,
+  nativeFrame: false,
+  clickOpens: false,
+  layouts: [],
+  docks: {},
+  expanded: {},
+  collapsedFleets: {},
+  automationMode: {},
+  welcomed: false,
+  workflowPositions: {},
+};
+
+export interface DialogEntry {
+  id: number;
+  render: (close: () => void) => ReactNode;
+  /** The window it shows in. */
+  doc: Document;
+}
+
+interface UI {
+  prefs: Prefs;
+  prefsLoaded: boolean;
+  selection?: Selection;
+  /** Instances picked together (ctrl or shift click). */
+  marked: string[];
+  focusFleet?: string;
+  messages: Message[];
+  toasts: Message[];
+  dialogs: DialogEntry[];
+  palette: boolean;
+  /** Session groups open in this client, by `fleet/instance/group`. */
+  openGroups: Record<string, string>;
+  /** The group whose panel was last active. */
+  activeGroup?: string;
+  /** The active dock panel. */
+  activePanel?: string;
+  /** Last group opened per instance. */
+  lastGroup: Record<string, string>;
+  activeDoc: Document;
+}
+
+export const useUI = create<UI>(() => ({
+  prefs: DEFAULT_PREFS,
+  prefsLoaded: false,
+  marked: [],
+  messages: [],
+  toasts: [],
+  dialogs: [],
+  palette: false,
+  openGroups: {},
+  lastGroup: {},
+  activeDoc: document,
+}));
+
+const set = useUI.setState;
+export const ui = useUI.getState;
+
+export const usePref = <K extends keyof Prefs>(k: K): Prefs[K] => useUI((s) => s.prefs[k]);
+
+let seq = 0;
+
+/** Shows a message; errors and warnings stay until dismissed or replaced. */
+export function notify(level: Level, text: string): void {
+  if (!text) return;
+  const m: Message = { id: ++seq, level, text, at: Date.now() };
+  set((s) => ({
+    messages: [m, ...s.messages].slice(0, 300),
+    toasts: [...s.toasts.filter((t) => t.text !== text), m].slice(-4),
+  }));
+  const life = level === "error" ? 12000 : level === "warning" ? 9000 : 4500;
+  setTimeout(() => dismissToast(m.id), life);
+}
+
+export function dismissToast(id: number): void {
+  set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
+}
+
+/** Runs fn and shows what went wrong. */
+export async function attempt<T>(fn: () => Promise<T>, prefix = ""): Promise<T | undefined> {
+  try {
+    return await fn();
+  } catch (e) {
+    notify("error", prefix + errorText(e));
+    return undefined;
+  }
+}
+
+export async function loadPrefs(): Promise<void> {
+  const saved = await bridge().call<Partial<Prefs>>("prefs.get");
+  set({ prefs: { ...DEFAULT_PREFS, ...saved }, prefsLoaded: true });
+}
+
+let pendingPrefs: Partial<Prefs> = {};
+let prefsTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** Changes preferences; they are written a moment later. */
+export function setPrefs(p: Partial<Prefs>): void {
+  set((s) => ({ prefs: { ...s.prefs, ...p } }));
+  pendingPrefs = { ...pendingPrefs, ...p };
+  clearTimeout(prefsTimer);
+  prefsTimer = setTimeout(flushPrefs, 400);
+}
+
+export function flushPrefs(): Promise<unknown> {
+  clearTimeout(prefsTimer);
+  const values = pendingPrefs;
+  pendingPrefs = {};
+  if (Object.keys(values).length === 0) return Promise.resolve();
+  return bridge()
+    .call("prefs.set", values)
+    .catch((e: unknown) => notify("error", `Could not save preferences: ${errorText(e)}`));
+}
+
+export function writePref(values: Record<string, unknown>): Promise<unknown> {
+  return bridge().call("prefs.set", values);
+}
+
+export function select(selection: Selection | undefined): void {
+  set({ selection, marked: [] });
+}
+
+export function selectedRef(s: Selection | undefined): Ref | undefined {
+  return s && "instance" in s ? { fleet: s.fleet, instance: s.instance } : undefined;
+}
+
+// ---- dialogs -------------------------------------------------------------------
+
+/** Opens a dialog over the window the user is in. */
+export function openDialog(render: DialogEntry["render"]): number {
+  const id = ++seq;
+  set((s) => ({ dialogs: [...s.dialogs, { id, render, doc: s.activeDoc.defaultView ? s.activeDoc : document }] }));
+  return id;
+}
+
+export function closeDialog(id: number): void {
+  set((s) => ({ dialogs: s.dialogs.filter((d) => d.id !== id) }));
+}
+
+export const hasDialog = () => ui().dialogs.length > 0;
+
+/** An open group's identity. A session of its own may have a group's name. */
+export const groupKey = (r: Ref, group: string, grouped = true) => `${r.fleet}/${r.instance}/${grouped ? "" : "="}${group}`;

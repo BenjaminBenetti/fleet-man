@@ -184,15 +184,19 @@ type sessionDeletedMsg struct {
 // path) and then creates a detached session inside the container.
 func createSessionCmd(ref InstanceRef, sessionName string) tea.Cmd {
 	return func() tea.Msg {
-		// 2>&1 (not 2>/dev/null): on a name collision tmux exits 1 with
-		// "duplicate session: NAME" on stderr — keep it so runSessionScript can
-		// surface the reason instead of a bare "exit status 1".
-		script := tmuxEnsureInstalled + fmt.Sprintf(`tmux new-session -d -s %s 2>&1`, shQuote(sessionName))
-		if _, err := runSessionScript(ref, script); err != nil {
+		if _, err := runSessionScript(ref, newSessionScript(sessionName)); err != nil {
 			return sessionCreatedMsg{ref: ref, err: err}
 		}
 		return sessionCreatedMsg{ref: ref}
 	}
+}
+
+// newSessionScript creates one detached session. 2>&1 (not 2>/dev/null): on a
+// name collision tmux exits 1 with "duplicate session: NAME" on stderr — keep
+// it so runSessionScript can surface the reason instead of a bare "exit
+// status 1".
+func newSessionScript(sessionName string) string {
+	return tmuxEnsureInstalled + fmt.Sprintf(`tmux new-session -d -s %s 2>&1`, shQuote(sessionName))
 }
 
 // presetSessionsCreatedMsg is sent after creating a session group from a

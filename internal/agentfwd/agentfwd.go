@@ -131,10 +131,10 @@ func AgentReachable() error {
 // serves the connections the daemon announces from the local agent. It
 // reconnects with backoff and returns when ctx is cancelled (or the daemon
 // does not support the RPC). role names this provider in the daemon's log
-// ("tui", "cli"). report is called on every status change, possibly from
+// ("tui", "gui", "cli"). report is called on every status change, possibly from
 // several goroutines but never concurrently; it must not block.
 func Run(ctx context.Context, svc fleetgrpc.FleetServiceClient, role string, report func(Status)) {
-	r := &runner{report: report, label: hostname() + " (" + role + ")", yield: role != "tui"}
+	r := &runner{report: report, label: hostname() + " (" + role + ")", yield: role != "tui" && role != "gui"}
 	backoff := reconnectInitial
 	for ctx.Err() == nil {
 		if err := AgentReachable(); err != nil {
@@ -182,7 +182,7 @@ func sleep(ctx context.Context, d time.Duration) bool {
 type runner struct {
 	report func(Status)
 	label  string
-	// yield: a CLI command's provider queues behind the TUI's (see Hello).
+	// yield: a CLI command's provider queues behind the TUI's and the GUI's (see Hello).
 	yield bool
 	// bindKey is this provider's throwaway "host key" for forwarding binds.
 	bindOnce sync.Once

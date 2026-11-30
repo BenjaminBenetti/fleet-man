@@ -104,13 +104,15 @@ func performUpdateCmd() tea.Cmd {
 	)
 }
 
+// updateScript downloads and installs the latest fleet binary.
+const updateScript = `curl -sL https://raw.githubusercontent.com/BenjaminBenetti/fleet-man/main/install.sh | sh`
+
 // updateShellCmd builds the shell command that downloads and installs
 // the latest fleet binary via install.sh. It intentionally stops after
 // install — the caller replaces the current process with the new
 // binary (see the updateInstalledMsg doc comment for why).
 func updateShellCmd() *exec.Cmd {
-	script := `curl -sL https://raw.githubusercontent.com/BenjaminBenetti/fleet-man/main/install.sh | sh`
-	cmd := exec.Command("sh", "-c", script)
+	cmd := exec.Command("sh", "-c", updateScript)
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr

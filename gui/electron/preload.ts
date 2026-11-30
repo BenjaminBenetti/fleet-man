@@ -1,0 +1,24 @@
+// What the page may ask of the desktop. Pop-out windows get the same.
+import { contextBridge, ipcRenderer, webUtils } from "electron";
+
+const init = ipcRenderer.sendSync("init") as unknown;
+
+contextBridge.exposeInMainWorld("fleetHost", {
+  init,
+  window: (action: string) => ipcRenderer.invoke("window", action),
+  onWindowState: (fn: (s: unknown) => void) => {
+    const listener = (_e: unknown, s: unknown) => fn(s);
+    ipcRenderer.on("window-state", listener);
+    return () => ipcRenderer.removeListener("window-state", listener);
+  },
+  zoom: (factor: number) => ipcRenderer.invoke("zoom", factor),
+  theme: (t: { dark: boolean; bg: string }) => ipcRenderer.invoke("theme", t),
+  openExternal: (url: string) => ipcRenderer.invoke("open-external", url),
+  showItem: (path: string) => ipcRenderer.invoke("show-item", path),
+  writeClipboard: (text: string, selection = false) => ipcRenderer.invoke("clipboard-write", text, selection),
+  readClipboard: (selection = false) => ipcRenderer.invoke("clipboard-read", selection),
+  pick: (opts: unknown) => ipcRenderer.invoke("pick", opts),
+  saveText: (name: string, text: string) => ipcRenderer.invoke("save-text", name, text),
+  openText: () => ipcRenderer.invoke("open-text"),
+  pathForFile: (file: File) => webUtils.getPathForFile(file),
+});

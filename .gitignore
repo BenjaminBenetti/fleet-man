@@ -6,3 +6,9 @@
 
 # integration/nightly/*.sh output when FLEET_NIGHTLY_OUT is unset
 /nightly-out/
+
+# The GUI's dependencies and build (`make gui`)
+/gui/node_modules/
+/gui/dist/
+/internal/gui/assets/dist/*
+!/internal/gui/assets/dist/.gitkeep

@@ -1,0 +1,306 @@
+// The Electron main process: windows, and the few things only it can do. All
+// fleet work happens in the bridge (the `fleet gui` process that started this
+// one); the renderer talks to it over a loopback WebSocket.
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, net, protocol, screen, session, shell, webFrameMain } from "electron";
+import type { IpcMainEvent, IpcMainInvokeEvent, MenuItemConstructorOptions, WebContents } from "electron";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, normalize, sep } from "node:path";
+import { createInterface } from "node:readline";
+import { pathToFileURL } from "node:url";
+
+const ws = process.env["FLEET_GUI_WS"] ?? "";
+const dir = process.env["FLEET_GUI_DIR"] ?? join(app.getPath("home"), ".fleet", "gui");
+const devURL = process.env["FLEET_GUI_DEV_URL"];
+const mac = process.platform === "darwin";
+const renderer = join(__dirname, "renderer");
+const origin = "fleet-gui://app";
+
+app.setName("Fleet");
+app.setPath("userData", join(dir, "electron-data"));
+protocol.registerSchemesAsPrivileged([
+  { scheme: "fleet-gui", privileges: { standard: true, secure: true, supportFetchAPI: true, codeCache: true } },
+]);
+
+interface Prefs {
+  nativeFrame?: boolean;
+  windowBg?: string;
+}
+
+function prefs(): Prefs {
+  try {
+    return JSON.parse(readFileSync(join(dir, "prefs.json"), "utf8")) as Prefs;
+  } catch {
+    return {};
+  }
+}
+
+interface Bounds {
+  x?: number;
+  y?: number;
+  width: number;
+  height: number;
+  maximized?: boolean;
+}
+
+const boundsPath = join(dir, "window.json");
+
+function savedBounds(): Bounds {
+  const fallback = { width: 1440, height: 900 };
+  try {
+    const b = JSON.parse(readFileSync(boundsPath, "utf8")) as Bounds;
+    if (!(b.width > 300 && b.height > 200)) return fallback;
+    const visible = screen.getAllDisplays().some((d) => {
+      const a = d.workArea;
+      return b.x !== undefined && b.y !== undefined && b.x < a.x + a.width - 80 && b.x + b.width > a.x + 80 && b.y >= a.y - 20 && b.y < a.y + a.height - 80;
+    });
+    return visible ? b : { width: b.width, height: b.height, maximized: b.maximized };
+  } catch {
+    return fallback;
+  }
+}
+
+function saveBounds(win: BrowserWindow): void {
+  try {
+    mkdirSync(dirname(boundsPath), { recursive: true });
+    writeFileSync(boundsPath, JSON.stringify({ ...win.getNormalBounds(), maximized: win.isMaximized() }));
+  } catch {
+    // The window opens at its default size next time.
+  }
+}
+
+function external(url: string): void {
+  if (/^https?:\/\//i.test(url)) void shell.openExternal(url);
+}
+
+const webPreferences = {
+  preload: join(__dirname, "preload.cjs"),
+  contextIsolation: true,
+  nodeIntegration: false,
+  sandbox: true,
+  spellcheck: false,
+  backgroundThrottling: false,
+};
+
+let main: BrowserWindow | undefined;
+
+function frameOptions(): Electron.BrowserWindowConstructorOptions {
+  if (mac) return { titleBarStyle: "hiddenInset", trafficLightPosition: { x: 14, y: 13 } };
+  return prefs().nativeFrame ? {} : { frame: false };
+}
+
+function createMain(): void {
+  const b = savedBounds();
+  const win = new BrowserWindow({
+    ...b,
+    minWidth: 640,
+    minHeight: 420,
+    show: false,
+    title: "Fleet",
+    icon: join(__dirname, "renderer", "icon.png"),
+    backgroundColor: prefs().windowBg ?? "#1c1d1f",
+    autoHideMenuBar: true,
+    webPreferences,
+    ...frameOptions(),
+  });
+  main = win;
+  if (b.maximized) win.maximize();
+  win.once("ready-to-show", () => win.show());
+  // A renderer that never paints must not leave an invisible app.
+  setTimeout(() => {
+    if (!win.isDestroyed() && !win.isVisible()) win.show();
+  }, 4000);
+  win.on("close", () => saveBounds(win));
+  win.on("closed", () => {
+    main = undefined;
+    for (const w of BrowserWindow.getAllWindows()) w.destroy();
+    app.quit();
+  });
+  for (const ev of ["maximize", "unmaximize", "enter-full-screen", "leave-full-screen"] as const) {
+    win.on(ev as "maximize", () => win.webContents.send("window-state", windowState(win)));
+  }
+  if (devURL) void win.loadURL(devURL);
+  else void win.loadURL(`${origin}/index.html`);
+}
+
+function windowState(win: BrowserWindow) {
+  return { maximized: win.isMaximized(), fullscreen: win.isFullScreen() };
+}
+
+/** Whether contents belong to one of our own pages. */
+function ours(url: string): boolean {
+  return url.startsWith(origin + "/") || (!!devURL && url.startsWith(devURL));
+}
+
+app.on("web-contents-created", (_e, contents: WebContents) => {
+  contents.on("will-navigate", (e, url) => {
+    if (!ours(url)) {
+      e.preventDefault();
+      external(url);
+    }
+  });
+  contents.on("will-attach-webview", (e) => e.preventDefault());
+  contents.setWindowOpenHandler(({ url }) => {
+    const path = new URL(url, origin).pathname;
+    if (ours(url) && path.endsWith("/popout.html")) {
+      return {
+        action: "allow",
+        overrideBrowserWindowOptions: {
+          title: "Fleet",
+          icon: join(__dirname, "renderer", "icon.png"),
+          backgroundColor: prefs().windowBg ?? "#1c1d1f",
+          autoHideMenuBar: true,
+          minWidth: 320,
+          minHeight: 200,
+          webPreferences,
+          // Pop-outs keep the desktop's own frame: their whole surface is dock.
+          frame: true,
+          titleBarStyle: "default",
+        },
+      };
+    }
+    external(url);
+    return { action: "deny" };
+  });
+  contents.on("render-process-gone", (_ev, details) => {
+    console.error("renderer gone:", details.reason);
+    if (main && contents === main.webContents && details.reason !== "clean-exit") main.reload();
+  });
+});
+
+function trusted(e: IpcMainEvent | IpcMainInvokeEvent): boolean {
+  const frame = e.senderFrame ?? (e.frameId !== undefined ? webFrameMain.fromId(e.processId, e.frameId) : undefined);
+  return !!frame && ours(frame.url);
+}
+
+function handle(channel: string, fn: (win: BrowserWindow, ...args: never[]) => unknown): void {
+  ipcMain.handle(channel, (e, ...args) => {
+    const win = BrowserWindow.fromWebContents(e.sender);
+    if (!trusted(e) || !win) throw new Error("forbidden");
+    return fn(win, ...(args as never[]));
+  });
+}
+
+ipcMain.on("init", (e) => {
+  e.returnValue = trusted(e)
+    ? { ws, platform: process.platform, nativeFrame: !!prefs().nativeFrame, home: app.getPath("home"), electron: process.versions.electron }
+    : undefined;
+});
+
+handle("window", (win, action: string) => {
+  switch (action) {
+    case "minimize":
+      return win.minimize();
+    case "maximize":
+      return win.isMaximized() ? win.unmaximize() : win.maximize();
+    case "fullscreen":
+      return win.setFullScreen(!win.isFullScreen());
+    case "close":
+      return win.close();
+    case "focus":
+      if (win.isMinimized()) win.restore();
+      return win.focus();
+    case "devtools":
+      return win.webContents.toggleDevTools();
+    case "state":
+      return windowState(win);
+  }
+  return undefined;
+});
+handle("zoom", (_win, factor: number) => {
+  const f = Math.min(2, Math.max(0.6, factor));
+  for (const w of BrowserWindow.getAllWindows()) w.webContents.setZoomFactor(f);
+});
+handle("theme", (_win, t: { dark: boolean; bg: string }) => {
+  nativeTheme.themeSource = t.dark ? "dark" : "light";
+  for (const w of BrowserWindow.getAllWindows()) w.setBackgroundColor(t.bg);
+});
+handle("open-external", (_win, url: string) => external(url));
+handle("show-item", (_win, path: string) => shell.showItemInFolder(path));
+const board = (selection: boolean) => (selection && process.platform === "linux" ? clipboard.selection : clipboard);
+handle("clipboard-write", (_win, text: string, selection: boolean) => board(selection).writeText(text));
+handle("clipboard-read", (_win, selection: boolean) => board(selection).readText());
+handle("pick", async (win, opts: { directory?: boolean; title?: string; multiple?: boolean }) => {
+  const r = await dialog.showOpenDialog(win, {
+    title: opts.title,
+    properties: [opts.directory ? "openDirectory" : "openFile", ...(opts.multiple ? (["multiSelections"] as const) : [])],
+  });
+  return r.canceled ? [] : r.filePaths;
+});
+handle("save-text", async (win, name: string, text: string) => {
+  const r = await dialog.showSaveDialog(win, { defaultPath: join(app.getPath("downloads"), name) });
+  if (r.canceled || !r.filePath) return "";
+  writeFileSync(r.filePath, text);
+  return r.filePath;
+});
+handle("open-text", async (win) => {
+  const r = await dialog.showOpenDialog(win, { properties: ["openFile"] });
+  const path = r.filePaths[0];
+  return r.canceled || !path ? undefined : { path, text: readFileSync(path, "utf8") };
+});
+
+function buildMenu(): void {
+  if (!mac) {
+    // No menu: its accelerators (ctrl+w, ctrl+r, …) belong to the terminals.
+    Menu.setApplicationMenu(null);
+    return;
+  }
+  const template: MenuItemConstructorOptions[] = [
+    { role: "appMenu" },
+    {
+      label: "Edit",
+      submenu: [{ role: "undo" }, { role: "redo" }, { type: "separator" }, { role: "cut" }, { role: "copy" }, { role: "paste" }, { role: "selectAll" }],
+    },
+    { label: "Window", submenu: [{ role: "minimize" }, { role: "zoom" }, { role: "togglefullscreen" }, { type: "separator" }, { role: "front" }] },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+const CSP = [
+  "default-src 'self'",
+  "connect-src 'self' ws://127.0.0.1:*",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "font-src 'self' data:",
+  "worker-src 'self' blob:",
+  "object-src 'none'",
+  "base-uri 'none'",
+].join("; ");
+
+async function serveRenderer(req: Request): Promise<Response> {
+  const url = new URL(req.url);
+  const path = normalize(join(renderer, decodeURIComponent(url.pathname)));
+  if (url.host !== "app" || !path.startsWith(renderer + sep) || !existsSync(path)) return new Response("not found", { status: 404 });
+  const res = await net.fetch(pathToFileURL(path).toString());
+  const headers = new Headers(res.headers);
+  headers.set("Content-Security-Policy", CSP);
+  headers.set("Cache-Control", "no-cache");
+  return new Response(res.body, { status: res.status, headers });
+}
+
+function raise(): void {
+  if (!main) return;
+  if (main.isMinimized()) main.restore();
+  main.show();
+  main.focus();
+}
+
+// The bridge's end of our stdin: "focus" raises the window, its end means the
+// bridge is gone.
+if (ws && !process.env["FLEET_GUI_NO_STDIN"]) {
+  const lines = createInterface({ input: process.stdin });
+  lines.on("line", (line) => {
+    if (line.trim() === "focus") raise();
+  });
+  lines.on("close", () => app.quit());
+}
+
+app.on("window-all-closed", () => app.quit());
+
+void app.whenReady().then(() => {
+  protocol.handle("fleet-gui", serveRenderer);
+  session.defaultSession.setPermissionRequestHandler((_wc, permission, done) =>
+    done(permission === "notifications" || permission === "clipboard-sanitized-write" || permission === "clipboard-read" || permission === "fullscreen"),
+  );
+  buildMenu();
+  createMain();
+});
