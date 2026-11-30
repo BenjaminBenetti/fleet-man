@@ -3,8 +3,8 @@ import { Activity, Anchor, AppWindow, Bug, Columns2, FileText, FolderTree, Info,
 import type { ReactNode } from "react";
 import { bridge } from "./api/client";
 import { mac } from "./api/host";
-import { cycleGroups, openSessionGroup, groupsOf } from "./actions/sessions";
-import { newInstance, newSession, openInstance, refresh, toggleInstance, stopInstance, startInstance } from "./actions/instances";
+import { cycleGroups } from "./actions/sessions";
+import { newInstance, newSession, refresh, toggleInstance, stopInstance, startInstance } from "./actions/instances";
 import { deleteLayout, dockApi, findPanel, kindOf, leave, popout, requestClose, saveLayout, switchLayout, type OpenOptions } from "./dock/dock";
 import { openActivity, openArmada, openAutomation, openDashboard, openExplorer, openFleet, openInspector, openLocal, openLogs, openPorts, openSettings, openWorkflow } from "./dock/open";
 import { newFleet } from "./dialogs/newFleet";
@@ -30,6 +30,9 @@ export interface Command {
   panel?: (at: OpenOptions) => void;
   /** Extra words the palette finds it by. */
   words?: string;
+  /** Acts on the instance or fleet the user is in; `everything` has it for all. */
+  here?: boolean;
+  danger?: boolean;
   run: () => void;
 }
 
@@ -99,17 +102,17 @@ export function commands(): Command[] {
     { id: "density", title: ui().prefs.density === "compact" ? "Comfortable density" : "Compact density", group: "Appearance", run: () => setPrefs({ density: ui().prefs.density === "compact" ? "comfortable" : "compact" }) },
 
     { id: "fleet.new", title: "New fleet…", group: "Fleets", icon: <Plus size={14} />, run: newFleet },
-    fleet && { id: "instance.new", title: `New instance in ${fleet}…`, group: "Fleets", icon: <Plus size={14} />, keys: `${MS}N`, run: () => void newInstance(fleet) },
-    fleet && { id: "fleet.settings", title: `${fleet}: settings`, group: "Fleets", run: () => void openFleet(fleet) },
-    fleet && { id: "fleet.automation", title: `${fleet}: automation`, group: "Fleets", run: () => void openAutomation(fleet) },
-    fleet && { id: "workflow.new", title: `${fleet}: new workflow`, group: "Fleets", icon: <Workflow size={14} />, run: () => void openWorkflow(fleet, "", "New workflow") },
+    fleet && { id: "instance.new", here: true, title: `New instance in ${fleet}…`, group: "Fleets", icon: <Plus size={14} />, keys: `${MS}N`, run: () => void newInstance(fleet) },
+    fleet && { id: "fleet.settings", here: true, title: `${fleet}: settings`, group: "Fleets", run: () => void openFleet(fleet) },
+    fleet && { id: "fleet.automation", here: true, title: `${fleet}: automation`, group: "Fleets", run: () => void openAutomation(fleet) },
+    fleet && { id: "workflow.new", here: true, title: `${fleet}: new workflow`, group: "Fleets", icon: <Workflow size={14} />, run: () => void openWorkflow(fleet, "", "New workflow") },
     { id: "refresh", title: "Refresh", group: "Fleets", icon: <RefreshCw size={14} />, keys: "F5", run: () => void refresh() },
     { id: "start.all", title: "Start every stopped instance", group: "Fleets", run: () => each(isStopped, (x) => void startInstance(x)) },
     { id: "stop.all", title: "Stop every running instance…", group: "Fleets", run: () => void confirm({ title: "Stop all", body: "Stop every running instance of every fleet?", confirm: "Stop" }).then((ok) => ok && each(isRunning, (x) => void stopInstance(x))) },
 
-    r && inst && { id: "session.new", title: `${displayName(inst)}: new session…`, group: "Sessions", icon: <SquareTerminal size={14} />, keys: `${MS}S`, run: () => newSession(r) },
-    r && inst && { id: "instance.logs", title: `${displayName(inst)}: logs`, group: "Sessions", icon: <FileText size={14} />, run: () => void openLogs(r) },
-    r && inst && { id: "instance.toggle", title: `${displayName(inst)}: ${isRunning(inst) ? "stop" : "start"}`, group: "Sessions", run: () => toggleInstance(r) },
+    r && inst && { id: "session.new", here: true, title: `${displayName(inst)}: new session…`, group: "Sessions", icon: <SquareTerminal size={14} />, keys: `${MS}S`, run: () => newSession(r) },
+    r && inst && { id: "instance.logs", here: true, title: `${displayName(inst)}: logs`, group: "Sessions", icon: <FileText size={14} />, run: () => void openLogs(r) },
+    r && inst && { id: "instance.toggle", here: true, title: `${displayName(inst)}: ${isRunning(inst) ? "stop" : "start"}`, group: "Sessions", run: () => toggleInstance(r) },
     c && focused && { id: "pane.right", title: "Split pane right", group: "Sessions", icon: <Columns2 size={14} />, keys: `${MS}D`, run: () => void splitPane(c, focused, "right") },
     c && focused && { id: "pane.down", title: "Split pane down", group: "Sessions", icon: <Rows2 size={14} />, keys: `${MS}E`, run: () => void splitPane(c, focused, "bottom") },
     c && focused && { id: "pane.zoom", title: "Zoom pane", group: "Sessions", keys: `${MS}Enter`, run: () => c.zoom(focused) },
@@ -148,18 +151,3 @@ function withPanel(fn: (p: NonNullable<ReturnType<typeof findPanel>>) => void): 
   const p = ui().activePanel ? dockApi()?.getPanel(ui().activePanel!) : undefined;
   if (p) fn(p);
 }
-
-/** Where the palette's "go to" leads. */
-export function destinations(): Command[] {
-  const out: Command[] = [];
-  for (const f of Object.values(data().state?.fleets ?? {})) {
-    for (const i of f.instances) {
-      const r = { fleet: f.name, instance: i.name };
-      out.push({ id: `go.${f.name}/${i.name}`, title: displayName(i), group: f.name, words: `${f.name} ${i.name} ${i.tag ?? ""}`, run: () => openInstance(r) });
-      if (!isRunning(i)) continue;
-      for (const g of groupsOf(r)) out.push({ id: `go.${f.name}/${i.name}/${g.id}`, title: `${displayName(i)} · ${g.id}`, group: f.name, words: `${f.name} ${i.name} session`, run: () => openSessionGroup(r, g) });
-    }
-  }
-  return out;
-}
-

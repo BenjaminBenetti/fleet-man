@@ -1,7 +1,9 @@
 import { Search } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { commands, destinations, type Command } from "../commands";
+import type { Command } from "../commands";
+import { everything, suggestions, type Section } from "../everything";
+import { search } from "../lib/search";
 import { useUI } from "../store/ui";
 import { cx, Kbd } from "./basic";
 import { create } from "zustand";
@@ -14,22 +16,7 @@ export function openPalette(mode: Mode): void {
   useUI.setState({ palette: true });
 }
 
-const recent: string[] = [];
-
-/** How well a text matches: every word in it, the earlier the better. */
-function score(c: Command, words: string[]): number {
-  const title = c.title.toLowerCase();
-  const all = `${title} ${c.group.toLowerCase()} ${(c.words ?? "").toLowerCase()}`;
-  let s = 0;
-  for (const w of words) {
-    const at = title.indexOf(w);
-    if (at === 0) s += 6;
-    else if (at > 0) s += /\W/.test(title[at - 1]!) ? 4 : 2;
-    else if (all.includes(w)) s += 1;
-    else return -1;
-  }
-  return s;
-}
+let recent: string[] = [];
 
 export function Palette() {
   const open = useUI((s) => s.palette);
@@ -44,20 +31,14 @@ function PaletteBody() {
   const [at, setAt] = useState(0);
   const list = useRef<HTMLDivElement>(null);
   const before = useRef<Element | null>(doc.activeElement);
-  const items = useMemo(() => (mode === "go" ? [...destinations(), ...commands()] : [...commands(), ...destinations()]), [mode]);
-  const found = useMemo(() => {
-    const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-    if (!words.length) {
-      const last = recent.flatMap((id) => items.find((c) => c.id === id) ?? []);
-      return [...new Set([...last, ...items.filter((c) => !c.id.startsWith("theme."))])].slice(0, 80);
-    }
-    return items
-      .map((c, i) => ({ c, s: score(c, words), i }))
-      .filter((x) => x.s >= 0)
-      .sort((a, b) => b.s - a.s || a.i - b.i)
-      .slice(0, 60)
-      .map((x) => x.c);
-  }, [q, items]);
+  const items = useMemo(() => everything(mode === "go"), [mode]);
+  const sections = useMemo((): Section[] => {
+    if (q.trim()) return [{ title: "", items: search(items, q, 100) }];
+    const last = recent.flatMap((id) => items.find((c) => c.id === id) ?? []);
+    const rest = suggestions(mode === "go").map((s) => ({ ...s, items: s.items.filter((c) => !last.some((l) => l.id === c.id)) }));
+    return [{ title: "Recent", items: last }, ...rest].filter((s) => s.items.length > 0);
+  }, [q, items, mode]);
+  const found = useMemo(() => sections.flatMap((s) => s.items), [sections]);
   const close = () => {
     useUI.setState({ palette: false });
     (before.current as HTMLElement | null)?.focus?.();
@@ -65,14 +46,15 @@ function PaletteBody() {
   const pick = (c: Command | undefined) => {
     if (!c) return;
     close();
-    recent.unshift(c.id);
-    recent.splice(6);
+    recent = [c.id, ...recent.filter((id) => id !== c.id)].slice(0, 5);
     c.run();
   };
   useEffect(() => setAt(0), [q]);
   useEffect(() => {
-    list.current?.children[at]?.scrollIntoView({ block: "nearest" });
-  }, [at]);
+    const el = list.current?.querySelector(`[data-at="${at}"]`);
+    if (at === 0) list.current?.scrollTo(0, 0);
+    else el?.scrollIntoView({ block: "nearest" });
+  }, [at, sections]);
   return createPortal(
     <div className="overlay palette-overlay" onMouseDown={(e) => e.target === e.currentTarget && close()}>
       <div
@@ -91,17 +73,25 @@ function PaletteBody() {
       >
         <div className="palette-input">
           <Search size={16} />
-          <input autoFocus spellCheck={false} placeholder={mode === "go" ? "Go to an instance or session…" : "Do anything…"} value={q} onChange={(e) => setQ(e.target.value)} />
+          <input autoFocus spellCheck={false} placeholder={mode === "go" ? "Go to an instance or session, or do anything…" : "Search every fleet, instance and action…"} value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
         <div className="palette-list" ref={list} role="listbox">
-          {found.map((c, i) => (
-            <button key={c.id} type="button" role="option" aria-selected={i === at} className={cx(i === at && "is-on")} onMouseMove={() => i !== at && setAt(i)} onClick={() => pick(c)}>
-              <span className="palette-icon">{c.icon}</span>
-              <span className="truncate">{c.title}</span>
-              <span className="faint">{c.group}</span>
-              <span className="spacer" />
-              {c.keys && <Kbd>{c.keys}</Kbd>}
-            </button>
+          {sections.map((s, n) => (
+            <Fragment key={n}>
+              {s.title && <div className="palette-heading" role="presentation">{s.title}</div>}
+              {s.items.map((c) => {
+                const i = found.indexOf(c);
+                return (
+                  <button key={c.id} type="button" role="option" data-at={i} aria-selected={i === at} className={cx(i === at && "is-on", c.danger && "is-danger")} onMouseMove={() => i !== at && setAt(i)} onClick={() => pick(c)}>
+                    <span className="palette-icon">{c.icon}</span>
+                    <span className="truncate">{c.title}</span>
+                    <span className="faint">{c.group}</span>
+                    <span className="spacer" />
+                    {c.keys && <Kbd>{c.keys}</Kbd>}
+                  </button>
+                );
+              })}
+            </Fragment>
           ))}
           {found.length === 0 && <p className="tree-note">Nothing matches.</p>}
         </div>

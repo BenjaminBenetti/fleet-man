@@ -29,7 +29,11 @@ body {
 }
 #root { height: 100%; }
 button, input, textarea, select { font: inherit; color: inherit; }
-button { cursor: default; }
+
+/* What can be clicked shows the hand; what is off does not. */
+a[href], button, select, summary, label:has(input:is([type="checkbox"], [type="color"])), input:is([type="checkbox"], [type="color"], [type="range"]),
+[role="radio"], [role="treeitem"], .is-clickable, .tree-row, .dash-card, .auto-card, .cluster, .layout-pane { cursor: pointer; }
+:disabled, :disabled *, label:has(:disabled), .select select:disabled { cursor: default; }
 h1, h2, h3, h4, p, dl, dd { margin: 0; }
 h2 { font-size: 16px; font-weight: 600; letter-spacing: -0.01em; color: var(--text-strong); }
 h3 { font-size: 13px; font-weight: 600; color: var(--text-strong); }
@@ -140,7 +144,7 @@ a:hover { text-decoration: underline; }
 .input:disabled { opacity: 0.55; }
 .textarea { height: auto; min-height: 74px; padding: 8px 11px; resize: vertical; line-height: 1.5; }
 .select { position: relative; display: inline-flex; min-width: 0; width: 100%; }
-.select select { appearance: none; padding-right: 30px; cursor: default; text-overflow: ellipsis; }
+.select select { appearance: none; padding-right: 30px; cursor: pointer; text-overflow: ellipsis; }
 .select > svg { position: absolute; right: 10px; top: 50%; translate: 0 -50%; color: var(--muted); pointer-events: none; }
 .select option, .select optgroup { background: var(--card); color: var(--text); }
 .toggle { width: 38px; height: 22px; border-radius: 999px; border: 0; padding: 2px; background: var(--border); flex: none; transition: background 0.16s; }

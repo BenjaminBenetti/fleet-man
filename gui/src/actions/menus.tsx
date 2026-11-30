@@ -28,8 +28,8 @@ export function targetsOf(r: Ref): Ref[] {
 
 const each = (refs: Ref[], fn: (r: Ref) => void) => () => refs.forEach(fn);
 
-export function instanceMenu(r: Ref): MenuItem[] {
-  const refs = targetsOf(r);
+/** `refs` are the instances it acts on. */
+export function instanceMenu(r: Ref, refs = targetsOf(r)): MenuItem[] {
   const i = instanceIn(data().state, r);
   if (!i) return [];
   if (refs.length > 1) {

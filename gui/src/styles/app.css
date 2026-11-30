@@ -185,6 +185,9 @@ body.popout .dv-groupview { border-radius: 0; border: 0; }
 .palette-list { max-height: 52vh; overflow: auto; padding: 6px; }
 .palette-list button { display: flex; align-items: center; gap: 10px; width: 100%; height: 36px; padding: 0 12px; border: 0; background: transparent; border-radius: 9px; text-align: left; white-space: nowrap; }
 .palette-list button.is-on { background: var(--accent-soft); }
+.palette-list button.is-danger { color: var(--danger); }
+.palette-heading { padding: 8px 12px 4px; font-size: 11px; font-weight: 600; color: var(--faint); }
+.palette-heading:first-child { padding-top: 4px; }
 .palette-icon { width: 16px; display: grid; place-items: center; color: var(--muted); }
 .palette-list .faint { font-size: 12px; }
 

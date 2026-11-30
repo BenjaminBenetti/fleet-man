@@ -23,6 +23,12 @@ describe("workflow edits", () => {
   it("lays stages out by what they read", () => {
     expect(wf.levels(review())).toEqual([["summarize"], ["code", "tests"], ["combine"]]);
   });
+  it("starts with every stage that waits for none", () => {
+    let w = wf.addStage(wf.addStage(wf.emptyWorkflow(), "a", "x"), "b", "x");
+    w = wf.connect(wf.connect(wf.addStage(w, "join", "x"), "a", "join").workflow, "b", "join").workflow;
+    expect(wf.starts(w)).toEqual(["a", "b"]);
+    expect(wf.starts(wf.emptyWorkflow())).toEqual([]);
+  });
   it("offers only downstream stages", () => {
     const w = review();
     expect(wf.connectable(w, "code")).toEqual(["tests", "combine"]);

@@ -137,7 +137,7 @@ function TitleBar() {
       <span className="spacer drag" />
       <button type="button" className="search-button" onClick={() => openPalette("go")}>
         <Compass size={14} />
-        <span>Go to…</span>
+        <span>Search everywhere…</span>
         <kbd className="kbd">{mac ? "⌘K" : "Ctrl+K"}</kbd>
       </button>
       <span className="spacer drag" />
@@ -198,7 +198,7 @@ function RemoteIndicator() {
   if (!want) return null;
   const ok = st?.state === "REMOTE_MCP_CONN_CONNECTED";
   return (
-    <span className={cx("remote-indicator", ok ? "tone-success" : "tone-danger")} data-tip={ok ? "Remote access is connected" : `Remote access is not connected${st?.error ? `: ${st.error}` : ""}`} onClick={() => openSettings("remote")}>
+    <span className={cx("remote-indicator is-clickable", ok ? "tone-success" : "tone-danger")} data-tip={ok ? "Remote access is connected" : `Remote access is not connected${st?.error ? `: ${st.error}` : ""}`} onClick={() => openSettings("remote")}>
       <Radio size={14} />
     </span>
   );
@@ -292,7 +292,7 @@ function StatusBar() {
   const queued = automation.reduce((n, a) => n + a.queued, 0);
   return (
     <footer className="statusbar">
-      <span className="status-item" onClick={() => openActivity()}>
+      <span className="status-item is-clickable" onClick={() => openActivity()}>
         {running > 0 ? (
           <>
             <Spinner size={12} /> {running === 1 ? (mine?.title ?? Object.keys(active)[0]) : `${running} jobs`}
@@ -304,7 +304,7 @@ function StatusBar() {
       </span>
       <span className="spacer" />
       {agents + queued > 0 && <span className="status-item" data-tip="Automation agents"><Zap size={12} /> {agents} running{queued ? `, ${queued} queued` : ""}</span>}
-      {nf > 0 && <span className="status-item" data-tip="Port forwards" onClick={() => commands().find((c) => c.id === "ports")?.run()}><Globe2 size={12} /> {nf}</span>}
+      {nf > 0 && <span className="status-item is-clickable" data-tip="Port forwards" onClick={() => commands().find((c) => c.id === "ports")?.run()}><Globe2 size={12} /> {nf}</span>}
       {agent?.state === "active" && <span className="status-item" data-tip="This machine's SSH agent is lent to the daemon"><Anchor size={12} /> agent</span>}
       {output?.detail && <span className="status-item" data-tip={output.detail}><Volume2 size={12} /></span>}
       {stats.length > 0 && (
