@@ -201,7 +201,7 @@ func TestTriggerList(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
-	for _, want := range []string{"NAME", "TYPE", "AGENTS", "nightly", "0 0 * * *", "hook", "webhook:ci", "a,b", "poll", "bash", "sh: test -s /q"} {
+	for _, want := range []string{"NAME", "TYPE", "TARGET", "nightly", "0 0 * * *", "hook", "webhook:ci", "a,b", "poll", "bash", "sh: test -s /q"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("list output missing %q:\n%s", want, out)
 		}

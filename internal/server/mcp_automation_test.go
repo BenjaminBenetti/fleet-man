@@ -265,3 +265,21 @@ func TestMCPTriggerLogs(t *testing.T) {
 		t.Errorf("missing-trigger error = %q", msg)
 	}
 }
+
+func TestMCPWorkflowDefinitionAndTrigger(t *testing.T) {
+	cs := seedBareFleet(t)
+	callJSON(t, cs, "fleet_agent_create", map[string]any{"fleet": "alpha", "name": "worker"}, nil)
+	definition := "name: Digest\nentry_stage: read\nstages:\n  read:\n    agent: worker\n    inputs: {document: run.trigger_payload}"
+	var out AutomationOutput
+	callJSON(t, cs, "fleet_workflow_apply", map[string]any{"fleet": "alpha", "definition": definition}, &out)
+	if len(out.Workflows) != 1 || out.Workflows[0].Stages["read"].Inputs["document"] != "run.trigger_payload" {
+		t.Fatal(out)
+	}
+	callJSON(t, cs, "fleet_trigger_create", map[string]any{"fleet": "alpha", "name": "nightly", "type": "schedule", "cron": "0 0 * * *", "workflow": "Digest"}, &out)
+	if len(out.Triggers) != 1 || out.Triggers[0].Workflow != "Digest" {
+		t.Fatal(out)
+	}
+	callErr(t, cs, "fleet_workflow_delete", map[string]any{"fleet": "alpha", "name": "Digest"})
+	callJSON(t, cs, "fleet_trigger_delete", map[string]any{"fleet": "alpha", "name": "nightly"}, nil)
+	callJSON(t, cs, "fleet_workflow_delete", map[string]any{"fleet": "alpha", "name": "Digest"}, nil)
+}

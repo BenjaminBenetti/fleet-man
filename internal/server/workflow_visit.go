@@ -1,0 +1,292 @@
+package server
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"path"
+	"strings"
+	"time"
+
+	"github.com/BenjaminBenetti/fleet-man/internal/dotfiles"
+	"github.com/BenjaminBenetti/fleet-man/internal/fleet"
+	"github.com/BenjaminBenetti/fleet-man/internal/flog"
+	"github.com/BenjaminBenetti/fleet-man/internal/state"
+	"github.com/BenjaminBenetti/fleet-man/internal/tui"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+)
+
+var workflowStageTimeout = envDurationDefault("FLEET_WORKFLOW_STAGE_TIMEOUT", 30*time.Minute)
+
+// Each actor retains exclusive ownership of the journal. Slow backend work for
+// ready peers happens concurrently, on visit copies, outside that ownership.
+var workflowIO = make(chan struct{}, maxAutomationProbeConcurrency)
+
+type workflowObservation struct {
+	index int
+	visit workflowVisit
+	err   error
+}
+
+func (s *service) advanceWorkflow(r *workflowRun) (bool, error) {
+	st, err := state.Load()
+	if err != nil {
+		return false, err
+	}
+	observations := make(chan workflowObservation, len(r.Visits))
+	count := 0
+	for i, v := range r.Visits {
+		inst := findInstance(st, r.Fleet, v.Instance)
+		if v.Released && (inst == nil || inst.WorkflowRun != r.ID) {
+			continue
+		}
+		item := workflowObservation{index: i, visit: *v}
+		count++
+		go func() {
+			select {
+			case workflowIO <- struct{}{}:
+				defer func() { <-workflowIO }()
+			case <-s.bgCtx.Done():
+				observations <- item
+				return
+			}
+			if item.visit.Finished != nil {
+				switch {
+				case inst == nil || inst.WorkflowRun != r.ID:
+					s.limiter().release(r.Fleet + "/" + item.visit.Instance)
+					item.visit.Released = true
+				case inst.Status != fleet.StatusDeleting || !s.jobs.destroyingInstance(r.Fleet, inst.Name):
+					item.err = reapAutomationInstance(s, r.Fleet, item.visit.Instance)
+				}
+			} else {
+				item.err = s.advanceVisit(r, &item.visit, inst)
+			}
+			observations <- item
+		}()
+	}
+	for range count {
+		obs := <-observations
+		v := r.Visits[obs.index]
+		if v.Finished != nil {
+			if obs.err != nil {
+				flog.Warn("workflow instance cleanup failed", "instance", v.Instance, "err", obs.err)
+			}
+			if !obs.visit.Released || v.Released {
+				continue
+			}
+			v.Released = true
+		} else if obs.err != nil {
+			r.fail(v, obs.err)
+		} else if obs.visit.Status == "published" {
+			r.published(v, obs.visit.Output)
+		} else {
+			if v.Status == obs.visit.Status && v.Waiting == obs.visit.Waiting {
+				continue
+			}
+			*v = obs.visit
+		}
+		if err := r.save(); err != nil {
+			return false, err
+		}
+	}
+	return r.Status != "running" && count == 0, nil
+}
+
+func (s *service) advanceVisit(r *workflowRun, v *workflowVisit, inst *fleet.Instance) error {
+	elapsed := time.Since(v.Started)
+	if workflowStageTimeout > 0 && elapsed >= workflowStageTimeout {
+		return fmt.Errorf("stage deadline exceeded after %s", workflowStageTimeout)
+	}
+	// The daemon marks unfinished provisioning jobs failed on startup. No stage
+	// command could have run while the instance was creating. Journal the retry
+	// before clearing its partial resources; restart will resume the same visit.
+	if inst != nil && inst.WorkflowRun == r.ID && inst.Status == fleet.StatusFailed && interruptedCreate(inst) && v.Launched == nil {
+		if v.Status != "recovering" {
+			v.Status = "recovering"
+			v.Waiting = "recovering interrupted provisioning"
+			return nil
+		}
+		if err := reapAutomationInstance(s, r.Fleet, v.Instance); err != nil {
+			v.Waiting = "recover interrupted create: " + err.Error()
+		}
+		return nil
+	}
+	if v.Status == "recovering" && inst != nil && inst.WorkflowRun == r.ID && inst.Status == fleet.StatusDeleting {
+		if !s.jobs.destroyingInstance(r.Fleet, inst.Name) {
+			if err := reapAutomationInstance(s, r.Fleet, inst.Name); err != nil {
+				v.Waiting = err.Error()
+			}
+		}
+		return nil
+	}
+	if v.Status == "recovering" && inst == nil {
+		s.limiter().release(r.Fleet + "/" + v.Instance)
+	}
+	if (v.Status == "pending" || v.Status == "recovering") && inst == nil {
+		why, err := s.createWorkflowInstance(r, v)
+		if err != nil {
+			return fmt.Errorf("create instance: %w", err)
+		}
+		v.Waiting = why
+		if why == "" {
+			now := time.Now().UTC()
+			v.Created = &now
+			v.Status = "creating"
+		}
+		return nil
+	}
+	if inst == nil {
+		return fmt.Errorf("instance %s disappeared before publication", v.Instance)
+	}
+	if inst.WorkflowRun != r.ID {
+		return fmt.Errorf("instance %s belongs to another run", v.Instance)
+	}
+	v.Waiting = ""
+	switch inst.Status {
+	case fleet.StatusCreating, fleet.StatusCloning:
+		if inst.Backend == fleet.BackendKubernetes && automationCreateTimeout > 0 && time.Since(inst.CreatedAt) > automationCreateTimeout {
+			return fmt.Errorf("create deadline exceeded")
+		}
+		v.Status = "creating"
+		return nil
+	case fleet.StatusRunning:
+	default:
+		return fmt.Errorf("instance %s is %s: %s", inst.Name, inst.Status, inst.Error)
+	}
+	if v.Status != "running" {
+		if err := s.launchWorkflowVisit(r, v, inst); err != nil {
+			return err
+		}
+		now := time.Now().UTC()
+		v.Launched = &now
+		v.Status = "running"
+		return nil
+	}
+	dir := workflowVisitDir(v)
+	session := tui.ResolveSessionName(inst.Name, "agent")
+	// Check the result after observing process exit to close the race between
+	// the initial file check and publication immediately before exit.
+	probe := fmt.Sprintf(`if [ -f %[1]s/output.json ]; then printf 'RESULT '; head -c 1048577 %[1]s/output.json
+elif tmux has-session -t =%[2]s 2>/dev/null; then printf 'WAIT'
+elif [ -f %[1]s/output.json ]; then printf 'RESULT '; head -c 1048577 %[1]s/output.json
+else printf 'EXIT '; cat %[1]s/exit 2>/dev/null || true; fi`, dir, session)
+	out, err := s.hub.backendFor(inst).RunScript(inst.ContainerID, probe)
+	if err != nil {
+		v.Waiting = "result probe: " + err.Error()
+		return nil
+	}
+	if out == "WAIT" {
+		return nil
+	}
+	if strings.HasPrefix(out, "EXIT ") {
+		return fmt.Errorf("agent exited before publishing its result (exit %s)", strings.TrimSpace(strings.TrimPrefix(out, "EXIT ")))
+	}
+	out, ok := strings.CutPrefix(out, "RESULT ")
+	if !ok {
+		return fmt.Errorf("unrecognized result probe response")
+	}
+	if len(out) > maxWebhookBodySize {
+		return fmt.Errorf("published result exceeds 1 MiB")
+	}
+	v.Status = "published"
+	v.Output = []byte(out)
+	return nil
+}
+
+// A workflow waits in its persisted visit. Use the same limiter reservations as
+// direct trigger runs so concurrent workflows and triggers share cluster capacity.
+func (s *service) createWorkflowInstance(r *workflowRun, v *workflowVisit) (string, error) {
+	ag := r.Agents[v.Agent]
+	var reservation *queuedRun
+	if ag.Backend == fleet.BackendKubernetes {
+		l := s.limiter()
+		l.mu.Lock()
+		st, err := state.Load()
+		if err != nil {
+			l.mu.Unlock()
+			return "", err
+		}
+		checks := s.runChecks()
+		if why := refusal(checks, st, r.Fleet, ag); why != "" {
+			l.mu.Unlock()
+			return "", fmt.Errorf("%s", why)
+		}
+		l.seq++
+		reservation = &queuedRun{id: l.seq, firing: r.firingID(), fleet: r.Fleet, trigger: r.triggerKey(), agent: ag.Name, cluster: ag.KubeCluster, def: ag}
+		now := time.Now()
+		if why, _ := l.waitLocked(checks, st, reservation, 0, nil, now); why != "" {
+			l.mu.Unlock()
+			return why, nil
+		}
+		l.reserveLocked(nil, reservation, now)
+		l.mu.Unlock()
+	}
+	_, err := s.startCreateInstanceJobWith(automationCreateRequest(r.Fleet, v.Instance, ag), true, nil, r.ID)
+	if reservation != nil {
+		holder := ""
+		if err == nil {
+			holder = r.Fleet + "/" + v.Instance
+		}
+		s.limiter().started(reservation, holder)
+		if status.Code(err) == codes.ResourceExhausted {
+			return status.Convert(err).Message(), nil
+		}
+	}
+	return "", err
+}
+
+func workflowVisitDir(v *workflowVisit) string { return "/tmp/fleet-workflow-" + v.Instance }
+
+func (s *service) launchWorkflowVisit(r *workflowRun, v *workflowVisit, inst *fleet.Instance) error {
+	b := s.hub.backendFor(inst)
+	dir := workflowVisitDir(v)
+	session := tui.ResolveSessionName(inst.Name, "agent")
+	prepare := fmt.Sprintf("umask 077; mkdir -p %s && if [ -d %s/claimed ] || tmux has-session -t =%s 2>/dev/null; then printf 'claimed'; fi", dir, dir, session)
+	out, err := b.RunScript(inst.ContainerID, prepare)
+	if err != nil {
+		return fmt.Errorf("prepare input directory: %w: %s", err, out)
+	}
+	if out == "claimed" {
+		return nil
+	}
+	data, err := json.Marshal(v.Inputs)
+	if err != nil {
+		return err
+	}
+	input := path.Join(dir, "input.json")
+	output := path.Join(dir, "output.json")
+	if err := writeAutomationEventFile(inst, input+".tmp", data); err != nil {
+		return fmt.Errorf("transfer declared inputs: %w", err)
+	}
+	// Some copy backends interpret a directory as a destination folder. Check
+	// both the path type and the delivered bytes before starting any user code.
+	verify := fmt.Sprintf(`set -e
+ test -f %[1]s.tmp && test ! -L %[1]s.tmp || exit 1
+ test ! -d %[1]s && test ! -L %[1]s || exit 1
+ mv -f %[1]s.tmp %[1]s
+ printf '%%s  %%s\n' '%[2]x' '%[1]s' | sha256sum -c -`, input, sha256.Sum256(data))
+	if out, err := b.RunScript(inst.ContainerID, verify); err != nil {
+		return fmt.Errorf("transfer declared inputs: could not verify input file: %w: %s", err, strings.TrimSpace(out))
+	}
+
+	work, err := b.ExecCommandQuiet(inst.WorkspaceDir, []string{"pwd"}).Cmd.Output()
+	cwd := strings.TrimSpace(string(work))
+	if err != nil || !path.IsAbs(cwd) || strings.ContainsRune(cwd, '\n') {
+		return fmt.Errorf("could not resolve instance working directory: %v", err)
+	}
+	ag := r.Agents[v.Agent]
+	prompt := fmt.Sprintf("%s\nWorkflow %q, stage %q, round %d. Read your named inputs at %s. Write one complete JSON object to a temporary sibling of %s and publish it by atomic rename.", r.Prompt, r.Workflow, v.Stage, v.Round, input, output)
+	if st := r.Definition.Stages[v.Stage]; st.SwitchOn != "" {
+		prompt += fmt.Sprintf(" Select the route with the string field %s.", st.SwitchOn)
+	}
+	command := fleet.SubstituteAgentCommand(ag.Command, prompt, ag.SystemPrompt)
+	// Claim inside the session, before user code, to survive daemon loss on
+	// either side of new-session. A claimed command is never launched twice.
+	wrapper := fmt.Sprintf("mkdir %s/claimed || exit; cd %s || exit; export FLEET_WORKFLOW_INPUT=%s FLEET_WORKFLOW_OUTPUT=%s; ( %s\n ); echo $? > %s/exit", dir, dotfiles.ShQuote(cwd), input, output, command, dir)
+	script := buildAgentLaunchScript(session, wrapper)
+	if out, err := b.RunScript(inst.ContainerID, script); err != nil {
+		return fmt.Errorf("launch stage: %w: %s", err, strings.TrimSpace(out))
+	}
+	return nil
+}

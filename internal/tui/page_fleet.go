@@ -105,10 +105,11 @@ type fleetPage struct {
 	automationMode map[string]bool
 	// autoCollapsed holds the collapse state of the per-fleet automation groups,
 	// keyed "trig:<fleet>" / "agent:<fleet>"; an absent key == expanded.
-	autoCollapsed map[string]bool
-	triggerDlg    automationTriggerState // add/edit-trigger dialog
-	agentDlg      automationAgentState   // add/edit-agent dialog
-	autoDel       autoDeleteState        // pending trigger/agent delete (viewConfirmDeleteAutomation)
+	autoCollapsed  map[string]bool
+	workflowEditor workflowEditor
+	triggerDlg     automationTriggerState // add/edit-trigger dialog
+	agentDlg       automationAgentState   // add/edit-agent dialog
+	autoDel        autoDeleteState        // pending trigger/agent delete (viewConfirmDeleteAutomation)
 	// pendingLogin is a Log in action waiting for the instance it created to
 	// run (automation_login.go); nil when none waits.
 	pendingLogin *pendingLogin
@@ -291,6 +292,8 @@ func (fleetPage *fleetPage) Update(m *model, msg tea.Msg) tea.Cmd {
 		return fleetPage.updateArmadaSelect(m, msg)
 	case viewCreateSession:
 		return fleetPage.updateCreateSession(m, msg)
+	case viewWorkflow:
+		return fleetPage.updateWorkflowEditor(m, msg)
 	case viewAutomationTrigger:
 		return fleetPage.updateAutomationTrigger(m, msg)
 	case viewAutomationAgent:
@@ -310,6 +313,9 @@ func (fleetPage *fleetPage) Update(m *model, msg tea.Msg) tea.Cmd {
 
 // View renders the fleet list page.
 func (fleetPage *fleetPage) View(m *model) string {
+	if fleetPage.mode == viewWorkflow {
+		return fleetPage.viewWorkflowEditor(m)
+	}
 	return fleetPage.viewFleetList(m)
 }
 

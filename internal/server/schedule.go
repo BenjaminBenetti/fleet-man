@@ -319,6 +319,7 @@ func (s *service) runScheduler(ctx context.Context) {
 	sched.lim = s.limiter()
 	sched.watchPath = state.AutomationWatchPath()
 	sched.restore(time.Now())
+	s.restoreWorkflows()
 	ticker := time.NewTicker(scheduleTickInterval)
 	defer ticker.Stop()
 	due := time.NewTimer(time.Hour)
@@ -477,7 +478,7 @@ func (s *service) schedulerTick(ctx context.Context, sched *scheduler, now time.
 			// Otherwise run the command OFF the tick (it may be slow or block); on a
 			// zero exit the probe hands the trigger back via triggerFires to spawn the
 			// agents (see startBashProbe). Nothing is spawned here, so `fired` stays.
-			if len(agents) > 0 {
+			if len(agents) > 0 || due.trigger.Workflow != "" {
 				startBashProbe(s, due.fleet, due.trigger)
 			}
 			continue
@@ -512,7 +513,7 @@ func (s *service) schedulerTick(ctx context.Context, sched *scheduler, now time.
 // webhook path; it only mutates sched.watched, so it MUST run on the scheduler
 // goroutine.
 func (s *service) fireTriggerAgents(sched *scheduler, fleetName string, trigger fleet.Trigger, agents []fleet.Agent, now time.Time, body []byte) bool {
-	if len(agents) == 0 {
+	if len(agents) == 0 && trigger.Workflow == "" {
 		return false
 	}
 	plans := sched.lim.plan(s.runChecks(), loadScheduleState, []firingItem{{fleet: fleetName, trigger: trigger, agents: agents}}, now)
@@ -527,6 +528,10 @@ func (s *service) fireTriggerAgents(sched *scheduler, fleetName string, trigger 
 func (s *service) runFiring(sched *scheduler, p *firingPlan, body []byte, now time.Time) bool {
 	ev, eventLog := s.recordFiring(sched, p, body, now)
 	if ev == nil || p.dropped != "" {
+		return false
+	}
+	if p.trigger.Workflow != "" {
+		s.startTriggeredWorkflow(p, ev, eventLog, now)
 		return false
 	}
 	fired := false
@@ -555,6 +560,10 @@ func (s *service) holdFiring(sched *scheduler, p *firingPlan, body []byte, now t
 	if ev == nil || p.dropped != "" {
 		return
 	}
+	if p.trigger.Workflow != "" {
+		s.startTriggeredWorkflow(p, ev, eventLog, now)
+		return
+	}
 	for _, r := range sched.lim.postpone(p, ev, eventLog, "the daemon stopped before it started the run; the next one starts it", now) {
 		flog.Info("automation: run queued", "fleet", p.fleet, "trigger", p.trigger.Name, "agent", r.agent, "why", r.why)
 		appendTriggerOutcome(p.fleet, p.trigger.Name, eventLog, now, r.agent, "queued: "+r.why)
@@ -570,7 +579,7 @@ func (s *service) recordFiring(sched *scheduler, p *firingPlan, body []byte, now
 	if p == nil {
 		return nil, ""
 	}
-	if p.dropped == "" && len(p.direct)+len(p.start)+len(p.queued)+len(p.refused) == 0 {
+	if p.trigger.Workflow == "" && p.dropped == "" && len(p.direct)+len(p.start)+len(p.queued)+len(p.refused) == 0 {
 		flog.Warn("automation: fired trigger has no live agents", "fleet", p.fleet, "trigger", p.trigger.Name)
 		return nil, ""
 	}

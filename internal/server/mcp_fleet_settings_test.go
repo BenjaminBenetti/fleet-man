@@ -68,7 +68,7 @@ func TestMCPFleetSettingsCoverTheDialog(t *testing.T) {
 	if err != nil {
 		t.Fatalf("apply: %v", err)
 	}
-	ownTools := map[string]bool{"Agents": true, "Triggers": true}
+	ownTools := map[string]bool{"Agents": true, "Triggers": true, "Workflows": true}
 	v := reflect.ValueOf(got)
 	for i := range v.NumField() {
 		name := v.Type().Field(i).Name

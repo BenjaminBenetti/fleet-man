@@ -1,0 +1,167 @@
+package tui
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
+	"github.com/BenjaminBenetti/fleet-man/internal/fleetclient"
+	tea "github.com/charmbracelet/bubbletea"
+)
+
+type workflowHistory struct {
+	open                     bool
+	fleet, name, id, message string
+	runs                     []*fleetgrpc.WorkflowRunSummary
+	selection, scroll        int
+	lines                    []string
+}
+type workflowHistoryMsg struct {
+	fleet, name, id string
+	runs            []*fleetgrpc.WorkflowRunSummary
+	data            []byte
+	err             error
+}
+
+func (p *fleetPage) openWorkflowHistory() tea.Cmd {
+	e := &p.workflowEditor
+	e.history = workflowHistory{open: true, fleet: e.fleet, name: e.original}
+	return e.history.fetch()
+}
+
+func (h workflowHistory) fetch() tea.Cmd {
+	return func() tea.Msg {
+		m := workflowHistoryMsg{fleet: h.fleet, name: h.name, id: h.id}
+		m.err = mutate(func(ctx context.Context, svc fleetgrpc.FleetServiceClient) error {
+			if h.id == "" {
+				res, err := svc.ListWorkflowRuns(ctx, &fleetgrpc.ListWorkflowRunsRequest{Fleet: h.fleet, Workflow: h.name})
+				m.runs = res.GetRuns()
+				return err
+			}
+			res, err := fleetclient.ReadWorkflowRun(ctx, svc, &fleetgrpc.GetWorkflowRunRequest{Fleet: h.fleet, RunId: h.id})
+			m.data = res
+			return err
+		})
+		return m
+	}
+}
+
+func (p *fleetPage) updateWorkflowHistory(m *model, msg tea.Msg) tea.Cmd {
+	h := &p.workflowEditor.history
+	switch msg := msg.(type) {
+	case workflowHistoryMsg:
+		if msg.id != h.id || msg.fleet != h.fleet || msg.name != h.name {
+			return nil
+		}
+		h.message = ""
+		if msg.err != nil {
+			h.message = msg.err.Error()
+			return nil
+		}
+		h.runs = msg.runs
+		if h.id != "" {
+			h.lines, h.message = workflowRunLines(msg.data)
+			h.scroll = min(h.scroll, max(0, len(h.lines)-1))
+		}
+		h.selection = min(h.selection, max(0, len(h.runs)-1))
+	case tea.KeyMsg:
+		switch msg.String() {
+		case "esc", "q":
+			if h.id == "" {
+				h.open = false
+			} else {
+				h.id = ""
+				h.scroll = 0
+				return h.fetch()
+			}
+		case "r":
+			return h.fetch()
+		case "enter":
+			if h.id == "" && len(h.runs) > 0 {
+				h.id = h.runs[h.selection].RunId
+				h.lines = nil
+				return h.fetch()
+			}
+		case "j", "down":
+			if h.id != "" {
+				h.scroll = min(max(0, len(h.lines)-1), h.scroll+1)
+			} else {
+				h.selection = min(max(0, len(h.runs)-1), h.selection+1)
+			}
+		case "k", "up":
+			if h.id != "" {
+				h.scroll = max(0, h.scroll-1)
+			} else {
+				h.selection = max(0, h.selection-1)
+			}
+		}
+	}
+	return nil
+}
+
+func workflowRunLines(data []byte) ([]string, string) {
+	var r struct {
+		Status, Failure string
+		Round           int
+		Result          json.RawMessage
+		Pending         map[string][]string `json:"pending_inputs"`
+		Visits          []struct {
+			Stage, Instance, Status, Error, Decision, Waiting string
+			Round                                             int
+			Output                                            json.RawMessage
+		}
+	}
+	if err := json.Unmarshal(data, &r); err != nil {
+		return nil, err.Error()
+	}
+	lines := []string{fmt.Sprintf("%s   ·   round %d", r.Status, r.Round)}
+	if r.Failure != "" {
+		lines = append(lines, r.Failure)
+	}
+	for _, id := range slices.Sorted(maps.Keys(r.Pending)) {
+		lines = append(lines, id+" waiting for "+strings.Join(r.Pending[id], ", "))
+	}
+	if len(r.Result) > 0 {
+		lines = append(lines, "Result", string(r.Result))
+	}
+	for _, v := range r.Visits {
+		lines = append(lines, fmt.Sprintf("Round %d   %s   %s", v.Round, v.Stage, v.Status), "  "+v.Instance)
+		for _, s := range []string{v.Error, v.Waiting, v.Decision, string(v.Output)} {
+			if s != "" {
+				lines = append(lines, "  "+s)
+			}
+		}
+	}
+	return lines, ""
+}
+
+func (h workflowHistory) view(width, height int) string {
+	title := "Runs  /  " + h.name
+	body := []string{dialogTitle.Render(title), ""}
+	if h.id != "" {
+		body = append(body, h.id)
+		for _, s := range h.lines[h.scroll:] {
+			body = append(body, strings.Split(wrapToWidth(s, width), "\n")...)
+			if len(body) >= height-3 {
+				break
+			}
+		}
+	} else if len(h.runs) == 0 {
+		body = append(body, "No runs yet.")
+	} else {
+		start := max(0, h.selection-max(2, height-6))
+		for i, r := range h.runs[start:] {
+			line := r.RunId + "  " + r.Status
+			if start+i == h.selection {
+				line = selectedStyle.Render("› " + line)
+			}
+			body = append(body, line)
+		}
+	}
+	body = body[:min(len(body), max(2, height-3))]
+	return strings.Join(body, "\n") + "\n" + h.message + "\n" + dimStyle.Render("↑↓ browse   enter inspect   r refresh   esc back")
+}

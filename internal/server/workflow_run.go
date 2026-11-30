@@ -1,0 +1,461 @@
+package server
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
+	"github.com/BenjaminBenetti/fleet-man/internal/atomicfile"
+	"github.com/BenjaminBenetti/fleet-man/internal/fleet"
+	"github.com/BenjaminBenetti/fleet-man/internal/flog"
+	"github.com/BenjaminBenetti/fleet-man/internal/state"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+)
+
+// The journal owns the immutable definition and agent snapshot. Current points
+// into the append-only visit history, so returning invalidates only descendants.
+type workflowRun struct {
+	ID         string                 `json:"id"`
+	Fleet      string                 `json:"fleet"`
+	Workflow   string                 `json:"workflow"`
+	Trigger    string                 `json:"trigger,omitempty"`
+	Prompt     string                 `json:"prompt,omitempty"`
+	Status     string                 `json:"status"`
+	Started    time.Time              `json:"started"`
+	Finished   *time.Time             `json:"finished,omitempty"`
+	Round      int                    `json:"round"`
+	Payload    json.RawMessage        `json:"trigger_payload"`
+	Definition fleet.Workflow         `json:"definition"`
+	Agents     map[string]fleet.Agent `json:"agents"`
+	Current    map[string]int         `json:"current"`
+	Returns    map[string]int32       `json:"returns"`
+	Visits     []*workflowVisit       `json:"visits"`
+	Failure    string                 `json:"failure,omitempty"`
+	Result     json.RawMessage        `json:"result,omitempty"`
+}
+
+type workflowVisit struct {
+	Stage    string                     `json:"stage"`
+	Agent    string                     `json:"agent"`
+	Round    int                        `json:"round"`
+	Instance string                     `json:"instance"`
+	Status   string                     `json:"status"`
+	Started  time.Time                  `json:"started"`
+	Created  *time.Time                 `json:"created,omitempty"`
+	Launched *time.Time                 `json:"launched,omitempty"`
+	Finished *time.Time                 `json:"finished,omitempty"`
+	Inputs   map[string]json.RawMessage `json:"inputs"`
+	Output   json.RawMessage            `json:"output,omitempty"`
+	Decision string                     `json:"decision,omitempty"`
+	Error    string                     `json:"error,omitempty"`
+	Waiting  string                     `json:"waiting,omitempty"`
+	Released bool                       `json:"released,omitempty"`
+}
+
+func workflowDir() string { return filepath.Join(state.FleetDir(), "automation", "workflows") }
+func (r *workflowRun) save() error {
+	b, err := json.Marshal(r)
+	if err != nil {
+		return err
+	}
+	return atomicfile.Write(filepath.Join(workflowDir(), r.ID+".json"), b, 0600)
+}
+
+func readWorkflowRun(id string) (*workflowRun, error) {
+	if b, err := hex.DecodeString(id); err != nil || len(b) != 12 {
+		return nil, status.Error(codes.InvalidArgument, "invalid workflow run id")
+	}
+	b, err := os.ReadFile(filepath.Join(workflowDir(), id+".json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, status.Error(codes.NotFound, "workflow run not found")
+	}
+	if err != nil {
+		return nil, err
+	}
+	var r workflowRun
+	if err = json.Unmarshal(b, &r); err != nil {
+		return nil, err
+	}
+	return &r, nil
+}
+
+func workflowIDs() ([]string, error) {
+	entries, err := os.ReadDir(workflowDir())
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, e := range entries {
+		if id, ok := strings.CutSuffix(e.Name(), ".json"); ok {
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
+}
+
+func (s *service) StartWorkflow(_ context.Context, req *fleetgrpc.StartWorkflowRequest) (*fleetgrpc.StartWorkflowReply, error) {
+	id, err := s.startWorkflow(req.GetFleet(), req.GetWorkflow(), "", "", req.GetInputJson())
+	if err != nil {
+		return nil, err
+	}
+	return &fleetgrpc.StartWorkflowReply{RunId: id}, nil
+}
+
+func (s *service) startWorkflow(fleetName, name, trigger, prompt string, input []byte) (string, error) {
+	if !json.Valid(input) || len(input) > maxWebhookBodySize {
+		return "", status.Error(codes.InvalidArgument, "input must be valid JSON of at most 1 MiB")
+	}
+	st, err := state.Load()
+	if err != nil {
+		return "", err
+	}
+	f := st.Fleets[fleetName]
+	if f == nil {
+		return "", status.Errorf(codes.NotFound, "fleet %q not found", fleetName)
+	}
+	w, ok := fleet.FindWorkflow(f.Settings.Workflows, name)
+	if !ok {
+		return "", status.Errorf(codes.NotFound, "workflow %q not found", name)
+	}
+	if err := w.Validate(f.Settings.Agents); err != nil {
+		return "", status.Error(codes.InvalidArgument, err.Error())
+	}
+	var nonce [12]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return "", err
+	}
+	r := &workflowRun{ID: hex.EncodeToString(nonce[:]), Fleet: fleetName, Workflow: name, Trigger: trigger, Prompt: prompt, Status: "running", Started: time.Now().UTC(), Round: 1, Payload: input, Definition: w, Agents: map[string]fleet.Agent{}, Current: map[string]int{}, Returns: map[string]int32{}}
+	for _, stage := range w.Stages {
+		a, _ := fleet.FindAgent(f.Settings.Agents, stage.Agent)
+		r.Agents[a.Name] = a
+	}
+	if err := os.MkdirAll(workflowDir(), 0700); err != nil {
+		return "", err
+	}
+	r.ready("", nil)
+	if err := r.save(); err != nil {
+		return "", err
+	}
+	s.trackWorkflow(r.ID)
+	return r.ID, nil
+}
+
+func (s *service) GetWorkflowRun(req *fleetgrpc.GetWorkflowRunRequest, stream fleetgrpc.FleetService_GetWorkflowRunServer) error {
+	r, err := readWorkflowRun(req.GetRunId())
+	if err != nil {
+		return err
+	}
+	if req.GetFleet() != r.Fleet {
+		return status.Error(codes.NotFound, "workflow run not found in fleet")
+	}
+	// Expose waiting producers even when their consumer has no visit yet.
+	pending := map[string][]string{}
+	for id, stage := range r.Definition.Stages {
+		if _, ok := r.Current[id]; ok {
+			continue
+		}
+		for k, ref := range stage.Inputs {
+			if _, ok := r.resolve(ref); !ok {
+				pending[id] = append(pending[id], k)
+			}
+		}
+		slices.Sort(pending[id])
+	}
+	b, err := json.Marshal(struct {
+		*workflowRun
+		Agents  any                 `json:"agents,omitempty"`
+		Pending map[string][]string `json:"pending_inputs"`
+	}{workflowRun: r, Pending: pending})
+	if err != nil {
+		return err
+	}
+	// Each stream carries one atomic journal snapshot. Keep each message well
+	// below the transport limit even when inputs recur throughout a long run.
+	for len(b) > 0 {
+		n := min(len(b), 256<<10)
+		if err := stream.Send(&fleetgrpc.GetWorkflowRunReply{RunJson: b[:n]}); err != nil {
+			return err
+		}
+		b = b[n:]
+	}
+	return nil
+}
+
+func (s *service) ListWorkflowRuns(_ context.Context, req *fleetgrpc.ListWorkflowRunsRequest) (*fleetgrpc.ListWorkflowRunsReply, error) {
+	ids, err := workflowIDs()
+	if err != nil {
+		return nil, err
+	}
+	out := &fleetgrpc.ListWorkflowRunsReply{}
+	for _, id := range ids {
+		r, err := readWorkflowRun(id)
+		if err != nil {
+			return nil, err
+		}
+		if r.Fleet == req.GetFleet() && (req.GetWorkflow() == "" || r.Workflow == req.GetWorkflow()) {
+			out.Runs = append(out.Runs, &fleetgrpc.WorkflowRunSummary{RunId: id, Workflow: r.Workflow, Status: r.Status, Started: r.Started.Format(time.RFC3339Nano)})
+		}
+	}
+	slices.SortFunc(out.Runs, func(a, b *fleetgrpc.WorkflowRunSummary) int { return strings.Compare(b.Started, a.Started) })
+	return out, nil
+}
+
+func (r *workflowRun) resolve(ref string) (json.RawMessage, bool) {
+	if ref == "run.trigger_payload" {
+		return r.Payload, true
+	}
+	src, _ := fleet.WorkflowSource(ref, "stages")
+	i, ok := r.Current[src]
+	if !ok || r.Visits[i].Status != "succeeded" {
+		return nil, false
+	}
+	return r.Visits[i].Output, true
+}
+
+func (r *workflowRun) ready(target string, feedback map[string]json.RawMessage) {
+	for _, id := range slices.Sorted(maps.Keys(r.Definition.Stages)) {
+		if _, ok := r.Current[id]; ok {
+			continue
+		}
+		stage := r.Definition.Stages[id]
+		inputs := map[string]json.RawMessage{}
+		for k, ref := range stage.Inputs {
+			if value, ok := r.resolve(ref); ok {
+				inputs[k] = value
+			}
+		}
+		if len(inputs) != len(stage.Inputs) {
+			continue
+		}
+		if id == target {
+			maps.Copy(inputs, feedback)
+		}
+		n := len(r.Visits)
+		r.Visits = append(r.Visits, &workflowVisit{Stage: id, Agent: stage.Agent, Round: r.Round, Instance: fmt.Sprintf("wf-%s-%d", r.ID, n+1), Status: "pending", Inputs: inputs, Started: time.Now().UTC()})
+		r.Current[id] = n
+	}
+}
+
+func (r *workflowRun) finish(outcome string, v *workflowVisit) {
+	now := time.Now().UTC()
+	r.Finished = &now
+	r.Status = outcome
+	r.Result = v.Output
+	for _, other := range r.Visits {
+		if other.Finished == nil {
+			other.Status = "cancelled"
+			other.Finished = &now
+		}
+	}
+}
+
+func (r *workflowRun) fail(v *workflowVisit, err error) {
+	now := time.Now().UTC()
+	v.Status = "failed"
+	v.Error = err.Error()
+	v.Finished = &now
+	r.Failure = fmt.Sprintf("stage %s (round %d): %v", v.Stage, v.Round, err)
+	r.finish("failed", v)
+}
+
+func (r *workflowRun) published(v *workflowVisit, data []byte) {
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(data, &obj); err != nil || obj == nil {
+		r.fail(v, fmt.Errorf("result must be a JSON object"))
+		return
+	}
+	v.Output = json.RawMessage(data)
+	v.Status = "succeeded"
+	now := time.Now().UTC()
+	v.Finished = &now
+	stage := r.Definition.Stages[v.Stage]
+	if stage.SwitchOn != "" {
+		var value = json.RawMessage(data)
+		for _, field := range strings.Split(strings.TrimPrefix(stage.SwitchOn, "output."), ".") {
+			obj = nil
+			_ = json.Unmarshal(value, &obj)
+			value = obj[field]
+		}
+		err := json.Unmarshal(value, &v.Decision)
+		route, ok := stage.Routes[v.Decision]
+		if err != nil || !ok {
+			r.fail(v, fmt.Errorf("no matching route for %s (%s)", stage.SwitchOn, string(value)))
+			return
+		}
+		if route.Finish != "" {
+			r.finish(route.Finish, v)
+			return
+		}
+		key := v.Stage + "." + v.Decision
+		if r.Returns[key] >= int32(route.MaxReturns) {
+			r.finish(route.OnLimit, v)
+			return
+		}
+		r.Returns[key]++
+		feedback := map[string]json.RawMessage{}
+		for k, ref := range r.Definition.Stages[route.ReturnTo].ReturnInputs {
+			src, _ := fleet.WorkflowSource(ref, "previous")
+			i, ok := r.Current[src]
+			if !ok || r.Visits[i].Status != "succeeded" {
+				r.fail(v, fmt.Errorf("return input %s unavailable", ref))
+				return
+			}
+			feedback[k] = r.Visits[i].Output
+		}
+		for id, i := range r.Current {
+			if r.Definition.Ancestors(id)[route.ReturnTo] {
+				if old := r.Visits[i]; old.Finished == nil {
+					old.Status = "cancelled"
+					old.Finished = &now
+				}
+				delete(r.Current, id)
+			}
+		}
+		r.Round++
+		r.ready(route.ReturnTo, feedback)
+		return
+	}
+	r.ready("", nil)
+	for id := range r.Definition.Stages {
+		i, ok := r.Current[id]
+		if !ok || r.Visits[i].Status != "succeeded" {
+			return
+		}
+	}
+	r.finish("succeeded", v)
+}
+
+// One actor reconciles each journal. Every dispatch is recorded before creating
+// its named instance. Recovery checks that instance and its in-container claim.
+func (s *service) trackWorkflow(id string) {
+	s.workflowMu.Lock()
+	if s.workflowWorkers == nil {
+		s.workflowWorkers = map[string]bool{}
+	}
+	if s.workflowWorkers[id] {
+		s.workflowMu.Unlock()
+		return
+	}
+	s.workflowWorkers[id] = true
+	s.workflowMu.Unlock()
+	go func() {
+		defer func() { s.workflowMu.Lock(); delete(s.workflowWorkers, id); s.workflowMu.Unlock() }()
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for s.bgCtx.Err() == nil {
+			r, err := readWorkflowRun(id)
+			if err == nil {
+				var done bool
+				done, err = s.advanceWorkflow(r)
+				if done && err == nil {
+					return
+				}
+			}
+			if err != nil {
+				flog.Warn("workflow reconciliation failed", "run", id, "err", err)
+			}
+			select {
+			case <-ticker.C:
+			case <-s.bgCtx.Done():
+				return
+			}
+		}
+	}()
+}
+
+func (s *service) restoreWorkflows() {
+	ids, err := workflowIDs()
+	if err != nil {
+		flog.Warn("workflow restore failed", "err", err)
+		return
+	}
+	st, err := state.Load()
+	if err != nil {
+		flog.Warn("workflow instance restore failed", "err", err)
+		return
+	}
+	var active []string
+	for _, id := range ids {
+		r, err := readWorkflowRun(id)
+		if err != nil {
+			flog.Warn("workflow journal unreadable", "run", id, "err", err)
+			continue
+		}
+		needed := r.Status == "running"
+		for _, v := range r.Visits {
+			inst := findInstance(st, r.Fleet, v.Instance)
+			held := inst != nil && inst.WorkflowRun == r.ID
+			if !v.Released || held {
+				needed = true
+			}
+			if ag := r.Agents[v.Agent]; ag.Backend == fleet.BackendKubernetes {
+				created := v.Created
+				if held {
+					created = &inst.CreatedAt
+				}
+				// A crash can leave the visit pending after its owned instance record
+				// exists. Restore its slot and the firing interval from that record.
+				s.limiter().restoreWorkflowAdmission(r, v, ag, held, created)
+			}
+		}
+		if needed {
+			active = append(active, id)
+		}
+	}
+	for _, id := range active {
+		s.trackWorkflow(id)
+	}
+}
+
+func (s *service) startTriggeredWorkflow(p *firingPlan, ev *triggerEvent, log string, now time.Time) {
+	payload := ev.payload()
+	if !json.Valid(payload) {
+		payload, _ = json.Marshal(string(payload))
+	}
+	id, err := s.startWorkflow(p.fleet, p.trigger.Workflow, p.trigger.Name, p.trigger.Prompt, payload)
+	message := "started workflow run " + id
+	if err != nil {
+		message = "failed to start workflow: " + err.Error()
+	}
+	appendTriggerOutcome(p.fleet, p.trigger.Name, log, now, p.trigger.Workflow, message)
+}
+
+func (r *workflowRun) firingID() uint64 {
+	nonce, _ := hex.DecodeString(r.ID)
+	return binary.BigEndian.Uint64(nonce)
+}
+func (r *workflowRun) triggerKey() string {
+	if r.Trigger != "" {
+		return r.Trigger
+	}
+	// A manual run and a trigger can have the same user-facing name.
+	return "workflow\x00" + r.Workflow
+}
+func (l *automationLimiter) restoreWorkflowAdmission(r *workflowRun, v *workflowVisit, ag fleet.Agent, held bool, created *time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if held {
+		l.holdLocked(agentKey(r.Fleet, v.Agent), r.Fleet+"/"+v.Instance)
+	}
+	if created != nil {
+		key := startKey(r.Fleet, r.triggerKey(), ag.KubeCluster)
+		if l.starts[key].at.Before(*created) {
+			l.starts[key] = startMark{at: *created, firing: r.firingID()}
+		}
+	}
+}

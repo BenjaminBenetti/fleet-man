@@ -150,6 +150,7 @@ func InstanceToProto(i *fleet.Instance) *fleetgrpc.Instance {
 		pi.KubeKey = strptr(i.KubeKey)
 	}
 	pi.Automated = i.Automated
+	pi.WorkflowRun = i.WorkflowRun
 	// Warnings is proto-only (populated by jobs); it has no legacy field.
 	return pi
 }
@@ -171,6 +172,7 @@ func InstanceFromProto(pi *fleetgrpc.Instance) *fleet.Instance {
 		Branch:       pi.GetBranch(),
 		LastBranch:   pi.GetLastBranch(),
 		Automated:    pi.GetAutomated(),
+		WorkflowRun:  pi.GetWorkflowRun(),
 		KubeCluster:  pi.GetKubeCluster(),
 		KubeKey:      pi.GetKubeKey(),
 	}
@@ -199,6 +201,7 @@ func FleetSettingsToProto(s fleet.FleetSettings) *fleetgrpc.FleetSettings {
 		LayoutPresets:          LayoutPresetsToProto(s.LayoutPresets),
 		Agents:                 AgentsToProto(s.Agents),
 		Triggers:               TriggersToProto(s.Triggers),
+		Workflows:              WorkflowsToProto(s.Workflows),
 		CoderParameters:        CoderParametersToProto(s.CoderParameters),
 	}
 	if s.HomeDir != "" {
@@ -240,6 +243,7 @@ func FleetSettingsFromProto(ps *fleetgrpc.FleetSettings) fleet.FleetSettings {
 	s.LayoutPresets = LayoutPresetsFromProto(ps.GetLayoutPresets())
 	s.Agents = AgentsFromProto(ps.GetAgents())
 	s.Triggers = TriggersFromProto(ps.GetTriggers())
+	s.Workflows = WorkflowsFromProto(ps.GetWorkflows())
 	s.HomeDir = ps.GetHomeDir()
 	if ps.PreferFleetLaunch != nil {
 		v := ps.GetPreferFleetLaunch()
@@ -300,6 +304,7 @@ func TriggersToProto(in []fleet.Trigger) []*fleetgrpc.Trigger {
 		out = append(out, &fleetgrpc.Trigger{
 			Name:        t.Name,
 			Type:        string(t.Type),
+			Workflow:    t.Workflow,
 			AgentNames:  t.AgentNames,
 			Prompt:      t.Prompt,
 			Cron:        t.Cron,
@@ -325,6 +330,7 @@ func TriggersFromProto(in []*fleetgrpc.Trigger) []fleet.Trigger {
 		out = append(out, fleet.Trigger{
 			Name:        t.GetName(),
 			Type:        fleet.TriggerType(t.GetType()),
+			Workflow:    t.GetWorkflow(),
 			AgentNames:  t.GetAgentNames(),
 			Prompt:      t.GetPrompt(),
 			Cron:        t.GetCron(),

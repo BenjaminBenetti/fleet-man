@@ -26,7 +26,10 @@ const (
 	rowTrigger            // a trigger child (autoIdx indexes Settings.Triggers)
 	rowAgent              // an agent child (autoIdx indexes Settings.Agents)
 	rowNewTrigger         // "+ add trigger" action row
-	rowNewAgent           // "+ add agent" action row
+	rowAutomationWorkflows
+	rowWorkflow
+	rowNewWorkflow
+	rowNewAgent // "+ add agent" action row
 )
 
 // row represents a single navigable row in the TUI.

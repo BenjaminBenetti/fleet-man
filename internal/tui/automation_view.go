@@ -30,7 +30,7 @@ func newAutomationInput() textinput.Model {
 // isAutomationRow reports whether a row kind belongs to the automation view.
 func isAutomationRow(kind rowKind) bool {
 	switch kind {
-	case rowAutomationTriggers, rowAutomationAgents, rowTrigger, rowAgent, rowNewTrigger, rowNewAgent:
+	case rowAutomationTriggers, rowAutomationAgents, rowAutomationWorkflows, rowWorkflow, rowNewWorkflow, rowTrigger, rowAgent, rowNewTrigger, rowNewAgent:
 		return true
 	}
 	return false
@@ -56,13 +56,19 @@ func agentAt(f *fleet.Fleet, idx int) *fleet.Agent {
 func (fleetPage *fleetPage) renderAutomationRow(m *model, r row, cursor string, isSelected bool) string {
 	f := m.st.Fleets[r.fleetName]
 	switch r.kind {
-	case rowAutomationTriggers, rowAutomationAgents:
+	case rowAutomationTriggers, rowAutomationAgents, rowAutomationWorkflows:
 		isTriggers := r.kind == rowAutomationTriggers
 		label, n, collapsed := "agents", 0, fleetPage.agentsCollapsed(r.fleetName)
 		if isTriggers {
 			label, collapsed = "triggers", fleetPage.triggersCollapsed(r.fleetName)
 			if f != nil {
 				n = len(f.Settings.Triggers)
+			}
+		} else if r.kind == rowAutomationWorkflows {
+			label = "workflows"
+			collapsed = fleetPage.autoCollapsed["workflow:"+r.fleetName]
+			if f != nil {
+				n = len(f.Settings.Workflows)
 			}
 		} else if f != nil {
 			n = len(f.Settings.Agents)
@@ -101,6 +107,18 @@ func (fleetPage *fleetPage) renderAutomationRow(m *model, r row, cursor string, 
 		}
 		return fmt.Sprintf("%s        %s%s", cursor, style.Render(a.Name), dimStyle.Render("  "+agentSummary(m, f, *a)))
 
+	case rowWorkflow:
+		if f == nil || r.autoIdx >= len(f.Settings.Workflows) {
+			return ""
+		}
+		w := f.Settings.Workflows[r.autoIdx]
+		style := sessionStyle
+		if isSelected {
+			style = selectedStyle
+		}
+		return fmt.Sprintf("%s        %s%s", cursor, style.Render(w.Name), dimStyle.Render(fmt.Sprintf("  %d stages", len(w.Stages))))
+	case rowNewWorkflow:
+		return renderAutomationAction(cursor, "+ add workflow", isSelected)
 	case rowNewTrigger:
 		return renderAutomationAction(cursor, "+ add trigger", isSelected)
 	case rowNewAgent:
@@ -135,6 +153,9 @@ func triggerSummary(t fleet.Trigger) string {
 		detail = "⇄ webhook:" + t.WebhookName
 	default:
 		detail = string(t.Type)
+	}
+	if t.Workflow != "" {
+		detail += "  →  " + t.Workflow
 	}
 	if len(t.AgentNames) > 0 {
 		detail += "  →  " + strings.Join(t.AgentNames, ", ")
@@ -343,6 +364,11 @@ func (fleetPage *fleetPage) openConfirmDeleteAutomation(m *model, r *row) tea.Cm
 	}
 	var name string
 	switch r.kind {
+	case rowWorkflow:
+		if r.autoIdx >= len(f.Settings.Workflows) {
+			return nil
+		}
+		name = f.Settings.Workflows[r.autoIdx].Name
 	case rowTrigger:
 		if r.autoIdx < 0 || r.autoIdx >= len(f.Settings.Triggers) {
 			return nil

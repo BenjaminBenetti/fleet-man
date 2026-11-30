@@ -486,7 +486,7 @@ func (s *service) startCreateInstanceJob(req *fleetgrpc.CreateInstanceRequest, a
 // normalized, is stored on the fleet record in the same state write that
 // makes it, so the first instance provisions with it and a refused create
 // leaves no fleet behind. A fleet that already exists refuses it.
-func (s *service) startCreateInstanceJobWith(req *fleetgrpc.CreateInstanceRequest, automated bool, newFleet *fleet.FleetSettings) (*job, error) {
+func (s *service) startCreateInstanceJobWith(req *fleetgrpc.CreateInstanceRequest, automated bool, newFleet *fleet.FleetSettings, workflowRun ...string) (*job, error) {
 	fleetName, instanceName := req.GetFleet(), req.GetInstance()
 	if fleetName == "" || instanceName == "" {
 		return nil, status.Error(codes.InvalidArgument, "fleet and instance are required")
@@ -567,6 +567,9 @@ func (s *service) startCreateInstanceJobWith(req *fleetgrpc.CreateInstanceReques
 			KubeCluster:  target.KubeCluster,
 			Branch:       req.GetBranch(),
 			Automated:    automated,
+		}
+		if len(workflowRun) > 0 {
+			inst.WorkflowRun = workflowRun[0]
 		}
 		if target.Backend == fleet.BackendKubernetes {
 			// The key every object of the instance carries, on the record

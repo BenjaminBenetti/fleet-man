@@ -1,0 +1,157 @@
+package server
+
+import (
+	"context"
+	"crypto/tls"
+	"encoding/json"
+	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
+	"github.com/BenjaminBenetti/fleet-man/internal/state"
+	"net/http"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/BenjaminBenetti/fleet-man/internal/fleet"
+)
+
+func reviewFixture(t *testing.T) *workflowRun {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("..", "..", "plan", "examples", "review-brief.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := fleet.ParseWorkflow(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &workflowRun{ID: "112233445566778899aabbcc", Definition: w, Round: 1, Status: "running", Current: map[string]int{}, Returns: map[string]int32{}, Payload: json.RawMessage(`{"pr":42}`)}
+	r.ready("", nil)
+	return r
+}
+
+func TestWorkflowRejectLimitAndJoinedInputs(t *testing.T) {
+	r := reviewFixture(t)
+	for round := 1; round <= 3; round++ {
+		entry := r.Visits[r.Current["summarize"]]
+		if entry.Round != round {
+			t.Fatal(entry)
+		}
+		if round > 1 {
+			for key, stage := range map[string]string{"submission": "summarize", "code_review": "code_review", "test_review": "test_review", "review": "combine"} {
+				var prev *workflowVisit
+				for _, v := range r.Visits {
+					if v.Stage == stage && v.Round == round-1 {
+						prev = v
+						break
+					}
+				}
+				if prev == nil || !reflect.DeepEqual(entry.Inputs[key], prev.Output) {
+					t.Fatalf("round %d lost %s", round, key)
+				}
+			}
+		}
+		r.published(entry, []byte(`{"summary":"submission"}`))
+		r.published(r.Visits[r.Current["test_review"]], []byte(`{"test":"ok"}`))
+		if _, early := r.Current["combine"]; early {
+			t.Fatal("join dispatched with only one review")
+		}
+		r.published(r.Visits[r.Current["code_review"]], []byte(`{"code":"revise"}`))
+		comb := r.Visits[r.Current["combine"]]
+		if len(comb.Inputs) != 3 || comb.Round != round {
+			t.Fatal(comb)
+		}
+		r.published(comb, []byte(`{"decision":"reject","feedback":"revision needed"}`))
+	}
+	if len(r.Visits) != 12 || r.Status != "needs_attention" || string(r.Result) != `{"decision":"reject","feedback":"revision needed"}` {
+		t.Fatal(r)
+	}
+}
+
+func TestWorkflowUnknownDecisionPreservesReview(t *testing.T) {
+	r := reviewFixture(t)
+	for _, stage := range []string{"summarize", "code_review", "test_review"} {
+		r.published(r.Visits[r.Current[stage]], []byte(`{"ok":true}`))
+	}
+	v := r.Visits[r.Current["combine"]]
+	r.published(v, []byte(`{"decision":false}`))
+	if r.Status != "failed" || v.Status != "failed" || v.Error == "" || string(v.Output) != `{"decision":false}` || len(r.Visits) != 4 {
+		t.Fatal(r)
+	}
+}
+
+func TestWebhookDispatchSavesReviewRun(t *testing.T) {
+	template := reviewFixture(t)
+	trigger := fleet.Trigger{Name: "PR opened", Workflow: template.Definition.Name, Type: fleet.TriggerWebhook, WebhookName: "pr", FilterType: fleet.WebhookFilterRegex, Regex: "opened"}
+	base, roots, svc := webhookStackWith(t, trigger)
+	st, err := scheduleLoadState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := st.Fleets["alpha"]
+	f.Settings.Workflows = []fleet.Workflow{template.Definition}
+	for _, stage := range template.Definition.Stages {
+		f.Settings.Agents = append(f.Settings.Agents, fleet.Agent{Name: stage.Agent})
+	}
+	if err := state.Save(st); err != nil {
+		t.Fatal(err)
+	}
+	// Freeze the worker to inspect the exact journal handed over by the
+	// real HTTPS gateway, webhook tunnel, receiver and scheduler.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	svc.bgCtx = ctx
+	httpClient := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots}}}
+	body := `{"action":"opened","pr":42}`
+	resp, err := httpClient.Post(base+"/pr", "application/json", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatal(resp.Status)
+	}
+	select {
+	case batch := <-svc.triggerFires:
+		svc.fireTriggerBatch(newScheduler(), batch, time.Now())
+	case <-time.After(5 * time.Second):
+		t.Fatal("webhook not dispatched")
+	}
+	ids, err := workflowIDs()
+	if err != nil || len(ids) != 1 {
+		t.Fatal(ids, err)
+	}
+	r, err := readWorkflowRun(ids[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Trigger != trigger.Name || r.Workflow != template.Definition.Name || len(r.Visits) != 1 || string(r.Visits[0].Inputs["event"]) != body {
+		t.Fatal(r)
+	}
+}
+
+func TestWorkflowRetriesInterruptedTeardown(t *testing.T) {
+	isolateFleetDir(t)
+	r := reviewFixture(t)
+	r.Fleet = "alpha"
+	v := r.Visits[0]
+	r.finish("succeeded", v)
+	inst := &fleet.Instance{Name: v.Instance, WorkflowRun: r.ID, Status: fleet.StatusDeleting}
+	if err := state.Save(&state.State{Fleets: map[string]*fleet.Fleet{"alpha": {Name: "alpha", Instances: []*fleet.Instance{inst}}}}); err != nil {
+		t.Fatal(err)
+	}
+	s := newService()
+	defer func(orig func(*service, string, string) error) { reapAutomationInstance = orig }(reapAutomationInstance)
+	calls := 0
+	reapAutomationInstance = func(_ *service, _, _ string) error { calls++; return nil }
+	if done, err := s.advanceWorkflow(r); err != nil || done || calls != 1 {
+		t.Fatal(done, calls, err)
+	}
+	j := s.jobs.start(s.bgCtx, fleetgrpc.JobKind_JOB_KIND_DESTROY_INSTANCE, r.Fleet, v.Instance, time.Now())
+	defer s.jobs.finish(j.summary.JobId)
+	if done, err := s.advanceWorkflow(r); err != nil || done || calls != 1 {
+		t.Fatal("duplicate teardown", done, calls, err)
+	}
+}

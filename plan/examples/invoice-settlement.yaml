@@ -1,0 +1,15 @@
+name: Invoice settlement
+entry_stage: normalize
+stages:
+  normalize:
+    agent: invoice-parser
+    inputs:
+      invoice: run.trigger_payload
+  total:
+    agent: invoice-calculator
+    inputs:
+      normalized: stages.normalize.output
+  receipt:
+    agent: receipt-writer
+    inputs:
+      settlement: stages.total.output

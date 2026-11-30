@@ -128,6 +128,11 @@ service FleetService {
   // over the service works unchanged when the daemon is remote.
   rpc TriggerLogs(TriggerLogsRequest) returns (TriggerLogsReply);
 
+  // Workflow runs are durable. GetWorkflowRun streams one JSON snapshot in chunks.
+  rpc StartWorkflow(StartWorkflowRequest) returns (StartWorkflowReply);
+  rpc GetWorkflowRun(GetWorkflowRunRequest) returns (stream GetWorkflowRunReply);
+  rpc ListWorkflowRuns(ListWorkflowRunsRequest) returns (ListWorkflowRunsReply);
+
   // GetAutomationStatus is the automation scheduler's view of a fleet's
   // agents (every fleet's when fleet is empty), as Watch pushes it
   // (Event.automation_status): which ones the login check refuses, and how
