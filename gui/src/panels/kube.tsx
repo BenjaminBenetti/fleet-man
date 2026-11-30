@@ -184,6 +184,11 @@ function ClusterEditor({ id, back }: { id: string; back: () => void }) {
     el?.querySelector<HTMLElement>("input, select, button, textarea")?.focus();
     useFocus.setState({ cluster: undefined });
   }, [focus, !st]);
+  const seen = useRef(false);
+  if (st) seen.current = true;
+  useEffect(() => {
+    if (!st && seen.current) back();
+  }, [!st]);
   if (!st) return <Empty title="That connection is gone" actions={<Button onClick={back}>Back</Button>} />;
   const used = usersOf(id, fleets);
   const caps = st.capabilities;
