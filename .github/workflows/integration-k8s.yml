@@ -69,19 +69,24 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Balanced by the k8s-marked tests' run times: the TUI ranges hold
-        # many short creates, the 8xx tests a few long ones, 391/393 wait
-        # out automation idle timeouts and 420-440 run the agent installers.
+        # Contiguous half-open ranges, balanced using the per-test timings
+        # from PRs #288 and #289. Keep the last range open-ended so new high
+        # test numbers are covered. The automation and 8xx tests in particular
+        # need their own shards rather than holding up shorter test groups.
         range:
           - "0-100"
           - "100-200"
           - "200-300"
-          - "300-400"
-          - "400-500"
+          - "300-391"
+          - "391-400"
+          - "400-421"
+          - "421-500"
           - "500-700"
-          - "700-735"
+          - "700-716"
+          - "716-735"
           - "735-802"
-          - "802-820"
+          - "802-811"
+          - "811-820"
           - "820-"
     steps:
       - uses: actions/checkout@v5
@@ -179,16 +184,25 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    # Complementary -run / -skip filters over the same packages: every Live
+    # test, including new ones, runs in exactly one of these two groups.
+    env:
+      LIVE_BACKEND_HEAVY_PATTERN: '^(TestLiveBackendLifecycle|TestLiveRebuild)$'
     strategy:
       fail-fast: false
       matrix:
         include:
+          - group: backend-lifecycle
+            runtime: docker
+            addons: --addons=volumesnapshots,csi-hostpath-driver
+            run: |
+              go test -count=1 -timeout 55m -v -run "${LIVE_BACKEND_HEAVY_PATTERN}" ./internal/backend/kubernetes ./internal/backend/kubernetes/podspec
           - group: backend
             runtime: docker
             # TestLiveSeedCache clones from a seed cache: a snapshot class.
             addons: --addons=volumesnapshots,csi-hostpath-driver
             run: |
-              go test -count=1 -timeout 55m -v -run 'Live' ./internal/backend/kubernetes ./internal/backend/kubernetes/podspec
+              go test -count=1 -timeout 55m -v -run 'Live' -skip "${LIVE_BACKEND_HEAVY_PATTERN}" ./internal/backend/kubernetes ./internal/backend/kubernetes/podspec
           - group: daemon
             runtime: docker
             run: |
