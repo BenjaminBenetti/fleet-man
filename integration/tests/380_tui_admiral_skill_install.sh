@@ -13,6 +13,7 @@ itest_begin
 
 SKILL_DIR="${HOME}/.claude/skills/fleet-admiral"
 SKILL_MD="${SKILL_DIR}/SKILL.md"
+PLUGINS_MD="${SKILL_DIR}/PLUGINS.md"
 SKILL_HASH="${SKILL_DIR}/.hash"
 
 # Start from a clean slate so we observe the install actually happen, not a
@@ -34,20 +35,22 @@ tui_spawn
 info "Waiting for Fleet Admiral skill to be installed"
 deadline=$(( $(date +%s) + $(_scale_timeout 15) ))
 while [ "$(date +%s)" -lt "${deadline}" ]; do
-  [ -f "${SKILL_MD}" ] && break
+  [ -f "${SKILL_HASH}" ] && break # written last
   sleep 0.25
 done
 
 assert_file_exists "${SKILL_MD}"
+assert_file_exists "${PLUGINS_MD}"
 assert_file_exists "${SKILL_HASH}"
 
 # The installed manifest must be the real skill: assert on its frontmatter.
 skill_body="$(cat "${SKILL_MD}")"
 assert_contains "${skill_body}" "name: fleet-admiral" "SKILL.md missing skill name frontmatter"
 assert_contains "${skill_body}" "Fleet Admiral"       "SKILL.md missing skill body"
+assert_contains "${skill_body}" "PLUGINS.md"          "SKILL.md does not name the plugin guide"
 
 # The hash file gates the fast-path skip on subsequent startups: it must hold a
-# 64-char hex sha256 of the content that was written.
+# 64-char hex sha256 of the files that were written.
 hash_body="$(cat "${SKILL_HASH}")"
 if ! printf '%s' "${hash_body}" | grep -qE '^[0-9a-f]{64}$'; then
   fail ".hash is not a sha256 hex digest: [${hash_body}]"
@@ -55,10 +58,10 @@ fi
 
 # sha256sum is GNU; macOS has shasum.
 if command -v sha256sum >/dev/null 2>&1; then
-  expected_hash="$(sha256sum "${SKILL_MD}" | cut -d' ' -f1)"
+  expected_hash="$(cat "${SKILL_MD}" "${PLUGINS_MD}" | sha256sum | cut -d' ' -f1)"
 else
-  expected_hash="$(shasum -a 256 "${SKILL_MD}" | cut -d' ' -f1)"
+  expected_hash="$(cat "${SKILL_MD}" "${PLUGINS_MD}" | shasum -a 256 | cut -d' ' -f1)"
 fi
-assert_equals "${expected_hash}" "${hash_body}" ".hash does not match installed SKILL.md content"
+assert_equals "${expected_hash}" "${hash_body}" ".hash does not match the installed files"
 
 pass "TUI startup installs the Fleet Admiral skill"
