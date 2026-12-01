@@ -21,6 +21,7 @@ contextBridge.exposeInMainWorld("fleetHost", {
   saveTemp: (name: string, data: Uint8Array) => ipcRenderer.invoke("temp-save", name, data),
   removeTemp: (path: string) => ipcRenderer.invoke("temp-remove", path),
   pick: (opts: unknown) => ipcRenderer.invoke("pick", opts),
+  savePath: (name: string, filters?: unknown) => ipcRenderer.invoke("save-path", name, filters),
   saveText: (name: string, text: string) => ipcRenderer.invoke("save-text", name, text),
   openText: () => ipcRenderer.invoke("open-text"),
   capture: (name: string, part: unknown) => ipcRenderer.invoke("capture", name, part),

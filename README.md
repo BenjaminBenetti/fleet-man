@@ -286,6 +286,12 @@ The quickest way to one is *Create pane…*, in a tab bar's `+` menu and under
 should show, and watch it take shape as the agent saves. *Settings → Plugins*
 lists the plugins, what is wrong with one, and edits, turns off or deletes them.
 
+To share plugins, *Export…* in a plugin's menu, or *Export all…*, saves a zip file
+that *Import…* takes in on another machine. It holds a plugin's folder, with the
+npm packages it uses but no hidden files, and nothing that the plugin stored.
+*Import…* also takes other zip files with plugins in them, such as GitHub's of a
+repository. A plugin that it replaces moves to `~/.fleet/plugins/.trash`.
+
 ```bash
 fleet gui plugin new my-pane        # a pane that works, to start from
 fleet gui plugin check --types      # what is wrong with the plugins

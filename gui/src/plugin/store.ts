@@ -101,6 +101,9 @@ export const pluginInfo = (id: string): PluginInfo | undefined => plugins().list
 export const paneSpec = (plugin: string, pane: string): PaneSpec | undefined => pluginInfo(plugin)?.panes.find((p) => p.id === pane);
 export const pluginIsOn = (id: string): boolean => !ui().prefs.pluginsOff[id];
 
+/** Why an id cannot name a plugin, "" when it can. */
+export const idProblem = (id: string): string => (/^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$/.test(id) ? "" : "Use lowercase letters, digits and dashes");
+
 export function without<T>(all: Record<string, T>, key: string): Record<string, T> {
   const { [key]: _, ...rest } = all;
   return rest;
@@ -186,7 +189,7 @@ export function startPlugins(): void {
   bridge().on<{ dir: string; plugins: PluginInfo[]; problem?: string }>("plugins", (p) => {
     const before = plugins().ready ? new Set(plugins().list.map((x) => x.id)) : undefined;
     set({ ready: true, dir: p.dir, list: p.plugins, problem: p.problem });
-    if (before) for (const x of p.plugins) if (!before.has(x.id)) fresh.add(x.id);
+    if (before) for (const x of p.plugins) if (!before.has(x.id) && !imported.delete(x.id)) fresh.add(x.id);
     sync();
   });
   useUI.subscribe((s, prev) => {
@@ -203,6 +206,8 @@ export function startPlugins(): void {
 
 /** Plugins that were not there when the window opened. */
 const fresh = new Set<string>();
+/** Those that the user is importing, which is no news. */
+export const imported = new Set<string>();
 const newListeners = new Set<(p: PluginInfo) => void>();
 
 /** Runs when a plugin that is new has been loaded. */

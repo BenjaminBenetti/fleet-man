@@ -142,11 +142,26 @@ func TestPluginMethods(t *testing.T) {
 	if st, err := plugins.ReadStatus("mine"); err != nil || len(st.Runtime) != 1 {
 		t.Errorf("status %+v, %v", st, err)
 	}
+	file := filepath.Join(t.TempDir(), "mine.zip")
+	if _, werr := c.call("plugins.export", map[string]any{"ids": []string{"mine"}, "path": file}); werr != nil {
+		t.Fatal(werr)
+	}
 	if _, werr := c.call("plugins.remove", map[string]any{"id": "mine"}); werr != nil {
 		t.Fatal(werr)
 	}
 	if list, _ := plugins.Scan(); len(list) != 0 {
 		t.Errorf("left %v", list)
+	}
+	raw, werr = c.call("plugins.inspect", map[string]any{"path": file})
+	var found []plugins.Shared
+	if werr != nil || json.Unmarshal(raw, &found) != nil || len(found) != 1 || found[0].ID != "mine" || found[0].Folder != "mine" {
+		t.Errorf("inspected %s, %v", raw, werr)
+	}
+	if _, werr := c.call("plugins.import", map[string]any{"path": file, "picks": []plugins.Pick{{Folder: "mine", ID: "yours"}}}); werr != nil {
+		t.Fatal(werr)
+	}
+	if _, err := plugins.Find("yours"); err != nil {
+		t.Error(err)
 	}
 	for _, method := range []string{"plugins.new", "plugins.remove", "plugins.store", "plugins.stored"} {
 		if _, werr := c.call(method, map[string]any{"id": "../x", "key": "k", "value": 1}); werr == nil {

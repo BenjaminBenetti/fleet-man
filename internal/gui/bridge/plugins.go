@@ -356,6 +356,33 @@ func (b *Bridge) registerPlugins() {
 		b.svc.plugins.Look()
 		return map[string]string{"trash": to}, nil
 	})
+	b.on("plugins.export", func(_ *Call, raw json.RawMessage) (any, error) {
+		var p struct {
+			IDs  []string
+			Path string
+		}
+		if err := bind(raw, &p); err != nil {
+			return nil, err
+		}
+		return nil, plugins.Export(p.IDs, p.Path)
+	})
+	b.on("plugins.inspect", func(_ *Call, raw json.RawMessage) (any, error) {
+		var p struct{ Path string }
+		if err := bind(raw, &p); err != nil {
+			return nil, err
+		}
+		return plugins.Inspect(p.Path)
+	})
+	b.on("plugins.import", func(_ *Call, raw json.RawMessage) (any, error) {
+		var p struct {
+			Path  string
+			Picks []plugins.Pick
+		}
+		if err := bind(raw, &p); err != nil {
+			return nil, err
+		}
+		return nil, b.svc.plugins.Import(p.Path, p.Picks)
+	})
 	b.on("plugins.stored", func(_ *Call, raw json.RawMessage) (any, error) {
 		var p struct{ ID string }
 		if err := bind(raw, &p); err != nil {

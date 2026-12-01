@@ -158,14 +158,22 @@ func Find(id string) (Plugin, error) {
 
 // Read reads a plugin's manifest; what is wrong with it is in the result.
 func Read(id string) Plugin {
-	p := Plugin{ID: id, Dir: filepath.Join(Dir(), id), Errors: []Problem{}, Warnings: []Problem{}}
+	dir := filepath.Join(Dir(), id)
+	raw, err := os.ReadFile(filepath.Join(dir, ManifestName))
+	p := parse(id, raw, err)
+	p.Dir = dir
+	return p
+}
+
+// parse makes a plugin of its manifest, or of why that cannot be read.
+func parse(id string, raw []byte, err error) Plugin {
+	p := Plugin{ID: id, Errors: []Problem{}, Warnings: []Problem{}}
 	fail := func(format string, args ...any) {
 		p.Errors = append(p.Errors, Problem{File: ManifestName, Line: 1, Text: fmt.Sprintf(format, args...)})
 	}
 	if err := ValidID(id); err != nil {
 		fail("the folder names the plugin: %v", err)
 	}
-	raw, err := os.ReadFile(filepath.Join(p.Dir, ManifestName))
 	if err != nil {
 		fail("%v", err)
 	} else if err := json.Unmarshal(raw, &p.Manifest); err != nil {
@@ -271,10 +279,15 @@ func Remove(id string) (string, error) {
 	if st.Mode()&fs.ModeSymlink != 0 {
 		return "", os.Remove(dir)
 	}
+	return toTrash(id)
+}
+
+// toTrash moves a plugin's folder to the trash; of a link, only the link.
+func toTrash(id string) (string, error) {
 	trash := filepath.Join(Dir(), ".trash")
 	if err := os.MkdirAll(trash, 0o755); err != nil {
 		return "", err
 	}
 	to := filepath.Join(trash, id+"-"+time.Now().Format("20060102-150405.000"))
-	return to, os.Rename(dir, to)
+	return to, os.Rename(filepath.Join(Dir(), id), to)
 }

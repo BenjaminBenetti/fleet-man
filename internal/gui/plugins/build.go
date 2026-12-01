@@ -28,6 +28,8 @@ type Bundle struct {
 	Hash string
 	Code []byte
 	Problems
+	// meta is esbuild's account of it.
+	meta string
 }
 
 // Problems are what a build found.
@@ -72,6 +74,7 @@ func Build(p Plugin, exports Exports) Bundle {
 		Sourcemap:     api.SourceMapExternal,
 		// Stacks need the positions; with it come the names of all of a shared module.
 		SourcesContent: api.SourcesContentExclude,
+		Metafile:       true,
 		Charset:        api.CharsetUTF8,
 		LegalComments:  api.LegalCommentsNone,
 		LogLevel:       api.LogLevelSilent,
@@ -106,6 +109,22 @@ func Build(p Plugin, exports Exports) Bundle {
 		js, cssExport, style, base64.StdEncoding.EncodeToString(sourceMap))
 	sum := sha256.Sum256(out.Code)
 	out.Hash = hex.EncodeToString(sum[:8])
+	out.meta = res.Metafile
+	return out
+}
+
+// inputs are the files it was built from, relative to the plugin's folder, among
+// modules that are none.
+func (b Bundle) inputs() []string {
+	var meta struct {
+		Inputs map[string]json.RawMessage `json:"inputs"`
+	}
+	_ = json.Unmarshal([]byte(b.meta), &meta)
+	out := make([]string, 0, len(meta.Inputs))
+	for name := range meta.Inputs {
+		out = append(out, name)
+	}
+	sort.Strings(out)
 	return out
 }
 
