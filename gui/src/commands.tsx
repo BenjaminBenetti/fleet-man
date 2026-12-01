@@ -1,5 +1,5 @@
 // Everything the palette, the menus and the keyboard can do.
-import { Activity, Anchor, AppWindow, Bug, Columns2, FileText, FolderTree, Info, Keyboard, LayoutDashboard, LayoutTemplate, Network, Palette, Plus, RefreshCw, RotateCw, Rows2, Save, Settings, SquareTerminal, Stethoscope, Trash2, Workflow, X, ZoomIn } from "lucide-react";
+import { Activity, Anchor, AppWindow, Bug, Columns2, FileText, FolderTree, Info, Keyboard, LayoutDashboard, LayoutTemplate, Network, Palette, Plus, Puzzle, RefreshCw, RotateCw, Rows2, Save, Settings, SquareTerminal, Stethoscope, Trash2, Workflow, X, ZoomIn } from "lucide-react";
 import type { ReactNode } from "react";
 import { bridge } from "./api/client";
 import { mac } from "./api/host";
@@ -17,6 +17,8 @@ import { allThemes } from "./theme/current";
 import { groupController } from "./term/group";
 import { openFind, splitPane } from "./panels/group";
 import { PAGES } from "./panels/settingsPages";
+import { createPane } from "./plugin/agent";
+import { paneCommands } from "./plugin/open";
 import { choose, confirm, prompt } from "./ui/overlay";
 
 export interface Command {
@@ -91,6 +93,8 @@ export function commands(): Command[] {
     { id: "ports", title: "Port forwards", group: "Panels", icon: <Network size={14} />, panel: openPorts, run: openPorts },
     { id: "armada", title: "Armada", group: "Panels", icon: <Anchor size={14} />, panel: openArmada, words: "remote fleets switch", run: openArmada },
     { id: "settings", title: "Settings", group: "Panels", icon: <Settings size={14} />, keys: `${M},`, panel: (at) => openSettings(undefined, at), run: () => void openSettings() },
+    ...paneCommands(),
+    { id: "plugin.create", title: "Create pane…", group: "Plugins", icon: <Puzzle size={14} />, words: "plugin new custom panel agent", run: () => createPane() },
     ...PAGES.map(([id, title, Icon, words]) => ({ id: `settings.${id}`, title: `Settings: ${title}`, group: "Settings", words, icon: <Icon size={14} />, run: () => void openSettings(id) })),
     { id: "theme", title: "Choose a theme…", group: "Appearance", icon: <Palette size={14} />, keys: `${MS}T`, words: "color dark light", run: () => pickTheme() },
     ...allThemes().map((t) => ({ id: `theme.${t.id}`, title: `Theme: ${t.name}`, group: "Appearance", words: `${t.family} ${t.description}`, run: () => setPrefs({ theme: t.id, followSystem: false }) })),

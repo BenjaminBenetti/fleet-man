@@ -127,9 +127,10 @@ func (s *service) Exec(stream fleetgrpc.FleetService_ExecServer) error {
 	}
 	code, errMsg, sendErr := execserve.Serve(stream, proc, start.GetTty())
 	logArgs = append(logArgs, "code", code, "ms", flog.MillisSince(began))
-	if errMsg != nil {
+	switch {
+	case errMsg != nil:
 		flog.Error("exec session", append(logArgs, "err", *errMsg)...)
-	} else {
+	case !start.GetQuiet():
 		flog.Info("exec session", logArgs...)
 	}
 	return sendErr

@@ -48,6 +48,9 @@ type Options struct {
 	Stdout io.Writer
 	Stderr io.Writer
 
+	// Quiet keeps a command that ran out of fleetd's event log (a poll's).
+	Quiet bool
+
 	// Pod, when set, runs the command through the local-only PodExec RPC in
 	// a Kubernetes instance's pod (the daemon-host kube-exec shim's daemon
 	// mode) in place of Exec. Fleet/Instance are then ignored.
@@ -260,7 +263,7 @@ func startFrame(opts Options) *fleetgrpc.ExecIn {
 		}}}
 	}
 	return &fleetgrpc.ExecIn{Msg: &fleetgrpc.ExecIn_Start{Start: &fleetgrpc.ExecStart{
-		Fleet: opts.Fleet, Instance: opts.Instance, Argv: opts.Argv, Tty: opts.TTY, Env: opts.Env,
+		Fleet: opts.Fleet, Instance: opts.Instance, Argv: opts.Argv, Tty: opts.TTY, Env: opts.Env, Quiet: opts.Quiet,
 	}}}
 }
 

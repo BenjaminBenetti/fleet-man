@@ -251,3 +251,29 @@
 
 .local-command { display: flex; flex-direction: column; height: 220px; border: 1px solid var(--border); border-radius: var(--r); overflow: hidden; }
 .local-command .term-host { flex: 1; min-height: 0; }
+
+/* Plugins */
+.plugin-hero { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.plugin-hero > .grow { flex: 1 1 260px; }
+.plugin-hero h2 { font-size: 16px; margin-bottom: 3px; }
+.plugin-hero p { line-height: 1.5; }
+.section-body > .plugin-row { display: flex; align-items: flex-start; gap: 12px; padding: 14px 0; }
+.plugin-row > .grow { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.plugin-row > .toggle { margin-top: 5px; }
+.plugin-row .row { gap: 6px; margin-top: 3px; }
+.plugin-row .setting-label { flex-wrap: wrap; }
+.plugin-row .badge { white-space: nowrap; }
+@container (max-width: 460px) {
+  .section-body > .plugin-row { flex-wrap: wrap; align-items: center; }
+  .plugin-row > .grow { order: 1; flex-basis: 100%; }
+  .plugin-row > .plugin-icon { margin-right: auto; }
+  .plugin-row > .toggle { margin-top: 0; }
+}
+.plugin-icon { display: grid; place-items: center; width: 34px; height: 34px; flex: none; border-radius: var(--r); background: var(--accent-soft); color: var(--accent-text); }
+.plugin-problems, .plugin-broken pre { margin: 0; padding: 8px 10px; max-height: 220px; overflow: auto; border-radius: var(--r); background: var(--sunken); font: 12px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.plugin-problems.is-bad, .plugin-broken pre { background: var(--danger-soft); }
+.plugin-pane { height: 100%; display: flex; flex-direction: column; min-height: 0; }
+.plugin-body { flex: 1; min-height: 0; overflow: auto; position: relative; }
+.plugin-strip { display: flex; align-items: center; gap: 10px; padding: 5px 10px; background: var(--danger-soft); border-bottom: 1px solid var(--border-soft); font-size: 12px; }
+.plugin-broken { height: 100%; overflow: auto; padding: 22px; display: flex; flex-direction: column; gap: 12px; }
+.plugin-broken pre { max-height: none; }

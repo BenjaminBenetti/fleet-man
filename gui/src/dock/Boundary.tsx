@@ -6,6 +6,7 @@ interface Props {
   children: ReactNode;
   /** What shows instead. */
   broken?: (error: Error, retry: () => void) => ReactNode;
+  onError?: (error: Error) => void;
 }
 
 /** Keeps what breaks from taking the window with it. */
@@ -15,6 +16,7 @@ export class Boundary extends Component<Props, { error?: Error }> {
     return { error };
   }
   componentDidCatch(error: Error): void {
+    this.props.onError?.(error);
     void bridge().call("app.log", { message: `${error.message}\n${error.stack ?? ""}` }).catch(() => undefined);
   }
   render() {

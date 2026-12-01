@@ -18,6 +18,7 @@ import {
 } from "./instances";
 import { deleteGroup, groupIsOpen, groupsOf, openSessionGroup, renameGroup } from "./sessions";
 import { closePanels, type OpenOptions } from "../dock/dock";
+import { paneItems } from "../plugin/open";
 import { Dot } from "../ui/basic";
 
 /** Instances an action applies to: the marked ones when it was asked on one of them. */
@@ -75,6 +76,7 @@ export function instanceMenu(r: Ref, refs = targetsOf(r)): MenuItem[] {
     { label: "Logs", icon: <FileText size={14} />, hint: "L", run: () => showLogs(r) },
     { label: "Copy files in…", icon: <FolderInput size={14} />, ...off("The instance is not running"), run: () => void pickAndCopy(r) },
     { label: "Copy a file out…", icon: <FolderInput size={14} />, ...off("The instance is not running"), run: () => void copyOut(r) },
+    ...withSeparator(paneItems("instance", r)),
     ...(pr
       ? [
           { separator: true },
@@ -91,6 +93,8 @@ export function instanceMenu(r: Ref, refs = targetsOf(r)): MenuItem[] {
     { label: "Delete", icon: <Trash2 size={14} />, hint: "d", danger: true, run: () => void deleteInstances([r]) },
   ];
 }
+
+const withSeparator = (items: MenuItem[]): MenuItem[] => (items.length ? [{ separator: true }, ...items] : []);
 
 function colorItems(refs: Ref[], current: string): MenuItem[] {
   return INSTANCE_COLORS.map((c) => ({
@@ -135,6 +139,7 @@ export function fleetMenu(f: Fleet): MenuItem[] {
     { label: "Automation panel", icon: <Zap size={14} />, run: () => openAutomation(f.name) },
     { label: "New workflow", run: () => openWorkflow(f.name, "", `new-${Date.now().toString(36)}`) },
     { label: focused ? "Show all fleets" : "Focus on this fleet", icon: <Crosshair size={14} />, hint: "f", run: () => toggleFocus(f.name) },
+    ...withSeparator(paneItems("fleet", { fleet: f.name })),
     { separator: true },
     { label: `Start all stopped (${stopped.length})`, icon: <Play size={14} />, disabled: !stopped.length, run: each(stopped, (r) => void startInstance(r)) },
     {

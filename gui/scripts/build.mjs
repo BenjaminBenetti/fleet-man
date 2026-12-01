@@ -4,6 +4,7 @@ import { rm, mkdir, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build as vite } from "vite";
+import { writeSDK } from "./sdk.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 process.chdir(root);
@@ -23,4 +24,5 @@ await esbuild({
   minify: true,
   legalComments: "none",
 });
+await writeSDK();
 await writeFile("dist/package.json", JSON.stringify({ name: "fleet-gui", productName: "Fleet", main: "main.cjs" }) + "\n");

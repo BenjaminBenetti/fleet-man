@@ -351,8 +351,8 @@ async function pickPr(title: string, prs: PrRef[]): Promise<PrRef | undefined> {
   return choose({ title, items: prs.map((p) => ({ value: p, label: `#${p.number}  ${p.title}`, detail: p.url })) });
 }
 
-export async function openPr(r: Ref): Promise<void> {
-  const pr = await pickPr("Open which PR?", data().runtime[refKey(r)]?.prStatus?.prs ?? []);
+export async function openPr(r: Ref, only?: PrRef): Promise<void> {
+  const pr = only ?? (await pickPr("Open which PR?", data().runtime[refKey(r)]?.prStatus?.prs ?? []));
   if (!pr) return;
   notify("info", `Opening PR #${pr.number}…`);
   await attempt(() => bridge().call("url.open", { url: pr.url }));

@@ -103,6 +103,21 @@ FLEET_GUI_APP=$PWD/gui/dist FLEET_ELECTRON=$PWD/gui/node_modules/.bin/electron g
 The Electron version is in `gui/package.json` and, with the checksums of its
 downloads, in `internal/gui/electron`; a test keeps the two equal.
 
+### Plugins
+
+`internal/gui/plugins` watches `~/.fleet/plugins`, bundles each plugin with
+esbuild's Go API into `~/.fleet/gui/plugins` and tells the window, whose side is
+`gui/src/plugin`. React, the other shared packages and every module of the app
+are not bundled in: a plugin takes the window's own from `globalThis.__fleet`
+(`gui/src/plugin/modules.ts`). `make gui` writes what a plugin's author reads, the
+source and the list of exports, to `gui/dist/sdk` (`gui/scripts/sdk.mjs`); the GUI
+puts it in `~/.fleet/plugins/.sdk` with the guide and the `.proto` files.
+
+`gui/src/plugin/api.tsx` is the module `"fleet"`: an export keeps its name and
+meaning while `APIVersion` in `internal/gui/plugins` is the same, and is in the
+guide, `internal/admiralskill/PLUGINS.md` (a test checks). The rest of `gui/src`
+can be imported too, without that promise.
+
 ## Integration tests
 
 `integration/run.sh` drives the real binary against real devcontainers and runs

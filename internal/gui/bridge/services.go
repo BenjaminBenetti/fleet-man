@@ -12,6 +12,7 @@ import (
 	"github.com/BenjaminBenetti/fleet-man/internal/admiralmcp"
 	"github.com/BenjaminBenetti/fleet-man/internal/admiralskill"
 	"github.com/BenjaminBenetti/fleet-man/internal/fleetclient"
+	"github.com/BenjaminBenetti/fleet-man/internal/gui/plugins"
 	"github.com/BenjaminBenetti/fleet-man/internal/portforward"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -32,6 +33,8 @@ type services struct {
 	agent    *agentProvider
 	armada   *armada
 	prefs    *prefs
+	plugins  *plugins.Manager
+	stored   plugins.Store
 
 	// configMu serializes whole-Config read-modify-writes from this GUI.
 	configMu sync.Mutex
@@ -51,6 +54,7 @@ func newServices(b *Bridge) *services {
 	s.agent = newAgentProvider(b, ctx)
 	s.armada = newArmada(b)
 	s.prefs = newPrefs(b)
+	s.plugins = &plugins.Manager{Logf: b.logf, Changed: func(p plugins.Snapshot) { b.Retain("plugins", p) }}
 	return s
 }
 
@@ -59,6 +63,7 @@ func (s *services) start() {
 	go admiralmcp.EnsureInstalledEventually(30 * time.Second)
 	go s.armada.run(s.ctx)
 	go s.releases(s.ctx)
+	go s.startPlugins()
 }
 
 func (s *services) stop() {

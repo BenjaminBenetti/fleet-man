@@ -22,16 +22,22 @@ export interface PanelParams {
   automation: { fleet: string; pick?: { kind: "trigger" | "agent"; name: string; at: number } };
   workflow: { fleet: string; name: string; draft?: string };
   runs: { fleet: string; workflow: string; run?: string; at?: number };
+  /** A pane of one of the user's plugins, and where its plugin puts it. */
+  plugin: { plugin: string; pane: string; fleet?: string; instance?: string; place?: Side };
 }
+
+export type Side = "left" | "right" | "below";
 
 export type PanelKind = keyof PanelParams;
 
 /** Panels that start out beside the main area. */
-const SIDE: Partial<Record<PanelKind, "left" | "right" | "below">> = {
+const SIDE: Partial<Record<PanelKind, Side>> = {
   explorer: "left",
   inspector: "right",
   activity: "below",
 };
+
+const sideOf = (kind: PanelKind, params: object | undefined): Side | undefined => (kind === "plugin" ? (params as PanelParams["plugin"] | undefined)?.place : SIDE[kind]);
 
 const SIZE: Partial<Record<PanelKind, { width?: number; height?: number }>> = {
   explorer: { width: 296 },
@@ -56,8 +62,8 @@ export function setDockApi(a: DockviewApi): void {
  * the grid would share the space out between all of them. */
 function keepSides(a: DockviewApi): void {
   const width = new Map<string, number>();
-  const sides = () => ["explorer", "inspector"].flatMap((k) => a.getPanel(k)?.group ?? []).filter((g) => g.api.location.type === "grid" && isSidebar(g));
-  const remember = () => sides().forEach((g) => g.api.width > 0 && width.set(g.id, g.api.width));
+  const sides = () => a.groups.filter((g) => g.api.location.type === "grid" && !!g.panels[0] && ["left", "right"].includes(sideOf(kindOf(g.panels[0]), g.panels[0].params) ?? ""));
+  const remember = (only?: DockviewGroupPanel) => sides().forEach((g) => (!only || g === only) && g.api.width > 0 && width.set(g.id, g.api.width));
   const restore = () => {
     if (!a.groups.some((g) => g.api.location.type === "grid" && !isSidebar(g))) return;
     for (const g of sides()) {
@@ -82,14 +88,22 @@ function keepSides(a: DockviewApi): void {
   rememberSides = remember;
 }
 
-let rememberSides = (): void => undefined;
+let rememberSides = (_only?: DockviewGroupPanel): void => undefined;
 
 export const kindOf = (p: IDockviewPanel | { id: string }): PanelKind => p.id.split("|", 1)[0] as PanelKind;
 
 /** A group that a side panel started: it stays one with other tabs added. */
 function isSidebar(g: DockviewGroupPanel): boolean {
   const first = g.panels[0];
-  return !!first && kindOf(first) in SIDE;
+  return !!first && !!sideOf(kindOf(first), first.params);
+}
+
+/** The sidebar that another panel of its side joins. Nothing covers the explorer. */
+function sidebar(side: Side): DockviewGroupPanel | undefined {
+  return api?.groups.find((g) => {
+    const first = g.panels[0];
+    return first && g.api.location.type === "grid" && kindOf(first) !== "explorer" && sideOf(kindOf(first), first.params) === side;
+  });
 }
 
 /** Whether panels open here unasked. What is opened from the explorer must not
@@ -111,6 +125,8 @@ export function panelId<K extends PanelKind>(kind: K, p: PanelParams[K]): string
       return `${kind}|${x["fleet"]}|${x["workflow"]}`;
     case "workflow":
       return x["name"] ? `${kind}|${x["fleet"]}|${x["name"]}` : `${kind}|${x["fleet"]}||${x["draft"]}`;
+    case "plugin":
+      return [kind, x["plugin"], x["pane"], x["fleet"] ?? "", x["instance"] ?? ""].join("|");
     case "group":
       return [kind, x["fleet"], x["grouped"] === false ? `=${x["group"]}` : x["group"], x["instance"]].join("|");
     default: {
@@ -130,6 +146,10 @@ export interface OpenOptions {
   floating?: boolean;
   popout?: boolean;
   inactive?: boolean;
+  /** Keeps it mounted while another tab covers it. */
+  keep?: boolean;
+  /** Its size beside the main area. */
+  size?: { width?: number; height?: number };
 }
 
 function mainGroup(): DockviewGroupPanel | undefined {
@@ -179,10 +199,13 @@ export function openPanel<K extends PanelKind>(kind: K, params: PanelParams[K], 
   }
   opened.add(id);
   const asked = askedGroup(opts);
-  const side = asked ? undefined : SIDE[kind];
+  const side = asked ? undefined : sideOf(kind, params);
+  const joined = side && kind !== "explorer" ? sidebar(side) : undefined;
   let position: Parameters<DockviewApi["addPanel"]>[0]["position"];
   if (asked) {
     position = { referenceGroup: asked, direction: opts.direction ?? "within" };
+  } else if (joined) {
+    position = { referenceGroup: joined, direction: "within" };
   } else if (side === "below" && mainGroup()) {
     position = { referenceGroup: mainGroup()!, direction: "below" };
   } else if (side) {
@@ -198,15 +221,16 @@ export function openPanel<K extends PanelKind>(kind: K, params: PanelParams[K], 
     tabComponent: "tab",
     title,
     params: params as Record<string, unknown>,
-    renderer: kind === "group" || kind === "shell" || kind === "local" || kind === "workflow" ? "always" : "onlyWhenVisible",
+    renderer: opts.keep || kind === "group" || kind === "shell" || kind === "local" || kind === "workflow" ? "always" : "onlyWhenVisible",
     minimumWidth: 160,
     minimumHeight: 80,
     inactive: opts.inactive,
     ...(opts.floating ? { floating: { width: 720, height: 460 } } : { position }),
   } as Parameters<DockviewApi["addPanel"]>[0]);
-  if (side && !opts.floating && position && "direction" in position) {
-    panel.group.api.setSize(SIZE[kind] ?? {});
-    rememberSides();
+  if (side && !joined && !opts.floating && position && "direction" in position) {
+    panel.group.api.setSize(opts.size ?? SIZE[kind] ?? {});
+    // Making room for it changed the others, which are put back.
+    rememberSides(panel.group);
   }
   if (opts.popout) void popout(panel);
   return panel;
@@ -271,6 +295,7 @@ export function dockPanel(p: IDockviewPanel): void {
 
 /** Panels that belong to the daemon the GUI is on. */
 const OF_DAEMON: PanelKind[] = ["group", "shell", "logs", "triggerLogs", "fleet", "automation", "workflow", "runs"];
+const ofDaemon = (kind: PanelKind, params: Record<string, unknown>) => OF_DAEMON.includes(kind) || (kind === "plugin" && !!params["fleet"]);
 
 /** The daemon whose arrangement the dock holds. */
 let endpoint = "";
@@ -292,7 +317,7 @@ export function restoreDock(): void {
     ok = false;
   }
   if (!ok) defaultLayout();
-  else if (!mine) closePanels((kind) => OF_DAEMON.includes(kind));
+  else if (!mine) closePanels(ofDaemon);
 }
 
 export function storeDock(): void {
@@ -304,7 +329,7 @@ export function storeDock(): void {
 /** Leaves this daemon's arrangement for that of the one now connected to. */
 export function switchDock(): void {
   const key = endpointKey();
-  if (key === endpoint) return closePanels((kind) => OF_DAEMON.includes(kind));
+  if (key === endpoint) return closePanels(ofDaemon);
   storeDock();
   // Popped out and floating windows stay with their panels.
   restoreDock();
@@ -355,7 +380,7 @@ function loadLayout(l: { dock: unknown; endpoint?: string }): void {
   if (!api) return;
   try {
     api.fromJSON(l.dock as Parameters<DockviewApi["fromJSON"]>[0]);
-    if ((l.endpoint ?? "") !== endpoint) closePanels((kind) => OF_DAEMON.includes(kind));
+    if ((l.endpoint ?? "") !== endpoint) closePanels(ofDaemon);
     if (api.panels.length === 0) defaultLayout();
   } catch (e) {
     notify("warning", `That layout could not be restored: ${e instanceof Error ? e.message : String(e)}`);

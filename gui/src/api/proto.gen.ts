@@ -485,6 +485,7 @@ export interface ExecStart {
   argv: string[];
   tty: boolean;
   env: Record<string, string>;
+  quiet: boolean;
 }
 
 export interface FileCopy {

@@ -264,12 +264,40 @@ can be open side by side, and sessions and their pane layouts are shared.
 - **Keys.** `Ctrl+Shift+P` opens the command palette, which finds every
   instance, session and action. The explorer takes the TUI's keys. `Ctrl+/` lists
   them all.
+- **Your own panes.** [Plugins](#gui-plugins) add panes that use the app's own
+  components and data.
 
 The command returns once the window is open (`-f` stays attached); running it
 again raises the open window. Electron is downloaded, checked against a pinned
 checksum, to `~/.fleet/gui` the first time. The GUI honors `FLEET_GATEWAY`,
 `FLEET_SSH` and `FLEET_SERVER` as the TUI does. It logs to
 `~/.fleet/logs/gui.log`.
+
+### GUI plugins
+
+A plugin is a folder of `~/.fleet/plugins` with one or more panes: React
+components that run inside the GUI. They use its components, theme and live
+data, follow and change the active instance through signals, call the daemon,
+run commands in instances and dock like any other panel.
+
+The quickest way to one is *Create pane…*, in a tab bar's `+` menu and under
+*Settings → Plugins*. It starts a coding agent of this machine (Claude Code, Codex,
+…) beside your work, with the Fleet Admiral skill loaded: tell it what the pane
+should show, and watch it take shape as the agent saves. *Settings → Plugins*
+lists the plugins, what is wrong with one, and edits, turns off or deletes them.
+
+```bash
+fleet gui plugin new my-pane        # a pane that works, to start from
+fleet gui plugin check --types      # what is wrong with the plugins
+fleet gui plugin open my-pane       # open its pane in the running GUI
+fleet gui plugin shot my-pane       # the same, and save a picture of it
+```
+
+Nothing has to be installed or built: the GUI bundles a plugin as it changes and
+swaps it in. The [guide](internal/admiralskill/PLUGINS.md) to writing one is also
+at `~/.fleet/plugins/.sdk/GUIDE.md`, beside the GUI's source and the daemon's
+protobuf contract. A plugin has all the rights of the GUI, which are yours: use
+only those you trust.
 
 ## MCP Server
 
@@ -327,7 +355,8 @@ Tools mirror the non-interactive CLI: `fleet_list`, `fleet_status`,
 `fleet_down`, `fleet_destroy_fleet`, `fleet_clone`, `fleet_rebuild`,
 `fleet_job_status`, `fleet_exec`, `fleet_copy` (`fleet copy`, run by the daemon:
 the bytes never pass through MCP, and a non-instance path is on the daemon
-host), `fleet_restore_backup`, the tmux session tools
+host), `fleet_restore_backup`, `fleet_proto_spec` (the daemon's gRPC contract), the
+tmux session tools
 `fleet_session_spawn` / `fleet_session_exec` / `fleet_session_read` /
 `fleet_session_list`, the automation CRUD tools `fleet_automation_list`,
 `fleet_workflow_apply` / `fleet_workflow_delete`,

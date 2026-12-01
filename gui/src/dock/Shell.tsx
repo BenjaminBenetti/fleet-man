@@ -1,6 +1,6 @@
 import { DockviewReact, type DockviewReadyEvent, type IDockviewHeaderActionsProps, type IDockviewPanelHeaderProps, type IWatermarkPanelProps } from "dockview-react";
 import "dockview-react/dist/styles/dockview.css";
-import { AppWindow, Bot, Columns2, ExternalLink, Maximize2, Minimize2, PanelBottom, Plus, Rows2, SquareTerminal, X, type LucideIcon } from "lucide-react";
+import { AppWindow, Bot, Columns2, ExternalLink, Maximize2, Minimize2, PanelBottom, Plus, Puzzle, Rows2, SquareTerminal, X, type LucideIcon } from "lucide-react";
 import { Activity as ActivityIcon, FileText, Folder, Info, LayoutDashboard, Network, Play, Settings, Ship, Workflow, FolderTree } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { ComponentType } from "react";
@@ -9,6 +9,8 @@ import { openItems } from "../actions/menus";
 import { openGroup, openSessionGroup, groupsOf } from "../actions/sessions";
 import { mac } from "../api/host";
 import { commands } from "../commands";
+import { createPane } from "../plugin/agent";
+import { PaneIcon } from "../plugin/icon";
 import { colorVar, displayName, isRunning } from "../lib/instance";
 import { follow, trackPanels } from "./active";
 import { Boundary } from "./Boundary";
@@ -25,7 +27,7 @@ import { splitPane } from "../panels/group";
 
 const ICONS: Record<PanelKind, LucideIcon> = {
   explorer: FolderTree, dashboard: LayoutDashboard, inspector: Info, activity: ActivityIcon, ports: Network, armada: Ship, settings: Settings, group: SquareTerminal, shell: SquareTerminal,
-  local: SquareTerminal, logs: FileText, triggerLogs: FileText, fleet: Folder, automation: Bot, workflow: Workflow, runs: Play,
+  local: SquareTerminal, logs: FileText, triggerLogs: FileText, fleet: Folder, automation: Bot, workflow: Workflow, runs: Play, plugin: Puzzle,
 };
 
 function tabMenu(id: string): MenuItem[] {
@@ -82,7 +84,7 @@ function Tab({ api, params }: IDockviewPanelHeaderProps) {
       onContextMenu={(e) => openMenu(e, tabMenu(api.id))}
       onDoubleClick={() => kind !== "explorer" && kind !== "inspector" && (api.isMaximized() ? api.exitMaximized() : api.maximize())}
     >
-      <Icon size={13} style={{ color: colorVar(inst?.color) }} />
+      {kind === "plugin" ? <PaneIcon plugin={p["plugin"]!} pane={p["pane"]!} size={13} color={colorVar(inst?.color)} /> : <Icon size={13} style={{ color: colorVar(inst?.color) }} />}
       <span className="truncate">{shown}</span>
       {kind === "group" && act === "AGENT_ACTIVITY_WORKING" && <span className="agent-working" />}
       {kind === "group" && act === "AGENT_ACTIVITY_WAITING" && <Dot tone="warning" title="Waiting for you" />}
@@ -152,6 +154,8 @@ function addMenu(at: OpenOptions): MenuItem[] {
     ...fleets.map((f) => ({ label: f.name, icon: <Folder size={14} />, items: openItems(f, at) })),
     { separator: true },
     ...commands().flatMap((c) => (c.panel ? { label: c.title, icon: c.icon, hint: c.keys, run: () => c.panel?.(at) } : [])),
+    { separator: true },
+    { label: "Create pane…", icon: <Puzzle size={14} />, run: () => createPane() },
   ];
 }
 

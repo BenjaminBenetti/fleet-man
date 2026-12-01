@@ -1,0 +1,29 @@
+import { Badge, Button, Empty, displayName, openInstance, setActive, STATUS, useActiveInstance, useFleets, useInstance, type PaneProps } from "fleet";
+import "./style.css";
+
+export default function Main(_: PaneProps) {
+  const active = useActiveInstance();
+  const instance = useInstance(active);
+  const fleets = useFleets();
+  if (!fleets.length) return <Empty title="No fleets yet" />;
+  return (
+    <div className="[[.ID]]">
+      <h2>{instance ? displayName(instance) : "No active instance"}</h2>
+      {fleets.map((f) => (
+        <section key={f.name} className="col">
+          <h3>{f.name}</h3>
+          {f.instances.map((i) => (
+            <div key={i.name} className="row">
+              <Button size="sm" variant={active?.fleet === f.name && active.instance === i.name ? "soft" : "ghost"} onClick={() => setActive({ fleet: f.name, instance: i.name })}>
+                {displayName(i)}
+              </Button>
+              <Badge tone={STATUS[i.status].tone}>{STATUS[i.status].word}</Badge>
+              <span className="spacer" />
+              <Button size="sm" onClick={() => openInstance({ fleet: f.name, instance: i.name })}>Open</Button>
+            </div>
+          ))}
+        </section>
+      ))}
+    </div>
+  );
+}

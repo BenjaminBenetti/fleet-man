@@ -9,6 +9,7 @@ import { FleetPanel } from "../panels/fleet";
 import { AutomationPanel, TriggerLogsPanel } from "../panels/automation";
 import { RunsPanel } from "../panels/runs";
 import { WorkflowPanel } from "../panels/workflow";
+import { PluginPanel } from "../plugin/panel";
 
 /** Every kind of dock panel. */
 export const PANELS: Record<PanelKind, ComponentType<never>> = {
@@ -28,4 +29,5 @@ export const PANELS: Record<PanelKind, ComponentType<never>> = {
   automation: AutomationPanel as ComponentType<never>,
   workflow: WorkflowPanel as ComponentType<never>,
   runs: RunsPanel as ComponentType<never>,
+  plugin: PluginPanel as ComponentType<never>,
 };

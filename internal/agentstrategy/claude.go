@@ -67,11 +67,19 @@ func (claudeStrategy) FleetMCP(p FleetMCPParams) (Setup, bool) {
 	}
 
 	return Setup{
-		Files: []File{
+		Files: append([]File{
 			{Path: path.Join(root, ".claude-plugin", "plugin.json"), Content: append(manifest, '\n'), Mode: 0o644},
 			{Path: path.Join(root, ".mcp.json"), Content: append(servers, '\n'), Mode: 0o644},
-			{Path: path.Join(root, "skills", admiralskill.Name, "SKILL.md"), Content: admiralskill.Content(), Mode: 0o644},
-		},
+		}, skillFiles(path.Join(root, "skills", admiralskill.Name))...),
 		Env: []EnvVar{{Name: claudePluginDirsEnv, Value: root, PathList: true}},
 	}, true
+}
+
+// skillFiles are the Fleet Admiral skill's files under dir.
+func skillFiles(dir string) []File {
+	var out []File
+	for _, f := range admiralskill.Files() {
+		out = append(out, File{Path: path.Join(dir, f.Name), Content: f.Content, Mode: 0o644})
+	}
+	return out
 }

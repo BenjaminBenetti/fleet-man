@@ -20,6 +20,7 @@ import { Loading } from "../ui/overlay";
 import { ArmadaList } from "./armada";
 import { Section, SettingRow, SwitchRow } from "./fleet";
 import { KubeSection } from "./kube";
+import { PluginsPage } from "./plugins";
 import { PAGES, type PageId } from "./settingsPages";
 
 
@@ -56,6 +57,7 @@ export function SettingsPanel({ params, api }: IDockviewPanelProps<{ section?: s
       </nav>
       <div className="page-body" ref={body}>
         {page === "appearance" && <Appearance />}
+        {page === "plugins" && <PluginsPage />}
         {page === "general" && <General />}
         {page === "dotfiles" && <Dotfiles />}
         {page === "codespaces" && <Codespaces />}

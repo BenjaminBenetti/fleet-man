@@ -3,7 +3,7 @@
 // one); the renderer talks to it over a loopback WebSocket.
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, net, protocol, screen, session, shell, webFrameMain } from "electron";
 import type { IpcMainEvent, IpcMainInvokeEvent, MenuItemConstructorOptions, WebContents } from "electron";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, normalize, sep } from "node:path";
 import { createInterface } from "node:readline";
@@ -15,12 +15,14 @@ const dir = process.env["FLEET_GUI_DIR"] ?? join(app.getPath("home"), ".fleet", 
 const devURL = process.env["FLEET_GUI_DEV_URL"];
 const mac = process.platform === "darwin";
 const renderer = join(__dirname, "renderer");
+/** The user's plugins as the bridge built them (internal/gui/plugins). */
+const plugins = join(dir, "plugins");
 const origin = "fleet-gui://app";
 
 app.setName("Fleet");
 app.setPath("userData", join(dir, "electron-data"));
 protocol.registerSchemesAsPrivileged([
-  { scheme: "fleet-gui", privileges: { standard: true, secure: true, supportFetchAPI: true, codeCache: true } },
+  { scheme: "fleet-gui", privileges: { standard: true, secure: true, supportFetchAPI: true, codeCache: true, corsEnabled: true } },
 ]);
 
 interface Prefs {
@@ -217,6 +219,21 @@ handle("theme", (_win, t: { dark: boolean; bg: string }) => {
   for (const w of BrowserWindow.getAllWindows()) w.setBackgroundColor(t.bg);
 });
 handle("open-external", (_win, url: string) => external(url));
+handle("open-folder", async (_win, path: string) => {
+  if (statSync(path, { throwIfNoEntry: false })?.isDirectory()) await shell.openPath(path);
+});
+handle("capture", async (win, name: string, part: Electron.Rectangle) => {
+  // The page's pixels are the window's times its zoom.
+  const z = win.webContents.getZoomFactor();
+  const rect = { x: Math.round(part.x * z), y: Math.round(part.y * z), width: Math.round(part.width * z), height: Math.round(part.height * z) };
+  const image = await win.webContents.capturePage(rect);
+  if (image.isEmpty()) throw new Error("the window cannot be captured while it is hidden");
+  const shots = join(dir, "shots");
+  mkdirSync(shots, { recursive: true });
+  const path = join(shots, `${name.replace(/[^a-z0-9-]/g, "")}.png`);
+  writeFileSync(path, image.toPNG());
+  return path;
+});
 handle("show-item", (_win, path: string) => shell.showItemInFolder(path));
 const board = (selection: boolean) => (selection && process.platform === "linux" ? clipboard.selection : clipboard);
 handle("clipboard-write", (_win, text: string, selection: boolean) => board(selection).writeText(text));
@@ -302,18 +319,25 @@ const CSP = [
   "img-src 'self' data: blob:",
   "font-src 'self' data:",
   "worker-src 'self' blob:",
+  // A plugin may show a page; its own origin keeps it out of this one.
+  "frame-src http: https:",
+  "frame-ancestors 'none'",
   "object-src 'none'",
   "base-uri 'none'",
 ].join("; ");
 
 async function serveRenderer(req: Request): Promise<Response> {
   const url = new URL(req.url);
-  const path = normalize(join(renderer, decodeURIComponent(url.pathname)));
-  if (url.host !== "app" || !path.startsWith(renderer + sep) || !existsSync(path)) return new Response("not found", { status: 404 });
+  const file = decodeURIComponent(url.pathname);
+  const root = file.startsWith("/plugins/") ? plugins : renderer;
+  const path = normalize(join(root, root === plugins ? file.slice("/plugins".length) : file));
+  if (url.host !== "app" || !path.startsWith(root + sep) || !existsSync(path)) return new Response("not found", { status: 404 });
   const res = await net.fetch(pathToFileURL(path).toString());
   const headers = new Headers(res.headers);
   headers.set("Content-Security-Policy", CSP);
   headers.set("Cache-Control", "no-cache");
+  // A page of the dev server's loads plugins from here.
+  if (devURL && root === plugins) headers.set("Access-Control-Allow-Origin", new URL(devURL).origin);
   return new Response(res.body, { status: res.status, headers });
 }
 
@@ -338,8 +362,8 @@ app.on("window-all-closed", () => app.quit());
 
 void app.whenReady().then(() => {
   protocol.handle("fleet-gui", serveRenderer);
-  session.defaultSession.setPermissionRequestHandler((_wc, permission, done) =>
-    done(permission === "notifications" || permission === "clipboard-sanitized-write" || permission === "clipboard-read" || permission === "fullscreen"),
+  session.defaultSession.setPermissionRequestHandler((_wc, permission, done, details) =>
+    done(ours(details.requestingUrl) && (permission === "notifications" || permission === "clipboard-sanitized-write" || permission === "clipboard-read" || permission === "fullscreen")),
   );
   buildMenu();
   createMain();

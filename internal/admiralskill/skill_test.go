@@ -3,6 +3,7 @@ package admiralskill
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -40,8 +41,8 @@ func TestEnsureInstalledWritesSkillAndHash(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read hash: %v", err)
 	}
-	if string(hash) != contentHash(skillContent) {
-		t.Errorf("hash file = %q, want %q", hash, contentHash(skillContent))
+	if string(hash) != installedHash() {
+		t.Errorf("hash file = %q, want %q", hash, installedHash())
 	}
 }
 
@@ -102,7 +103,32 @@ func TestEnsureInstalledRewritesOnHashMismatch(t *testing.T) {
 		t.Errorf("SKILL.md was not refreshed to embedded content on hash mismatch")
 	}
 	hash, _ := os.ReadFile(filepath.Join(dir, hashFile))
-	if string(hash) != contentHash(skillContent) {
+	if string(hash) != installedHash() {
 		t.Errorf("hash not updated after rewrite")
+	}
+}
+
+// installedHash is what EnsureInstalled records.
+func installedHash() string {
+	var all []byte
+	for _, f := range Files() {
+		all = append(all, f.Content...)
+	}
+	return contentHash(all)
+}
+
+// The guide to GUI plugins is installed beside SKILL.md, which names it.
+func TestEnsureInstalledWritesPluginGuide(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if err := EnsureInstalled(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(filepath.Join(home, ".claude", "skills", skillName, pluginGuideFile))
+	if err != nil || string(got) != string(PluginGuide()) {
+		t.Fatalf("installed %s: %v", pluginGuideFile, err)
+	}
+	if !strings.Contains(string(Content()), pluginGuideFile) {
+		t.Errorf("SKILL.md does not mention %s", pluginGuideFile)
 	}
 }

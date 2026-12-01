@@ -93,9 +93,12 @@ export function resolveTheme(t: ThemeSpec): ResolvedTheme {
 }
 
 /** Writes a theme's variables onto a document (the main window or a pop-out). */
+/** The variables that style sheets take colors from. */
+export const cssOf = (theme: ResolvedTheme): Record<string, string> => Object.fromEntries(Object.entries(theme.css).map(([k, v]) => [`--${k}`, v]));
+
 export function applyTheme(theme: ResolvedTheme, doc: Document): void {
   const root = doc.documentElement;
-  for (const [k, v] of Object.entries(theme.css)) root.style.setProperty(`--${k}`, v);
+  for (const [k, v] of Object.entries(cssOf(theme))) root.style.setProperty(k, v);
   root.style.colorScheme = theme.spec.dark ? "dark" : "light";
   root.dataset["theme"] = theme.spec.id;
   root.dataset["mode"] = theme.spec.dark ? "dark" : "light";
