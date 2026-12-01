@@ -1786,6 +1786,10 @@ export interface WorkflowRunSummary {
   workflow: string;
   status: string;
   started: string;
+  fleet: string;
+  finished: string;
+  stages: string[];
+  failure: string;
 }
 
 export interface WorkflowStage {

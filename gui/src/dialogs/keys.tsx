@@ -34,7 +34,7 @@ export function showKeys(): void {
   openDialog((close) => (
     <Dialog title="Keyboard shortcuts" size="xl" onClose={close}>
       <div className="keys">
-        <KeyTable title="Everywhere" rows={commands().filter((c) => c.keys && !c.id.startsWith("pane.") && !c.id.startsWith("group.")).map((c) => [c.keys!, c.title])} more={[[mac ? "⌘⇧P" : "Ctrl+Shift+P", "Everything"], [mac ? "⌘K" : "Ctrl+K, Ctrl+Shift+K", "Go to an instance or session"], ["Ctrl+Tab", "Next tab"]]} />
+        <KeyTable title="Everywhere" rows={commands().filter((c) => c.keys && !c.id.startsWith("pane.") && !c.id.startsWith("group.")).map((c) => [c.keys!, c.title])} more={[[`${MS}P`, "Command palette"], ["Ctrl+Tab", "Next tab"]]} />
         <KeyTable title="Explorer" rows={TREE} />
         <KeyTable title="Terminals" rows={TERM} />
         <KeyTable title="Panes" rows={PANES} />

@@ -7,8 +7,10 @@ import type { ComponentType } from "react";
 import { openInstance } from "../actions/instances";
 import { openItems } from "../actions/menus";
 import { openGroup, openSessionGroup, groupsOf } from "../actions/sessions";
+import { mac } from "../api/host";
 import { commands } from "../commands";
 import { colorVar, displayName, isRunning } from "../lib/instance";
+import { follow, trackPanels } from "./active";
 import { Boundary } from "./Boundary";
 import { useData, useInstance } from "../store/data";
 import { flushPrefs, groupKey, ui, useUI } from "../store/ui";
@@ -159,7 +161,7 @@ function Watermark(_: IWatermarkPanelProps) {
       <div className="logo-mark">fleet</div>
       <p className="muted">Open an instance from the explorer, or drag one here.</p>
       <p>
-        <Kbd>Ctrl+Shift+P</Kbd> <span className="muted">everything</span> <Kbd>Ctrl+K</Kbd> <span className="muted">jump to an instance</span>
+        <Kbd>{mac ? "⌘⇧P" : "Ctrl+Shift+P"}</Kbd> <span className="muted">command palette</span>
       </p>
       <Button onClick={() => void switchLayout("default")}>Restore the default layout</Button>
     </div>
@@ -198,6 +200,7 @@ export function Dock() {
     e.api.onDidActivePanelChange((ev) => {
       const p = ev.panel;
       useUI.setState({ activePanel: p?.id });
+      follow(p);
       const x = p?.params;
       if (p && kindOf(p) === "group" && x) useUI.setState({ activeGroup: keyOf(x) });
       else useUI.setState({ activeGroup: undefined });
@@ -266,6 +269,7 @@ export function trackWindow(win: Window): void {
   win.addEventListener("pointerdown", () => useUI.setState({ activeDoc: win.document }), true);
   win.addEventListener("keydown", () => ui().activeDoc !== win.document && useUI.setState({ activeDoc: win.document }), true);
   win.addEventListener("keydown", (e) => onKey?.(e), true);
+  trackPanels(win);
   win.addEventListener("pagehide", () => useUI.setState({ activeDoc: document }));
   // A file dropped beside a target must not replace the page.
   for (const type of ["dragover", "drop"] as const) win.addEventListener(type, (e) => e.dataTransfer?.types.includes("Files") && e.preventDefault());

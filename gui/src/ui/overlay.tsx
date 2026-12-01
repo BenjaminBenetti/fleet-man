@@ -1,12 +1,14 @@
 import { CheckCircle2, ChevronRight, CircleAlert, Info, TriangleAlert, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { FormEvent, MouseEvent as ReactMouseEvent, ReactNode } from "react";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
+import { createRoot, type Root } from "react-dom/client";
 import { create } from "zustand";
 import { Boundary } from "../dock/Boundary";
 import { closeDialog, dismissToast, openDialog, ui, useUI, type Message } from "../store/ui";
 import { Button, cx, Field, IconButton, Input, Spinner } from "./basic";
 import { beside, trimSeparators, type MenuSide } from "./menuLayout";
+import { richTip } from "./tips";
 
 // ---- dialogs -------------------------------------------------------------------
 
@@ -455,23 +457,35 @@ function Toast({ t }: { t: Message }) {
 export function installTooltips(doc: Document): () => void {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let tip: HTMLElement | undefined;
+  let root: Root | undefined;
+  let on: HTMLElement | undefined;
   const hide = () => {
     clearTimeout(timer);
+    // Not while React renders.
+    const r = root;
+    if (r) setTimeout(() => r.unmount());
     tip?.remove();
-    tip = undefined;
+    tip = root = on = undefined;
   };
   const over = (e: Event) => {
     const target = (e.target as HTMLElement | null)?.closest?.<HTMLElement>("[data-tip]");
+    if (target && target === on) return;
     hide();
     const text = target?.dataset["tip"];
     if (!target || !text) return;
+    on = target;
     timer = setTimeout(() => {
       if (!target.isConnected) return;
       const win = doc.defaultView;
       if (!win) return;
       tip = doc.createElement("div");
       tip.className = "tooltip";
-      tip.textContent = text;
+      const rich = richTip(target);
+      if (rich) {
+        tip.classList.add("is-rich");
+        root = createRoot(tip);
+        flushSync(() => root!.render(rich));
+      } else tip.textContent = text;
       doc.body.appendChild(tip);
       const r = target.getBoundingClientRect();
       const t = tip.getBoundingClientRect();

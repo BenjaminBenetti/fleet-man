@@ -247,6 +247,7 @@
 .run-detail summary { color: var(--muted); padding: 2px 0; }
 .run-detail .code { max-height: 260px; margin-top: 4px; }
 .visit { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid var(--border-soft); border-radius: var(--r-lg); background: var(--card); }
+.visit.is-active { background: color-mix(in srgb, var(--accent) 7%, var(--card)); border-color: var(--accent-border); }
 
 .local-command { display: flex; flex-direction: column; height: 220px; border: 1px solid var(--border); border-radius: var(--r); overflow: hidden; }
 .local-command .term-host { flex: 1; min-height: 0; }

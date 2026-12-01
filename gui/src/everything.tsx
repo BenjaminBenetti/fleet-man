@@ -119,17 +119,16 @@ function fleetActions(f: Fleet): Command[] {
 const armada = (): Command[] =>
   data().armada.entries.filter((e) => !e.current).map((e) => ({ id: `armada.${e.key}`, title: `Switch to ${e.name}`, group: "Armada", icon: <Anchor size={14} />, words: `remote daemon connect ${e.url ?? ""}`, run: () => void switchTo(e) }));
 
-/** Where the palette's "go to" leads: instances and their sessions. */
-export function destinations(): Command[] {
+/** Instances and their sessions. */
+function destinations(): Command[] {
   return fleets().flatMap((f) => instances(f).flatMap((i) => [instanceCommand(f, i), ...sessionCommands(f, i)]));
 }
 
 /** All there is to search. */
-export function everything(goFirst: boolean): Command[] {
-  const go = destinations();
+export function everything(): Command[] {
   const general = commands().filter((c) => !c.here);
   const actions = withKeys(fleets().flatMap((f) => [...instances(f).flatMap((i) => instanceActions(f, i)), ...fleetActions(f)]));
-  return [...(goFirst ? [...go, ...actions, ...general] : [...general, ...go, ...actions]), ...armada()];
+  return [...general, ...destinations(), ...actions, ...armada()];
 }
 
 /** The shortcuts act on where the user is, so only those actions show them. */
@@ -146,7 +145,7 @@ export interface Section {
 }
 
 /** What the palette offers before anything is typed: what can be done here. */
-export function suggestions(goFirst: boolean): Section[] {
+export function suggestions(): Section[] {
   const r = currentRef();
   const f = fleets()[0];
   const i = r && f?.name === r.fleet ? f.instances.find((x) => x.name === r.instance) : undefined;
@@ -155,11 +154,10 @@ export function suggestions(goFirst: boolean): Section[] {
   const general = commands().filter((c) => !c.here && !/^(theme|settings)\./.test(c.id));
   const pane = general.filter((c) => /^(pane|group)\./.test(c.id));
   const others = fleets().flatMap((x) => instances(x).filter((y) => y !== i).map((y) => instanceCommand(x, y)));
-  const there = { title: "Go to", items: goFirst ? destinations() : others.slice(0, 12) };
-  const here = [
-    { title: i ? displayName(i) : "Terminal", items: [...(f && i && !goFirst ? sessionCommands(f, i) : []), ...(r && i ? menu(`instance.${refKey(r)}/`, every) : []), ...pane] },
+  return [
+    { title: i ? displayName(i) : "Terminal", items: [...(f && i ? sessionCommands(f, i) : []), ...(r && i ? menu(`instance.${refKey(r)}/`, every) : []), ...pane] },
     { title: f?.name ?? "", items: f ? menu(`fleet.${f.name}/`, every) : [] },
-  ];
-  const rest = { title: "Everywhere", items: [...general.filter((c) => !pane.includes(c)), ...armada()] };
-  return (goFirst ? [there, ...here, rest] : [...here, there, rest]).filter((s) => s.items.length > 0);
+    { title: "Go to", items: others.slice(0, 12) },
+    { title: "Everywhere", items: [...general.filter((c) => !pane.includes(c)), ...armada()] },
+  ].filter((s) => s.items.length > 0);
 }

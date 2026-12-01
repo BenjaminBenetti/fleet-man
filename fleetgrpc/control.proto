@@ -253,6 +253,8 @@ message GetWorkflowRunRequest {
 message GetWorkflowRunReply {
   bytes run_json = 1;
 }
+// ListWorkflowRunsRequest asks for the runs of a fleet's workflows, or of one
+// (workflow). An empty fleet is every fleet.
 message ListWorkflowRunsRequest {
   string fleet = 1;
   string workflow = 2;
@@ -262,6 +264,12 @@ message WorkflowRunSummary {
   string workflow = 2;
   string status = 3;
   string started = 4;
+  string fleet = 5;
+  // Empty while it runs.
+  string finished = 6;
+  // The stages at work, by name.
+  repeated string stages = 7;
+  string failure = 8;
 }
 message ListWorkflowRunsReply {
   repeated WorkflowRunSummary runs = 1;

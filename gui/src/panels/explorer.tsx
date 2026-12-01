@@ -1,19 +1,20 @@
 import { Bot, ChevronRight, CircleDot, Filter, GitPullRequest, Network, Plus, Search, Settings2, TerminalSquare, Workflow, X, Zap } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { DragEvent, KeyboardEvent, MouseEvent } from "react";
-import type { Fleet, Instance, InstanceRuntime } from "../api/proto.gen";
+import type { Fleet, Instance, InstanceRuntime, PrRef } from "../api/proto.gen";
 import { editItem, itemMenu } from "../actions/automation";
 import { copyIn, newInstance, newSession, openInstance, openPr, tagInstance } from "../actions/instances";
 import { pathOf } from "../api/host";
 import { fleetMenu, instanceMenu, sessionMenu, treeKey } from "../actions/menus";
 import { newFleet } from "../dialogs/newFleet";
 import { openAutomation, openFleet } from "../dock/open";
-import { activity, branchOf, clusterName, colorVar, displayName, isBusy, isRunning, prTag, refKey, shipped, STATUS, stepLabel, targetLabel, toolName, type Ref } from "../lib/instance";
+import { activity, branchOf, clusterName, colorVar, displayName, isBusy, isRunning, prTag, refKey, shipped, STATUS, statsOf, stepLabel, targetLabel, toolName, type Ref } from "../lib/instance";
 import { kubeNotes, usable } from "../lib/kube";
 import { sessionGroups, type SessionGroup } from "../lib/sessions";
 import { openSessionGroup } from "../actions/sessions";
 import { savedLayouts, useData, useFleets } from "../store/data";
-import { groupKey, select, setPrefs, ui, usePref, useUI, type Selection } from "../store/ui";
+import { rowKey, rowsUp } from "../lib/selection";
+import { groupKey, select, setPrefs, ui, useActiveKey, usePref, useUI, type Selection } from "../store/ui";
 import { Badge, Button, cx, Dot, Empty, IconButton, Input, Spinner } from "../ui/basic";
 import { dragged, endDrag, hasFiles, startDrag } from "../ui/dnd";
 import { openMenu } from "../ui/overlay";
@@ -28,9 +29,6 @@ export interface Row {
   open?: () => void;
   menu?: () => ReturnType<typeof instanceMenu>;
 }
-
-export const rowKey = (s: Selection): string =>
-  s.kind === "fleet" ? `f:${s.fleet}` : s.kind === "instance" ? `i:${s.fleet}/${s.instance}` : s.kind === "session" ? `s:${s.fleet}/${s.instance}/${s.group}` : s.kind === "new-session" ? `n:${s.fleet}/${s.instance}` : `a:${s.fleet}/${s.list}/${s.name ?? ""}`;
 
 const toggleFleet = (name: string) => setPrefs({ collapsedFleets: { ...ui().prefs.collapsedFleets, [name]: !ui().prefs.collapsedFleets[name] } });
 export const toggleAutomation = (name: string) => setPrefs({ automationMode: { ...ui().prefs.automationMode, [name]: !ui().prefs.automationMode[name] } });
@@ -106,15 +104,15 @@ export function ExplorerPanel() {
     const was = shown.current;
     shown.current = now;
     if (!selection || query || onlyRunning || now.has(rowKey(selection)) || !was.has(rowKey(selection))) return;
-    const up: Selection[] = [{ kind: "fleet", fleet: selection.fleet }];
-    if ("instance" in selection) up.unshift({ kind: "instance", fleet: selection.fleet, instance: selection.instance });
-    select(up.find((x) => now.has(rowKey(x))));
+    select(rowsUp(selection).find((x) => now.has(rowKey(x))));
   }, [keys]);
 
   const keydown = (e: KeyboardEvent) => {
-    if ((e.target as HTMLElement).tagName === "INPUT") return;
+    if ((e.target as HTMLElement).tagName === "INPUT" || e.ctrlKey || e.metaKey || e.altKey) return;
     const at = selection ? rows.findIndex((x) => x.key === rowKey(selection)) : -1;
     const row = rows[at];
+    // A hidden row is left from the nearest one above it.
+    const from = selection ? (rowsUp(selection).map((s) => rows.findIndex((x) => x.key === rowKey(s))).find((n) => n >= 0) ?? -1) : -1;
     const go = (n: number) => {
       const next = rows[Math.max(0, Math.min(rows.length - 1, n))];
       if (!next) return;
@@ -122,12 +120,12 @@ export function ExplorerPanel() {
       root.current?.querySelector(`[data-row="${CSS.escape(next.key)}"]`)?.scrollIntoView({ block: "nearest" });
     };
     const nextInstance = (step: 1 | -1) => {
-      for (let n = at + step; n >= 0 && n < rows.length; n += step) if (rows[n]!.sel.kind === "instance") return go(n);
+      for (let n = from + step; n >= 0 && n < rows.length; n += step) if (rows[n]!.sel.kind === "instance") return go(n);
     };
     // A focused button is pressed.
     if ((e.key === "Enter" || e.key === " ") && (e.target as HTMLElement).closest("button")) return;
-    if (e.key === "ArrowDown" || e.key === "j") go(at + 1);
-    else if (e.key === "ArrowUp" || e.key === "k") go(at < 0 ? 0 : at - 1);
+    if (e.key === "ArrowDown" || e.key === "j") go(from + 1);
+    else if (e.key === "ArrowUp" || e.key === "k") go(from < 0 ? 0 : from - (at < 0 ? 0 : 1));
     else if (e.key === "J") nextInstance(1);
     else if (e.key === "K") nextInstance(-1);
     else if (e.key === "Home") go(0);
@@ -185,7 +183,7 @@ export function ExplorerPanel() {
 
 function Totals() {
   const runtime = useData((s) => s.runtime);
-  const stats = Object.values(runtime).flatMap((r) => (r.stats ? [r.stats] : []));
+  const stats = useFleets().flatMap((f) => f.instances.flatMap((i) => statsOf(i, runtime[`${f.name}/${i.name}`]) ?? []));
   if (!stats.length) return null;
   const milli = stats.reduce((a, s) => a + s.cpuMillicores, 0);
   const mb = stats.reduce((a, s) => a + s.memoryMb, 0);
@@ -202,6 +200,8 @@ function Totals() {
 function FleetRows({ fleet: f, open, selection }: { fleet: Fleet; open: boolean; selection: Selection | undefined }) {
   const auto = usePref("automationMode")[f.name];
   const sel = selection?.kind === "fleet" && selection.fleet === f.name;
+  // In its stead where its instances are not listed.
+  const active = selection?.fleet === f.name && "instance" in selection && (!open || auto);
   const running = f.instances.filter(isRunning).length;
   return (
     <div className="tree-fleet">
@@ -209,7 +209,7 @@ function FleetRows({ fleet: f, open, selection }: { fleet: Fleet; open: boolean;
         data-row={`f:${f.name}`}
         role="treeitem"
         aria-expanded={open}
-        className={cx("tree-row fleet-row", sel && "is-selected")}
+        className={cx("tree-row fleet-row", sel && "is-selected", active && "is-active")}
         onClick={() => {
           select({ kind: "fleet", fleet: f.name });
           toggleFleet(f.name);
@@ -252,6 +252,7 @@ function InstanceRows({ fleet, i, selection }: { fleet: Fleet; i: Instance; sele
   const remote = useData((s) => !!s.conn?.remote);
   const expanded = usePref("expanded")[key] && isRunning(i);
   const marked = useUI((s) => s.marked.includes(key));
+  const active = useActiveKey() === key;
   const [drop, setDrop] = useState(false);
   const st = STATUS[i.status];
   const cluster = clusters?.find((c) => c.cluster?.id === i.kubeCluster);
@@ -266,7 +267,8 @@ function InstanceRows({ fleet, i, selection }: { fleet: Fleet; i: Instance; sele
   const click = (e: MouseEvent) => {
     if (e.ctrlKey || e.metaKey) {
       const sel = ui().selection;
-      const base = ui().marked.length ? ui().marked : sel?.kind === "instance" ? [refKey(sel)] : [];
+      const shown = sel?.kind === "instance" && e.currentTarget.closest(".tree")?.querySelector(`[data-row="${CSS.escape(rowKey(sel))}"]`);
+      const base = ui().marked.length ? ui().marked : shown ? [refKey(sel)] : [];
       useUI.setState({ marked: base.includes(key) ? base.filter((k) => k !== key) : [...base, key] });
       return;
     }
@@ -284,7 +286,7 @@ function InstanceRows({ fleet, i, selection }: { fleet: Fleet; i: Instance; sele
         data-row={`i:${key}`}
         role="treeitem"
         aria-selected={same(selection, r)}
-        className={cx("tree-row instance-row", same(selection, r) && "is-selected", marked && "is-marked", drop && "is-drop", `is-${st.word}`)}
+        className={cx("tree-row instance-row", same(selection, r) && "is-selected", active && "is-active", marked && "is-marked", drop && "is-drop", `is-${st.word}`)}
         draggable
         onDragStart={(e) => startDrag(e, { kind: "instance", refs: ui().marked.includes(key) ? ui().marked.map((k) => ({ fleet: k.slice(0, k.indexOf("/")), instance: k.slice(k.indexOf("/") + 1) })) : [r] }, key)}
         onDragEnd={endDrag}
@@ -330,7 +332,7 @@ function InstanceRows({ fleet, i, selection }: { fleet: Fleet; i: Instance; sele
             {forwards?.length ? <Badge tone="info" title={forwards.map((f) => f.label).join(", ")}><Network size={10} /> {forwards.length}</Badge> : null}
             {tag && (
               <span className="pr-tag">
-                <Badge tone={tag.tone} title={[tag.review?.label, tag.checks?.label].filter(Boolean).join(" · ") || "Open the pull request"} onClick={() => void openPr(r)}>
+                <Badge tone={tag.tone} title="Open the pull request" tip={<PrTip tag={tag} prs={rt?.prStatus?.prs ?? []} />} onClick={() => void openPr(r)}>
                   <GitPullRequest size={11} /> {tag.label}
                 </Badge>
               </span>
@@ -352,7 +354,6 @@ function InstanceRows({ fleet, i, selection }: { fleet: Fleet; i: Instance; sele
       </div>
       {expanded && (
         <>
-          {tag && <PrRow r={r} tag={tag} />}
           {groups.map((g) => (
             <SessionRow key={`${g.grouped}${g.id}`} r={r} g={g} rt={rt} selected={selection?.kind === "session" && same({ ...selection, kind: "instance" }, r) && selection.group === g.id} />
           ))}
@@ -388,14 +389,21 @@ function StatusText({ i, act, rt }: { i: Instance; act: ReturnType<typeof activi
   return null;
 }
 
-function PrRow({ r, tag }: { r: Ref; tag: NonNullable<ReturnType<typeof prTag>> }) {
+function PrTip({ tag, prs }: { tag: NonNullable<ReturnType<typeof prTag>>; prs: PrRef[] }) {
   return (
-    <div className="tree-row session-row pr-row" onClick={() => void openPr(r)}>
-      <GitPullRequest size={12} />
-      <Badge tone={tag.tone}>{tag.label}</Badge>
-      {tag.review && <Badge tone={tag.review.tone}>{tag.review.label}</Badge>}
-      {tag.checks && <Badge tone={tag.checks.tone}>{tag.checks.label}</Badge>}
-    </div>
+    <>
+      <div className="row wrap">
+        <Badge tone={tag.tone}><GitPullRequest size={11} /> {tag.label}</Badge>
+        {tag.review && <Badge tone={tag.review.tone}>{tag.review.label}</Badge>}
+        {tag.checks && <Badge tone={tag.checks.tone}>{tag.checks.label}</Badge>}
+      </div>
+      {prs.map((p) => (
+        <div key={p.url}>
+          <span className="faint">#{p.number}</span> {p.title}
+          {p.state === "PR_STATE_MERGED" ? <span className="faint"> · merged</span> : p.state === "PR_STATE_CLOSED" ? <span className="faint"> · closed</span> : null}
+        </div>
+      ))}
+    </>
   );
 }
 

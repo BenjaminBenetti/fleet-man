@@ -261,9 +261,9 @@ can be open side by side, and sessions and their pane layouts are shared.
 - **Themes.** 64 of them — Graphite, Gruvbox, Catppuccin, Tokyo Night, Solarized,
   Nord, Dracula, Rosé Pine, Kanagawa, Everforest, GitHub and more — plus separate
   light and dark choices that follow the system (`Ctrl+Shift+T`).
-- **Keys.** `Ctrl+Shift+P` runs any command on any instance, `Ctrl+K`
-  (`Ctrl+Shift+K` in a terminal) goes to an instance or session, and the explorer
-  takes the TUI's keys. `Ctrl+/` lists them all.
+- **Keys.** `Ctrl+Shift+P` opens the command palette, which finds every
+  instance, session and action. The explorer takes the TUI's keys. `Ctrl+/` lists
+  them all.
 
 The command returns once the window is open (`-f` stays attached); running it
 again raises the open window. Electron is downloaded, checked against a pinned

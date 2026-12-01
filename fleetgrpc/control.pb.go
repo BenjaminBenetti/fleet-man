@@ -1584,6 +1584,8 @@ func (x *GetWorkflowRunReply) GetRunJson() []byte {
 	return nil
 }
 
+// ListWorkflowRunsRequest asks for the runs of a fleet's workflows, or of one
+// (workflow). An empty fleet is every fleet.
 type ListWorkflowRunsRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Fleet         string                 `protobuf:"bytes,1,opt,name=fleet,proto3" json:"fleet,omitempty"`
@@ -1637,11 +1639,17 @@ func (x *ListWorkflowRunsRequest) GetWorkflow() string {
 }
 
 type WorkflowRunSummary struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	RunId         string                 `protobuf:"bytes,1,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
-	Workflow      string                 `protobuf:"bytes,2,opt,name=workflow,proto3" json:"workflow,omitempty"`
-	Status        string                 `protobuf:"bytes,3,opt,name=status,proto3" json:"status,omitempty"`
-	Started       string                 `protobuf:"bytes,4,opt,name=started,proto3" json:"started,omitempty"`
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	RunId    string                 `protobuf:"bytes,1,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	Workflow string                 `protobuf:"bytes,2,opt,name=workflow,proto3" json:"workflow,omitempty"`
+	Status   string                 `protobuf:"bytes,3,opt,name=status,proto3" json:"status,omitempty"`
+	Started  string                 `protobuf:"bytes,4,opt,name=started,proto3" json:"started,omitempty"`
+	Fleet    string                 `protobuf:"bytes,5,opt,name=fleet,proto3" json:"fleet,omitempty"`
+	// Empty while it runs.
+	Finished string `protobuf:"bytes,6,opt,name=finished,proto3" json:"finished,omitempty"`
+	// The stages at work, by name.
+	Stages        []string `protobuf:"bytes,7,rep,name=stages,proto3" json:"stages,omitempty"`
+	Failure       string   `protobuf:"bytes,8,opt,name=failure,proto3" json:"failure,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1700,6 +1708,34 @@ func (x *WorkflowRunSummary) GetStatus() string {
 func (x *WorkflowRunSummary) GetStarted() string {
 	if x != nil {
 		return x.Started
+	}
+	return ""
+}
+
+func (x *WorkflowRunSummary) GetFleet() string {
+	if x != nil {
+		return x.Fleet
+	}
+	return ""
+}
+
+func (x *WorkflowRunSummary) GetFinished() string {
+	if x != nil {
+		return x.Finished
+	}
+	return ""
+}
+
+func (x *WorkflowRunSummary) GetStages() []string {
+	if x != nil {
+		return x.Stages
+	}
+	return nil
+}
+
+func (x *WorkflowRunSummary) GetFailure() string {
+	if x != nil {
+		return x.Failure
 	}
 	return ""
 }
@@ -1850,12 +1886,16 @@ const file_control_proto_rawDesc = "" +
 	"\brun_json\x18\x01 \x01(\fR\arunJson\"K\n" +
 	"\x17ListWorkflowRunsRequest\x12\x14\n" +
 	"\x05fleet\x18\x01 \x01(\tR\x05fleet\x12\x1a\n" +
-	"\bworkflow\x18\x02 \x01(\tR\bworkflow\"y\n" +
+	"\bworkflow\x18\x02 \x01(\tR\bworkflow\"\xdd\x01\n" +
 	"\x12WorkflowRunSummary\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x1a\n" +
 	"\bworkflow\x18\x02 \x01(\tR\bworkflow\x12\x16\n" +
 	"\x06status\x18\x03 \x01(\tR\x06status\x12\x18\n" +
-	"\astarted\x18\x04 \x01(\tR\astarted\"J\n" +
+	"\astarted\x18\x04 \x01(\tR\astarted\x12\x14\n" +
+	"\x05fleet\x18\x05 \x01(\tR\x05fleet\x12\x1a\n" +
+	"\bfinished\x18\x06 \x01(\tR\bfinished\x12\x16\n" +
+	"\x06stages\x18\a \x03(\tR\x06stages\x12\x18\n" +
+	"\afailure\x18\b \x01(\tR\afailure\"J\n" +
 	"\x15ListWorkflowRunsReply\x121\n" +
 	"\x04runs\x18\x01 \x03(\v2\x1d.fleetgrpc.WorkflowRunSummaryR\x04runsB:Z8github.com/BenjaminBenetti/fleet-man/fleetgrpc;fleetgrpcb\x06proto3"
 

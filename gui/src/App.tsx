@@ -1,4 +1,4 @@
-import { Anchor, Bell, CircleAlert, Command as CommandIcon, Compass, Globe2, LayoutTemplate, Maximize, Mic, Minus, Palette as PaletteIcon, Radio, Settings, Ship, Sparkles, Square, Volume2, X, Zap, Copy as Restore } from "lucide-react";
+import { Anchor, Bell, CircleAlert, Command as CommandIcon, Globe2, LayoutTemplate, Maximize, Mic, Minus, Palette as PaletteIcon, Radio, Settings, Ship, Sparkles, Square, Volume2, X, Zap, Copy as Restore } from "lucide-react";
 import { useEffect, useState } from "react";
 import { bridge } from "./api/client";
 import { host, mac, type WindowState } from "./api/host";
@@ -70,8 +70,8 @@ function startWatchers(): () => void {
     pruned = Date.now() + 5000;
     switched = true;
     chosen = false;
-    switchDock();
     useUI.setState({ selection: undefined, marked: [], focusFleet: undefined, lastGroup: {} });
+    switchDock();
   });
   return () => {
     stop();
@@ -135,14 +135,13 @@ function TitleBar() {
       <RemoteIndicator />
       <ConnectionButton />
       <span className="spacer drag" />
-      <button type="button" className="search-button" onClick={() => openPalette("go")}>
-        <Compass size={14} />
-        <span>Search everywhere…</span>
-        <kbd className="kbd">{mac ? "⌘K" : "Ctrl+K"}</kbd>
+      <button type="button" className="search-button" onClick={openPalette}>
+        <CommandIcon size={14} />
+        <span className="truncate">Command palette</span>
+        <kbd className="kbd">{mac ? "⌘⇧P" : "Ctrl+Shift+P"}</kbd>
       </button>
       <span className="spacer drag" />
       <MicBadge />
-      <IconButton tip="Commands (Ctrl+Shift+P)" icon={<CommandIcon size={15} />} onClick={() => openPalette("commands")} />
       <IconButton tip="Layouts" icon={<LayoutTemplate size={15} />} onClick={(e) => openMenu(e.currentTarget, layoutMenu())} />
       <IconButton tip="Theme" icon={<PaletteIcon size={15} />} onClick={() => pickTheme()} />
       <Messages />

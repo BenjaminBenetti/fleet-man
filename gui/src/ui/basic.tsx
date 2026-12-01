@@ -4,6 +4,7 @@ import type { ButtonHTMLAttributes, CSSProperties, InputHTMLAttributes, ReactNod
 import { copyText } from "../api/host";
 import type { Tone } from "../lib/instance";
 import { notify } from "../store/ui";
+import { setRichTip } from "./tips";
 
 export function cx(...names: (string | false | undefined | null)[]): string {
   return names.filter(Boolean).join(" ");
@@ -38,9 +39,10 @@ export function Spinner({ size = 14 }: { size?: number }) {
   return <LoaderCircle className="spin" size={size} aria-hidden />;
 }
 
-export function Badge({ tone = "neutral", children, title, className, onClick }: { tone?: Tone; children: ReactNode; title?: string; className?: string; onClick?: () => void }) {
+/** `tip` is shown on hover in place of the plain `title`. */
+export function Badge({ tone = "neutral", children, title, tip, className, onClick }: { tone?: Tone; children: ReactNode; title?: string; tip?: ReactNode; className?: string; onClick?: () => void }) {
   return (
-    <span className={cx("badge", `tone-${tone}`, onClick && "is-clickable", className)} data-tip={title} onClick={onClick && ((e) => (e.stopPropagation(), onClick()))}>
+    <span ref={(el) => setRichTip(el, tip)} className={cx("badge", `tone-${tone}`, onClick && "is-clickable", className)} data-tip={title} onClick={onClick && ((e) => (e.stopPropagation(), onClick()))}>
       {children}
     </span>
   );
@@ -54,9 +56,9 @@ export function Kbd({ children }: { children: ReactNode }) {
   return <kbd className="kbd">{children}</kbd>;
 }
 
-export function Card({ title, icon, actions, children, className, style }: { title?: ReactNode; icon?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string; style?: CSSProperties }) {
+export function Card({ title, icon, actions, children, className, style, onClick }: { title?: ReactNode; icon?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string; style?: CSSProperties; onClick?: () => void }) {
   return (
-    <section className={cx("card", className)} style={style}>
+    <section className={cx("card", className)} style={style} onClick={onClick}>
       {title !== undefined && (
         <header className="card-head">
           {icon}

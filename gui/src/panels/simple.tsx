@@ -1,7 +1,7 @@
 // Panels around the main ones: the inspector, the dashboard, activity, ports,
 // logs and local commands.
 import type { IDockviewPanelProps } from "dockview-react";
-import { Activity, AppWindow, Code2, Copy, FileText, GitBranch, GitPullRequest, Globe, Hammer, History, Network, Play, Plus, RotateCw, Server, Square, SquareTerminal, Tag, Trash2 } from "lucide-react";
+import { Activity, AppWindow, Code2, Copy, FileText, GitBranch, GitPullRequest, Globe, Hammer, History, ListX, Network, Play, Plus, RotateCw, Server, Square, SquareTerminal, Tag, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { bridge, errorText, rpcStream, type Stream } from "../api/client";
 import { copyText, host } from "../api/host";
@@ -13,25 +13,23 @@ import { BackendIcon } from "../dialogs/instance";
 import { ForwardForm, ForwardList } from "../dialogs/ports";
 import { leave, opened } from "../dock/dock";
 import { localDone, openAutomation, openFleet, openRuns } from "../dock/open";
-import { activity, ago, branchOf, colorVar, cpu, displayName, duration, isBusy, isRunning, memory, prTag, refKey, shipTool, shortId, STATUS, statsOf, stepLabel, targetLabel, toolName, type Ref } from "../lib/instance";
+import { activity, ago, branchOf, colorVar, cpu, displayName, duration, isBusy, isRunning, memory, parseRef, prTag, refKey, shipTool, shortId, STATUS, statsOf, stepLabel, targetLabel, toolName, type Ref } from "../lib/instance";
 import { kubeNotes } from "../lib/kube";
 import { groupLabel, sessionGroups } from "../lib/sessions";
-import { savedLayouts, useData, useFleets, useInstance, useLayouts, useRuntime } from "../store/data";
+import { data, savedLayouts, useData, useFleets, useInstance, useLayouts, useRuntime } from "../store/data";
 import { clearJobs, useJobs, type Job } from "../store/jobs";
-import { attempt, notify, select, selectedRef, useUI } from "../store/ui";
+import { attempt, notify, select, selectedRef, useActiveKey, useUI } from "../store/ui";
 import { FleetTerminal, type TermState } from "../term/terminal";
 import { Badge, Button, Callout, Card, cx, Dot, Empty, IconButton, KeyValue, Segmented, Select, Spinner, Toggle } from "../ui/basic";
 import { Loading, openMenu } from "../ui/overlay";
 import { PaneOverlay, TermHost } from "./group";
-import { currentRef } from "../commands";
+import { AllRuns, useVisible } from "./runs";
 
 // ---- inspector -------------------------------------------------------------------
 
 export function InspectorPanel() {
   const sel = useUI((s) => s.selection);
-  useUI((s) => s.activePanel);
-  // The instance of the active panel, when the selection is not an instance's.
-  const r = selectedRef(sel) ?? (sel ? undefined : currentRef());
+  const r = selectedRef(sel);
   const fleets = useFleets();
   if (r) return <InstanceInspector key={refKey(r)} r={r} />;
   const fleet = sel ? fleets.find((f) => f.name === sel.fleet) : undefined;
@@ -289,6 +287,7 @@ function InstanceCard({ r, showFleet }: { r: Ref; showFleet?: boolean }) {
   const job = useData((s) => s.jobs[refKey(r)]);
   const remote = useData((s) => !!s.conn?.remote);
   const state = useData((s) => s.state);
+  const active = useActiveKey() === refKey(r);
   if (!i) return null;
   const { notes, unknown } = kubeNotes(i, rt, clusters?.find((c) => c.cluster?.id === i.kubeCluster), remote);
   const act = activity(i, rt, unknown);
@@ -298,7 +297,7 @@ function InstanceCard({ r, showFleet }: { r: Ref; showFleet?: boolean }) {
   const groups = isRunning(i) ? sessionGroups(i.name, rt, savedLayouts(state, r)).filter((g) => !g.dead) : [];
   const branch = branchOf(i, rt);
   return (
-    <article className={cx("card dash-card", act === "waiting" && "is-waiting")} onClick={() => select({ kind: "instance", ...r })} onDoubleClick={() => openInstance(r)} onContextMenu={(e) => openMenu(e, instanceMenu(r))}>
+    <article data-instance={refKey(r)} className={cx("card dash-card", act === "waiting" && "is-waiting", active && "is-active")} onClick={() => select({ kind: "instance", ...r })} onDoubleClick={() => openInstance(r)} onContextMenu={(e) => openMenu(e, instanceMenu(r))}>
       <header className="row">
         {act === "working" ? <span className="agent-working" /> : <Dot tone={act === "waiting" ? "warning" : st.tone} pulse={isBusy(i)} />}
         <b className="truncate" style={{ color: colorVar(i.color) }}>{displayName(i)}</b>
@@ -336,22 +335,32 @@ function InstanceCard({ r, showFleet }: { r: Ref; showFleet?: boolean }) {
 
 // ---- activity ----------------------------------------------------------------------
 
-export function ActivityPanel() {
+export function ActivityPanel({ api }: IDockviewPanelProps) {
   const jobs = useJobs((s) => s.jobs);
   const active = useData((s) => s.jobs);
   const messages = useUI((s) => s.messages);
-  const [tab, setTab] = useState<"jobs" | "messages">("jobs");
+  const [tab, setTab] = useState<"jobs" | "runs" | "messages">("jobs");
   const [open, setOpen] = useState<number>();
+  const at = useActiveKey();
+  const visible = useVisible(api);
+  const clear = () => (tab === "jobs" ? clearJobs() : useUI.setState({ messages: [] }));
   const others = Object.values(active).filter((a) => !jobs.some((j) => j.state === "running" && j.fleet === a.fleet && j.instance === a.instance));
   return (
     <div className="activity">
       <div className="row activity-tools">
-        <Segmented value={tab} onChange={setTab} options={[{ value: "jobs", label: `Jobs${jobs.length ? ` ${jobs.length}` : ""}` }, { value: "messages", label: "Messages" }]} />
+        <Segmented value={tab} onChange={setTab} options={[{ value: "jobs", label: `Jobs${jobs.length ? ` ${jobs.length}` : ""}` }, { value: "runs", label: "Workflow Runs" }, { value: "messages", label: "Messages" }]} />
         <span className="spacer" />
-        <Button size="sm" variant="ghost" onClick={() => (tab === "jobs" ? clearJobs() : useUI.setState({ messages: [] }))}>Clear</Button>
+        {tab !== "runs" && (
+          <>
+            <Button size="sm" variant="ghost" className="when-wide" onClick={clear}>Clear</Button>
+            <IconButton size="sm" tip="Clear" className="when-narrow" icon={<ListX size={15} />} onClick={clear} />
+          </>
+        )}
       </div>
       <div className="activity-list selectable">
-        {tab === "messages" ? (
+        {tab === "runs" ? (
+          <AllRuns visible={visible} />
+        ) : tab === "messages" ? (
           <>
             {messages.map((m) => (
               <div key={m.id} className="activity-row">
@@ -366,7 +375,7 @@ export function ActivityPanel() {
         ) : (
           <>
             {others.map((a) => (
-              <div key={a.jobId} className="activity-row">
+              <div key={a.jobId} className={cx("activity-row", a.instance && "is-clickable", refKey(a) === at && "is-active")} onClick={() => goTo(a)}>
                 <Spinner size={12} />
                 <span className="grow">{a.kind.replace("JOB_KIND_", "").toLowerCase()} {a.fleet}{a.instance ? `/${a.instance}` : ""}</span>
                 <span className="muted">{stepLabel(a.currentStep)}</span>
@@ -384,11 +393,17 @@ export function ActivityPanel() {
   );
 }
 
+/** Makes a job's instance the active one, if it is there. */
+function goTo(r: Ref): void {
+  if (data().state?.fleets[r.fleet]?.instances.some((i) => i.name === r.instance)) select({ kind: "instance", fleet: r.fleet, instance: r.instance });
+}
+
 function JobRow({ j, open, onToggle }: { j: Job; open: boolean; onToggle: () => void }) {
+  const active = useActiveKey() === refKey(j);
   const tone = j.state === "done" ? "success" : j.state === "failed" ? "danger" : "neutral";
   return (
     <div className="job">
-      <div className="activity-row is-clickable" onClick={onToggle}>
+      <div className={cx("activity-row is-clickable", active && "is-active")} onClick={() => (onToggle(), goTo(j))}>
         {j.state === "running" ? <Spinner size={12} /> : <Dot tone={tone} />}
         <span className="grow truncate">{j.title}</span>
         <span className={cx("truncate", j.error ? "tone-text-danger" : "muted")}>{j.state === "running" ? j.step : j.error || j.state}</span>
@@ -410,24 +425,26 @@ export function PortsPanel() {
   const forwards = useData((s) => s.forwards);
   const fleets = useFleets();
   const running = fleets.flatMap((f) => f.instances.filter(isRunning).map((i) => ({ fleet: f.name, instance: i.name })));
-  const [pick, setPick] = useState("");
-  const target = running.find((r) => refKey(r) === pick) ?? running[0];
+  const at = useActiveKey();
+  const last = useRef("");
+  const target = running.find((r) => refKey(r) === at) ?? running.find((r) => refKey(r) === last.current) ?? running[0];
+  last.current = target ? refKey(target) : "";
   const active = Object.entries(forwards).filter(([, l]) => l.length);
   return (
     <div className="inspector">
       {active.map(([key, list]) => {
-        const at = key.indexOf("/");
+        const r = parseRef(key);
         return (
-          <Card key={key} title={key} icon={<Network size={14} />}>
-            <ForwardList r={{ fleet: key.slice(0, at), instance: key.slice(at + 1) }} forwards={list} />
+          <Card key={key} title={key} icon={<Network size={14} />} className={cx(key === at && "is-active")} onClick={() => key !== at && select({ kind: "instance", ...r })}>
+            <ForwardList r={r} forwards={list} />
           </Card>
         );
       })}
       {active.length === 0 && <p className="muted">No active forwards</p>}
       {target && (
         <Card title="New forward">
-          <Select value={refKey(target)} options={running.map((r) => ({ value: refKey(r), label: refKey(r) }))} onValue={setPick} />
-          <ForwardForm r={target} />
+          <Select value={refKey(target)} options={running.map((r) => ({ value: refKey(r), label: refKey(r) }))} onValue={(v) => select({ kind: "instance", ...parseRef(v) })} />
+          <ForwardForm key={refKey(target)} r={target} />
           <p className="field-hint">Forwards listen on every interface of this machine and end with the GUI.</p>
         </Card>
       )}
