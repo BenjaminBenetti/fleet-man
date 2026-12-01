@@ -207,12 +207,30 @@ func (s *service) ListWorkflowRuns(_ context.Context, req *fleetgrpc.ListWorkflo
 		if err != nil {
 			return nil, err
 		}
-		if r.Fleet == req.GetFleet() && (req.GetWorkflow() == "" || r.Workflow == req.GetWorkflow()) {
-			out.Runs = append(out.Runs, &fleetgrpc.WorkflowRunSummary{RunId: id, Workflow: r.Workflow, Status: r.Status, Started: r.Started.Format(time.RFC3339Nano)})
+		if (req.GetFleet() == "" || r.Fleet == req.GetFleet()) && (req.GetWorkflow() == "" || r.Workflow == req.GetWorkflow()) {
+			out.Runs = append(out.Runs, r.summary())
 		}
 	}
 	slices.SortFunc(out.Runs, func(a, b *fleetgrpc.WorkflowRunSummary) int { return strings.Compare(b.Started, a.Started) })
 	return out, nil
+}
+
+func (r *workflowRun) summary() *fleetgrpc.WorkflowRunSummary {
+	s := &fleetgrpc.WorkflowRunSummary{RunId: r.ID, Fleet: r.Fleet, Workflow: r.Workflow, Status: r.Status, Started: r.Started.Format(time.RFC3339Nano), Failure: r.Failure}
+	if r.Finished != nil {
+		s.Finished = r.Finished.Format(time.RFC3339Nano)
+		return s
+	}
+	for _, v := range r.Visits {
+		switch v.Status {
+		case "succeeded", "failed", "cancelled":
+		default:
+			s.Stages = append(s.Stages, v.Stage)
+		}
+	}
+	slices.Sort(s.Stages)
+	s.Stages = slices.Compact(s.Stages)
+	return s
 }
 
 func (r *workflowRun) resolve(ref string) (json.RawMessage, bool) {

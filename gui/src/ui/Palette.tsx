@@ -6,13 +6,8 @@ import { everything, suggestions, type Section } from "../everything";
 import { search } from "../lib/search";
 import { useUI } from "../store/ui";
 import { cx, Kbd } from "./basic";
-import { create } from "zustand";
 
-type Mode = "commands" | "go";
-const usePalette = create<{ mode: Mode }>(() => ({ mode: "commands" }));
-
-export function openPalette(mode: Mode): void {
-  usePalette.setState({ mode });
+export function openPalette(): void {
   useUI.setState({ palette: true });
 }
 
@@ -25,19 +20,18 @@ export function Palette() {
 }
 
 function PaletteBody() {
-  const mode = usePalette((s) => s.mode);
   const doc = useUI((s) => s.activeDoc);
   const [q, setQ] = useState("");
   const [at, setAt] = useState(0);
   const list = useRef<HTMLDivElement>(null);
   const before = useRef<Element | null>(doc.activeElement);
-  const items = useMemo(() => everything(mode === "go"), [mode]);
+  const items = useMemo(everything, []);
   const sections = useMemo((): Section[] => {
     if (q.trim()) return [{ title: "", items: search(items, q, 100) }];
     const last = recent.flatMap((id) => items.find((c) => c.id === id) ?? []);
-    const rest = suggestions(mode === "go").map((s) => ({ ...s, items: s.items.filter((c) => !last.some((l) => l.id === c.id)) }));
+    const rest = suggestions().map((s) => ({ ...s, items: s.items.filter((c) => !last.some((l) => l.id === c.id)) }));
     return [{ title: "Recent", items: last }, ...rest].filter((s) => s.items.length > 0);
-  }, [q, items, mode]);
+  }, [q, items]);
   const found = useMemo(() => sections.flatMap((s) => s.items), [sections]);
   const close = () => {
     useUI.setState({ palette: false });
@@ -73,7 +67,7 @@ function PaletteBody() {
       >
         <div className="palette-input">
           <Search size={16} />
-          <input autoFocus spellCheck={false} placeholder={mode === "go" ? "Go to an instance or session, or do anything…" : "Search every fleet, instance and action…"} value={q} onChange={(e) => setQ(e.target.value)} />
+          <input autoFocus spellCheck={false} placeholder="Search every fleet, instance and action…" value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
         <div className="palette-list" ref={list} role="listbox">
           {sections.map((s, n) => (

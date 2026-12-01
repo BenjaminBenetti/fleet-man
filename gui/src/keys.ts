@@ -24,7 +24,7 @@ function shortcut(e: KeyboardEvent, t?: FleetTerminal): boolean {
 
   if (main && e.shiftKey && !e.altKey) {
     switch (key) {
-      case "p": openPalette("commands"); return true;
+      case "p": openPalette(); return true;
       case "d": return run("pane.right");
       case "e": return run("pane.down");
       case "w": closeActivePanel(); return true;
@@ -60,7 +60,6 @@ function shortcut(e: KeyboardEvent, t?: FleetTerminal): boolean {
     if (key === "=") return run("zoom.in");
     if (key === "-") return run("zoom.out");
     if (key === "0") return run("zoom.reset");
-    if (mac && key === "k") return openPalette("go"), true;
     if (mac && t && key === "c") return t.term.hasSelection() ? (void t.copy(), true) : false;
     if (mac && t && key === "v") return void t.pasteClipboard(), true;
     if (mac && t && key === "f") return openFind(t), true;
@@ -75,12 +74,9 @@ function shortcut(e: KeyboardEvent, t?: FleetTerminal): boolean {
     }
     if (key === "Tab") return stepTab(e.shiftKey ? -1 : 1), true;
     if (!e.shiftKey && key === "v" && t?.source.method === "pty.attach" && t.source.params["session"]) return void ctrlV(t), true;
-    // Outside of terminals, where it is readline's.
-    if (!mac && !t && !e.shiftKey && key === "k") return openPalette("go"), true;
     // Detach, as in the TUI.
     if (t?.source.method === "pty.attach" && t.source.params["session"] && !e.shiftKey && (key === "q" || key === "o")) return closeActivePanel(), true;
   }
-  if (mac ? e.metaKey && e.shiftKey && key === "k" : e.ctrlKey && e.shiftKey && key === "k") return openPalette("go"), true;
   if (key === "F5" && !t) return run("refresh");
   if (key === "F1") return run("keys");
   return false;

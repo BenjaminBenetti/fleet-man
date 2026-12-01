@@ -8,7 +8,7 @@ import { dockApi, opened, popout } from "../dock/dock";
 import { displayName, isRunning, STATUS, type Ref } from "../lib/instance";
 import { leaves } from "../lib/splitTree";
 import { useData, useInstance } from "../store/data";
-import { attempt, select, ui } from "../store/ui";
+import { attempt, ui } from "../store/ui";
 import { detachPane, GroupController } from "../term/group";
 import { attachFiles, pathsOf } from "../term/attach";
 import type { FleetTerminal, TermState } from "../term/terminal";
@@ -278,8 +278,3 @@ export function FindBar({ t, onClose }: { t: FleetTerminal; onClose: () => void 
     </span>
   );
 }
-
-export function useGroupSelection(r: Ref, group: string): () => void {
-  return () => select({ kind: "session", ...r, group });
-}
-

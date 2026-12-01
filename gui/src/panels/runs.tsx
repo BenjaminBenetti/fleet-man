@@ -1,24 +1,95 @@
 // The runs of a workflow: what each stage got, published and decided.
 import type { IDockviewPanelProps } from "dockview-react";
-import { Play, RefreshCw, RotateCcw, SquareTerminal } from "lucide-react";
+import { Play, RefreshCw, RotateCcw, SquareTerminal, Workflow } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { bridge, errorText, rpc } from "../api/client";
 import type { WorkflowRunSummary } from "../api/proto.gen";
 import { openGroup } from "../actions/sessions";
-import { select } from "../store/ui";
-import { ago, duration, type Tone } from "../lib/instance";
+import { select, useActiveKey } from "../store/ui";
+import { ago, duration, refKey, type Tone } from "../lib/instance";
 import { parseExact } from "../lib/json";
 import * as wf from "../lib/workflow";
-import { data } from "../store/data";
+import { data, useData } from "../store/data";
 import { notify, openDialog } from "../store/ui";
 import { openRuns } from "../dock/open";
-import { Badge, Button, Callout, cx, Empty, Field, IconButton, TextArea } from "../ui/basic";
+import { Badge, Button, Callout, cx, Dot, Empty, Field, IconButton, Spinner, TextArea } from "../ui/basic";
 import { confirm, Dialog, Loading } from "../ui/overlay";
 import { WorkflowGraph } from "./workflowGraph";
 
 const TONE: Record<string, Tone> = { running: "info", succeeded: "success", needs_attention: "warning", failed: "danger", cancelled: "neutral", pending: "neutral", creating: "info", recovering: "warning", waiting: "neutral" };
 
 const time = (iso: string | undefined) => (iso ? Date.parse(iso) || 0 : 0);
+
+/** The runs of a fleet's workflow, newest first; "" is all of them. */
+async function listRuns(fleet: string, workflow: string): Promise<WorkflowRunSummary[]> {
+  const of = async (f: string) => (await rpc("ListWorkflowRuns", { fleet: f, workflow })).runs.map((r) => ({ ...r, fleet: r.fleet || f }));
+  let runs = await of(fleet);
+  // An older daemon lists those of one fleet only.
+  if (!fleet && runs.length === 0) runs = (await Promise.all(Object.keys(data().state?.fleets ?? {}).map(of))).flat();
+  return runs.sort((a, b) => time(b.started) - time(a.started));
+}
+
+/** Keeps the runs current while they are on screen; a new `again` reads them at
+ * once. */
+function useRuns(fleet: string, workflow: string, visible: boolean, again: unknown): { runs: WorkflowRunSummary[] | undefined; problem: string; load: () => void } {
+  const [runs, setRuns] = useState<WorkflowRunSummary[]>();
+  const [problem, setProblem] = useState("");
+  const load = () =>
+    void listRuns(fleet, workflow).then(
+      (r) => {
+        setProblem("");
+        setRuns(r);
+      },
+      (e: unknown) => setProblem(errorText(e)),
+    );
+  useEffect(() => {
+    if (visible) load();
+  }, [fleet, workflow, visible, again]);
+  const busy = runs?.some((r) => r.status === "running");
+  useEffect(() => {
+    if (!visible) return;
+    const t = setInterval(load, busy ? 4000 : 15000);
+    return () => clearInterval(t);
+  }, [visible, busy, fleet, workflow]);
+  return { runs, problem, load };
+}
+
+export function useVisible(api: IDockviewPanelProps["api"]): boolean {
+  const [visible, setVisible] = useState(api.isVisible);
+  useEffect(() => {
+    const d = api.onDidVisibilityChange((e) => setVisible(e.isVisible));
+    return () => d.dispose();
+  }, [api]);
+  return visible;
+}
+
+/** The runs of every fleet's workflows. */
+export function AllRuns({ visible }: { visible: boolean }) {
+  const fleets = useData((s) => s.state?.fleets);
+  // Agents that start and stop are a run's that went on.
+  const { runs, problem } = useRuns("", "", visible, useData((s) => s.automation));
+  const listed = fleets && runs?.filter((r) => fleets[r.fleet]).slice(0, 200);
+  return (
+    <>
+      {problem && <Callout tone="danger">{problem}</Callout>}
+      {!listed && !problem && <Loading what="Loading…" />}
+      {listed?.map((r) => {
+        const running = r.status === "running";
+        const tone = TONE[r.status] ?? "neutral";
+        return (
+          <div key={r.runId} className="activity-row is-clickable" onClick={() => openRuns(r.fleet, r.workflow, r.runId)}>
+            {running ? <Spinner size={12} /> : <Dot tone={tone} />}
+            <span className="grow truncate">{r.workflow} <span className="faint">{r.fleet}</span></span>
+            <span className={cx("truncate", tone === "danger" ? "tone-text-danger" : tone === "warning" ? "tone-text-warning" : "muted")} data-tip={r.failure || undefined}>{running ? r.stages?.join(", ") || "running" : r.failure || r.status.replace("_", " ")}</span>
+            {(running || r.finished) && <span className="faint when-wide">{duration(r.started, r.finished || undefined)}</span>}
+            <span className="faint" data-tip={new Date(r.started).toLocaleString()}>{ago(r.started)}</span>
+          </div>
+        );
+      })}
+      {listed?.length === 0 && <Empty icon={<Workflow size={20} />} title="No workflow runs yet">A run starts when a trigger fires, or by hand.</Empty>}
+    </>
+  );
+}
 
 /** Asks for the input of a run and starts it. */
 export function startRun(fleet: string, workflow: string, dirty = false, input = "{}"): void {
@@ -55,36 +126,16 @@ function StartDialog({ fleet, workflow, dirty, input, onClose }: { fleet: string
 
 export function RunsPanel({ params, api }: IDockviewPanelProps<{ fleet: string; workflow: string; run?: string; at?: number }>) {
   const { fleet, workflow } = params;
-  const [runs, setRuns] = useState<WorkflowRunSummary[]>();
   const [picked, setPicked] = useState<string | undefined>(params.run);
-  const [problem, setProblem] = useState("");
-  const [visible, setVisible] = useState(api.isVisible);
-  useEffect(() => {
-    const d = api.onDidVisibilityChange((e) => setVisible(e.isVisible));
-    return () => d.dispose();
-  }, [api]);
+  const visible = useVisible(api);
+  const { runs, problem, load } = useRuns(fleet, workflow, visible, `${params.run}|${params.at}`);
   useEffect(() => {
     if (params.run) setPicked(params.run);
   }, [params.run, params.at]);
-  const load = () =>
-    rpc("ListWorkflowRuns", { fleet, workflow }).then(
-      (r) => {
-        setProblem("");
-        setRuns([...r.runs].sort((a, b) => time(b.started) - time(a.started)));
-      },
-      (e: unknown) => setProblem(errorText(e)),
-    );
-  useEffect(() => void load(), [fleet, workflow, params.run, params.at]);
   // The run on screen stays there when a newer one starts.
   useEffect(() => {
     if (!picked && runs?.[0]) setPicked(runs[0].runId);
   }, [runs]);
-  const busy = runs?.some((r) => r.status === "running");
-  useEffect(() => {
-    if (!visible) return;
-    const t = setInterval(() => void load(), busy ? 4000 : 15000);
-    return () => clearInterval(t);
-  }, [visible, busy, fleet, workflow]);
   const id = picked ?? runs?.[0]?.runId;
   return (
     <div className="runs">
@@ -93,7 +144,7 @@ export function RunsPanel({ params, api }: IDockviewPanelProps<{ fleet: string; 
           <b className="truncate">{workflow || "All workflows"}</b>
           <span className="spacer" />
           {workflow && <IconButton size="sm" tip="Run…" icon={<Play size={14} />} onClick={() => startRun(fleet, workflow)} />}
-          <IconButton size="sm" tip="Refresh" icon={<RefreshCw size={14} />} onClick={() => void load()} />
+          <IconButton size="sm" tip="Refresh" icon={<RefreshCw size={14} />} onClick={load} />
         </header>
         {problem && <Callout tone="danger">{problem}</Callout>}
         {runs?.length === 0 && <p className="muted">No runs yet.</p>}
@@ -110,7 +161,7 @@ export function RunsPanel({ params, api }: IDockviewPanelProps<{ fleet: string; 
           </button>
         ))}
       </aside>
-      <main className="run">{id ? <RunView key={id} fleet={fleet} id={id} visible={visible} onStatus={() => void load()} /> : runs && <Empty icon={<Play size={20} />} title="No runs yet." actions={workflow ? <Button icon={<Play size={14} />} onClick={() => startRun(fleet, workflow)}>Run…</Button> : undefined}>A run starts when a trigger fires, or by hand.</Empty>}</main>
+      <main className="run">{id ? <RunView key={id} fleet={fleet} id={id} visible={visible} onStatus={load} /> : runs && <Empty icon={<Play size={20} />} title="No runs yet." actions={workflow ? <Button icon={<Play size={14} />} onClick={() => startRun(fleet, workflow)}>Run…</Button> : undefined}>A run starts when a trigger fires, or by hand.</Empty>}</main>
     </div>
   );
 }
@@ -188,8 +239,10 @@ const runWorkflowOf = wf.runWorkflow;
 
 function VisitCard({ fleet, v }: { fleet: string; v: wf.Visit }) {
   const there = data().state?.fleets[fleet]?.instances.some((i) => i.name === v.instance);
+  const active = useActiveKey() === refKey({ fleet, instance: v.instance });
+  const go = () => there && select({ kind: "instance", fleet, instance: v.instance });
   return (
-    <section className="visit">
+    <section className={cx("visit", active && "is-active")} onClick={() => !active && go()}>
       <div className="row">
         <Badge tone={TONE[v.status] ?? "neutral"}>{v.status}</Badge>
         <b className="truncate">{v.stage}</b>
@@ -199,7 +252,7 @@ function VisitCard({ fleet, v }: { fleet: string; v: wf.Visit }) {
         {v.status === "running" && <Button size="sm" icon={<SquareTerminal size={13} />} onClick={() => openGroup({ fleet, instance: v.instance }, "agent", true)}>Terminal</Button>}
       </div>
       <p className="faint row">
-        {there ? <button type="button" className="link mono truncate" onClick={() => select({ kind: "instance", fleet, instance: v.instance })}>{v.instance}</button> : <span className="mono truncate">{v.instance}{v.released && " (gone)"}</span>}
+        {there ? <button type="button" className="link mono truncate" onClick={go}>{v.instance}</button> : <span className="mono truncate">{v.instance}{v.released && " (gone)"}</span>}
         {v.decision && <Badge tone="accent">decided {v.decision}</Badge>}
       </p>
       {v.error && <Callout tone="danger">{v.error}</Callout>}

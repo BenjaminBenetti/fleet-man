@@ -15,7 +15,7 @@ export const PANELS: Record<PanelKind, ComponentType<never>> = {
   explorer: ExplorerPanel,
   dashboard: DashboardPanel,
   inspector: InspectorPanel,
-  activity: ActivityPanel,
+  activity: ActivityPanel as ComponentType<never>,
   ports: PortsPanel,
   armada: ArmadaPanel,
   settings: SettingsPanel as ComponentType<never>,

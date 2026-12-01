@@ -2,8 +2,11 @@
 import type { ReactNode } from "react";
 import { create } from "zustand";
 import { bridge, errorText } from "../api/client";
-import type { Ref } from "../lib/instance";
+import { refKey, type Ref } from "../lib/instance";
+import { selectedRef, type Selection } from "../lib/selection";
 import type { ThemeSpec } from "../theme/types";
+
+export { selectedRef, type Selection };
 
 export type Level = "info" | "success" | "warning" | "error";
 
@@ -13,14 +16,6 @@ export interface Message {
   text: string;
   at: number;
 }
-
-/** A selected row of the explorer. */
-export type Selection =
-  | { kind: "fleet"; fleet: string }
-  | { kind: "instance"; fleet: string; instance: string }
-  | { kind: "session"; fleet: string; instance: string; group: string }
-  | { kind: "new-session"; fleet: string; instance: string }
-  | { kind: "automation"; fleet: string; list: "triggers" | "agents" | "workflows"; name?: string };
 
 export interface Prefs {
   theme: string;
@@ -100,6 +95,7 @@ export interface DialogEntry {
 interface UI {
   prefs: Prefs;
   prefsLoaded: boolean;
+  /** The active instance or fleet (dock/active.ts). */
   selection?: Selection;
   /** Instances picked together (ctrl or shift click). */
   marked: string[];
@@ -199,9 +195,12 @@ export function select(selection: Selection | undefined): void {
   set({ selection, marked: [] });
 }
 
-export function selectedRef(s: Selection | undefined): Ref | undefined {
-  return s && "instance" in s ? { fleet: s.fleet, instance: s.instance } : undefined;
-}
+/** The key of the active instance, or "". */
+export const useActiveKey = (): string =>
+  useUI((s) => {
+    const r = selectedRef(s.selection);
+    return r ? refKey(r) : "";
+  });
 
 // ---- dialogs -------------------------------------------------------------------
 

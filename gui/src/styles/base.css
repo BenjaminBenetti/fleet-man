@@ -210,3 +210,4 @@ a:hover { text-decoration: underline; }
 .toast-error > svg { color: var(--danger); }
 .toast-error { border-color: color-mix(in srgb, var(--danger) 40%, var(--border)); }
 .tooltip { position: fixed; z-index: 8000; max-width: 340px; padding: 5px 9px; background: var(--raised); color: var(--text); border: 1px solid var(--border); border-radius: 8px; font-size: 12px; line-height: 1.4; box-shadow: 0 6px 18px var(--shadow); pointer-events: none; white-space: pre-line; overflow-wrap: anywhere; }
+.tooltip.is-rich { display: flex; flex-direction: column; gap: 7px; padding: 9px 11px; white-space: normal; }

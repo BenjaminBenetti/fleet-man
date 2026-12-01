@@ -211,3 +211,60 @@ func TestWorkflowRetriesInterruptedTeardown(t *testing.T) {
 		t.Fatal("duplicate teardown", done, calls, err)
 	}
 }
+
+func TestListWorkflowRuns(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	if err := os.MkdirAll(workflowDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	started := time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)
+	finished := started.Add(time.Minute)
+	save := func(id, fleetName, workflow string, change func(*workflowRun)) {
+		t.Helper()
+		r := &workflowRun{ID: id, Fleet: fleetName, Workflow: workflow, Status: "running", Started: started}
+		change(r)
+		if err := r.save(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save("000000000000000000000001", "one", "ship", func(r *workflowRun) {
+		r.Visits = []*workflowVisit{{Stage: "plan", Status: "succeeded"}, {Stage: "test", Status: "running"}, {Stage: "build", Status: "pending"}, {Stage: "test", Status: "creating"}}
+	})
+	save("000000000000000000000002", "two", "ship", func(r *workflowRun) {
+		r.Started, r.Finished = started.Add(time.Second), &finished
+		r.Status, r.Failure = "failed", "no agent"
+		r.Visits = []*workflowVisit{{Stage: "plan", Status: "pending"}}
+	})
+	save("000000000000000000000003", "two", "review", func(r *workflowRun) { r.Started = started.Add(2 * time.Second) })
+
+	list := func(fleetName, workflow string) []*fleetgrpc.WorkflowRunSummary {
+		t.Helper()
+		res, err := (&service{}).ListWorkflowRuns(context.Background(), &fleetgrpc.ListWorkflowRunsRequest{Fleet: fleetName, Workflow: workflow})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.GetRuns()
+	}
+	for _, tc := range []struct{ fleet, workflow, want string }{
+		{"one", "", "one/ship"},
+		{"two", "", "two/review two/ship"},
+		{"two", "ship", "two/ship"},
+		{"", "", "two/review two/ship one/ship"},
+		{"", "ship", "two/ship one/ship"},
+		{"three", "", ""},
+	} {
+		var got []string
+		for _, r := range list(tc.fleet, tc.workflow) {
+			got = append(got, r.GetFleet()+"/"+r.GetWorkflow())
+		}
+		if s := strings.Join(got, " "); s != tc.want {
+			t.Errorf("runs of %q %q = %q, want %q", tc.fleet, tc.workflow, s, tc.want)
+		}
+	}
+	if r := list("one", "")[0]; !reflect.DeepEqual(r.GetStages(), []string{"build", "test"}) || r.GetFinished() != "" {
+		t.Errorf("a running run: stages %v, finished %q", r.GetStages(), r.GetFinished())
+	}
+	if r := list("two", "ship")[0]; r.GetFinished() != "2026-12-01T08:01:00Z" || r.GetFailure() != "no agent" || len(r.GetStages()) != 0 {
+		t.Errorf("a failed run: %v", r)
+	}
+}
