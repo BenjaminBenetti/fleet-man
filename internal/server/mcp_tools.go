@@ -64,6 +64,11 @@ func registerMCPTools(srv *mcp.Server, s *service) {
 		Name:        "fleet_restore_backup",
 		Description: "Documentation only (restores nothing): explain where fleetd's hourly state backups live, list the archives that exist, describe what each contains, and give the manual restore procedure (stop fleetd, then unpack the chosen archive over ~/.fleet). Use this when asked to restore fleet state from a backup.",
 	}, s.mcpRestoreBackup)
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        "fleet_proto_spec",
+		Description: "Return the .proto source of fleetd's gRPC contract, comments included: every RPC of FleetService and every message. It is what panes of the desktop GUI (GUI plugins) call. Without arguments it is the whole spec (about 45k tokens); name narrows it to an RPC, message or enum and every type it uses, file to one file.",
+		Meta:        mcp.Meta{"anthropic/maxResultSizeChars": maxSpecChars},
+	}, s.mcpProtoSpec)
 
 	// --- lifecycle ---
 	mcp.AddTool(srv, &mcp.Tool{

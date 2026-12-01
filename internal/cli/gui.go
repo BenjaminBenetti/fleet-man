@@ -22,5 +22,6 @@ func newGUICmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVarP(&foreground, "foreground", "f", false, "stay attached to the terminal")
+	cmd.AddCommand(newGUIPluginCmd())
 	return cmd
 }

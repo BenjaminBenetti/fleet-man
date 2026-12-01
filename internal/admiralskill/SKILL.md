@@ -4,7 +4,8 @@ description: >-
   Teaches you what fleet is and how to drive its MCP tools (fleet_list,
   fleet_up, fleet_exec, fleet_session_spawn, ...). Use this when you need to
   interact with fleet in any way, especially when kicking off coding agents
-  in fleet instances.
+  in fleet instances, or when creating or changing a pane (a plugin) of the
+  fleet desktop GUI.
 ---
 
 # Fleet Admiral
@@ -56,7 +57,8 @@ names its instances `source` and `destination`; `fleet_copy` takes a
 
 ## What the tools can do
 
-All tools return structured JSON — no text output to parse.
+All tools return structured JSON — no text output to parse (`fleet_proto_spec`, which
+returns source, aside).
 
 **Inspect state.** `fleet_status` summarizes every fleet (instance counts by
 running/stopped/other, plus the repo remote). `fleet_list` returns per-instance
@@ -293,6 +295,21 @@ Every write returns the fleet's resulting `{agents, triggers}`. Names are
 unique per fleet; an invalid cron, an unknown agent reference, or a duplicate
 name comes back as a tool error.
 
+**Write panes for the desktop GUI.** The fleet desktop GUI (`fleet gui`) loads
+plugins: panes of the user's own, React components in a folder of
+`~/.fleet/plugins` on the machine the GUI runs on. They are built into the app
+as it runs, use its components and theme, follow and change the active
+instance through signals, and call the daemon. `PLUGINS.md`, beside this file, is
+the guide to writing one: read it in full before you do. The same guide is at
+`~/.fleet/plugins/.sdk/GUIDE.md`, with the GUI's source (`.sdk/src`: every
+component there is to use, and how theming works) and the daemon's protobuf
+contract (`.sdk/proto`). `fleet_proto_spec {name?, file?}` returns that contract
+too: all of it, or one RPC or message with every type it uses. `fleet gui plugin
+new|check|open|shot` makes a plugin, builds it and says what is wrong, opens its
+pane and takes a picture of it. From inside an instance the folder is not in
+reach: it is the user's machine, which `fleet_copy` copies to when the daemon
+runs there.
+
 ## Behaviors worth knowing
 
 - An instance must be `running` to exec into it or use its sessions;
@@ -332,6 +349,7 @@ INSPECT
   fleet_version                                     # daemon version/liveness
   fleet_logs {fleet, instance, tail?}               # container logs
   fleet_restore_backup                              # docs only: where state backups are + how to restore
+  fleet_proto_spec {name?, file?}                   # the daemon's gRPC contract (.proto source); for GUI plugins
 
 LIFECYCLE  (async-first: returns {job_id, done:false} in seconds; wait:true blocks)
   fleet_up {fleet, instance, remote?, branch?, backend?, cluster?, settings?, wait?}   # settings: a new fleet's options

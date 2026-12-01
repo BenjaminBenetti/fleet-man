@@ -36,6 +36,8 @@ needs its counterpart in the GUI.
   the daemon does not enforce, is a method in `internal/gui/bridge`.
 - After a `.proto` change run `make gui-types`; a test fails while
   `gui/src/api/proto.gen.ts` is stale.
+- Users' plugins import `gui/src/plugin/api.tsx` as `"fleet"`: never break its
+  exports. A new one goes into the guide, `internal/admiralskill/PLUGINS.md`.
 - Check with `make gui-check` and `go test ./internal/gui/...`. Building and
   running it is in DEVELOPMENT.md under "GUI".
 

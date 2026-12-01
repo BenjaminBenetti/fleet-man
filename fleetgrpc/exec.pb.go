@@ -211,12 +211,15 @@ func (*ExecIn_Resize) isExecIn_Msg() {}
 func (*ExecIn_PodStart) isExecIn_Msg() {}
 
 type ExecStart struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Fleet         string                 `protobuf:"bytes,1,opt,name=fleet,proto3" json:"fleet,omitempty"`
-	Instance      string                 `protobuf:"bytes,2,opt,name=instance,proto3" json:"instance,omitempty"`
-	Argv          []string               `protobuf:"bytes,3,rep,name=argv,proto3" json:"argv,omitempty"`
-	Tty           bool                   `protobuf:"varint,4,opt,name=tty,proto3" json:"tty,omitempty"`
-	Env           map[string]string      `protobuf:"bytes,5,rep,name=env,proto3" json:"env,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Fleet    string                 `protobuf:"bytes,1,opt,name=fleet,proto3" json:"fleet,omitempty"`
+	Instance string                 `protobuf:"bytes,2,opt,name=instance,proto3" json:"instance,omitempty"`
+	Argv     []string               `protobuf:"bytes,3,rep,name=argv,proto3" json:"argv,omitempty"`
+	Tty      bool                   `protobuf:"varint,4,opt,name=tty,proto3" json:"tty,omitempty"`
+	Env      map[string]string      `protobuf:"bytes,5,rep,name=env,proto3" json:"env,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// quiet keeps a command that ran out of fleet.log, for a poll that would
+	// otherwise flood it. One that could not be run is logged all the same.
+	Quiet         bool `protobuf:"varint,6,opt,name=quiet,proto3" json:"quiet,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -284,6 +287,13 @@ func (x *ExecStart) GetEnv() map[string]string {
 		return x.Env
 	}
 	return nil
+}
+
+func (x *ExecStart) GetQuiet() bool {
+	if x != nil {
+		return x.Quiet
+	}
+	return false
 }
 
 // PodExecStart starts a PodExec stream: one command in a Kubernetes
@@ -3736,13 +3746,14 @@ const file_exec_proto_rawDesc = "" +
 	"\x05stdin\x18\x02 \x01(\fH\x00R\x05stdin\x12/\n" +
 	"\x06resize\x18\x03 \x01(\v2\x15.fleetgrpc.ExecResizeH\x00R\x06resize\x126\n" +
 	"\tpod_start\x18\x04 \x01(\v2\x17.fleetgrpc.PodExecStartH\x00R\bpodStartB\x05\n" +
-	"\x03msg\"\xcc\x01\n" +
+	"\x03msg\"\xe2\x01\n" +
 	"\tExecStart\x12\x14\n" +
 	"\x05fleet\x18\x01 \x01(\tR\x05fleet\x12\x1a\n" +
 	"\binstance\x18\x02 \x01(\tR\binstance\x12\x12\n" +
 	"\x04argv\x18\x03 \x03(\tR\x04argv\x12\x10\n" +
 	"\x03tty\x18\x04 \x01(\bR\x03tty\x12/\n" +
-	"\x03env\x18\x05 \x03(\v2\x1d.fleetgrpc.ExecStart.EnvEntryR\x03env\x1a6\n" +
+	"\x03env\x18\x05 \x03(\v2\x1d.fleetgrpc.ExecStart.EnvEntryR\x03env\x12\x14\n" +
+	"\x05quiet\x18\x06 \x01(\bR\x05quiet\x1a6\n" +
 	"\bEnvEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x9b\x03\n" +

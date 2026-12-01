@@ -23,5 +23,7 @@ contextBridge.exposeInMainWorld("fleetHost", {
   pick: (opts: unknown) => ipcRenderer.invoke("pick", opts),
   saveText: (name: string, text: string) => ipcRenderer.invoke("save-text", name, text),
   openText: () => ipcRenderer.invoke("open-text"),
+  capture: (name: string, part: unknown) => ipcRenderer.invoke("capture", name, part),
+  openFolder: (path: string) => ipcRenderer.invoke("open-folder", path),
   pathForFile: (file: File) => webUtils.getPathForFile(file),
 });

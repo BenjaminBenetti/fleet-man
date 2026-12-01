@@ -1,0 +1,254 @@
+package bridge
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
+	"github.com/BenjaminBenetti/fleet-man/internal/gui/plugins"
+	"google.golang.org/grpc"
+)
+
+// Exec answers with what it was asked, on the side and with the code it is told.
+func (d *fakeDaemon) Exec(s grpc.BidiStreamingServer[fleetgrpc.ExecIn, fleetgrpc.ExecOut]) error {
+	first, err := s.Recv()
+	if err != nil {
+		return err
+	}
+	start := first.GetStart()
+	var stdin []byte
+	for {
+		in, err := s.Recv()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		stdin = append(stdin, in.GetStdin()...)
+	}
+	out := fmt.Sprintf("%s/%s %q %v %q quiet=%v", start.GetFleet(), start.GetInstance(), start.GetArgv(), start.GetEnv(), stdin, start.GetQuiet())
+	if err := s.Send(&fleetgrpc.ExecOut{Msg: &fleetgrpc.ExecOut_Stdout{Stdout: []byte(out)}}); err != nil {
+		return err
+	}
+	if err := s.Send(&fleetgrpc.ExecOut{Msg: &fleetgrpc.ExecOut_Stderr{Stderr: []byte(strings.Repeat("e", 10))}}); err != nil {
+		return err
+	}
+	return s.Send(&fleetgrpc.ExecOut{Msg: &fleetgrpc.ExecOut_Exit{Exit: &fleetgrpc.ExecExit{Code: 3}}})
+}
+
+func TestInstanceExec(t *testing.T) {
+	startDaemon(t)
+	b, url := startBridge(t)
+	c := dial(t, b, url)
+	c.push("stateChanged", nil)
+	raw, werr := c.call("instance.exec", map[string]any{"fleet": "alpha", "instance": "one", "argv": []string{"cat", "-"}, "env": map[string]string{"A": "b"}, "stdin": "hello"})
+	if werr != nil {
+		t.Fatal(werr)
+	}
+	var got execResult
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	want := execResult{Stdout: `alpha/one ["cat" "-"] map[A:b] "hello" quiet=true`, Stderr: "eeeeeeeeee", Code: 3}
+	if got != want {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+}
+
+func TestCappedBuffer(t *testing.T) {
+	b := cappedBuffer{limit: 4}
+	for _, s := range []string{"ab", "cde", "f"} {
+		if n, err := b.Write([]byte(s)); n != len(s) || err != nil {
+			t.Errorf("%q: %d, %v", s, n, err)
+		}
+	}
+	if b.String() != "abcd" || !b.over {
+		t.Errorf("%q, over %v", b.String(), b.over)
+	}
+}
+
+func TestHTTPFetch(t *testing.T) {
+	startDaemon(t)
+	b, url := startBridge(t)
+	c := dial(t, b, url)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		w.Header().Set("X-Echo", r.Header.Get("X-Ask"))
+		w.WriteHeader(http.StatusTeapot)
+		fmt.Fprintf(w, "%s %s", r.Method, body)
+	}))
+	defer srv.Close()
+	type result struct {
+		Status  int
+		Headers map[string]string
+		Body    string
+	}
+	fetch := func(params map[string]any) result {
+		t.Helper()
+		raw, werr := c.call("http.fetch", params)
+		if werr != nil {
+			t.Fatal(werr)
+		}
+		var r result
+		if err := json.Unmarshal(raw, &r); err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	r := fetch(map[string]any{"url": srv.URL, "method": "post", "headers": map[string]string{"X-Ask": "yes"}, "body": "hi"})
+	if r.Status != http.StatusTeapot || r.Headers["x-echo"] != "yes" || r.Body != "POST hi" {
+		t.Errorf("%+v", r)
+	}
+	if r := fetch(map[string]any{"url": srv.URL, "binary": true}); r.Body != "R0VUIA==" {
+		t.Errorf("binary: %q", r.Body)
+	}
+	for _, u := range []string{"file:///etc/passwd", "", "unix:/x"} {
+		if _, werr := c.call("http.fetch", map[string]any{"url": u}); werr == nil {
+			t.Errorf("fetched %q", u)
+		}
+	}
+}
+
+// The plugins are pushed, and made, kept for and removed by the window.
+func TestPluginMethods(t *testing.T) {
+	startDaemon(t)
+	b, url := startBridge(t)
+	c := dial(t, b, url)
+	if _, werr := c.call("plugins.new", map[string]any{"id": "mine"}); werr != nil {
+		t.Fatal(werr)
+	}
+	raw, werr := c.call("plugins.stored", map[string]any{"id": "mine"})
+	if werr != nil || string(raw) != "{}" {
+		t.Errorf("nothing is kept yet: %s, %v", raw, werr)
+	}
+	if _, werr := c.call("plugins.store", map[string]any{"id": "mine", "key": "k", "value": []int{1}}); werr != nil {
+		t.Fatal(werr)
+	}
+	if raw, _ := c.call("plugins.stored", map[string]any{"id": "mine"}); !strings.Contains(strings.ReplaceAll(string(raw), " ", ""), `"k":[`) {
+		t.Errorf("kept %s", raw)
+	}
+	if _, werr := c.call("plugins.report", map[string]any{"id": "mine", "kind": "runtime", "message": "boom"}); werr != nil {
+		t.Fatal(werr)
+	}
+	if st, err := plugins.ReadStatus("mine"); err != nil || len(st.Runtime) != 1 {
+		t.Errorf("status %+v, %v", st, err)
+	}
+	if _, werr := c.call("plugins.remove", map[string]any{"id": "mine"}); werr != nil {
+		t.Fatal(werr)
+	}
+	if list, _ := plugins.Scan(); len(list) != 0 {
+		t.Errorf("left %v", list)
+	}
+	for _, method := range []string{"plugins.new", "plugins.remove", "plugins.store", "plugins.stored"} {
+		if _, werr := c.call(method, map[string]any{"id": "../x", "key": "k", "value": 1}); werr == nil {
+			t.Errorf("%s took a bad id", method)
+		}
+	}
+	// A window that comes later is told, too.
+	later := dial(t, b, url)
+	later.push("plugins", nil)
+}
+
+func TestPluginAgentCommand(t *testing.T) {
+	startDaemon(t)
+	b, _ := startBridge(t)
+	bin := t.TempDir()
+	t.Setenv("PATH", bin)
+	if _, err := pluginAgentCommand(b, ""); err == nil {
+		t.Error("there is no agent, yet there is a command")
+	}
+	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd, err := pluginAgentCommand(b, "{}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	guide := filepath.Join(plugins.SDKDir(), plugins.GuideName)
+	if cmd.Dir != plugins.Dir() || len(cmd.Args) != 2 || !strings.HasPrefix(cmd.Args[1], "/fleet-admiral ") || !strings.Contains(cmd.Args[1], guide) {
+		t.Errorf("in %s: %q", cmd.Dir, cmd.Args)
+	}
+	if _, err := pluginAgentCommand(b, `{"id": "none"}`); err == nil {
+		t.Error("a plugin that is not there")
+	}
+	if _, err := plugins.New("mine", ""); err != nil {
+		t.Fatal(err)
+	}
+	cmd, err = pluginAgentCommand(b, `{"id": "mine", "problem": "index.tsx:1:1: broken"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := cmd.Args[1]; !strings.Contains(p, "index.tsx:1:1: broken") || !strings.Contains(p, filepath.Join(plugins.Dir(), "mine")) {
+		t.Errorf("%q", p)
+	}
+}
+
+// Another process asks the window through the bridge.
+func TestAsk(t *testing.T) {
+	startDaemon(t)
+	b, url := startBridge(t)
+	c := dial(t, b, url)
+	ask := func(token, what string) (int, askReply) {
+		t.Helper()
+		resp, err := http.Post(url+"/ask?token="+token, "application/json", strings.NewReader(fmt.Sprintf(`{"what": %q, "params": {"x": 1}}`, what)))
+		if err != nil {
+			t.Error(err)
+			return 0, askReply{}
+		}
+		defer resp.Body.Close()
+		var r askReply
+		_ = json.NewDecoder(resp.Body).Decode(&r)
+		return resp.StatusCode, r
+	}
+	if code, _ := ask("wrong", "plugin.open"); code != http.StatusForbidden {
+		t.Errorf("without the token: %d", code)
+	}
+	answer := func(what string, fields map[string]any) askReply {
+		t.Helper()
+		done := make(chan askReply, 1)
+		go func() {
+			_, r := ask(b.Token(), what)
+			done <- r
+		}()
+		var q struct {
+			N      int
+			What   string
+			Params json.RawMessage
+		}
+		raw := c.push("ask", nil)
+		if err := json.Unmarshal(raw, &q); err != nil || q.What != what || string(q.Params) != `{"x":1}` {
+			t.Fatalf("asked %s: %v", raw, err)
+		}
+		fields["n"] = q.N
+		if _, werr := c.call("ask.answer", fields); werr != nil {
+			t.Fatal(werr)
+		}
+		return <-done
+	}
+	if r := answer("plugin.open", map[string]any{"result": map[string]any{"ok": true}}); string(r.Result) != `{"ok":true}` || r.Error != "" {
+		t.Errorf("%+v", r)
+	}
+	if r := answer("plugin.shot", map[string]any{"error": "no such pane"}); r.Error != "no such pane" {
+		t.Errorf("%+v", r)
+	}
+	if _, werr := c.call("ask.answer", map[string]any{"n": 99}); werr != nil {
+		t.Errorf("a late answer: %v", werr)
+	}
+}
+
+func TestTerminalCommand(t *testing.T) {
+	b := &Bridge{}
+	argv, err := b.shellArgv(t.Context(), ptyParams{Command: []string{"htop", "-d 5"}}, ptySize{})
+	if err != nil || !slices.ContainsFunc(argv, func(w string) bool { return strings.Contains(w, "htop") && strings.Contains(w, "'-d 5'") }) {
+		t.Errorf("%q, %v", argv, err)
+	}
+}

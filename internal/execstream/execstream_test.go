@@ -129,6 +129,21 @@ func TestRunCollectsStdoutAndExitCode(t *testing.T) {
 	if start.GetTty() {
 		t.Fatal("start tty = true, want false")
 	}
+	if start.GetQuiet() {
+		t.Fatal("start quiet = true, want false")
+	}
+}
+
+func TestRunQuiet(t *testing.T) {
+	fake := newGatedFake(outExit(0, ""))
+	if _, err := run(fake, Options{Fleet: "f", Instance: "i", Argv: []string{"true"}, Quiet: true}); err != nil {
+		t.Fatal(err)
+	}
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	if !fake.sent[0].GetStart().GetQuiet() {
+		t.Fatal("start quiet = false, want true")
+	}
 }
 
 func TestRunRoutesStderrSeparately(t *testing.T) {

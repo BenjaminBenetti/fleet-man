@@ -48,6 +48,8 @@ export interface Prefs {
   /** The first-run check was read. */
   welcomed: boolean;
   workflowPositions: Record<string, Record<string, { x: number; y: number }>>;
+  /** Plugins that are turned off. */
+  pluginsOff: Record<string, boolean>;
 }
 
 export interface SavedLayout {
@@ -83,6 +85,7 @@ export const DEFAULT_PREFS: Prefs = {
   automationMode: {},
   welcomed: false,
   workflowPositions: {},
+  pluginsOff: {},
 };
 
 export interface DialogEntry {

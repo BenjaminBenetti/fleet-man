@@ -63,9 +63,10 @@ func TestClaudeFleetMCPIsAnInlinePlugin(t *testing.T) {
 	if !ok || fleetServer.Command != "/usr/bin/fleet" || len(fleetServer.Args) != 1 || fleetServer.Args[0] != "mcp-bridge" {
 		t.Fatalf(".mcp.json servers = %+v", servers.MCPServers)
 	}
-	skill := files[root+"/skills/fleet-admiral/SKILL.md"]
-	if !bytes.Equal(skill.Content, admiralskill.Content()) {
-		t.Fatal("the plugin must carry the Fleet Admiral skill")
+	for _, f := range admiralskill.Files() {
+		if got := files[root+"/skills/fleet-admiral/"+f.Name]; !bytes.Equal(got.Content, f.Content) {
+			t.Errorf("the plugin must carry the Fleet Admiral skill's %s", f.Name)
+		}
 	}
 	for path, f := range files {
 		if f.Mode != 0o644 {

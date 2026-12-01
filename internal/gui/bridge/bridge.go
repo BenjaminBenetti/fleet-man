@@ -29,6 +29,8 @@ type Options struct {
 	Focus func()
 	// Attached runs when a renderer connected.
 	Attached func()
+	// AppDir is the Electron app's folder.
+	AppDir string
 	// FirstRun reports that this machine had no ~/.fleet when the GUI started.
 	FirstRun bool
 }
@@ -57,6 +59,7 @@ type Bridge struct {
 
 	link *link
 	svc  *services
+	asks asks
 	// terminals counts the running ones, and those whose processes are being
 	// ended.
 	terminals atomic.Int32
@@ -98,10 +101,7 @@ func (b *Bridge) Listen() (net.Listener, error) {
 
 // Serve answers renderers on ln until Close.
 func (b *Bridge) Serve(ln net.Listener) error {
-	mux := http.NewServeMux()
-	mux.HandleFunc("/ws", b.serveWS)
-	mux.HandleFunc("POST /focus", b.serveFocus)
-	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Handler: b.routes(), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-b.ctx.Done()
 		_ = srv.Close()
@@ -113,6 +113,14 @@ func (b *Bridge) Serve(ln net.Listener) error {
 		return nil
 	}
 	return err
+}
+
+func (b *Bridge) routes() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/ws", b.serveWS)
+	mux.HandleFunc("POST /focus", b.serveFocus)
+	mux.HandleFunc("POST /ask", b.serveAsk)
+	return mux
 }
 
 // Close stops everything the bridge runs.

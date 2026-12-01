@@ -145,10 +145,7 @@ func startBridge(t *testing.T) (*Bridge, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mux := http.NewServeMux()
-	mux.HandleFunc("/ws", b.serveWS)
-	mux.HandleFunc("POST /focus", b.serveFocus)
-	srv := httptest.NewServer(mux)
+	srv := httptest.NewServer(b.routes())
 	b.link.start()
 	t.Cleanup(func() {
 		b.Close()

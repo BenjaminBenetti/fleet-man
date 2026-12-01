@@ -2,15 +2,17 @@
 // user's personal skills directory (~/.claude/skills/fleet-admiral) on client
 // startup.
 //
-// The skill is a single SKILL.md that teaches a coding agent to act as an
-// orchestrator: spinning up fleet instances and delegating work to the agents
-// inside them via fleet's MCP tools (registered in Claude Code by the
-// companion package internal/admiralmcp). It is embedded into the fleet binary
-// at build time (//go:embed) so deployment is just the binary — there is no
-// separate asset to ship.
+// Its SKILL.md teaches a coding agent to act as an orchestrator: spinning up
+// fleet instances and delegating work to the agents inside them via fleet's MCP
+// tools (registered in Claude Code by the companion package
+// internal/admiralmcp). Beside it, PLUGINS.md is the guide to writing panes for
+// the desktop GUI, which SKILL.md refers to: an agent reads it only when that is
+// what it is asked for. They are embedded into the fleet binary at build time
+// (//go:embed) so deployment is just the binary — there is no separate asset to
+// ship.
 //
 // Installation is hash-gated to keep startup cheap: a .hash file alongside the
-// installed SKILL.md records the sha256 of the content that was written. On each
+// installed files records the sha256 of the content that was written. On each
 // startup we compare the embedded content's hash to that file and only rewrite
 // when they differ (a fresh install, or a fleet upgrade that changed the skill).
 // The common case — already installed, unchanged — costs one small file read.
@@ -35,7 +37,10 @@ const skillName = "fleet-admiral"
 // skillFile is the canonical Claude Code skill manifest filename.
 const skillFile = "SKILL.md"
 
-// hashFile records the sha256 of the SKILL.md last written here. It lives inside
+// pluginGuideFile is the guide to GUI plugins, beside it.
+const pluginGuideFile = "PLUGINS.md"
+
+// hashFile records the sha256 of the files last written here. It lives inside
 // the skill folder (dotfile so it doesn't read as skill content) and is the
 // fast-path gate that lets startup skip a rewrite when nothing changed.
 const hashFile = ".hash"
@@ -48,6 +53,11 @@ const hashFile = ".hash"
 //
 //go:embed SKILL.md
 var skillContent []byte
+
+// pluginGuide is the PLUGINS.md packed into the binary at build time.
+//
+//go:embed PLUGINS.md
+var pluginGuide []byte
 
 // ===========================================
 // Public API
@@ -67,7 +77,11 @@ func EnsureInstalled() error {
 		return err
 	}
 
-	want := contentHash(skillContent)
+	var all []byte
+	for _, f := range Files() {
+		all = append(all, f.Content...)
+	}
+	want := contentHash(all)
 
 	// Fast path: already installed with the exact content we'd write.
 	if got, err := os.ReadFile(filepath.Join(dir, hashFile)); err == nil && string(got) == want {
@@ -79,10 +93,12 @@ func EnsureInstalled() error {
 	}
 
 	// Write the skill first, then the hash. If the process dies between the two,
-	// the hash is absent/stale and we simply rewrite next startup — the SKILL.md
+	// the hash is absent/stale and we simply rewrite next startup — the skill
 	// is never recorded as current until it is actually on disk.
-	if err := os.WriteFile(filepath.Join(dir, skillFile), skillContent, 0o644); err != nil {
-		return err
+	for _, f := range Files() {
+		if err := os.WriteFile(filepath.Join(dir, f.Name), f.Content, 0o644); err != nil {
+			return err
+		}
 	}
 	return os.WriteFile(filepath.Join(dir, hashFile), []byte(want), 0o644)
 }
@@ -93,6 +109,24 @@ const Name = skillName
 // Content returns the skill's SKILL.md. Callers must not modify it.
 func Content() []byte {
 	return skillContent
+}
+
+// File is one file of the skill's directory.
+type File struct {
+	Name    string
+	Content []byte
+}
+
+// Files returns the skill's files, SKILL.md first. Callers must not modify
+// their content.
+func Files() []File {
+	return []File{{skillFile, skillContent}, {pluginGuideFile, pluginGuide}}
+}
+
+// PluginGuide returns the guide to writing GUI plugins. Callers must not modify
+// it.
+func PluginGuide() []byte {
+	return pluginGuide
 }
 
 // ===========================================

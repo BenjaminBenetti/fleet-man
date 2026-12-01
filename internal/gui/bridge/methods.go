@@ -9,4 +9,5 @@ func (b *Bridge) register() {
 	b.registerSessions()
 	b.registerAutomation()
 	b.registerSystem()
+	b.registerPlugins()
 }

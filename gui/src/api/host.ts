@@ -19,6 +19,10 @@ export interface Host {
   saveText(name: string, text: string): Promise<string>;
   openText(): Promise<{ path: string; text: string } | undefined>;
   pathForFile(file: File): string;
+  /** Takes a picture of a part of the window: a PNG of this machine. */
+  capture(name: string, part: { x: number; y: number; width: number; height: number }): Promise<string>;
+  /** Opens a folder in the desktop's file manager. */
+  openFolder(path: string): Promise<void>;
 }
 
 export interface WindowState {

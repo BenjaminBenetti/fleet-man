@@ -43,6 +43,9 @@ message ExecStart {
   repeated string argv = 3;
   bool tty = 4;
   map<string, string> env = 5;
+  // quiet keeps a command that ran out of fleet.log, for a poll that would
+  // otherwise flood it. One that could not be run is logged all the same.
+  bool quiet = 6;
 }
 
 // PodExecStart starts a PodExec stream: one command in a Kubernetes

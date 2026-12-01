@@ -30,10 +30,7 @@ func (codexStrategy) FleetMCP(p FleetMCPParams) (Setup, bool) {
 		"  exec \"$FLEET_CODEX_EXECUTABLE\" -c " + shellquote.Single(config) + " \"$@\"\nfi\n" +
 		"exec \"$FLEET_CODEX_EXECUTABLE\" \"$@\"\n"
 	return Setup{
-		Files: []File{
-			{Path: path.Join(skill, "SKILL.md"), Content: admiralskill.Content(), Mode: 0644},
-			{Path: path.Join(bin, "codex"), Content: []byte(launcher), Mode: 0755},
-		},
-		Env: []EnvVar{{Name: "FLEET_CODEX_BIN", Value: bin}},
+		Files: append(skillFiles(skill), File{Path: path.Join(bin, "codex"), Content: []byte(launcher), Mode: 0755}),
+		Env:   []EnvVar{{Name: "FLEET_CODEX_BIN", Value: bin}},
 	}, true
 }

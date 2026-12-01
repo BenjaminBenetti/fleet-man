@@ -299,6 +299,7 @@ func serve(ctx context.Context, app, bin string, firstRun bool) (err error) {
 	relaunch := false
 	b, err := bridge.New(bridge.Options{
 		Logf:     logger.Printf,
+		AppDir:   app,
 		FirstRun: firstRun,
 		Focus:    window.focus,
 		Quit:     cancel,

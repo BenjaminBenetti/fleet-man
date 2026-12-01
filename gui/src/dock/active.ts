@@ -2,12 +2,30 @@
 import type { IDockviewPanel } from "dockview-react";
 import { refKey } from "../lib/instance";
 import { followed, rowKey, selectedRef, subjectOf } from "../lib/selection";
-import { ui, useUI } from "../store/ui";
+import { data, instanceIn } from "../store/data";
+import { select, ui, useUI } from "../store/ui";
 import { dockApi, findPanel, kindOf } from "./dock";
+
+/** An instance, or with none a fleet. */
+export interface Subject {
+  fleet: string;
+  instance?: string;
+}
+
+/** What panels say they are about, by panel, where their kind does not. */
+export const subjects = new Map<string, Subject>();
+
+/** Makes an instance or a fleet the active one. */
+export function makeActive(s: Subject | undefined): void {
+  if (s && !data().state?.fleets[s.fleet]) throw new Error(`no fleet ${s.fleet}`);
+  if (s?.instance && !instanceIn(data().state, { fleet: s.fleet, instance: s.instance })) throw new Error(`no instance ${s.fleet}/${s.instance}`);
+  select(s && (s.instance ? { kind: "instance", fleet: s.fleet, instance: s.instance } : { kind: "fleet", fleet: s.fleet }));
+  setTimeout(reveal);
+}
 
 /** Makes what the panel is about the active instance or fleet. */
 export function follow(p: IDockviewPanel | undefined): void {
-  const subject = p && subjectOf(kindOf(p), p.params ?? {});
+  const subject = p && subjectOf(kindOf(p), { ...p.params, ...subjects.get(p.id) });
   const next = subject && followed(ui().selection, subject);
   if (!next) return;
   useUI.setState({ selection: next });
