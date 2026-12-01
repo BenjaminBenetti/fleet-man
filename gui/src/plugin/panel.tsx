@@ -11,6 +11,7 @@ import { Button, Empty, Spinner } from "../ui/basic";
 import { Loading } from "../ui/overlay";
 import { fixPlugin } from "./agent";
 import { PaneContext } from "./pane";
+import { poseStyle, usePose } from "./pose";
 import { describe, paneComponent, problemText, reloadPlugin, reportError, turnPlugin, usePlugins, type PluginInfo } from "./store";
 
 type Props = IDockviewPanelProps<PanelParams["plugin"]>;
@@ -22,7 +23,9 @@ export function PluginPanel({ params, api }: Props) {
   const failed = usePlugins((s) => s.failed[params.plugin]);
   const off = usePref("pluginsOff")[params.plugin];
   const spec = info?.panes.find((p) => p.id === params.pane);
-  const context = useMemo(() => spec && { plugin: params.plugin, spec, fleet: params.fleet, instance: params.instance, api }, [spec, params.plugin, params.fleet, params.instance, api]);
+  const pose = usePose((s) => s[api.id]);
+  const theme = pose?.theme;
+  const context = useMemo(() => spec && { plugin: params.plugin, spec, fleet: params.fleet, instance: params.instance, api, theme }, [spec, params.plugin, params.fleet, params.instance, api, theme]);
   const close = <Button onClick={() => api.close()}>Close</Button>;
 
   if (!ready) return <Loading what="plugins" />;
@@ -34,7 +37,7 @@ export function PluginPanel({ params, api }: Props) {
   const Pane = paneComponent(loaded, spec);
   if (!loaded || !Pane) return broken ? <Broken info={info} /> : <div className="pane-note"><Spinner /> Loading {info.name}…</div>;
   return (
-    <div className="plugin-pane">
+    <div className="plugin-pane" style={pose && poseStyle(pose)}>
       {broken && (
         <div className="plugin-strip">
           <span className="grow truncate" data-tip={problemText(info)}>The latest version does not work: {info.errors[0]?.text ?? failed?.message}</span>

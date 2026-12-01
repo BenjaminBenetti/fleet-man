@@ -373,7 +373,7 @@ function InstanceRows({ fleet, i, selection }: { fleet: Fleet; i: Instance; sele
   );
 }
 
-function ActivityDot({ i, act, rt }: { i: Instance; act: ReturnType<typeof activity>; rt: InstanceRuntime | undefined }) {
+export function ActivityDot({ i, act, rt }: { i: Instance; act: ReturnType<typeof activity>; rt: InstanceRuntime | undefined }) {
   if (isBusy(i)) return <Spinner size={12} />;
   if (act === "working") return <span className="agent-working" data-tip={`${toolName(rt?.agentTool)} is working`} />;
   if (act === "waiting") return <Dot tone="warning" title={`${toolName(rt?.agentTool)} is waiting`} />;

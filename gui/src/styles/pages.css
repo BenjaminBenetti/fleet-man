@@ -261,6 +261,14 @@
 .plugin-row > .grow { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .plugin-row > .toggle { margin-top: 5px; }
 .plugin-row .row { gap: 6px; margin-top: 3px; }
+.plugin-row .setting-label { flex-wrap: wrap; }
+.plugin-row .badge { white-space: nowrap; }
+@container (max-width: 460px) {
+  .section-body > .plugin-row { flex-wrap: wrap; align-items: center; }
+  .plugin-row > .grow { order: 1; flex-basis: 100%; }
+  .plugin-row > .plugin-icon { margin-right: auto; }
+  .plugin-row > .toggle { margin-top: 0; }
+}
 .plugin-icon { display: grid; place-items: center; width: 34px; height: 34px; flex: none; border-radius: var(--r); background: var(--accent-soft); color: var(--accent-text); }
 .plugin-problems, .plugin-broken pre { margin: 0; padding: 8px 10px; max-height: 220px; overflow: auto; border-radius: var(--r); background: var(--sunken); font: 12px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .plugin-problems.is-bad, .plugin-broken pre { background: var(--danger-soft); }

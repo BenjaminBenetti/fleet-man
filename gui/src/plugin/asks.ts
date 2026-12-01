@@ -2,7 +2,8 @@
 import { bridge, errorText } from "../api/client";
 import { host, type Host } from "../api/host";
 import { openPane } from "./open";
-import { plugins } from "./store";
+import { setPose, themeNamed } from "./pose";
+import { pluginInfo, pluginIsOn, plugins, problemText } from "./store";
 
 interface PaneAsk {
   plugin: string;
@@ -13,23 +14,48 @@ interface PaneAsk {
 
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
+/** The latest of a plugin, which was perhaps just saved. */
+async function latest(plugin: string): Promise<void> {
+  await bridge().call("plugins.look");
+  for (let i = 0; i < 50; i++) {
+    const info = pluginInfo(plugin);
+    if (!info?.hash || !pluginIsOn(plugin)) return;
+    if (plugins().loaded[plugin]?.hash === info.hash || plugins().failed[plugin]?.hash === info.hash) return;
+    await sleep(100);
+  }
+}
+
 async function open({ plugin, pane, fleet, instance }: PaneAsk) {
-  // One that was just saved is not here yet.
-  for (let i = 0; i < 30 && !plugins().loaded[plugin]; i++) await sleep(100);
+  await latest(plugin);
   const p = openPane(plugin, pane || undefined, { ...(fleet ? { fleet } : {}), ...(instance ? { instance } : {}) });
   if (!p) throw new Error("the window is not ready");
   return p;
 }
 
-async function shot(a: PaneAsk): Promise<{ path: string }> {
+interface ShotAsk extends PaneAsk {
+  theme?: string;
+  width?: number;
+  height?: number;
+}
+
+async function shot(a: ShotAsk): Promise<{ path: string }> {
+  const theme = a.theme ? themeNamed(a.theme) : undefined;
   const p = await open(a);
-  // What it asks for on its first render has a moment to come.
-  await sleep(1200);
-  const el = p.view.content.element;
-  const win = el.ownerDocument.defaultView as (Window & { fleetHost?: Host }) | null;
-  const r = el.getBoundingClientRect();
-  const path = await (win?.fleetHost ?? host).capture(`${a.plugin}-${p.params?.["pane"] as string}`, { x: r.x, y: r.y, width: r.width, height: r.height });
-  return { path };
+  const info = pluginInfo(a.plugin);
+  const problem = info && problemText(info);
+  if (problem) throw new Error(problem);
+  setPose(p.id, { theme, width: a.width, height: a.height });
+  try {
+    // What it asks for on its first render has a moment to come.
+    await sleep(1200);
+    const el = p.view.content.element.querySelector(".plugin-pane") ?? p.view.content.element;
+    const win = el.ownerDocument.defaultView as (Window & { fleetHost?: Host }) | null;
+    const r = el.getBoundingClientRect();
+    const path = await (win?.fleetHost ?? host).capture(`${a.plugin}-${p.params?.["pane"] as string}`, { x: r.x, y: r.y, width: r.width, height: r.height });
+    return { path };
+  } finally {
+    setPose(p.id, undefined);
+  }
 }
 
 const ASKS: Record<string, (p: never) => Promise<unknown>> = {

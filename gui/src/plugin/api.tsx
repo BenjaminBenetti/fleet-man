@@ -1,16 +1,18 @@
 // The module that plugins import as "fleet". It is public: what it exports keeps
 // its name and its meaning (PLUGINS.md, internal/gui/plugins.APIVersion). All
 // other modules can be imported too, as "fleet/<path>", and may change.
-import { useMemo } from "react";
+import { useContext, useMemo } from "react";
 import { bridge } from "../api/client";
-import { makeActive, type Subject } from "../dock/active";
+import { activeSubject, makeActive, type Subject } from "../dock/active";
 import { refKey, type Ref } from "../lib/instance";
 import { PaneOverlay, TermHost } from "../panels/group";
 import { termMenu, useTerminal } from "../panels/simple";
+import { useData } from "../store/data";
 import { useUI } from "../store/ui";
 import { FleetTerminal } from "../term/terminal";
-import { currentTheme, useCurrentThemeId } from "../theme/current";
-import { useInPane } from "./pane";
+import { cssOf } from "../theme/resolve";
+import { currentTheme, resolved, useCurrentThemeId } from "../theme/current";
+import { PaneContext, useInPane } from "./pane";
 
 // ---- panes --------------------------------------------------------------------------
 
@@ -25,8 +27,9 @@ export type { Subject };
 
 /** What is active: an instance, or a fleet when there is no `instance`. */
 export function useActive(): Subject | undefined {
-  const fleet = useUI((s) => s.selection?.fleet);
-  const instance = useUI((s) => (s.selection && "instance" in s.selection ? s.selection.instance : undefined));
+  const selection = useUI((s) => s.selection);
+  const state = useData((s) => s.state);
+  const { fleet, instance } = activeSubject(selection, state) ?? {};
   return useMemo(() => (fleet ? { fleet, ...(instance ? { instance } : {}) } : undefined), [fleet, instance]);
 }
 
@@ -46,8 +49,9 @@ export const setActive = makeActive;
 
 export { data, isRemote, useData, useFleet, useFleets, useInstance, useRuntime } from "../store/data";
 export {
-  activity, ago, backendName, branchOf, bytes, colorVar, cpu, displayName, duration, isBusy, isFailed, isRunning, isStopped, memory, parseRef, prTag, refKey, STATUS, statsOf, toolName, type Ref, type Tone,
+  ago, backendName, branchOf, bytes, colorVar, cpu, displayName, duration, isBusy, isFailed, isRunning, isStopped, memory, parseRef, prTag, refKey, STATUS, statsOf, toolName, type Activity, type Ref, type Tone,
 } from "../lib/instance";
+export { agentState, InstanceDot, useAgentState } from "./agentState";
 export {
   cloneInstance, copyIn, deleteInstance, editInstance, newInstance, newSession, openBrowser, openEditor, openInstance, openPr, openTerminal, plainShell, portForward, rebuildInstance, shipPr, showLogs, startInstance, stopInstance, tagInstance,
   toggleInstance,
@@ -159,8 +163,9 @@ export interface Theme {
 /** The theme in use. Style sheets have its colors as variables. */
 export function useTheme(): Theme {
   const id = useCurrentThemeId();
+  const posed = useContext(PaneContext)?.theme;
   return useMemo(() => {
-    const t = currentTheme();
-    return { id: t.spec.id, dark: t.spec.dark, css: Object.fromEntries(Object.entries(t.css).map(([k, v]) => [`--${k}`, v])) };
-  }, [id]);
+    const t = posed ? resolved(posed) : currentTheme();
+    return { id: t.spec.id, dark: t.spec.dark, css: cssOf(t) };
+  }, [id, posed]);
 }

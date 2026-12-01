@@ -229,7 +229,12 @@ func newGUIPluginOpenCmd() *cobra.Command {
 }
 
 func newGUIPluginShotCmd() *cobra.Command {
-	var p paneParams
+	var p struct {
+		paneParams
+		Theme  string `json:"theme,omitempty"`
+		Width  int    `json:"width,omitempty"`
+		Height int    `json:"height,omitempty"`
+	}
 	var out string
 	cmd := &cobra.Command{
 		Use:   "shot <plugin> [pane]",
@@ -259,7 +264,10 @@ func newGUIPluginShotCmd() *cobra.Command {
 			return nil
 		},
 	}
-	paneFlags(cmd, &p)
+	paneFlags(cmd, &p.paneParams)
+	cmd.Flags().StringVar(&p.Theme, "theme", "", `show it in "light", "dark" or the theme of that id`)
+	cmd.Flags().IntVar(&p.Width, "width", 0, "show it that wide, at most as its panel")
+	cmd.Flags().IntVar(&p.Height, "height", 0, "show it that high, at most as its panel")
 	cmd.Flags().StringVarP(&out, "output", "o", "", "where to write the PNG")
 	return cmd
 }

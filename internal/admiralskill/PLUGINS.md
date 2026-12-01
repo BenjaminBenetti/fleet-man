@@ -59,9 +59,13 @@ fleet gui plugin shot <id> [pane] [--fleet F] [--instance I]    # the same, and 
 
 `check` exits 0 only when all is well, and reports errors by file and line of the
 source. `--types` runs the TypeScript compiler, which the build does not (it only
-strips types); the first time it installs it with npm. `shot` is how to see a
-pane. The user sees every save live, so a pane that is being worked on is open in
-front of them.
+strips types); the first time it installs it with npm. The user sees every save
+live, so a pane that is being worked on is open in front of them.
+
+`shot` is how to see a pane. The picture is of the panel as it is, in the theme in
+use; `--theme light`, `--theme dark` (or a theme's id), `--width` and `--height` (up to the
+panel's own) show it otherwise while it is taken. For a state that is not there,
+such as a merged pull request, render made-up data until it looks right.
 
 ## plugin.json
 
@@ -166,8 +170,11 @@ module, similar ones.
 - `useStored(key, initial)` — like `useState`, kept between runs and shared by all
   of the plugin's panes. JSON values, 8 MB in all.
 - `useLoad(load, deps, { every? })` — `{ value, error, loading, reload }` of a
-  promise. `load(signal)` runs again when `deps` change and, with `every`, each so
-  many ms while the pane is visible.
+  promise. `load(signal)` runs again when `deps` change, on `reload()` and, with
+  `every`, that many ms after it last ended while the pane is visible. New `deps`
+  clear `value`; a reload keeps it until the next one is there, and a failure
+  keeps it beside `error`. `loading` is true during every one: for a spinner that
+  does not blink, look at `!value`.
 - `openPane(plugin, pane?, { fleet?, instance?, floating?, popout?, beside?, direction? })` —
   opens a pane, also one of another plugin's. A pane of a fleet or instance
   opens for the active one unless told.
@@ -179,8 +186,9 @@ selected, what the inspector shows, and that of whichever panel the user is in.
 
 - `useActive()` — `{ fleet, instance? } | undefined`.
 - `useActiveInstance()` — `{ fleet, instance } | undefined`. `useActiveFleet()` — a name.
+  Both are of what there is: undefined once it is deleted.
 - `setActive({ fleet, instance? })` — makes one active in every panel. The same as
-  `emit("active", …)`. It throws when there is no such instance.
+  `emit("active", …)`. It throws right away when there is no such instance.
 
 ### Signals
 
@@ -192,7 +200,7 @@ stops it. `lastSignal(name)` is the latest value. `emit(name, value)` tells one.
 | --- | --- | --- |
 | `active` | `{ fleet, instance? } \| undefined` | The active instance or fleet. Emitting it changes it. |
 | `panel` | `{ id, kind, fleet?, instance?, plugin?, pane? } \| undefined` | The panel the user is in. |
-| `agent` | `{ fleet, instance, activity, was }` | An agent started working (`AGENT_ACTIVITY_WORKING`), waits for its user (`…_WAITING`), stopped (`…_NOT_RUNNING`). |
+| `agent` | `{ fleet, instance, activity, was }` | An agent started working (`AGENT_ACTIVITY_WORKING`), waits for its user (`…_WAITING`) or is no longer there (`…_NOT_RUNNING`). Not of what was found when the window opened, nor while it cannot be told. |
 | `instance` | `{ fleet, instance, status, was }` | An instance is new (no `was`), changed status (`INSTANCE_STATUS_RUNNING`…), or is gone (no `status`). |
 | `daemon` | `{ connected, remote, key }` | The connection to the daemon, or a switch to another one. |
 | `theme` | `{ id, dark }` | The theme changed. |
@@ -208,14 +216,15 @@ import { data, displayName, notify, onSignal, type PluginContext } from "fleet";
 
 export function activate({ store }: PluginContext) {
   return onSignal("agent", ({ fleet, instance, activity }) => {
-    if (activity !== "AGENT_ACTIVITY_WAITING" || !store.get<boolean>("announce")) return;
+    if (activity !== "AGENT_ACTIVITY_WAITING" || !store.get("announce", true)) return;
     const i = data().state?.fleets[fleet]?.instances.find((x) => x.name === instance);
     notify("info", `${i ? displayName(i) : instance} waits for you`);
   });
 }
 ```
 
-It gets `{ id, dir, signal, store }` and may return what undoes it, which runs
+It gets `{ id, dir, signal, store }`, whose `store.get(key, initial?)` and
+`store.set(key, value)` are of what `useStored` keeps, and may return what undoes it, which runs
 when the plugin is turned off, removed or replaced by a newer build. Undo
 everything: listeners, timers, styles. `signal` is an `AbortSignal` for the same.
 
@@ -228,18 +237,30 @@ are in `proto.gen.ts` and exported from `"fleet"` (`Fleet`, `Instance`,
 - `useFleets()`, `useFleet(name)` — `Fleet { name, remote, instances, settings }`.
 - `useInstance(ref)` — `Instance { name, displayName?, status, backend, branch?, tag?, color?, error?, createdAt?, workspaceDir?, … }`.
 - `useRuntime(ref)` — `InstanceRuntime { agentTool, agentActivity, stats?, sessions, currentBranch?, prStatus?, forwardedPorts, … }`.
+  Its `prStatus` is of the branch that is checked out, in all of the instance's
+  repositories: `prs` (`{ number, title, url, state }`) are the open pull requests,
+  or the closed and merged ones when none is open (`openCount` is 0). `checksPassed`,
+  `checksTotal` and `checksSignal`, `prSignal` (`PR_SIGNAL_GREEN`…) and `review` are of
+  all open ones together; for those of one, `exec` a `gh pr view`.
+- `useAgentState(ref)` — `"working"`, `"waiting"`, `"idle"` (or not there) or `"unknown"`, as the
+  app shows it; `agentState(ref)` outside of a component. `<InstanceDot fleet instance />` is the
+  explorer's mark of it.
 - `useData(selector)` — the whole store: `state`, `runtime` (by `refKey(ref)`),
   `config`, `jobs` (what is being created), `automation`, `forwards`, `conn`,
   `app`, `clusters`. `data()` reads it outside of a component.
 - `isRemote()` — whether the daemon is on another machine.
-- Helpers: `refKey parseRef displayName branchOf activity statsOf prTag toolName backendName STATUS
-  isRunning isStopped isFailed isBusy colorVar ago duration bytes cpu memory`.
-  `STATUS[i.status]` is `{ word, tone, busy }`, its `tone` one that `Badge` and `Dot` take.
+- Helpers, with `i` an `Instance` and `rt` its runtime or undefined: `displayName(i)`,
+  `branchOf(i, rt)`, `isRunning(i)`, `isStopped(i)`, `isFailed(i)`, `isBusy(i)` (these four also of
+  undefined), `STATUS[i.status]` (`{ word, tone, busy }`), `colorVar(i.color)` (the user's color
+  for it, a CSS value), `backendName(i.backend)`, `toolName(rt?.agentTool)`, `statsOf(i, rt)`,
+  `prTag(i, rt?.prStatus)` (`{ label, tone, … }`; undefined when the user gave it a tag
+  of their own); `refKey(ref)` and `parseRef(key)`; `ago(iso)`, `duration(fromIso, toIso?)`,
+  `bytes(n)`, `cpu(milli)`, `memory(mb)`.
 
 Actions ask what they have to and report by themselves, as the app's menus do:
 `openInstance(ref, at?)`, `startInstance`, `stopInstance`, `toggleInstance`, `rebuildInstance`, `cloneInstance`,
 `deleteInstance`, `editInstance`, `tagInstance`, `newInstance(fleet)`, `newSession(ref)`, `plainShell`, `openEditor`,
-`openBrowser`, `openTerminal`, `openPr`, `shipPr`, `showLogs`, `portForward`, `copyIn(ref, paths)`; sessions by
+`openBrowser`, `openTerminal`, `openPr(ref, pr?)`, `shipPr(ref, pr?)` (which ask for one of several), `showLogs`, `portForward`, `copyIn(ref, paths)`; sessions by
 `groupsOf(ref)`, `openSessionGroup(ref, group)`, `createSession`, `killSession`; panels by `openDashboard`,
 `openExplorer`, `openInspector`, `openActivity`, `openPorts`, `openSettings`, `openFleet`, `openAutomation`,
 `openWorkflow`, `openRuns`. `instanceMenu(ref)`, `fleetMenu(fleet)` and `sessionMenu(ref, group)`
@@ -298,9 +319,10 @@ They look and behave as the app's own. Their source is `src/ui/basic.tsx` and
 | `Field` | `label`, `hint`, `error`, `inline` around one control |
 | `Input`, `TextArea` | `onValue(v)` and the element's own props |
 | `CommitInput` | `value`, `onCommit(v)` on enter or leaving, `validate(v)` → problem or `""` |
-| `Select` | `value`, `options={[{ value, label, group?, disabled? }]}`, `onValue` |
+| `Select` | `value`, `options={[{ value, label, group?, disabled? }]}`, `onValue`; as wide as it can be |
 | `Segmented` | `value`, `options={[{ value, label, tip? }]}`, `onChange` |
-| `Toggle`, `CheckBox` | `checked`, `onChange`; `label` / children |
+| `Toggle` | `checked`, `onChange`; `label` is its name for a screen reader, the one to read goes beside it |
+| `CheckBox` | `checked`, `onChange`, the label as children |
 | `Section`, `SettingRow`, `SwitchRow` | rows of a settings page: `title`/`label`, `hint`, children; `checked`, `onChange` |
 | `Collapse` | `title`, `count`, `open`, `onToggle`, `actions` |
 | `Empty` | `icon`, `title`, children, `actions`: nothing to show |

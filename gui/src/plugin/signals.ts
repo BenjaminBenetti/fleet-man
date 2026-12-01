@@ -1,11 +1,11 @@
 // What happens in the window, for plugins to hear and to tell of.
 import { useEffect, useRef, useState } from "react";
-import type { AgentActivity, InstanceStatus } from "../api/proto.gen";
-import { subjects, makeActive, type Subject } from "../dock/active";
+import type { AgentActivity, InstanceStatus, State } from "../api/proto.gen";
+import { activeSubject, makeActive, subjects, type Subject } from "../dock/active";
 import { dockApi, kindOf } from "../dock/dock";
-import { parseRef, refKey, type Ref } from "../lib/instance";
+import { knownActivities, parseRef, refKey, type Ref } from "../lib/instance";
 import { data, useData } from "../store/data";
-import { ui, useUI, type Selection } from "../store/ui";
+import { ui, useUI } from "../store/ui";
 import { currentTheme } from "../theme/current";
 import { Bus, changes } from "./bus";
 
@@ -69,7 +69,7 @@ export function emit<T = unknown, N extends "active" | Custom = "active" | Custo
 
 // ---- the window's own -------------------------------------------------------------
 
-const subject = (s: Selection | undefined): Subject | undefined => s && { fleet: s.fleet, ...("instance" in s ? { instance: s.instance } : {}) };
+const active = (): Subject | undefined => activeSubject(ui().selection, data().state);
 
 function panel(): Signals["panel"] {
   const p = ui().activePanel ? dockApi()?.getPanel(ui().activePanel!) : undefined;
@@ -86,10 +86,11 @@ function daemon(): Signals["daemon"] {
 const theme = (): Signals["theme"] => ({ id: currentTheme().spec.id, dark: currentTheme().spec.dark });
 
 export function startSignals(): void {
-  const first: Pick<Signals, "active" | "panel" | "daemon" | "theme"> = { active: subject(ui().selection), panel: panel(), daemon: daemon(), theme: theme() };
+  const first: Pick<Signals, "active" | "panel" | "daemon" | "theme"> = { active: active(), panel: panel(), daemon: daemon(), theme: theme() };
   for (const [name, value] of Object.entries(first)) bus.start(name, value);
+  let activities = knownActivities(new Map(), data().runtime);
   useUI.subscribe((s, prev) => {
-    if (s.selection !== prev.selection) bus.tellNew("active", subject(s.selection));
+    if (s.selection !== prev.selection) bus.tellNew("active", active());
     if (s.activePanel !== prev.activePanel) bus.tellNew("panel", panel());
     if (s.prefs !== prev.prefs) bus.tellNew("theme", theme());
   });
@@ -97,19 +98,17 @@ export function startSignals(): void {
   useData.subscribe((s, prev) => {
     if (s.conn !== prev.conn) bus.tellNew("daemon", daemon());
     if (s.runtime !== prev.runtime) {
-      for (const [key, rt] of Object.entries(s.runtime)) {
-        const was = prev.runtime[key]?.agentActivity;
-        if (was !== undefined && rt.agentActivity !== was) bus.tell("agent", { ...parseRef(key), activity: rt.agentActivity, was });
-      }
+      const was = activities;
+      activities = knownActivities(was, s.runtime);
+      for (const c of changes(was, activities)) if (c.was && c.now) bus.tell("agent", { ...parseRef(c.key), activity: c.now, was: c.was });
     }
     // Not the first state there is, nor that of another daemon.
+    if (s.state !== prev.state) bus.tellNew("active", active());
     if (s.state !== prev.state && s.state && prev.state) {
       for (const c of changes(statuses(prev.state), statuses(s.state))) bus.tell("instance", { ...parseRef(c.key), status: c.now, was: c.was });
     }
   });
 }
-
-type State = NonNullable<ReturnType<typeof data>["state"]>;
 
 function statuses(s: State): Map<string, InstanceStatus> {
   return new Map(Object.values(s.fleets).flatMap((f) => f.instances.map((i) => [refKey({ fleet: f.name, instance: i.name }), i.status] as const)));

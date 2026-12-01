@@ -70,10 +70,12 @@ func Build(p Plugin, exports Exports) Bundle {
 		Target:        api.ESNext,
 		JSX:           api.JSXAutomatic,
 		Sourcemap:     api.SourceMapExternal,
-		Charset:       api.CharsetUTF8,
-		LegalComments: api.LegalCommentsNone,
-		LogLevel:      api.LogLevelSilent,
-		LogLimit:      50,
+		// Stacks need the positions; with it come the names of all of a shared module.
+		SourcesContent: api.SourcesContentExclude,
+		Charset:        api.CharsetUTF8,
+		LegalComments:  api.LegalCommentsNone,
+		LogLevel:       api.LogLevelSilent,
+		LogLimit:       50,
 		// Not the folder's own tsconfig.json: that one is for the editor.
 		TsconfigRaw: `{"compilerOptions":{"jsx":"react-jsx","useDefineForClassFields":true}}`,
 		Define:      map[string]string{"process.env.NODE_ENV": `"production"`},

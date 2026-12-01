@@ -1,7 +1,8 @@
 // Keeps the active instance that of the panel the user is in.
 import type { IDockviewPanel } from "dockview-react";
+import type { State } from "../api/proto.gen";
 import { refKey } from "../lib/instance";
-import { followed, rowKey, selectedRef, subjectOf } from "../lib/selection";
+import { followed, rowKey, selectedRef, subjectOf, type Selection } from "../lib/selection";
 import { data, instanceIn } from "../store/data";
 import { select, ui, useUI } from "../store/ui";
 import { dockApi, findPanel, kindOf } from "./dock";
@@ -14,6 +15,13 @@ export interface Subject {
 
 /** What panels say they are about, by panel, where their kind does not. */
 export const subjects = new Map<string, Subject>();
+
+/** What a selection makes active, of what there still is. */
+export function activeSubject(s: Selection | undefined, state: State | undefined): Subject | undefined {
+  if (!s || !state?.fleets[s.fleet]) return undefined;
+  if (!("instance" in s)) return { fleet: s.fleet };
+  return instanceIn(state, s) ? { fleet: s.fleet, instance: s.instance } : undefined;
+}
 
 /** Makes an instance or a fleet the active one. */
 export function makeActive(s: Subject | undefined): void {

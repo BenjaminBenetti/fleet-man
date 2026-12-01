@@ -61,7 +61,7 @@ export interface PluginContext {
   /** Ends when the plugin is unloaded: turned off, removed or about to be replaced. */
   signal: AbortSignal;
   /** What the plugin keeps between runs (`useStored`). */
-  store: { get<T>(key: string): T | undefined; set(key: string, value: unknown): void };
+  store: { get<T>(key: string, initial?: T): T | undefined; set(key: string, value: unknown): void };
 }
 
 type Module = Record<string, unknown> & { activate?: (c: PluginContext) => void | (() => void) };
@@ -299,7 +299,7 @@ function activate(p: PluginInfo, l: Loaded, ctl: AbortController): void {
       id,
       dir: p.dir,
       signal: ctl.signal,
-      store: { get: <T,>(key: string) => plugins().stored[id]?.[key] as T | undefined, set: (key, value) => keep(id, key, value) },
+      store: { get: <T,>(key: string, initial?: T) => (plugins().stored[id]?.[key] as T | undefined) ?? initial, set: (key, value) => keep(id, key, value) },
     });
     l.unload = () => {
       ctl.abort();

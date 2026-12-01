@@ -4,6 +4,7 @@ import type { DockviewPanelApi } from "dockview-react";
 import { subjects, type Subject } from "../dock/active";
 import { requestClose } from "../dock/dock";
 import type { Ref } from "../lib/instance";
+import type { ThemeSpec } from "../theme/types";
 import { keep, usePlugins, type PaneProps, type PaneSpec } from "./store";
 
 interface InPane {
@@ -12,6 +13,8 @@ interface InPane {
   fleet?: string;
   instance?: string;
   api: DockviewPanelApi;
+  /** The theme it is shown in, when that is not the window's. */
+  theme?: ThemeSpec;
 }
 
 export const PaneContext = createContext<InPane | undefined>(undefined);

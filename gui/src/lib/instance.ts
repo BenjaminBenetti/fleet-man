@@ -1,4 +1,4 @@
-import type { AgentTool, BackendType, DeployTarget, Fleet, Instance, InstanceRuntime, InstanceStatus, JobStep, KubeClusterStatus, PrStatus } from "../api/proto.gen";
+import type { AgentActivity, AgentTool, BackendType, DeployTarget, Fleet, Instance, InstanceRuntime, InstanceStatus, JobStep, KubeClusterStatus, PrStatus } from "../api/proto.gen";
 
 export interface Ref {
   fleet: string;
@@ -103,6 +103,17 @@ export function activity(i: Instance, rt: InstanceRuntime | undefined, unknown: 
       return "waiting";
   }
   return "idle";
+}
+
+/** What agents are known to do, by instance. One that cannot be told keeps what
+ * it was. */
+export function knownActivities(was: Map<string, AgentActivity>, runtime: Record<string, InstanceRuntime>): Map<string, AgentActivity> {
+  const out = new Map<string, AgentActivity>();
+  for (const [key, { agentActivity: a }] of Object.entries(runtime)) {
+    const now = a === "AGENT_ACTIVITY_UNKNOWN" || a === "AGENT_ACTIVITY_UNSPECIFIED" ? was.get(key) : a;
+    if (now) out.set(key, now);
+  }
+  return out;
 }
 
 export function branchOf(i: Instance, rt: InstanceRuntime | undefined): string {
