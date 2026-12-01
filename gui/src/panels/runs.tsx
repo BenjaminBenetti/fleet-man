@@ -68,7 +68,7 @@ export function AllRuns({ visible }: { visible: boolean }) {
   const fleets = useData((s) => s.state?.fleets);
   // Agents that start and stop are a run's that went on.
   const { runs, problem } = useRuns("", "", visible, useData((s) => s.automation));
-  const listed = runs?.filter((r) => fleets?.[r.fleet]).slice(0, 200);
+  const listed = fleets && runs?.filter((r) => fleets[r.fleet]).slice(0, 200);
   return (
     <>
       {problem && <Callout tone="danger">{problem}</Callout>}
