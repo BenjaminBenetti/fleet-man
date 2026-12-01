@@ -1,19 +1,18 @@
 // The settings page of the user's plugins.
-import { Bot, FolderOpen, MoreHorizontal, Pencil, Plus, Puzzle, RotateCw, Trash2, Wrench } from "lucide-react";
+import { Bot, Download, FolderOpen, MoreHorizontal, Pencil, Plus, Puzzle, RotateCw, Trash2, Upload, Wrench } from "lucide-react";
 import { bridge } from "../api/client";
 import { copyText, host } from "../api/host";
+import { exportPlugins, importPlugins } from "../dialogs/sharePlugins";
 import { closePanels } from "../dock/dock";
 import { createPane, editPlugin, fixPlugin, NO_AGENT } from "../plugin/agent";
 import { Icon } from "../plugin/icon";
 import { openPane } from "../plugin/open";
-import { problemLine, problemText, reloadPlugin, turnPlugin, usePlugins, without, type PaneSpec, type PluginInfo } from "../plugin/store";
+import { idProblem, problemLine, problemText, reloadPlugin, turnPlugin, usePlugins, without, type PaneSpec, type PluginInfo } from "../plugin/store";
 import { useData } from "../store/data";
 import { attempt, notify, setPrefs, ui, usePref, useUI } from "../store/ui";
 import { Badge, Button, Empty, IconButton, Toggle } from "../ui/basic";
 import { confirm, Loading, openMenu, prompt } from "../ui/overlay";
 import { Section } from "./fleet";
-
-const ID = /^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$/;
 
 async function fromTemplate(): Promise<void> {
   const id = await prompt({
@@ -22,7 +21,7 @@ async function fromTemplate(): Promise<void> {
     placeholder: "my-pane",
     hint: "The folder's name. It starts as a small pane that works.",
     submit: "Create",
-    validate: (v) => (ID.test(v.trim()) ? "" : "Use lowercase letters, digits and dashes"),
+    validate: (v) => idProblem(v.trim()),
     run: (v) => bridge().call("plugins.new", { id: v.trim() }),
   });
   if (id) notify("success", `Created ${usePlugins.getState().dir}/${id.trim()}`);
@@ -47,8 +46,11 @@ export function PluginsPage() {
           <h2>Plugins</h2>
           <p className="muted">Panes of your own, built by the GUI from <span className="mono selectable">{home && dir.startsWith(`${home}/`) ? `~${dir.slice(home.length)}` : dir || "~/.fleet/plugins"}</span>. They run as a part of it: they can do all that it can.</p>
         </div>
-        <Button icon={<Plus size={14} />} onClick={() => void fromTemplate()}>From template</Button>
-        <Button variant="primary" icon={<Bot size={14} />} disabled={!agent} tip={agent ? `Starts ${agent} with the Fleet Admiral skill, to build it with you` : NO_AGENT} onClick={createPane}>Create pane</Button>
+        <div className="row wrap">
+          <Button icon={<Upload size={14} />} onClick={() => void importPlugins()}>Import…</Button>
+          <Button icon={<Plus size={14} />} onClick={() => void fromTemplate()}>From template</Button>
+          <Button variant="primary" icon={<Bot size={14} />} disabled={!agent} tip={agent ? `Starts ${agent} with the Fleet Admiral skill, to build it with you` : NO_AGENT} onClick={createPane}>Create pane</Button>
+        </div>
       </div>
       {problem && <p className="tone-text-danger selectable">{problem}</p>}
       {!ready ? (
@@ -60,7 +62,12 @@ export function PluginsPage() {
           </Empty>
         </div>
       ) : (
-        <Section id="plugins" title={`Installed (${list.length})`} actions={<Button size="sm" variant="ghost" icon={<FolderOpen size={13} />} onClick={() => void host.openFolder(dir)}>Open folder</Button>}>
+        <Section id="plugins" title={`Installed (${list.length})`} actions={
+          <>
+            <Button size="sm" variant="ghost" icon={<Download size={13} />} onClick={() => void exportPlugins(list)}>Export all…</Button>
+            <Button size="sm" variant="ghost" icon={<FolderOpen size={13} />} onClick={() => void host.openFolder(dir)}>Open folder</Button>
+          </>
+        }>
           {list.map((p) => <PluginRow key={p.id} p={p} agent={!!agent} />)}
         </Section>
       )}
@@ -97,6 +104,7 @@ function PluginRow({ p, agent }: { p: PluginInfo; agent: boolean }) {
         icon={<MoreHorizontal size={15} />}
         onClick={(e) =>
           openMenu(e.currentTarget, [
+            { label: "Export…", icon: <Download size={14} />, run: () => void exportPlugins([p]) },
             { label: "Open folder", icon: <FolderOpen size={14} />, run: () => void host.openFolder(p.dir) },
             { label: "Copy path", icon: <Pencil size={14} />, run: () => void copyText(p.dir).then(() => notify("success", "Copied")) },
             { label: "Reload", icon: <RotateCw size={14} />, disabled: off || !p.hash, run: () => reloadPlugin(p.id) },

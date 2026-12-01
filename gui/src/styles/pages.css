@@ -270,6 +270,9 @@
   .plugin-row > .toggle { margin-top: 0; }
 }
 .plugin-icon { display: grid; place-items: center; width: 34px; height: 34px; flex: none; border-radius: var(--r); background: var(--accent-soft); color: var(--accent-text); }
+.plugin-import { display: flex; align-items: flex-start; gap: 12px; margin-top: 4px; }
+.plugin-import > .grow { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.plugin-import .field { margin-top: 5px; }
 .plugin-problems, .plugin-broken pre { margin: 0; padding: 8px 10px; max-height: 220px; overflow: auto; border-radius: var(--r); background: var(--sunken); font: 12px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .plugin-problems.is-bad, .plugin-broken pre { background: var(--danger-soft); }
 .plugin-pane { height: 100%; display: flex; flex-direction: column; min-height: 0; }

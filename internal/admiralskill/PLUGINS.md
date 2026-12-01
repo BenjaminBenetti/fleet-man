@@ -39,13 +39,21 @@ and every type it uses (`{"name": "GetState"}`).
   .sdk/               what this guide refers to
   .status/my-pane.json   the last build, what the window made of it, what it threw
   .data/my-pane.json     what it keeps (useStored)
-  .trash/             deleted plugins
+  .trash/             deleted and replaced plugins
 ```
 
 Plugins are on the machine the GUI runs on, whichever daemon it is connected to.
 A folder may be a link to one elsewhere, such as a git checkout. Names that
 start with a dot are not plugins. Save a new plugin's files before its
 `plugin.json`, or all at once: a folder counts from the moment it has one.
+
+*Settings → Plugins* exports plugins to a zip file and imports them from one, which
+may also be GitHub's of a repository. An export has the whole folder: of
+`node_modules` the packages the plugin is built from, and no names that start with
+a dot. What it keeps (`.data`) is not in it: a token belongs there, in `useStored`,
+not in the source. Files that are imported from outside of the folder, or from a
+hidden one, cannot be exported. The name, `version`, `author` and `description` of
+`plugin.json` are what others see before they import it.
 
 `fleet gui plugin` is the command line for them:
 

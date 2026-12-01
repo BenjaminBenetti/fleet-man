@@ -15,7 +15,9 @@ export interface Host {
   saveTemp(name: string, data: Uint8Array): Promise<string>;
   /** Removes a temporary file, and leaves any other alone. */
   removeTemp(path: string): Promise<void>;
-  pick(opts: { directory?: boolean; title?: string; multiple?: boolean }): Promise<string[]>;
+  pick(opts: { directory?: boolean; title?: string; multiple?: boolean; filters?: FileFilter[] }): Promise<string[]>;
+  /** Asks where to save a file; "" when the user does not. */
+  savePath(name: string, filters?: FileFilter[]): Promise<string>;
   saveText(name: string, text: string): Promise<string>;
   openText(): Promise<{ path: string; text: string } | undefined>;
   pathForFile(file: File): string;
@@ -23,6 +25,11 @@ export interface Host {
   capture(name: string, part: { x: number; y: number; width: number; height: number }): Promise<string>;
   /** Opens a folder in the desktop's file manager. */
   openFolder(path: string): Promise<void>;
+}
+
+export interface FileFilter {
+  name: string;
+  extensions: string[];
 }
 
 export interface WindowState {

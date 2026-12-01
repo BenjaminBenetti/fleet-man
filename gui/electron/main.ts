@@ -276,12 +276,17 @@ async function clipboardData(type: string): Promise<Buffer | undefined> {
   }
   return undefined;
 }
-handle("pick", async (win, opts: { directory?: boolean; title?: string; multiple?: boolean }) => {
+handle("pick", async (win, opts: { directory?: boolean; title?: string; multiple?: boolean; filters?: Electron.FileFilter[] }) => {
   const r = await dialog.showOpenDialog(win, {
     title: opts.title,
+    filters: opts.filters,
     properties: [opts.directory ? "openDirectory" : "openFile", ...(opts.multiple ? (["multiSelections"] as const) : [])],
   });
   return r.canceled ? [] : r.filePaths;
+});
+handle("save-path", async (win, name: string, filters?: Electron.FileFilter[]) => {
+  const r = await dialog.showSaveDialog(win, { defaultPath: join(app.getPath("downloads"), name), filters });
+  return r.canceled ? "" : r.filePath;
 });
 handle("save-text", async (win, name: string, text: string) => {
   const r = await dialog.showSaveDialog(win, { defaultPath: join(app.getPath("downloads"), name) });
