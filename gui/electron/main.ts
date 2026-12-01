@@ -321,6 +321,7 @@ const CSP = [
   "worker-src 'self' blob:",
   // A plugin may show a page; its own origin keeps it out of this one.
   "frame-src http: https:",
+  "frame-ancestors 'none'",
   "object-src 'none'",
   "base-uri 'none'",
 ].join("; ");
