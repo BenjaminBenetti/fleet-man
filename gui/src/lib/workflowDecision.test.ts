@@ -1,0 +1,177 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { parse } from "yaml";
+import type { Workflow } from "../api/proto.gen";
+import * as wf from "./workflow";
+
+/** Visit requests, built the way the editor's controls build it. */
+function authored(): Workflow {
+  let w = wf.emptyWorkflow("Visit requests");
+  w = wf.addStage(w, "classify", "coordinator");
+  w = wf.renameInput(w, "classify", "event", "request");
+  for (const id of ["schedule_visit", "ask_for_details"]) {
+    w = wf.addStage(w, id, "coordinator");
+    w = wf.bind(w, id, "request", wf.PAYLOAD);
+  }
+  w = wf.setPrompt(w, "classify", "Read the visitor's request and decide what should happen with it.\nBook it only when it gives both an address and a date range.\n");
+  w = wf.setPrompt(w, "schedule_visit", "Propose two visit slots inside the visitor's date range and draft a\nconfirmation that repeats the address.\n");
+  w = wf.setPrompt(w, "ask_for_details", "Write a short, friendly reply that asks only for what is missing:\nthe address, the dates, or both.\n");
+  const { workflow, id } = wf.addDecision(w, "classify");
+  w = workflow;
+  expect(id).toBe("next_step");
+  w = wf.setCase(w, id, "book", { meaning: "The request has an address and a date range we can work with.", to: "schedule_visit" });
+  w = wf.setCase(w, id, "clarify", { meaning: "The visitor wants a visit, but the address or the dates are missing.", to: "ask_for_details" });
+  w = wf.setCase(w, id, "archive", { meaning: "Spam, an unsubscribe, or nothing we need to act on.", finish: "succeeded" });
+  // A case gives its stage the deciding stage's result; name it as the example does.
+  w = wf.renameInput(w, "schedule_visit", "classify", "triage");
+  w = wf.renameInput(w, "ask_for_details", "classify", "triage");
+  return w;
+}
+
+/** The YAML example, in the editor's (protojson) form. */
+function example(): Workflow {
+  const y = parse(readFileSync(new URL("../../../plan/examples/visit-requests.yaml", import.meta.url), "utf8"));
+  return wf.normalize({
+    name: y.name,
+    entryStage: y.entry_stage,
+    stages: Object.fromEntries(Object.entries<Record<string, never>>(y.stages).map(([id, s]) => [id, { agent: s.agent, prompt: s.prompt, inputs: s.inputs, returnInputs: s.return_inputs }])) as never,
+    decisions: Object.fromEntries(
+      Object.entries<{ from: string; field: string; cases: Record<string, Record<string, string>> }>(y.decisions).map(([id, d]) => [id, { from: d.from, field: d.field, cases: Object.fromEntries(Object.entries(d.cases).map(([v, c]) => [v, { meaning: c.meaning, to: c.to, finish: c.finish }])) }]),
+    ) as never,
+  });
+}
+
+describe("decisions in the editor", () => {
+  it("builds the non-review example without YAML", () => {
+    const w = authored();
+    expect(wf.same(w, example())).toBe(true);
+    expect(w.stages.classify!.prompt).not.toBe(w.stages.schedule_visit!.prompt);
+    expect(w.stages.classify!.agent).toBe(w.stages.schedule_visit!.agent);
+    expect(wf.guardOf(w, "schedule_visit")).toEqual({ decision: "next_step", cases: ["book"] });
+    expect(wf.guardOf(w, "classify")).toBeUndefined();
+    expect(wf.decisionAfter(w, "classify")).toBe("next_step");
+    expect([...wf.ancestors(w, "ask_for_details")].sort()).toEqual(["ask_for_details", "classify"]);
+    expect(wf.graphLevels(w)).toEqual([["classify"], ["next_step"], ["ask_for_details", "schedule_visit"]]);
+    expect(wf.levels(w)).toEqual([["classify"], ["ask_for_details", "schedule_visit"]]);
+    expect(wf.starts(w)).toEqual(["classify"]);
+  });
+
+  it("starts a decision blank, with no review cases", () => {
+    let w = wf.addStage(wf.emptyWorkflow(), "a", "x");
+    const r = wf.addDecision(w, "a");
+    w = r.workflow;
+    expect(w.decisions[r.id]).toEqual({ from: "a", field: "next_step", cases: {} });
+    expect(() => wf.addDecision(w, "a")).toThrow(/already decided/);
+    expect(wf.addDecision(wf.addStage(w, "b", "x"), "b").id).toBe("next_step_2");
+  });
+
+  it("takes any value the author chooses and refuses bad ones", () => {
+    let w = authored();
+    w = wf.setCase(w, "next_step", "Rückruf B-2 ✓", { finish: "needs_attention" });
+    expect(w.decisions.next_step!.cases["Rückruf B-2 ✓"]!.finish).toBe("needs_attention");
+    const d = w.decisions.next_step!;
+    expect(wf.caseValueProblem(d, "")).toMatch(/Enter/);
+    expect(wf.caseValueProblem(d, " book")).toMatch(/spaces/);
+    expect(wf.caseValueProblem(d, "book")).toMatch(/already/);
+    expect(wf.caseValueProblem(d, "book", "book")).toBe("");
+    expect(wf.caseValueProblem(d, "a\tb")).toMatch(/printable/);
+    expect(wf.caseValueProblem(d, "x".repeat(65))).toMatch(/64/);
+    expect(() => wf.setCase(w, "next_step", "clarify", { finish: "failed" })).toThrow(/already/);
+    expect(() => wf.setCase(w, "next_step", "loop", { returnTo: "classify", maxReturns: 0 })).toThrow(/positive/);
+    expect(() => wf.setField(w, "next_step", "bad field")).toThrow(/next_step/);
+    expect(wf.setField(w, "next_step", "output.triage.next").decisions.next_step!.field).toBe("triage.next");
+  });
+
+  it("goes forward only to a later stage no other decision leads to", () => {
+    let w = authored();
+    w = wf.addStage(w, "confirm", "coordinator");
+    w = wf.connect(w, "schedule_visit", "confirm").workflow;
+    expect(wf.forwardTargets(w, "next_step")).toEqual(["ask_for_details", "schedule_visit", "confirm"]);
+    expect(() => wf.setCase(w, "next_step", "self", { to: "classify" })).toThrow(/cannot follow/);
+    const second = wf.addDecision(w, "schedule_visit");
+    w = wf.setCase(second.workflow, second.id, "ok", { to: "confirm" });
+    expect(wf.forwardTargets(w, "next_step")).not.toContain("confirm");
+    expect(() => wf.setCase(w, "next_step", "more", { to: "confirm" })).toThrow(/cannot follow/);
+    // A case may keep or change its own stage.
+    w = wf.setCase(w, "next_step", "book", { meaning: "changed", to: "schedule_visit" }, "book");
+    expect(w.decisions.next_step!.cases.book!.meaning).toBe("changed");
+    expect(wf.setCase(w, "next_step", "reserve", { to: "schedule_visit" }, "book").decisions.next_step!.cases).toHaveProperty("reserve");
+  });
+
+  it("goes back a bounded number of times, with feedback when asked", () => {
+    let w = authored();
+    expect(wf.decisionReturnTargets(w, "next_step")).toEqual(["classify"]);
+    w = wf.setCase(w, "next_step", "unsure", { meaning: "look again", returnTo: "classify", maxReturns: 3, onLimit: "failed" }, undefined, true);
+    expect(w.decisions.next_step!.cases.unsure).toEqual({ meaning: "look again", to: "", finish: "", returnTo: "classify", maxReturns: 3, onLimit: "failed" });
+    expect(w.stages.classify!.returnInputs).toEqual({ classify: "previous.classify.output" });
+    expect(wf.strayReturnInputs(w)).toEqual([]);
+    expect(wf.strayReturnInputs(wf.removeCase(w, "next_step", "unsure"))).toEqual([{ stage: "classify", name: "classify" }]);
+    expect(wf.caseText(w.decisions.next_step!, w.decisions.next_step!.cases.unsure!)).toBe("runs it again, at most 3×, then failed");
+  });
+
+  it("follows renames and removals", () => {
+    const w = authored();
+    let n = wf.renameStage(w, "classify", "triage");
+    expect(n.decisions.next_step!.from).toBe("triage");
+    n = wf.renameStage(n, "schedule_visit", "book_visit");
+    expect(n.decisions.next_step!.cases.book!.to).toBe("book_visit");
+    expect(() => wf.renameStage(w, "classify", "next_step")).toThrow(/taken/);
+    expect(() => wf.addStage(w, "next_step", "x")).toThrow(/decision/);
+    expect(wf.suggestedStageId(w, "next_step")).toBe("next_step_2");
+    expect(() => wf.renameDecision(w, "next_step", "classify")).toThrow(/taken/);
+    expect(Object.keys(wf.renameDecision(w, "next_step", "route").decisions)).toEqual(["route"]);
+    const gone = wf.removeStage(w, "schedule_visit");
+    expect(Object.keys(gone.decisions.next_step!.cases).sort()).toEqual(["archive", "clarify"]);
+    expect(wf.removeStage(w, "classify").decisions).toEqual({});
+    expect(wf.removeDecision(w, "next_step").decisions).toEqual({});
+    expect(wf.same(w, wf.setCase(w, "next_step", "archive", { meaning: "other", finish: "succeeded" }, "archive"))).toBe(false);
+  });
+
+  it("converts a stage's own routes into the same decision", () => {
+    let w = wf.addStage(wf.emptyWorkflow(), "draft", "a");
+    w = wf.addStage(w, "check", "b");
+    w = wf.connect(w, "draft", "check").workflow;
+    w = wf.setRoute(w, "check", "output.verdict", "fine", { finish: "succeeded" });
+    w = wf.setRoute(w, "check", "output.verdict", "redo", { returnTo: "draft", maxReturns: 2, onLimit: "needs_attention" });
+    const { workflow, id } = wf.convertRoutes(w, "check");
+    expect(workflow.stages.check!.routes).toEqual({});
+    expect(workflow.stages.check!.switchOn).toBe("");
+    expect(workflow.decisions[id]).toEqual({
+      from: "check",
+      field: "verdict",
+      cases: {
+        fine: { meaning: "", to: "", finish: "succeeded", returnTo: "", maxReturns: 0, onLimit: "" },
+        redo: { meaning: "", to: "", finish: "", returnTo: "draft", maxReturns: 2, onLimit: "needs_attention" },
+      },
+    });
+  });
+
+  it("reads a run's frozen definition, choices and skipped stages", () => {
+    const run: wf.Run = {
+      id: "r", fleet: "f", workflow: "Visit requests", status: "succeeded", started: "", round: 1,
+      definition: {
+        name: "Visit requests", entry_stage: "classify",
+        stages: { classify: { agent: "coordinator", prompt: "Decide.", inputs: { request: wf.PAYLOAD } }, schedule_visit: { agent: "coordinator", inputs: { triage: "stages.classify.output" } }, ask_for_details: { agent: "coordinator", inputs: { triage: "stages.classify.output" } } },
+        decisions: { next_step: { from: "classify", field: "next_step", cases: { book: { meaning: "ready", to: "schedule_visit" }, clarify: { to: "ask_for_details" }, again: { return_to: "classify", max_returns: 2, on_limit: "failed" } } } },
+      },
+      current: { classify: 0, schedule_visit: 1 },
+      visits: [
+        { stage: "classify", agent: "coordinator", round: 1, instance: "i1", status: "succeeded", decision: "book" },
+        { stage: "schedule_visit", agent: "coordinator", round: 1, instance: "i2", status: "succeeded" },
+      ],
+      skipped: ["ask_for_details"],
+    };
+    const w = wf.runWorkflow(run);
+    expect(w.stages.classify!.prompt).toBe("Decide.");
+    expect(w.decisions.next_step!.cases.again).toEqual({ meaning: "", to: "", finish: "", returnTo: "classify", maxReturns: 2, onLimit: "failed" });
+    expect(wf.decided(run)).toEqual({ next_step: "book" });
+    expect(wf.stageState(run, "ask_for_details")).toBe("skipped");
+    expect(wf.stageState(run, "schedule_visit")).toBe("succeeded");
+  });
+
+  it("fills in what an older definition leaves out", () => {
+    const w = wf.normalize({ name: "old", entryStage: "a", stages: { a: { agent: "x", inputs: { e: wf.PAYLOAD } } as never } });
+    expect(w.decisions).toEqual({});
+    expect(w.stages.a!.prompt).toBe("");
+  });
+});

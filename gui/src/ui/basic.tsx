@@ -143,6 +143,9 @@ export const TextArea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<H
   );
 });
 
+/** The data- and aria- attributes of an element's props. */
+const passOn = (props: object) => Object.fromEntries(Object.entries(props).filter(([k]) => k.startsWith("data-") || k.startsWith("aria-")));
+
 /** A text field that saves when it is left or on enter, and reverts on escape
  * or a failed save. */
 export function CommitInput({ value, onCommit, validate, multiline, ...rest }: {
@@ -196,7 +199,7 @@ export function CommitInput({ value, onCommit, validate, multiline, ...rest }: {
   };
   return (
     <>
-      {multiline ? <TextArea {...props} rows={5} placeholder={rest.placeholder} disabled={rest.disabled} /> : <Input {...rest} {...props} />}
+      {multiline ? <TextArea {...props} {...passOn(rest)} rows={5} placeholder={rest.placeholder} disabled={rest.disabled} /> : <Input {...rest} {...props} />}
       {problem && <p className="field-error">{problem}</p>}
     </>
   );

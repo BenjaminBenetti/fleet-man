@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BenjaminBenetti/fleet-man/internal/backend"
 	"github.com/BenjaminBenetti/fleet-man/internal/dotfiles"
 	"github.com/BenjaminBenetti/fleet-man/internal/fleet"
 	"github.com/BenjaminBenetti/fleet-man/internal/flog"
@@ -256,18 +257,18 @@ func (s *service) launchWorkflowVisit(r *workflowRun, v *workflowVisit, inst *fl
 	}
 	input := path.Join(dir, "input.json")
 	output := path.Join(dir, "output.json")
-	if err := writeAutomationEventFile(inst, input+".tmp", data); err != nil {
+	briefFile := path.Join(dir, "context.json")
+	ag := r.Agents[v.Agent]
+	prompt, brief := workflowVisitPrompt(r, v, input, output, briefFile)
+	ctxData, err := json.Marshal(workflowContext{Workflow: r.Workflow, Stage: v.Stage, Agent: v.Agent, Round: v.Round, Input: input, Output: output, StageBrief: brief, Prompt: prompt})
+	if err != nil {
+		return err
+	}
+	if err := transferVisitFile(b, inst, input, data); err != nil {
 		return fmt.Errorf("transfer declared inputs: %w", err)
 	}
-	// Some copy backends interpret a directory as a destination folder. Check
-	// both the path type and the delivered bytes before starting any user code.
-	verify := fmt.Sprintf(`set -e
- test -f %[1]s.tmp && test ! -L %[1]s.tmp || exit 1
- test ! -d %[1]s && test ! -L %[1]s || exit 1
- mv -f %[1]s.tmp %[1]s
- printf '%%s  %%s\n' '%[2]x' '%[1]s' | sha256sum -c -`, input, sha256.Sum256(data))
-	if out, err := b.RunScript(inst.ContainerID, verify); err != nil {
-		return fmt.Errorf("transfer declared inputs: could not verify input file: %w: %s", err, strings.TrimSpace(out))
+	if err := transferVisitFile(b, inst, briefFile, ctxData); err != nil {
+		return fmt.Errorf("transfer stage context: %w", err)
 	}
 
 	work, err := b.ExecCommandQuiet(inst.WorkspaceDir, []string{"pwd"}).Cmd.Output()
@@ -275,18 +276,64 @@ func (s *service) launchWorkflowVisit(r *workflowRun, v *workflowVisit, inst *fl
 	if err != nil || !path.IsAbs(cwd) || strings.ContainsRune(cwd, '\n') {
 		return fmt.Errorf("could not resolve instance working directory: %v", err)
 	}
-	ag := r.Agents[v.Agent]
-	prompt := fmt.Sprintf("%s\nWorkflow %q, stage %q, round %d. Read your named inputs at %s. Write one complete JSON object to a temporary sibling of %s and publish it by atomic rename.", r.Prompt, r.Workflow, v.Stage, v.Round, input, output)
-	if st := r.Definition.Stages[v.Stage]; st.SwitchOn != "" {
-		prompt += fmt.Sprintf(" Select the route with the string field %s.", st.SwitchOn)
-	}
 	command := fleet.SubstituteAgentCommand(ag.Command, prompt, ag.SystemPrompt)
 	// Claim inside the session, before user code, to survive daemon loss on
 	// either side of new-session. A claimed command is never launched twice.
-	wrapper := fmt.Sprintf("mkdir %s/claimed || exit; cd %s || exit; export FLEET_WORKFLOW_INPUT=%s FLEET_WORKFLOW_OUTPUT=%s; ( %s\n ); echo $? > %s/exit", dir, dotfiles.ShQuote(cwd), input, output, command, dir)
+	wrapper := fmt.Sprintf("mkdir %s/claimed || exit; cd %s || exit; export FLEET_WORKFLOW_INPUT=%s FLEET_WORKFLOW_OUTPUT=%s FLEET_WORKFLOW_CONTEXT=%s; ( %s\n ); echo $? > %s/exit", dir, dotfiles.ShQuote(cwd), input, output, briefFile, command, dir)
+	if n := len(wrapper); n > maxWorkflowLaunch {
+		return fmt.Errorf("the stage's launch command is %d bytes and tmux takes about %d: shorten this stage's instructions, its decision's meanings, the trigger's prompt or the agent's system prompt", n, maxWorkflowLaunch)
+	}
 	script := buildAgentLaunchScript(session, wrapper)
 	if out, err := b.RunScript(inst.ContainerID, script); err != nil {
 		return fmt.Errorf("launch stage: %w: %s", err, strings.TrimSpace(out))
+	}
+	return nil
+}
+
+// tmux refuses a new-session command of more than about 16 KiB.
+const maxWorkflowLaunch = 15000
+
+// workflowContext is context.json: what a visit is told, for agent commands
+// that do not take ${PROMPT}. The named inputs stay in input.json.
+type workflowContext struct {
+	Workflow string `json:"workflow"`
+	Stage    string `json:"stage"`
+	Agent    string `json:"agent"`
+	Round    int    `json:"round"`
+	Input    string `json:"input"`
+	Output   string `json:"output"`
+	fleet.StageBrief
+	// Prompt is the whole task given as ${PROMPT}.
+	Prompt string `json:"prompt"`
+}
+
+// workflowVisitPrompt is the task of a visit: the trigger's prompt, where its
+// inputs are and its result goes, then the stage's own instructions and, for
+// a stage whose result decides, the cases and what each does. Everything comes
+// from the run's frozen definition; the agent's system prompt is apart.
+func workflowVisitPrompt(r *workflowRun, v *workflowVisit, input, output, briefFile string) (string, fleet.StageBrief) {
+	prompt := fmt.Sprintf("%s\nWorkflow %q, stage %q, round %d. Read your named inputs at %s. Write one complete JSON object to a temporary sibling of %s and publish it by atomic rename.", r.Prompt, r.Workflow, v.Stage, v.Round, input, output)
+	brief := r.Definition.Brief(v.Stage)
+	if text := brief.Text(); text != "" {
+		prompt += "\n\n" + text + "\n\n(" + briefFile + " holds these instructions as JSON.)"
+	}
+	return prompt, brief
+}
+
+// transferVisitFile puts data at file in the instance. Some copy backends
+// interpret a directory as a destination folder. Check both the path type and
+// the delivered bytes before starting any user code.
+func transferVisitFile(b backend.Backend, inst *fleet.Instance, file string, data []byte) error {
+	if err := writeAutomationEventFile(inst, file+".tmp", data); err != nil {
+		return err
+	}
+	verify := fmt.Sprintf(`set -e
+ test -f %[1]s.tmp && test ! -L %[1]s.tmp || exit 1
+ test ! -d %[1]s && test ! -L %[1]s || exit 1
+ mv -f %[1]s.tmp %[1]s
+ printf '%%s  %%s\n' '%[2]x' '%[1]s' | sha256sum -c -`, file, sha256.Sum256(data))
+	if out, err := b.RunScript(inst.ContainerID, verify); err != nil {
+		return fmt.Errorf("could not verify %s: %w: %s", path.Base(file), err, strings.TrimSpace(out))
 	}
 	return nil
 }

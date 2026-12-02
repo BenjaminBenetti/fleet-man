@@ -1,0 +1,44 @@
+name: Visit requests
+entry_stage: classify
+
+stages:
+  classify:
+    agent: coordinator
+    prompt: |
+      Read the visitor's request and decide what should happen with it.
+      Book it only when it gives both an address and a date range.
+    inputs:
+      request: run.trigger_payload
+
+  schedule_visit:
+    agent: coordinator
+    prompt: |
+      Propose two visit slots inside the visitor's date range and draft a
+      confirmation that repeats the address.
+    inputs:
+      request: run.trigger_payload
+      triage: stages.classify.output
+
+  ask_for_details:
+    agent: coordinator
+    prompt: |
+      Write a short, friendly reply that asks only for what is missing:
+      the address, the dates, or both.
+    inputs:
+      request: run.trigger_payload
+      triage: stages.classify.output
+
+decisions:
+  next_step:
+    from: classify
+    field: next_step
+    cases:
+      book:
+        meaning: The request has an address and a date range we can work with.
+        to: schedule_visit
+      clarify:
+        meaning: The visitor wants a visit, but the address or the dates are missing.
+        to: ask_for_details
+      archive:
+        meaning: Spam, an unsubscribe, or nothing we need to act on.
+        finish: succeeded

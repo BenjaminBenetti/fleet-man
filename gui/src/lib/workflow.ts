@@ -2,7 +2,7 @@
 // (internal/tui/workflow_controls.go, workflow_graph.go). The daemon checks
 // the whole definition; these rules keep the editor from offering what it
 // would refuse.
-import type { Workflow, WorkflowRoute, WorkflowStage } from "../api/proto.gen";
+import type { Workflow, WorkflowCase, WorkflowDecision, WorkflowRoute, WorkflowStage } from "../api/proto.gen";
 
 export const PAYLOAD = "run.trigger_payload";
 export const STAGE_ID = /^[a-zA-Z_][a-zA-Z0-9_-]*$/;
@@ -23,14 +23,32 @@ export function sourceStage(source: string): { kind: "payload" | "stage" | "prev
 export const clone = <T>(v: T): T => structuredClone(v);
 
 export function emptyWorkflow(name = ""): Workflow {
-  return { name, entryStage: "", stages: {} };
+  return { name, entryStage: "", stages: {}, decisions: {} };
 }
 
 export function newStage(agent: string): WorkflowStage {
-  return { agent, inputs: {}, returnInputs: {}, switchOn: "", routes: {} };
+  return { agent, prompt: "", inputs: {}, returnInputs: {}, switchOn: "", routes: {} };
 }
 
-/** A stage and everything it waits for. */
+/** What a case does: run a stage, finish the run, or go back a bounded number
+ * of times. */
+export type CaseAction = "to" | "finish" | "return";
+export const actionOf = (c: WorkflowCase): CaseAction => (c.to ? "to" : c.returnTo ? "return" : "finish");
+
+/** The decision on a stage's result. */
+export const decisionAfter = (w: Workflow, stage: string): string | undefined => Object.keys(w.decisions).sort().find((d) => w.decisions[d]!.from === stage);
+
+/** The decision whose cases lead to a stage, and those cases. */
+export function guardOf(w: Workflow, stage: string): { decision: string; cases: string[] } | undefined {
+  for (const d of Object.keys(w.decisions).sort()) {
+    const cases = Object.keys(w.decisions[d]!.cases).sort().filter((v) => w.decisions[d]!.cases[v]!.to === stage);
+    if (cases.length) return { decision: d, cases };
+  }
+  return undefined;
+}
+
+/** A stage and everything it waits for, the stage that decides whether it runs
+ * included. */
 export function ancestors(w: Workflow, id: string): Set<string> {
   const out = new Set<string>();
   const visit = (s: string) => {
@@ -40,13 +58,17 @@ export function ancestors(w: Workflow, id: string): Set<string> {
       const { kind, stage } = sourceStage(src);
       if (kind === "stage") visit(stage);
     }
+    const g = guardOf(w, s);
+    if (g) visit(w.decisions[g.decision]!.from);
   };
   visit(id);
   return out;
 }
 
-/** The stages level by level: a stage is one below the last one it reads. */
-export function levels(w: Workflow): string[][] {
+/** Stages and decisions column by column, as the graph draws them: a stage is
+ * right of what it reads, a decision right of its stage, and a stage a
+ * decision leads to right of that decision. */
+export function graphLevels(w: Workflow): string[][] {
   const depth = new Map<string, number>();
   const busy = new Set<string>();
   const of = (s: string): number => {
@@ -55,17 +77,31 @@ export function levels(w: Workflow): string[][] {
     if (busy.has(s)) return 0;
     busy.add(s);
     let d = 0;
-    for (const src of Object.values(w.stages[s]?.inputs ?? {})) {
-      const { kind, stage } = sourceStage(src);
-      if (kind === "stage" && w.stages[stage]) d = Math.max(d, of(stage) + 1);
+    const dec = w.decisions[s];
+    if (dec) {
+      if (w.stages[dec.from]) d = of(dec.from) + 1;
+    } else {
+      for (const src of Object.values(w.stages[s]?.inputs ?? {})) {
+        const { kind, stage } = sourceStage(src);
+        if (kind === "stage" && w.stages[stage]) d = Math.max(d, of(stage) + 1);
+      }
+      const g = guardOf(w, s);
+      if (g) d = Math.max(d, of(g.decision) + 1);
     }
     busy.delete(s);
     depth.set(s, d);
     return d;
   };
   const out: string[][] = [];
-  for (const s of Object.keys(w.stages).sort()) (out[of(s)] ??= []).push(s);
+  for (const s of [...Object.keys(w.stages), ...Object.keys(w.decisions)].sort()) (out[of(s)] ??= []).push(s);
   return out.map((l) => l ?? []);
+}
+
+/** The stages level by level: a stage is one below the last one it reads. */
+export function levels(w: Workflow): string[][] {
+  return graphLevels(w)
+    .map((l) => l.filter((id) => w.stages[id]))
+    .filter((l) => l.length);
 }
 
 /** The stages that start with the run: they read no other stage's result. */
@@ -85,10 +121,29 @@ export function returnTargets(w: Workflow, from: string): string[] {
   return stageOrder(w).filter((s) => s !== from && up.has(s));
 }
 
+/** The stages a case of a decision may run: after its stage, and not
+ * already led to by another decision. */
+export function forwardTargets(w: Workflow, decision: string): string[] {
+  const d = w.decisions[decision];
+  if (!d) return [];
+  const up = ancestors(w, d.from);
+  return stageOrder(w).filter((s) => s !== w.entryStage && !up.has(s) && (guardOf(w, s)?.decision ?? decision) === decision);
+}
+
+/** The stages a case of a decision may go back to: its stage or one before. */
+export const decisionReturnTargets = (w: Workflow, decision: string): string[] => {
+  const d = w.decisions[decision];
+  if (!d) return [];
+  const up = ancestors(w, d.from);
+  return stageOrder(w).filter((s) => up.has(s));
+};
+
+const taken = (w: Workflow) => (x: string) => !!w.stages[x] || !!w.decisions[x];
+
 export function suggestedStageId(w: Workflow, agent: string): string {
   let id = agent.replace(/[^A-Za-z0-9_-]/g, "_");
   if (!STAGE_ID.test(id)) id = `stage_${id}`;
-  return unique(id, (x) => !!w.stages[x]);
+  return unique(id, taken(w));
 }
 
 export function inputNameFor(s: WorkflowStage, source: string): string {
@@ -117,6 +172,7 @@ export function stageOf(w: Workflow, id: string): WorkflowStage {
 export function addStage(w: Workflow, id: string, agent: string): Workflow {
   if (!STAGE_ID.test(id)) throw new EditError("Use letters, digits, underscores or hyphens for the stage ID, starting with a letter or underscore");
   if (w.stages[id]) throw new EditError(`stage ${id} already exists`);
+  if (w.decisions[id]) throw new EditError(`a decision is called ${id}`);
   return edit(w, (n) => {
     const first = Object.keys(n.stages).length === 0;
     n.stages[id] = newStage(agent);
@@ -196,17 +252,8 @@ export function removeRoute(w: Workflow, stage: string, value: string): Workflow
   });
 }
 
-/** approve finishes the run, reject sends the result back for revision. */
-export function reviewPreset(w: Workflow, stage: string, returnTo: string, maxReturns: number): Workflow {
-  if (Object.keys(stageOf(w, stage).routes).length) throw new EditError("choose an earlier stage for this new decision");
-  let n = setRoute(w, stage, "output.decision", "approve", { finish: "succeeded" });
-  n = setRoute(n, stage, "output.decision", "reject", { returnTo, maxReturns, onLimit: "needs_attention" });
-  const target = n.stages[returnTo]!;
-  if (Object.values(target.returnInputs).includes(previousRef(stage))) return n;
-  return bind(n, returnTo, inputNameFor(target, stage), previousRef(stage));
-}
-
-/** Removes a stage and everything that reads or returns to it. */
+/** Removes a stage and everything that reads or returns to it, the decision
+ * on its result and the cases that lead to it. */
 export function removeStage(w: Workflow, id: string): Workflow {
   return edit(w, (n) => {
     delete n.stages[id];
@@ -216,6 +263,10 @@ export function removeStage(w: Workflow, id: string): Workflow {
       for (const [v, r] of Object.entries(s.routes)) if (r.returnTo === id) delete s.routes[v];
       if (!Object.keys(s.routes).length) s.switchOn = "";
     }
+    for (const [d, dec] of Object.entries(n.decisions)) {
+      if (dec.from === id) delete n.decisions[d];
+      else for (const [v, c] of Object.entries(dec.cases)) if (c.to === id || c.returnTo === id) delete dec.cases[v];
+    }
     if (n.entryStage === id) n.entryStage = stageOrder(n)[0] ?? "";
   });
 }
@@ -223,7 +274,7 @@ export function removeStage(w: Workflow, id: string): Workflow {
 export function renameStage(w: Workflow, from: string, to: string): Workflow {
   if (from === to) return w;
   if (!STAGE_ID.test(to)) throw new EditError("Use letters, digits, underscores or hyphens for the stage ID, starting with a letter or underscore");
-  if (w.stages[to]) throw new EditError(`stage ${to} already exists`);
+  if (w.stages[to] || w.decisions[to]) throw new EditError(`${to} is already taken`);
   return edit(w, (n) => {
     const stages: Workflow["stages"] = {};
     for (const [id, s] of Object.entries(n.stages)) {
@@ -233,17 +284,168 @@ export function renameStage(w: Workflow, from: string, to: string): Workflow {
       stages[id === from ? to : id] = s;
     }
     n.stages = stages;
+    for (const d of Object.values(n.decisions)) {
+      if (d.from === from) d.from = to;
+      for (const c of Object.values(d.cases)) {
+        if (c.to === from) c.to = to;
+        if (c.returnTo === from) c.returnTo = to;
+      }
+    }
     if (n.entryStage === from) n.entryStage = to;
   });
 }
 
 export const setAgent = (w: Workflow, id: string, agent: string) => edit(w, (n) => void (n.stages[id]!.agent = agent));
 export const setEntry = (w: Workflow, id: string) => edit(w, (n) => void (n.entryStage = id));
+/** Sets a stage's own instructions. */
+export const setPrompt = (w: Workflow, id: string, prompt: string) => edit(w, (n) => void (stageOf(n, id).prompt = prompt.trim() ? prompt : ""));
+
+// ---- decisions -------------------------------------------------------------------
+
+/** The field of a stage's result a decision reads: a name, or a dotted path. */
+export const FIELD = /^[A-Za-z_][A-Za-z0-9_-]*(\.[A-Za-z_][A-Za-z0-9_-]*)*$/;
+export const MAX_CASE_VALUE = 64;
+export const MAX_MEANING = 1024;
+export const MAX_PROMPT = 8192;
+export const MAX_CASES = 16;
+
+export function decisionOf(w: Workflow, id: string): WorkflowDecision {
+  const d = w.decisions[id];
+  if (!d) throw new EditError(`decision ${id} no longer exists`);
+  return d;
+}
+
+/** Adds a decision on a stage's result, with no cases yet. */
+export function addDecision(w: Workflow, from: string): { workflow: Workflow; id: string } {
+  stageOf(w, from);
+  const have = decisionAfter(w, from);
+  if (have) throw new EditError(`${from}'s result is already decided by ${have}: add a case to it`);
+  if (Object.keys(w.stages[from]!.routes).length) throw new EditError(`${from} has routes of its own: convert them to a decision`);
+  const id = unique("next_step", taken(w));
+  return { workflow: edit(w, (n) => void (n.decisions[id] = { from, field: "next_step", cases: {} })), id };
+}
+
+export function renameDecision(w: Workflow, from: string, to: string): Workflow {
+  if (from === to) return w;
+  if (!STAGE_ID.test(to)) throw new EditError("Use letters, digits, underscores or hyphens for the decision ID, starting with a letter or underscore");
+  if (w.stages[to] || w.decisions[to]) throw new EditError(`${to} is already taken`);
+  decisionOf(w, from);
+  return edit(w, (n) => {
+    n.decisions = Object.fromEntries(Object.entries(n.decisions).map(([id, d]) => [id === from ? to : id, d]));
+  });
+}
+
+/** Moves a decision to another stage's result: cases that would run a stage
+ * before it are kept but flagged by the daemon until they are changed. */
+export function setDecisionFrom(w: Workflow, id: string, from: string): Workflow {
+  stageOf(w, from);
+  const other = decisionAfter(w, from);
+  if (other && other !== id) throw new EditError(`${from}'s result is already decided by ${other}`);
+  if (Object.keys(w.stages[from]!.routes).length) throw new EditError(`${from} has routes of its own: convert them to a decision`);
+  return edit(w, (n) => void (decisionOf(n, id).from = from));
+}
+
+export function setField(w: Workflow, id: string, field: string): Workflow {
+  const f = field.trim().replace(/^output\./, "");
+  if (!FIELD.test(f)) throw new EditError("Use a field name like next_step, or a path like triage.next_step");
+  return edit(w, (n) => void (decisionOf(n, id).field = f));
+}
+
+/** Why a value cannot be a case, or "". */
+export function caseValueProblem(d: WorkflowDecision, value: string, was?: string): string {
+  if (!value.trim()) return "Enter the value the agent writes";
+  if (value !== value.trim()) return "Remove the spaces around the value";
+  if (new TextEncoder().encode(value).length > MAX_CASE_VALUE) return `Keep it to ${MAX_CASE_VALUE} bytes`;
+  if (/\p{Cc}/u.test(value)) return "Use printable text";
+  if (value !== was && Object.hasOwn(d.cases, value)) return `There is already a case "${value}"`;
+  return "";
+}
+
+/** A case doing what `c` says, and nothing else. */
+export function caseOf(c: Partial<WorkflowCase>): WorkflowCase {
+  const meaning = c.meaning ?? "";
+  if (c.to) return { meaning, to: c.to, finish: "", returnTo: "", maxReturns: 0, onLimit: "" };
+  if (c.returnTo) return { meaning, to: "", finish: "", returnTo: c.returnTo, maxReturns: c.maxReturns ?? 2, onLimit: c.onLimit || "needs_attention" };
+  return { meaning, to: "", finish: c.finish || "succeeded", returnTo: "", maxReturns: 0, onLimit: "" };
+}
+
+/** Adds a case, or changes the one called `was`. A case that runs a stage
+ * gives that stage the deciding stage's result when it has none, so it can
+ * act on it; one that goes back gives its stage the result as feedback when
+ * `feedback` is set. */
+export function setCase(w: Workflow, id: string, value: string, c: Partial<WorkflowCase>, was?: string, feedback = false): Workflow {
+  const d = decisionOf(w, id);
+  const problem = caseValueProblem(d, value, was);
+  if (problem) throw new EditError(problem);
+  if (was === undefined && Object.keys(d.cases).length >= MAX_CASES) throw new EditError(`A decision has at most ${MAX_CASES} cases`);
+  const next = caseOf(c);
+  if (new TextEncoder().encode(next.meaning).length > MAX_MEANING) throw new EditError(`Keep the meaning to ${MAX_MEANING} bytes`);
+  if (next.returnTo && !(Number.isInteger(next.maxReturns) && next.maxReturns > 0 && next.maxReturns <= 2147483647)) throw new EditError("Maximum returns must be a positive integer");
+  if (next.to) {
+    if (!w.stages[next.to]) throw new EditError(`stage ${next.to} no longer exists`);
+    const changed = was === undefined || d.cases[was]?.to !== next.to;
+    if (changed && !forwardTargets(w, id).includes(next.to)) throw new EditError(`${next.to} cannot follow this decision: choose a stage after ${d.from} that no other decision leads to, or go back to it instead`);
+  }
+  let n = edit(w, (x) => {
+    const dec = x.decisions[id]!;
+    if (was !== undefined && was !== value) {
+      dec.cases = Object.fromEntries(Object.entries(dec.cases).map(([v, k]) => [v === was ? value : v, k]));
+    }
+    dec.cases[value] = next;
+  });
+  if (next.to) {
+    const target = n.stages[next.to]!;
+    if (!Object.values(target.inputs).includes(stageRef(d.from))) n = bind(n, next.to, inputNameFor(target, d.from), stageRef(d.from));
+  }
+  if (next.returnTo && feedback) {
+    const target = n.stages[next.returnTo]!;
+    if (!Object.values(target.returnInputs).includes(previousRef(d.from))) n = bind(n, next.returnTo, inputNameFor(target, d.from), previousRef(d.from));
+  }
+  return n;
+}
+
+export function removeCase(w: Workflow, id: string, value: string): Workflow {
+  return edit(w, (n) => void delete decisionOf(n, id).cases[value]);
+}
+
+export function removeDecision(w: Workflow, id: string): Workflow {
+  return edit(w, (n) => void delete n.decisions[id]);
+}
+
+/** Turns a stage's own switch_on routes into a decision node that does the
+ * same: same field, values, finishes, returns and limits. */
+export function convertRoutes(w: Workflow, stage: string): { workflow: Workflow; id: string } {
+  const s = stageOf(w, stage);
+  if (!Object.keys(s.routes).length) throw new EditError(`${stage} has no routes`);
+  if (decisionAfter(w, stage)) throw new EditError(`${stage}'s result is already decided`);
+  const id = unique("next_step", taken(w));
+  const workflow = edit(w, (n) => {
+    const st = n.stages[stage]!;
+    n.decisions[id] = {
+      from: stage,
+      field: st.switchOn.replace(/^output\./, ""),
+      cases: Object.fromEntries(Object.entries(st.routes).map(([v, r]) => [v, caseOf({ finish: r.finish, returnTo: r.returnTo, maxReturns: r.maxReturns, onLimit: r.onLimit })])),
+    };
+    st.switchOn = "";
+    st.routes = {};
+  });
+  return { workflow, id };
+}
+
+/** What a case does, in words. */
+export function caseText(d: WorkflowDecision, c: WorkflowCase): string {
+  if (c.to) return `runs ${c.to}`;
+  if (c.returnTo) return `${c.returnTo === d.from ? "runs it again" : `back to ${c.returnTo}`}, at most ${c.maxReturns}×, then ${c.onLimit.replace("_", " ")}`;
+  return `ends the run: ${c.finish.replace("_", " ")}`;
+}
 
 /** Return inputs of stages no decision returns to any more: they make the
  * definition invalid. */
 export function strayReturnInputs(w: Workflow): { stage: string; name: string }[] {
-  const returned = new Set(Object.values(w.stages).flatMap((s) => Object.values(s.routes).map((r) => r.returnTo)));
+  const returned = new Set([
+    ...Object.values(w.stages).flatMap((s) => Object.values(s.routes).map((r) => r.returnTo)),
+    ...Object.values(w.decisions).flatMap((d) => Object.values(d.cases).map((c) => c.returnTo)),
+  ]);
   return Object.entries(w.stages).flatMap(([stage, s]) => (returned.has(stage) ? [] : Object.keys(s.returnInputs).map((name) => ({ stage, name }))));
 }
 
@@ -256,6 +458,9 @@ function canonical(w: Workflow): string {
   return JSON.stringify(sort(w));
 }
 
+const route = (r: Partial<WorkflowRoute>): WorkflowRoute => ({ finish: r.finish ?? "", returnTo: r.returnTo ?? "", maxReturns: r.maxReturns ?? 0, onLimit: r.onLimit ?? "" });
+const kase = (c: Partial<WorkflowCase>): WorkflowCase => ({ meaning: c.meaning ?? "", to: c.to ?? "", ...route(c) });
+
 /** Fills in what a definition leaves out. */
 export function normalize(w: Partial<Workflow>): Workflow {
   return {
@@ -266,12 +471,16 @@ export function normalize(w: Partial<Workflow>): Workflow {
         id,
         {
           agent: s.agent ?? "",
+          prompt: s.prompt ?? "",
           inputs: s.inputs ?? {},
           returnInputs: s.returnInputs ?? {},
           switchOn: s.switchOn ?? "",
-          routes: Object.fromEntries(Object.entries(s.routes ?? {}).map(([v, r]) => [v, { finish: r.finish ?? "", returnTo: r.returnTo ?? "", maxReturns: r.maxReturns ?? 0, onLimit: r.onLimit ?? "" }])),
+          routes: Object.fromEntries(Object.entries(s.routes ?? {}).map(([v, r]) => [v, route(r)])),
         },
       ]),
+    ),
+    decisions: Object.fromEntries(
+      Object.entries(w.decisions ?? {}).map(([id, d]) => [id, { from: d.from ?? "", field: d.field ?? "", cases: Object.fromEntries(Object.entries(d.cases ?? {}).map(([v, c]) => [v, kase(c)])) }]),
     ),
   };
 }
@@ -280,6 +489,7 @@ export function normalize(w: Partial<Workflow>): Workflow {
 
 interface RawStage {
   agent: string;
+  prompt?: string;
   inputs?: Record<string, string>;
   return_inputs?: Record<string, string>;
   switch_on?: string;
@@ -315,13 +525,21 @@ export interface Run {
   finished?: string;
   round: number;
   trigger_payload?: unknown;
-  definition: { name: string; entry_stage: string; stages: Record<string, RawStage> };
+  definition: { name: string; entry_stage: string; stages: Record<string, RawStage>; decisions?: Record<string, RawDecision> };
   current?: Record<string, number>;
   returns?: Record<string, number>;
   visits?: Visit[];
   failure?: string;
   result?: unknown;
   pending_inputs?: Record<string, string[]>;
+  /** Stages a decision ruled out this round. */
+  skipped?: string[];
+}
+
+interface RawDecision {
+  from: string;
+  field: string;
+  cases?: Record<string, { meaning?: string; to?: string; finish?: string; return_to?: string; max_returns?: number; on_limit?: string }>;
 }
 
 /** A run's definition, in the form the editor draws. */
@@ -334,6 +552,7 @@ export function runWorkflow(r: Run): Workflow {
         id,
         {
           agent: s.agent,
+          prompt: s.prompt ?? "",
           inputs: s.inputs ?? {},
           returnInputs: s.return_inputs ?? {},
           switchOn: s.switch_on ?? "",
@@ -341,13 +560,31 @@ export function runWorkflow(r: Run): Workflow {
         },
       ]),
     ),
+    decisions: Object.fromEntries(
+      Object.entries(r.definition.decisions ?? {}).map(([id, d]) => [
+        id,
+        { from: d.from, field: d.field, cases: Object.fromEntries(Object.entries(d.cases ?? {}).map(([v, c]) => [v, kase({ meaning: c.meaning, to: c.to, finish: c.finish, returnTo: c.return_to, maxReturns: c.max_returns, onLimit: c.on_limit })])) },
+      ]),
+    ),
   });
 }
 
+/** The case each decision took in a run's current round. */
+export function decided(r: Run): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [id, d] of Object.entries(r.definition.decisions ?? {})) {
+    const at = r.current?.[d.from];
+    const v = at === undefined ? undefined : r.visits?.[at];
+    if (v?.status === "succeeded" && v.decision) out[id] = v.decision;
+  }
+  return out;
+}
+
 /** The state a stage is drawn in. */
-export function stageState(r: Run, stage: string): Visit["status"] | "waiting" | "" {
+export function stageState(r: Run, stage: string): Visit["status"] | "waiting" | "skipped" | "" {
   const at = r.current?.[stage];
   if (at !== undefined) return r.visits?.[at]?.status ?? "";
+  if (r.skipped?.includes(stage)) return "skipped";
   if (r.status === "running" && r.pending_inputs?.[stage]) return "waiting";
   return "";
 }

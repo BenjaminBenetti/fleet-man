@@ -103,6 +103,20 @@ FLEET_GUI_APP=$PWD/gui/dist FLEET_ELECTRON=$PWD/gui/node_modules/.bin/electron g
 The Electron version is in `gui/package.json` and, with the checksums of its
 downloads, in `internal/gui/electron`; a test keeps the two equal.
 
+### The renderer in a browser
+
+`TestEditorDemo` (`internal/gui/bridge/editor_demo_test.go`) serves the built
+renderer to an ordinary browser, talking to the real bridge over a stand-in
+daemon with made-up state: no fleetd, instances or agents. It is skipped unless
+`FLEET_GUI_DEMO` names a folder and `FLEET_GUI_DEMO_APP` the build
+(`gui/dist/renderer`); it writes the page's address to `url` there, waits for a
+file `done`, then writes the fleet's saved workflows to `saved.json`. Drive it
+by hand or from a browser script, for example in a throwaway
+`mcr.microsoft.com/playwright` container. `FLEET_GUI_DEMO_RUNS` serves run
+snapshots, such as those `FLEET_WORKFLOW_E2E_RUNS` makes
+`TestWorkflowDecisionLaunchesOnlyTheChosenBranch` write, and
+`FLEET_WORKFLOW_E2E_DEFINITION` makes that test run a `saved.json` workflow.
+
 ### Plugins
 
 `internal/gui/plugins` watches `~/.fleet/plugins`, bundles each plugin with

@@ -270,6 +270,23 @@ func (b *Bridge) registerAutomation() {
 		}
 		return map[string]string{"error": ""}, nil
 	})
+	// workflow.brief is what each visit of a stage of a draft is told besides
+	// where its inputs are: the stage's instructions and its decision's cases.
+	b.on("workflow.brief", func(_ *Call, raw json.RawMessage) (any, error) {
+		var p struct {
+			Item  json.RawMessage `json:"item"`
+			Stage string          `json:"stage"`
+		}
+		if err := bind(raw, &p); err != nil {
+			return nil, err
+		}
+		draft, err := decodeWorkflow(p.Item)
+		if err != nil {
+			return nil, err
+		}
+		brief := draft.Brief(p.Stage)
+		return map[string]any{"text": brief.Text(), "brief": brief}, nil
+	})
 	b.on("workflow.parse", func(_ *Call, raw json.RawMessage) (any, error) {
 		var p struct {
 			YAML string `json:"yaml"`

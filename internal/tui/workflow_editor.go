@@ -302,12 +302,19 @@ func (p *fleetPage) updateWorkflowEditor(m *model, msg tea.Msg) tea.Cmd {
 				options = append(options, action.label)
 			}
 			return e.form("actions", choose("Actions for "+e.selected, options))
-		case "D":
+		case "D", "r", "f":
+			// A decision node is edited in the GUI or as YAML; keep it whole.
+			if d, _, ok := e.draft.DecisionAfter(e.selected); ok {
+				e.message = "Decision " + d + " routes on " + e.selected + ": edit it in fleet gui or with fleet workflow apply"
+				return nil
+			}
+			switch key.String() {
+			case "r":
+				return e.decisionFields(loopRule)
+			case "f":
+				return e.decisionFields(finishRule)
+			}
 			return e.openDecision()
-		case "r":
-			return e.decisionFields(loopRule)
-		case "f":
-			return e.decisionFields(finishRule)
 		case "w":
 			names := slices.AppendSeq([]string{}, maps.Keys(stage.Inputs))
 			names = slices.AppendSeq(names, maps.Keys(stage.ReturnInputs))
@@ -467,28 +474,7 @@ func (e *workflowEditor) applyEdit() error {
 			}
 		}
 	case "delete":
-		delete(e.draft.Stages, id)
-		for other, t := range e.draft.Stages {
-			for k, ref := range t.Inputs {
-				if ref == "stages."+id+".output" {
-					delete(t.Inputs, k)
-				}
-			}
-			for k, ref := range t.ReturnInputs {
-				if ref == "previous."+id+".output" {
-					delete(t.ReturnInputs, k)
-				}
-			}
-			for k, r := range t.Routes {
-				if r.ReturnTo == id {
-					delete(t.Routes, k)
-				}
-			}
-			if len(t.Routes) == 0 {
-				t.SwitchOn = ""
-			}
-			e.draft.Stages[other] = t
-		}
+		e.draft = e.draft.WithoutStage(id)
 		e.selected = ""
 		if ids := workflowStageOrder(e.draft); len(ids) > 0 {
 			e.selected = ids[0]

@@ -1773,6 +1773,22 @@ export interface Workflow {
   name: string;
   entryStage: string;
   stages: Record<string, WorkflowStage>;
+  decisions: Record<string, WorkflowDecision>;
+}
+
+export interface WorkflowCase {
+  meaning: string;
+  to: string;
+  finish: string;
+  returnTo: string;
+  maxReturns: number;
+  onLimit: string;
+}
+
+export interface WorkflowDecision {
+  from: string;
+  field: string;
+  cases: Record<string, WorkflowCase>;
 }
 
 export interface WorkflowRoute {
@@ -1799,6 +1815,7 @@ export interface WorkflowStage {
   returnInputs: Record<string, string>;
   switchOn: string;
   routes: Record<string, WorkflowRoute>;
+  prompt: string;
 }
 
 export interface UnaryMethods {

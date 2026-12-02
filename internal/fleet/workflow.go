@@ -8,21 +8,30 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
 )
 
-// A stage's named inputs are its forward edges. Returns are the only cycles.
-// Stages start when their inputs are there: the entry stage, and those that only
-// read the trigger payload, start with the run.
+// A stage's named inputs are its forward edges, and so is a decision's way to
+// the stage a case names. Returns are the only cycles. Stages start when their
+// inputs are there: the entry stage, and those that only read the trigger
+// payload, start with the run. A stage a decision leads to waits for that
+// decision, and runs only when it is chosen.
 type Workflow struct {
-	Name       string                   `json:"name" yaml:"name"`
-	EntryStage string                   `json:"entry_stage" yaml:"entry_stage"`
-	Stages     map[string]WorkflowStage `json:"stages" yaml:"stages"`
+	Name       string                      `json:"name" yaml:"name"`
+	EntryStage string                      `json:"entry_stage" yaml:"entry_stage"`
+	Stages     map[string]WorkflowStage    `json:"stages" yaml:"stages"`
+	Decisions  map[string]WorkflowDecision `json:"decisions,omitempty" yaml:"decisions,omitempty"`
 }
 
 type WorkflowStage struct {
-	Agent        string                   `json:"agent" yaml:"agent"`
+	Agent string `json:"agent" yaml:"agent"`
+	// Prompt is this stage's own instructions, added to the task of each of its
+	// visits. It is the workflow's, not the agent's: two stages run by one agent
+	// may say different things, and the agent's system prompt stays as it is.
+	Prompt       string                   `json:"prompt,omitempty" yaml:"prompt,omitempty"`
 	Inputs       map[string]string        `json:"inputs" yaml:"inputs"`
 	ReturnInputs map[string]string        `json:"return_inputs,omitempty" yaml:"return_inputs,omitempty"`
 	SwitchOn     string                   `json:"switch_on,omitempty" yaml:"switch_on,omitempty"`
@@ -35,6 +44,39 @@ type WorkflowRoute struct {
 	MaxReturns ReturnLimit `json:"max_returns,omitempty" yaml:"max_returns,omitempty"`
 	OnLimit    string      `json:"on_limit,omitempty" yaml:"on_limit,omitempty"`
 }
+
+// A WorkflowDecision routes a run on one string field of a stage's result:
+// each visit of that stage takes exactly one of its cases. The agent of that
+// stage is told the cases, what each means and what each does.
+type WorkflowDecision struct {
+	// From is the stage whose result decides.
+	From string `json:"from" yaml:"from"`
+	// Field is the path of the string field in that result, like next_step or
+	// triage.next_step.
+	Field string                  `json:"field" yaml:"field"`
+	Cases map[string]WorkflowCase `json:"cases" yaml:"cases"`
+}
+
+// A WorkflowCase does exactly one thing: runs the stage To, finishes the run,
+// or sends it back to an earlier stage a bounded number of times.
+type WorkflowCase struct {
+	// Meaning tells the deciding agent when to choose this case.
+	Meaning    string      `json:"meaning,omitempty" yaml:"meaning,omitempty"`
+	To         string      `json:"to,omitempty" yaml:"to,omitempty"`
+	Finish     string      `json:"finish,omitempty" yaml:"finish,omitempty"`
+	ReturnTo   string      `json:"return_to,omitempty" yaml:"return_to,omitempty"`
+	MaxReturns ReturnLimit `json:"max_returns,omitempty" yaml:"max_returns,omitempty"`
+	OnLimit    string      `json:"on_limit,omitempty" yaml:"on_limit,omitempty"`
+}
+
+// Bounds on what a launch carries. tmux refuses a session command of more than
+// about 16 KiB, which holds the agent's system prompt as well.
+const (
+	MaxStagePromptLen = 8 << 10
+	MaxCaseMeaningLen = 1 << 10
+	MaxCaseValueLen   = 64
+	MaxDecisionCases  = 16
+)
 
 type ReturnLimit int32
 
@@ -76,7 +118,8 @@ func WorkflowSource(ref, scope string) (string, bool) {
 	return p[1], true
 }
 
-// Ancestors follows the current-submission edges, including the stage itself.
+// Ancestors follows the current-submission edges, including the stage itself
+// and, for a stage a decision leads to, the stage that decides.
 func (w Workflow) Ancestors(id string) map[string]bool {
 	seen := map[string]bool{}
 	var visit func(string)
@@ -90,10 +133,41 @@ func (w Workflow) Ancestors(id string) map[string]bool {
 				visit(src)
 			}
 		}
+		if d, _, ok := w.Guard(id); ok {
+			visit(w.Decisions[d].From)
+		}
 	}
 	visit(id)
 	return seen
 }
+
+// DecisionAfter is the decision that reads a stage's result.
+func (w Workflow) DecisionAfter(stage string) (string, WorkflowDecision, bool) {
+	for _, id := range slices.Sorted(maps.Keys(w.Decisions)) {
+		if d := w.Decisions[id]; d.From == stage {
+			return id, d, true
+		}
+	}
+	return "", WorkflowDecision{}, false
+}
+
+// Guard is the decision whose cases lead to a stage, and those cases, sorted.
+func (w Workflow) Guard(stage string) (string, []string, bool) {
+	for _, id := range slices.Sorted(maps.Keys(w.Decisions)) {
+		var cases []string
+		for _, value := range slices.Sorted(maps.Keys(w.Decisions[id].Cases)) {
+			if w.Decisions[id].Cases[value].To == stage {
+				cases = append(cases, value)
+			}
+		}
+		if len(cases) > 0 {
+			return id, cases, true
+		}
+	}
+	return "", nil, false
+}
+
+var decisionField = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]*(\.[A-Za-z_][A-Za-z0-9_-]*)*$`)
 
 func (w Workflow) Validate(agents []Agent) error {
 	if strings.TrimSpace(w.Name) == "" || w.Name != strings.TrimSpace(w.Name) {
@@ -102,8 +176,38 @@ func (w Workflow) Validate(agents []Agent) error {
 	if len(w.Stages) > maxAutomationListLen {
 		return fmt.Errorf("too many stages")
 	}
+	if len(w.Decisions) > maxAutomationListLen {
+		return fmt.Errorf("too many decisions")
+	}
 	if _, ok := w.Stages[w.EntryStage]; !ok {
 		return fmt.Errorf("unknown entry_stage %q", w.EntryStage)
+	}
+	// The decision edges count as dependencies below: check their ends first.
+	guards := map[string]string{}
+	for _, id := range slices.Sorted(maps.Keys(w.Decisions)) {
+		d := w.Decisions[id]
+		if !workflowID.MatchString(id) {
+			return fmt.Errorf("invalid decision id %q", id)
+		}
+		if _, clash := w.Stages[id]; clash {
+			return fmt.Errorf("decision %s has the id of a stage: give it another", id)
+		}
+		if _, ok := w.Stages[d.From]; !ok {
+			return fmt.Errorf("decision %s: unknown stage %q to decide on", id, d.From)
+		}
+		for _, value := range slices.Sorted(maps.Keys(d.Cases)) {
+			to := d.Cases[value].To
+			if to == "" {
+				continue
+			}
+			if _, ok := w.Stages[to]; !ok {
+				return fmt.Errorf("decision %s case %s: unknown stage %q", id, value, to)
+			}
+			if other, ok := guards[to]; ok && other != id {
+				return fmt.Errorf("stage %s is the destination of decisions %s and %s: only one decision may lead to a stage", to, other, id)
+			}
+			guards[to] = id
+		}
 	}
 	targets := map[string]bool{}
 	for _, id := range slices.Sorted(maps.Keys(w.Stages)) {
@@ -114,7 +218,11 @@ func (w Workflow) Validate(agents []Agent) error {
 		if _, ok := FindAgent(agents, st.Agent); !ok {
 			return fmt.Errorf("stage %s: unknown agent %q", id, st.Agent)
 		}
-		connected := id == w.EntryStage
+		if len(st.Prompt) > MaxStagePromptLen {
+			return fmt.Errorf("stage %s: instructions are %d bytes, more than %d", id, len(st.Prompt), MaxStagePromptLen)
+		}
+		_, guarded := guards[id]
+		connected := id == w.EntryStage || guarded
 		for k, ref := range st.Inputs {
 			connected = true
 			if strings.TrimSpace(k) == "" {
@@ -175,9 +283,137 @@ func (w Workflow) Validate(agents []Agent) error {
 			}
 		}
 	}
+	if err := w.validateDecisions(targets); err != nil {
+		return err
+	}
 	for id, st := range w.Stages {
 		if len(st.ReturnInputs) > 0 && !targets[id] {
 			return fmt.Errorf("stage %s declares return_inputs without a return route", id)
+		}
+	}
+	return w.validateBranches()
+}
+
+func (w Workflow) validateDecisions(targets map[string]bool) error {
+	decided := map[string]string{}
+	for _, id := range slices.Sorted(maps.Keys(w.Decisions)) {
+		d := w.Decisions[id]
+		if other, ok := decided[d.From]; ok {
+			return fmt.Errorf("decisions %s and %s both decide on %s: give it one decision with more cases", other, id, d.From)
+		}
+		decided[d.From] = id
+		if st := w.Stages[d.From]; st.SwitchOn != "" || len(st.Routes) > 0 {
+			return fmt.Errorf("stage %s has switch_on routes and decision %s: move its routes into the decision's cases", d.From, id)
+		}
+		if !decisionField.MatchString(d.Field) {
+			return fmt.Errorf("decision %s: field %q must name a field of %s's result, like next_step", id, d.Field, d.From)
+		}
+		if len(d.Cases) == 0 {
+			return fmt.Errorf("decision %s needs at least one case", id)
+		}
+		if len(d.Cases) > MaxDecisionCases {
+			return fmt.Errorf("decision %s has %d cases, more than %d", id, len(d.Cases), MaxDecisionCases)
+		}
+		anc := w.Ancestors(d.From)
+		for _, value := range slices.Sorted(maps.Keys(d.Cases)) {
+			c := d.Cases[value]
+			if err := caseValueError(value); err != "" {
+				return fmt.Errorf("decision %s: case %q %s", id, value, err)
+			}
+			if len(c.Meaning) > MaxCaseMeaningLen {
+				return fmt.Errorf("decision %s case %s: meaning is %d bytes, more than %d", id, value, len(c.Meaning), MaxCaseMeaningLen)
+			}
+			actions := 0
+			for _, set := range []bool{c.To != "", c.Finish != "", c.ReturnTo != ""} {
+				if set {
+					actions++
+				}
+			}
+			if actions != 1 {
+				return fmt.Errorf("decision %s case %s: choose one thing it does: go to a stage, finish the run or return to an earlier stage", id, value)
+			}
+			if c.ReturnTo == "" && (c.MaxReturns != 0 || c.OnLimit != "") {
+				return fmt.Errorf("decision %s case %s: max_returns and on_limit belong to a return", id, value)
+			}
+			switch {
+			case c.To != "":
+				if c.To == w.EntryStage || anc[c.To] {
+					return fmt.Errorf("decision %s case %s: %s runs before %s decides: go forward to a later stage, or return to it", id, value, c.To, d.From)
+				}
+			case c.Finish != "":
+				if !workflowOutcome(c.Finish) {
+					return fmt.Errorf("decision %s case %s: unknown outcome %q", id, value, c.Finish)
+				}
+			default:
+				if _, ok := w.Stages[c.ReturnTo]; !ok || !anc[c.ReturnTo] {
+					return fmt.Errorf("decision %s case %s: return to %q, which is not %s or a stage before it", id, value, c.ReturnTo, d.From)
+				}
+				if c.MaxReturns <= 0 || !workflowOutcome(c.OnLimit) {
+					return fmt.Errorf("decision %s case %s: a return needs a positive max_returns and an on_limit outcome", id, value)
+				}
+				targets[c.ReturnTo] = true
+				for k, ref := range w.Stages[c.ReturnTo].ReturnInputs {
+					src, _ := WorkflowSource(ref, "previous")
+					if !anc[src] {
+						return fmt.Errorf("decision %s case %s: previous output for %s is unavailable", id, value, k)
+					}
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func caseValueError(v string) string {
+	switch {
+	case v == "" || v != strings.TrimSpace(v):
+		return "must be nonblank and trimmed"
+	case len(v) > MaxCaseValueLen:
+		return fmt.Sprintf("is longer than %d bytes", MaxCaseValueLen)
+	case !utf8.ValidString(v) || strings.IndexFunc(v, unicode.IsControl) >= 0:
+		return "must be printable text"
+	}
+	return ""
+}
+
+// validateBranches refuses a stage that needs the results of two branches of
+// one decision: only one of them runs, so it would never start.
+func (w Workflow) validateBranches() error {
+	type need = map[string][]string // decision -> the cases that keep the stage alive
+	memo := map[string]need{}
+	var needs func(string) need
+	needs = func(id string) need {
+		if n, ok := memo[id]; ok {
+			return n
+		}
+		memo[id] = need{}
+		out := need{}
+		add := func(n need) {
+			for d, cases := range n {
+				if have, ok := out[d]; ok {
+					cases = slices.DeleteFunc(slices.Clone(have), func(c string) bool { return !slices.Contains(cases, c) })
+				}
+				out[d] = cases
+			}
+		}
+		for _, ref := range w.Stages[id].Inputs {
+			if src, ok := WorkflowSource(ref, "stages"); ok {
+				add(needs(src))
+			}
+		}
+		if d, cases, ok := w.Guard(id); ok {
+			add(needs(w.Decisions[d].From))
+			add(need{d: cases})
+		}
+		memo[id] = out
+		return out
+	}
+	for _, id := range slices.Sorted(maps.Keys(w.Stages)) {
+		n := needs(id)
+		for _, d := range slices.Sorted(maps.Keys(n)) {
+			if len(n[d]) == 0 {
+				return fmt.Errorf("stage %s reads results of different cases of decision %s: only one case is taken, so it would never run; give each case its own stage", id, d)
+			}
 		}
 	}
 	return nil
@@ -234,6 +470,56 @@ func (w Workflow) Clone() Workflow {
 		s.ReturnInputs = maps.Clone(s.ReturnInputs)
 		s.Routes = maps.Clone(s.Routes)
 		w.Stages[id] = s
+	}
+	if w.Decisions != nil {
+		w.Decisions = maps.Clone(w.Decisions)
+		for id, d := range w.Decisions {
+			d.Cases = maps.Clone(d.Cases)
+			w.Decisions[id] = d
+		}
+	}
+	return w
+}
+
+// WithoutStage removes a stage and every reference to it: inputs, returns,
+// the decision on it and the cases that lead to it.
+func (w Workflow) WithoutStage(id string) Workflow {
+	w = w.Clone()
+	delete(w.Stages, id)
+	for other, t := range w.Stages {
+		for k, ref := range t.Inputs {
+			if ref == "stages."+id+".output" {
+				delete(t.Inputs, k)
+			}
+		}
+		for k, ref := range t.ReturnInputs {
+			if ref == "previous."+id+".output" {
+				delete(t.ReturnInputs, k)
+			}
+		}
+		for k, r := range t.Routes {
+			if r.ReturnTo == id {
+				delete(t.Routes, k)
+			}
+		}
+		if len(t.Routes) == 0 {
+			t.SwitchOn = ""
+		}
+		w.Stages[other] = t
+	}
+	for did, d := range w.Decisions {
+		if d.From == id {
+			delete(w.Decisions, did)
+			continue
+		}
+		for value, c := range d.Cases {
+			if c.To == id || c.ReturnTo == id {
+				delete(d.Cases, value)
+			}
+		}
+		if len(d.Cases) == 0 {
+			delete(w.Decisions, did)
+		}
 	}
 	return w
 }

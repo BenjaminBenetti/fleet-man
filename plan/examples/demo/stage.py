@@ -1,4 +1,4 @@
-"""Deterministic agent commands for Fleet's three workflow examples."""
+"""Deterministic agent commands for Fleet's workflow examples."""
 
 import hashlib
 import json
@@ -76,7 +76,43 @@ def combine(inputs):
     return result
 
 
-def execute(agent, inputs):
+def coordinator(inputs, context):
+    """One reusable agent. What it does at a stage comes from that stage's
+    instructions and decision, which Fleet puts in $FLEET_WORKFLOW_CONTEXT."""
+    request = inputs["request"]
+    instructions = context.get("instructions", "")
+    out = {"stage": context["stage"], "instructions": instructions.splitlines()[0] if instructions else ""}
+    decision = context.get("decision")
+    if decision:
+        message = request.get("message", "").lower()
+        if "unsubscribe" in message:
+            choice = "archive"
+        elif request.get("address") and request.get("dates"):
+            choice = "book"
+        else:
+            choice = "clarify"
+        allowed = [case["value"] for case in decision["cases"]]
+        if choice not in allowed:
+            raise ValueError(f"{choice} is not among {allowed}")
+        target = out
+        *parents, last = decision["field"].split(".")
+        for key in parents:
+            target = target.setdefault(key, {})
+        target[last] = choice
+        out["then"] = next(case["then"] for case in decision["cases"] if case["value"] == choice)
+    elif "visit slots" in instructions:
+        dates = request["dates"]
+        out["slots"] = [dates["from"] + " 09:00", dates["to"] + " 09:00"]
+        out["confirmation"] = f'Visit at {request["address"]}: {out["slots"][0]} or {out["slots"][1]}.'
+    elif "missing" in instructions:
+        missing = [field for field in ("address", "dates") if not request.get(field)]
+        out["reply"] = f'Hi {request["from"]}, could you send the {" and ".join(missing)} for the visit?'
+    return out
+
+
+def execute(agent, inputs, context=None):
+    if agent == "coordinator":
+        return coordinator(inputs, context or {})
     if agent == "summarizer":
         return summarize(inputs)
     if agent == "code-reviewer":
@@ -116,8 +152,10 @@ def execute(agent, inputs):
 def main():
     agent = sys.argv[1]
     inputs = json.loads(Path(os.environ["FLEET_WORKFLOW_INPUT"]).read_text())
+    context_file = os.environ.get("FLEET_WORKFLOW_CONTEXT")
+    context = json.loads(Path(context_file).read_text()) if context_file else {}
     started = time.monotonic_ns()
-    out = execute(agent, inputs)
+    out = execute(agent, inputs, context)
     out["execution"] = {
         "agent": agent, "container": socket.gethostname(),
         "started_ns": started, "finished_ns": time.monotonic_ns(),
