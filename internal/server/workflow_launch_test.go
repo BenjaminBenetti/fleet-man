@@ -92,9 +92,9 @@ func argv(t *testing.T, command string) []string {
 func TestWorkflowVisitPromptLayers(t *testing.T) {
 	w := visitWorkflow(t, "")
 	s := w.Stages["classify"]
-	s.Prompt = "Read the visitor's request; say \"why\" in one line.\nNever run $(rm -rf /) or `this`.\n"
+	s.Prompt = "Read the visitor's request; say \"why\" in one line.\nKeep $(printf marker) and `printf example` verbatim.\n"
 	w.Stages["classify"] = s
-	r := decisionRun(w, `{"message":"$(touch /tmp/pwned) 'quoted'"}`)
+	r := decisionRun(w, `{"message":"$(printf payload_marker) 'quoted'"}`)
 	r.Prompt = "Triggered by \"form\" at 'noon'.\nSecond line."
 	classify := current(t, r, "classify")
 	r.published(classify, []byte(`{"next_step":"book"}`))
@@ -119,17 +119,17 @@ func TestWorkflowVisitPromptLayers(t *testing.T) {
 		}
 		got[v.Stage] = prompt
 	}
-	for _, want := range []string{"Never run $(rm -rf /) or `this`.", `Set the string field "next_step"`, "If you choose it, Fleet runs stage ask_for_details next.", "If you choose it, the run ends as succeeded."} {
+	for _, want := range []string{"Keep $(printf marker) and `printf example` verbatim.", `Set the string field "next_step"`, "If you choose it, Fleet runs stage ask_for_details next.", "If you choose it, the run ends as succeeded."} {
 		if !strings.Contains(got["classify"], want) {
 			t.Errorf("classify is not told %q", want)
 		}
 	}
-	for _, other := range []string{"Read the visitor's request", "next_step", "ask_for_details", "touch /tmp/pwned"} {
+	for _, other := range []string{"Read the visitor's request", "next_step", "ask_for_details", "printf payload_marker"} {
 		if strings.Contains(got["schedule_visit"], other) {
 			t.Errorf("schedule_visit is told %q:\n%s", other, got["schedule_visit"])
 		}
 	}
-	if strings.Contains(got["classify"], "Propose two visit slots") || strings.Contains(got["classify"], "touch /tmp/pwned") {
+	if strings.Contains(got["classify"], "Propose two visit slots") || strings.Contains(got["classify"], "printf payload_marker") {
 		t.Error("classify is told another stage's instructions or the payload")
 	}
 
