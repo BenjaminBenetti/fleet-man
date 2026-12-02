@@ -5,7 +5,8 @@ import { bridge } from "./api/client";
 import { mac } from "./api/host";
 import { cycleGroups } from "./actions/sessions";
 import { newInstance, newSession, refresh, toggleInstance, stopInstance, startInstance } from "./actions/instances";
-import { deleteLayout, dockApi, findPanel, kindOf, leave, popout, requestClose, saveLayout, switchLayout, type OpenOptions } from "./dock/dock";
+import { dockApi, findPanel, kindOf, leave, popout, requestClose, switchLayout, type OpenOptions } from "./dock/dock";
+import { currentLayout, pickLayout, removeLayout, renameLayout, saveLayoutAs, updateLayout } from "./actions/layouts";
 import { openActivity, openArmada, openAutomation, openDashboard, openExplorer, openFleet, openInspector, openLocal, openLogs, openPorts, openSettings, openWorkflow } from "./dock/open";
 import { newFleet } from "./dialogs/newFleet";
 import { showKeys } from "./dialogs/keys";
@@ -20,7 +21,7 @@ import { openFind, splitPane } from "./panels/group";
 import { PAGES } from "./panels/settingsPages";
 import { createPane } from "./plugin/agent";
 import { paneCommands } from "./plugin/open";
-import { choose, confirm, prompt } from "./ui/overlay";
+import { confirm } from "./ui/overlay";
 
 export interface Command {
   id: string;
@@ -133,10 +134,13 @@ export function commands(): Command[] {
     { id: "panel.popout", title: "Move panel to a window", group: "Layout", icon: <AppWindow size={14} />, keys: `${MS}O`, run: () => withPanel((p) => void popout(p)) },
     { id: "panel.max", title: "Maximize or restore panel", group: "Layout", keys: `${MS}M`, run: () => withPanel((p) => (p.api.isMaximized() ? p.api.exitMaximized() : p.api.maximize())) },
     { id: "panel.close", title: "Close panel", group: "Layout", icon: <X size={14} />, keys: `${MS}W`, run: () => withPanel((p) => void requestClose(p.id)) },
-    { id: "layout.save", title: "Save layout…", group: "Layout", icon: <Save size={14} />, run: () => void prompt({ title: "Save layout", label: "Name", placeholder: "my layout" }).then((n) => n && saveLayout(n)) },
+    { id: "layout.save", title: "Save layout…", group: "Layout", icon: <Save size={14} />, run: () => void saveLayoutAs() },
+    currentLayout() && { id: "layout.update", title: `Update layout ${currentLayout()} with the panels open now`, group: "Layout", icon: <Save size={14} />, run: () => void updateLayout(currentLayout()) },
     { id: "layout.default", title: "Restore the default layout", group: "Layout", icon: <LayoutTemplate size={14} />, run: () => void switchLayout("default") },
+    { id: "layout.manage", title: "Manage layouts…", group: "Layout", words: "window layouts rename reorder", icon: <LayoutTemplate size={14} />, run: () => void openSettings("layouts") },
     ...ui().prefs.layouts.map((l) => ({ id: `layout.${l.name}`, title: `Layout: ${l.name}`, group: "Layout", run: () => void switchLayout(l) })),
-    ui().prefs.layouts.length > 0 && { id: "layout.delete", title: "Delete a saved layout…", group: "Layout", run: () => void choose({ title: "Delete layout", items: ui().prefs.layouts.map((l) => ({ value: l.name, label: l.name })) }).then((n) => n && deleteLayout(n)) },
+    ui().prefs.layouts.length > 0 && { id: "layout.rename", title: "Rename a saved layout…", group: "Layout", run: () => void pickLayout("Rename layout", renameLayout) },
+    ui().prefs.layouts.length > 0 && { id: "layout.delete", title: "Delete a saved layout…", group: "Layout", run: () => void pickLayout("Delete layout", removeLayout) },
 
     { id: "keys", title: "Keyboard shortcuts", group: "Help", icon: <Keyboard size={14} />, keys: `${M}/`, run: showKeys },
     { id: "messages", title: "Message history", group: "Help", run: showMessages },

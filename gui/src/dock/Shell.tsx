@@ -12,7 +12,7 @@ import { commands } from "../commands";
 import { createPane } from "../plugin/agent";
 import { PaneIcon } from "../plugin/icon";
 import { colorVar, displayName, isRunning } from "../lib/instance";
-import { follow, trackPanels } from "./active";
+import { follow, intended, trackPanels } from "./active";
 import { Boundary } from "./Boundary";
 import { useData, useInstance } from "../store/data";
 import { flushPrefs, groupKey, ui, useUI } from "../store/ui";
@@ -204,7 +204,7 @@ export function Dock() {
     e.api.onDidActivePanelChange((ev) => {
       const p = ev.panel;
       useUI.setState({ activePanel: p?.id });
-      follow(p);
+      if (intended(p)) follow(p);
       const x = p?.params;
       if (p && kindOf(p) === "group" && x) useUI.setState({ activeGroup: keyOf(x) });
       else useUI.setState({ activeGroup: undefined });

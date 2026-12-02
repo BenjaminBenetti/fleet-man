@@ -17,6 +17,7 @@ import { attempt, hasDialog, notify, openDialog, ui } from "../store/ui";
 import { choose, confirm } from "../ui/overlay";
 import { createSession, groupsOf, openInstanceShell, openSessionGroup } from "./sessions";
 import { patchFleet } from "./settings";
+import { ensureTmux } from "../term/tmux";
 
 const gone = (r: Ref) => notify("error", `Instance ${refKey(r)} not found`);
 
@@ -378,6 +379,7 @@ export async function shipPr(r: Ref, only?: PrRef): Promise<void> {
   const gid = shipGroup(groups);
   notify("info", `Shipping PR #${pr.number}…`);
   try {
+    await ensureTmux(r);
     await bridge().call("session.ship", { ...ref(r), session: rootSession(r.instance, gid), url: pr.url, tool });
     notify("success", `Shipping PR #${pr.number} in session ${gid}`);
   } catch (e) {

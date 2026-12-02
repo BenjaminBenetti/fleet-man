@@ -48,23 +48,67 @@ function panelAt(el: EventTarget | null): IDockviewPanel | undefined {
   });
 }
 
-/** Follows the user into a panel. The dock misses some moves between windows,
- * and it has nothing to tell of the panel that is active already: the selection
- * may have been moved elsewhere since. */
-function enter(p: IDockviewPanel | undefined): void {
-  if (!p) return;
-  if (ui().activePanel !== p.id) p.group.api.setActive();
-  else follow(p);
+/** The panel whose tab an element is in, but for the tab's close button. */
+function tabAt(el: EventTarget | null): IDockviewPanel | undefined {
+  if (!(el instanceof Element) || el.closest(".tab-close")) return undefined;
+  const id = el.closest<HTMLElement>("[data-tab-panel-id]")?.dataset["tabPanelId"];
+  return id ? dockApi()?.getPanel(id) : undefined;
+}
+
+// The active instance moves with the panels the user goes into: by clicking
+// into one or its tab, or by asking for one (opening it, stepping to it). The
+// dock activates panels on its own too, and the focus moves between them
+// (terminals that take it, windows that get it back): those leave the active
+// instance where it is, or two panels side by side could pass it back and forth.
+
+/** The panel the user asked for, until it is activated. */
+let wanted: { id: string; until: number } | undefined;
+
+/** Marks a panel the user asked for: its activation makes what it is about the
+ * active instance. */
+export function intend(id: string): void {
+  wanted = { id, until: Date.now() + 2000 };
+}
+
+/** Whether the activation of a panel is one the user asked for. */
+export function intended(p: IDockviewPanel | undefined): boolean {
+  const w = wanted;
+  if (!p || !w || w.id !== p.id || w.until < Date.now()) return false;
+  wanted = undefined;
+  return true;
+}
+
+/** Follows the user into a panel. The dock tells nothing of the panel that is
+ * active already, though the active instance may have moved elsewhere since,
+ * and it misses some moves between windows. */
+function enter(p: IDockviewPanel, content: boolean): void {
+  if (ui().activePanel === p.id) return follow(p);
+  intend(p.id);
+  // A tab's own click activates its panel.
+  if (!content) return;
+  p.group.api.setActive();
+  // The dock tells of no change when it had the panel active already.
+  if (intended(p)) follow(p);
 }
 
 /** Watches for panels that the user goes into in a window. */
 export function trackPanels(win: Window): void {
   const doc = win.document;
+  // The focus going into a panel activates it, so that the keys go where the
+  // dock says they do; it does not move the active instance.
   const focused = (el: EventTarget | null) => {
     const p = panelAt(el);
-    if (p && ui().activePanel !== p.id) enter(p);
+    if (p && ui().activePanel !== p.id) p.group.api.setActive();
   };
-  win.addEventListener("pointerdown", (e) => enter(panelAt(e.target)), true);
+  win.addEventListener(
+    "pointerdown",
+    (e) => {
+      const p = panelAt(e.target);
+      const tab = p ? undefined : tabAt(e.target);
+      if (p || tab) enter((p ?? tab)!, !!p);
+    },
+    true,
+  );
   win.addEventListener("focusin", (e) => focused(e.target), true);
   win.addEventListener("focus", (e) => {
     if (e.target !== win) return;

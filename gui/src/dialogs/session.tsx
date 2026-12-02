@@ -1,11 +1,12 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { errorText } from "../api/client";
 import { createSession, groupsOf, openGroup } from "../actions/sessions";
 import type { OpenOptions } from "../dock/dock";
 import { refKey, type Ref } from "../lib/instance";
 import { nextSessionName, sessionNameProblem } from "../lib/sessions";
 import { useFleet } from "../store/data";
-import { Button, CheckBox, cx, Field, Input } from "../ui/basic";
+import { Button, CheckBox, cx, Field, Input, Spinner } from "../ui/basic";
+import { ensureTmux } from "../term/tmux";
 import { Dialog } from "../ui/overlay";
 import { LayoutThumb } from "./layouts";
 
@@ -17,6 +18,18 @@ export function NewSessionDialog({ r, at, onClose }: { r: Ref; at?: OpenOptions;
   const [open, setOpen] = useState(true);
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState(false);
+  // tmux goes in while the user picks: the session needs it.
+  const [installing, setInstalling] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    ensureTmux(r, () => alive && setInstalling(true)).then(
+      () => alive && setInstalling(false),
+      () => alive && setInstalling(false),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [r.fleet, r.instance]);
   const submit = async () => {
     setBusy(true);
     try {
@@ -38,6 +51,7 @@ export function NewSessionDialog({ r, at, onClose }: { r: Ref; at?: OpenOptions;
       footer={
         <>
           <CheckBox checked={open} onChange={setOpen}>Open it</CheckBox>
+          {installing && <span className="muted row"><Spinner size={12} /> Installing tmux…</span>}
           <div className="spacer" />
           <Button variant="ghost" onClick={onClose}>Cancel</Button>
           <Button variant="primary" busy={busy} onClick={() => void submit()}>Create</Button>

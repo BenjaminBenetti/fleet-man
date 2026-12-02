@@ -1,4 +1,4 @@
-import { Anchor, Bell, CircleAlert, Command as CommandIcon, Globe2, LayoutTemplate, Maximize, Mic, Minus, Palette as PaletteIcon, Radio, Settings, Ship, Sparkles, Square, Volume2, X, Zap, Copy as Restore } from "lucide-react";
+import { Anchor, Bell, CircleAlert, Command as CommandIcon, Globe2, LayoutTemplate, Maximize, Mic, Minus, Palette as PaletteIcon, Radio, Save, Settings, Ship, Sparkles, Square, Volume2, X, Zap, Copy as Restore } from "lucide-react";
 import { useEffect, useState } from "react";
 import { bridge } from "./api/client";
 import { host, mac, type WindowState } from "./api/host";
@@ -9,7 +9,8 @@ import { patchConfig } from "./actions/settings";
 import { pruneLayouts } from "./actions/sessions";
 import { armadaMenu } from "./actions/armada";
 import { commands } from "./commands";
-import { closePanels, saveLayout, switchDock, switchLayout } from "./dock/dock";
+import { closePanels, switchDock, switchLayout } from "./dock/dock";
+import { currentLayout, saveLayoutAs, updateLayout } from "./actions/layouts";
 import { openActivity, openLocal, openSettings } from "./dock/open";
 import { Dock } from "./dock/Shell";
 import { pickTheme } from "./dialogs/themes";
@@ -18,7 +19,7 @@ import { data, onSwitch, useData, useFleets, type Conn } from "./store/data";
 import { notify, ui, usePref, useUI } from "./store/ui";
 import { useJobs } from "./store/jobs";
 import { Badge, Button, cx, Dot, IconButton, Spinner } from "./ui/basic";
-import { DialogHost, MenuHost, openMenu, prompt, Toaster } from "./ui/overlay";
+import { DialogHost, MenuHost, openMenu, Toaster } from "./ui/overlay";
 import { openPalette, Palette } from "./ui/Palette";
 
 export function App() {
@@ -158,12 +159,15 @@ function TitleBar() {
 }
 
 function layoutMenu() {
+  const current = currentLayout();
   return [
     { heading: "Layouts" },
-    ...ui().prefs.layouts.map((l) => ({ label: l.name, icon: <LayoutTemplate size={14} />, run: () => void switchLayout(l) })),
+    ...ui().prefs.layouts.map((l) => ({ label: l.name, icon: <LayoutTemplate size={14} />, checked: l.name === current, run: () => void switchLayout(l) })),
     { label: "Default", icon: <LayoutTemplate size={14} />, run: () => void switchLayout("default") },
     { separator: true },
-    { label: "Save this layout…", run: () => void prompt({ title: "Save layout", label: "Name", placeholder: "my layout" }).then((n) => n && saveLayout(n)) },
+    ...(current ? [{ label: `Update ${current}`, icon: <Save size={14} />, tip: "Replace it with the panels open now", run: () => void updateLayout(current) }] : []),
+    { label: "Save this layout…", icon: <Save size={14} />, run: () => void saveLayoutAs() },
+    { label: "Manage layouts…", icon: <Settings size={14} />, run: () => void openSettings("layouts") },
     { separator: true },
     { heading: "Panels" },
     ...commands().filter((c) => c.panel).map((c) => ({ label: c.title, icon: c.icon, hint: c.keys, run: c.run })),

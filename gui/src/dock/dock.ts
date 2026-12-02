@@ -3,6 +3,7 @@ import type { DockviewApi, DockviewGroupPanel, IDockviewPanel } from "dockview-r
 import type { Ref } from "../lib/instance";
 import { data } from "../store/data";
 import { notify, setPrefs, ui, type SavedLayout } from "../store/ui";
+import { intend } from "./active";
 
 export interface PanelParams {
   explorer: Record<string, never>;
@@ -192,12 +193,14 @@ export function openPanel<K extends PanelKind>(kind: K, params: PanelParams[K], 
     existing.api.updateParameters(params as Record<string, unknown>);
     move(existing, opts);
     if (!opts.inactive) {
+      intend(id);
       existing.api.setActive();
       windowOf(existing)?.focus();
     }
     return existing;
   }
   opened.add(id);
+  if (!opts.inactive) intend(id);
   const asked = askedGroup(opts);
   const side = asked ? undefined : sideOf(kind, params);
   const joined = side && kind !== "explorer" ? sidebar(side) : undefined;
@@ -369,10 +372,13 @@ export function defaultLayout(): void {
   rememberSides();
 }
 
+/** Saves the arrangement as a layout, in the place of one of the same name. */
 export function saveLayout(name: string): void {
   if (!api) return;
-  const entry: SavedLayout = { name, dock: api.toJSON(), endpoint };
-  setPrefs({ layouts: [...ui().prefs.layouts.filter((l) => l.name !== name), entry] });
+  const entry: SavedLayout = { name, dock: api.toJSON(), endpoint, saved: Date.now() };
+  const { layouts } = ui().prefs;
+  const at = layouts.findIndex((l) => l.name === name);
+  setPrefs({ layouts: at < 0 ? [...layouts, entry] : layouts.map((l, i) => (i === at ? entry : l)), layout: name });
   notify("success", `Saved layout ${name}`);
 }
 
@@ -389,12 +395,14 @@ function loadLayout(l: { dock: unknown; endpoint?: string }): void {
 }
 
 /** Replaces the arrangement, unless an open panel has something to keep. */
-export async function switchLayout(to: "default" | { dock: unknown; endpoint?: string }): Promise<void> {
+export async function switchLayout(to: "default" | { name?: string; dock: unknown; endpoint?: string }): Promise<void> {
   if (!(await guardsPass())) return;
   if (to === "default") defaultLayout();
   else loadLayout(to);
+  setPrefs({ layout: to === "default" ? "" : (to.name ?? "") });
 }
 
 export function deleteLayout(name: string): void {
-  setPrefs({ layouts: ui().prefs.layouts.filter((l) => l.name !== name) });
+  const { layouts, layout } = ui().prefs;
+  setPrefs({ layouts: layouts.filter((l) => l.name !== name), layout: layout === name ? "" : layout });
 }

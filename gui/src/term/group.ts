@@ -2,12 +2,12 @@
 // lives outside of React, so that a panel can move between windows without its
 // terminals noticing.
 import { bridge, errorText } from "../api/client";
-import { dropLayout, liveSessions, markFresh, savedLayout, sessionsFor, writeLayout } from "../actions/sessions";
+import { dropLayout, liveSessions, markFresh, onCreated, savedLayout, sessionsFor, writeLayout } from "../actions/sessions";
 import type { Ref } from "../lib/instance";
 import { paneSession, randomHex, rootSession } from "../lib/sessions";
 import { fromLayout, insertBeside, leaf, leaves, removeLeaf, sameTree, setWeights, swapLeaves, toLayout, type Side, type Tree } from "../lib/splitTree";
 import { useData } from "../store/data";
-import { attempt, groupKey, notify, useUI } from "../store/ui";
+import { attempt, groupKey, notify, ui, useUI } from "../store/ui";
 import { confirm } from "../ui/overlay";
 import { FleetTerminal, type TermState } from "./terminal";
 
@@ -53,9 +53,33 @@ export class GroupController {
     if (grouped && (saved?.sessions.length !== sessions.length || !saved.sessions.every((s) => sessions.includes(s)))) this.touch();
     open.set(this.key, this);
     useUI.setState((s) => ({ openGroups: { ...s.openGroups, [this.key]: panelId } }));
-    this.unsubscribe = useData.subscribe((s, prev) => {
+    const offRuntime = useData.subscribe((s, prev) => {
       if (s.runtime !== prev.runtime) this.onRuntime();
     });
+    const offCreated = onCreated((r, gid, sessions, layout) => {
+      if (this.grouped && r.fleet === ref.fleet && r.instance === ref.instance && gid === group) this.takeOn(sessions, layout);
+    });
+    this.unsubscribe = () => {
+      offRuntime();
+      offCreated();
+    };
+  }
+
+  /** Takes on the group made anew under this one's name while it was open: its
+   * panes, whose sessions ended, give way to the new ones, laid out as made. */
+  private takeOn(sessions: string[], layout: string): void {
+    if (this.disposed) return;
+    // Every pane attaches anew: one of the same name as before is another
+    // session, which the ended one's terminal is not attached to.
+    for (const t of this.terminals.values()) t.dispose();
+    this.terminals.clear();
+    this.states.clear();
+    this.tree = fromLayout(layout, sessions);
+    this.zoomed = undefined;
+    this.focused = leaves(this.tree)[0];
+    for (const s of sessions) this.seen.add(s);
+    this.changed();
+    if (this.focused) this.focusLater(this.focused);
   }
 
   get key(): string {
@@ -120,6 +144,14 @@ export class GroupController {
     if (move) this.terminals.get(session)?.focus();
   }
 
+  /** Puts the focus in a pane once it is drawn, if its panel is the active one:
+   * a panel the user is not in does not take the focus. */
+  private focusLater(session: string): void {
+    setTimeout(() => {
+      if (!this.disposed && ui().activePanel === this.panelId) this.terminals.get(session)?.focus();
+    }, 30);
+  }
+
   focusNext(step: 1 | -1): void {
     const all = toLayout(this.tree).sessions;
     const at = all.indexOf(this.focused ?? "");
@@ -135,7 +167,7 @@ export class GroupController {
     this.focused = added;
     this.touch();
     this.changed();
-    setTimeout(() => this.terminals.get(added)?.focus(), 30);
+    this.focusLater(added);
     return added;
   }
 
@@ -184,7 +216,7 @@ export class GroupController {
     this.zoomed = this.zoomed === session ? undefined : session;
     this.focused = session;
     this.changed();
-    setTimeout(() => this.terminals.get(session)?.focus(), 30);
+    this.focusLater(session);
   }
 
   /** Drops a pane from the view. Its session runs on until the next open, or
@@ -222,7 +254,7 @@ export class GroupController {
     this.tree = t;
     if (this.focused === session) {
       this.focused = leaves(t)[0];
-      setTimeout(() => this.focused && this.terminals.get(this.focused)?.focus(), 30);
+      if (this.focused) this.focusLater(this.focused);
     }
     this.touch();
     this.changed();

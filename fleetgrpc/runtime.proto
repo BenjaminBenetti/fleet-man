@@ -132,6 +132,16 @@ message PrRef {
   string url = 2;
   string title = 3;
   PrState state = 4;
+  // This PR's own status, set for the open PRs of PrStatus.prs so a client can
+  // show each one apart; PrStatus's fields fold them all into one. Colour as
+  // PrStatus.pr_signal (purple for a closed or merged PR).
+  PrSignal signal = 5;
+  // Its review decision (UNSPECIFIED when not open).
+  PrReviewState review = 6;
+  // Its successful and total checks, and their colour.
+  int32 checks_passed = 7;
+  int32 checks_total = 8;
+  PrSignal checks_signal = 9;
 }
 
 // PrStatus is the aggregated GitHub pull-request state for an instance's
