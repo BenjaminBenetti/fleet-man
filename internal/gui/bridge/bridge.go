@@ -60,6 +60,7 @@ type Bridge struct {
 	link *link
 	svc  *services
 	asks asks
+	tmux tmuxInstalls
 	// terminals counts the running ones, and those whose processes are being
 	// ended.
 	terminals atomic.Int32

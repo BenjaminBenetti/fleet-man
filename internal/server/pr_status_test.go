@@ -572,6 +572,38 @@ func TestAggregatePRStatus(t *testing.T) {
 	}
 }
 
+// Each open PR carries its own status, so a client can tell the PRs of a
+// multi-PR branch apart: the aggregate is only their sum.
+func TestAggregatePRStatus_EachPRHasItsOwn(t *testing.T) {
+	got := aggregatePRStatus([]ghPR{
+		{Number: 1, State: "OPEN", MergeStateStatus: "CLEAN", ReviewDecision: "APPROVED", StatusCheckRollup: []ghCheck{passCheck(), passCheck()}},
+		{Number: 2, State: "OPEN", MergeStateStatus: "BLOCKED", ReviewDecision: "CHANGES_REQUESTED", StatusCheckRollup: []ghCheck{passCheck(), failCheck()}},
+		{Number: 3, State: "OPEN", MergeStateStatus: "BLOCKED", ReviewDecision: "REVIEW_REQUIRED", StatusCheckRollup: []ghCheck{pendCheck()}},
+	})
+	want := []struct {
+		signal, checks fleetgrpc.PrSignal
+		review         fleetgrpc.PrReviewState
+		passed, total  int32
+	}{
+		{fleetgrpc.PrSignal_PR_SIGNAL_GREEN, fleetgrpc.PrSignal_PR_SIGNAL_GREEN, fleetgrpc.PrReviewState_PR_REVIEW_STATE_APPROVED, 2, 2},
+		{fleetgrpc.PrSignal_PR_SIGNAL_RED, fleetgrpc.PrSignal_PR_SIGNAL_RED, fleetgrpc.PrReviewState_PR_REVIEW_STATE_CHANGES_REQUESTED, 1, 2},
+		{fleetgrpc.PrSignal_PR_SIGNAL_YELLOW, fleetgrpc.PrSignal_PR_SIGNAL_YELLOW, fleetgrpc.PrReviewState_PR_REVIEW_STATE_PENDING, 0, 1},
+	}
+	if len(got.GetPrs()) != len(want) {
+		t.Fatalf("len(Prs) = %d, want %d", len(got.GetPrs()), len(want))
+	}
+	for i, w := range want {
+		r := got.GetPrs()[i]
+		if r.GetSignal() != w.signal || r.GetChecksSignal() != w.checks || r.GetReview() != w.review || r.GetChecksPassed() != w.passed || r.GetChecksTotal() != w.total {
+			t.Errorf("Prs[%d] = %v %v %v %d/%d, want %v %v %v %d/%d", i, r.GetSignal(), r.GetChecksSignal(), r.GetReview(), r.GetChecksPassed(), r.GetChecksTotal(), w.signal, w.checks, w.review, w.passed, w.total)
+		}
+	}
+	// The sum: red (a failure), rejected, 3 of 5.
+	if got.GetPrSignal() != fleetgrpc.PrSignal_PR_SIGNAL_RED || got.GetReview() != fleetgrpc.PrReviewState_PR_REVIEW_STATE_CHANGES_REQUESTED || got.GetChecksPassed() != 3 || got.GetChecksTotal() != 5 {
+		t.Errorf("aggregate = %v %v %d/%d", got.GetPrSignal(), got.GetReview(), got.GetChecksPassed(), got.GetChecksTotal())
+	}
+}
+
 func TestParsePRProbeOutput_Sentinels(t *testing.T) {
 	if got := parsePRProbeOutput("FLEET_NO_GH\n"); got != nil {
 		t.Errorf("no-gh sentinel = %+v, want nil", got)
@@ -672,6 +704,9 @@ func TestParsePRProbeOutput_ClosedPersistsPurple(t *testing.T) {
 			}
 			if got.GetPrs()[0].GetNumber() != 1 {
 				t.Errorf("Prs[0].Number = %d, want 1", got.GetPrs()[0].GetNumber())
+			}
+			if got.GetPrs()[0].GetSignal() != fleetgrpc.PrSignal_PR_SIGNAL_PURPLE {
+				t.Errorf("Prs[0].Signal = %v, want PURPLE", got.GetPrs()[0].GetSignal())
 			}
 		})
 	}

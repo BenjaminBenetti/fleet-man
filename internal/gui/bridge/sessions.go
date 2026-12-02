@@ -20,7 +20,12 @@ const instanceCommandTimeout = 30 * time.Second
 // runScript runs a shell script in an instance and folds a failure into its
 // reason: the last line it printed.
 func (b *Bridge) runScript(ctx context.Context, ref instanceRef, script string) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, instanceCommandTimeout)
+	return b.runScriptWithin(ctx, ref, script, instanceCommandTimeout)
+}
+
+// runScriptWithin is runScript with its own time limit.
+func (b *Bridge) runScriptWithin(ctx context.Context, ref instanceRef, script string, limit time.Duration) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	svc, err := b.link.service(ctx)
 	if err != nil {
@@ -77,6 +82,8 @@ func validSessionName(name string) error {
 }
 
 func (b *Bridge) registerSessions() {
+	// The scripts that create sessions install tmux when it is missing, which
+	// takes as long as the install does.
 	b.on("session.create", func(c *Call, raw json.RawMessage) (any, error) {
 		var p struct {
 			instanceRef
@@ -85,7 +92,7 @@ func (b *Bridge) registerSessions() {
 		if err := bind(raw, &p); err != nil {
 			return nil, err
 		}
-		_, err := b.runScript(c.ctx, p.instanceRef, tui.NewSessionScript(p.Session))
+		_, err := b.runScriptWithin(c.ctx, p.instanceRef, tui.NewSessionScript(p.Session), tmuxInstallTimeout)
 		return nil, err
 	})
 	b.on("session.preset", func(c *Call, raw json.RawMessage) (any, error) {
@@ -100,7 +107,7 @@ func (b *Bridge) registerSessions() {
 		if len(p.Sessions) == 0 {
 			return nil, errors.New("the layout has no panes")
 		}
-		_, err := b.runScript(c.ctx, p.instanceRef, tui.PresetSessionScript(p.Sessions, p.Commands))
+		_, err := b.runScriptWithin(c.ctx, p.instanceRef, tui.PresetSessionScript(p.Sessions, p.Commands), tmuxInstallTimeout)
 		return nil, err
 	})
 	b.on("session.rename", func(c *Call, raw json.RawMessage) (any, error) {
@@ -226,7 +233,7 @@ func (b *Bridge) registerSessions() {
 		if err := bind(raw, &p); err != nil {
 			return nil, err
 		}
-		_, err := b.runScript(c.ctx, p.instanceRef, tui.ShipSessionScript(p.Session, p.URL, p.Tool))
+		_, err := b.runScriptWithin(c.ctx, p.instanceRef, tui.ShipSessionScript(p.Session, p.URL, p.Tool), tmuxInstallTimeout)
 		return nil, err
 	})
 	// session.login starts (or finds) the session an agent tool's login runs
@@ -244,7 +251,7 @@ func (b *Bridge) registerSessions() {
 			return nil, fmt.Errorf("unknown login tool %q", p.Tool)
 		}
 		session := tui.ResolveSessionName(p.Instance, "login-"+tool.Tool)
-		_, err := b.runScript(c.ctx, p.instanceRef, tui.LoginSessionScript(session, tool))
+		_, err := b.runScriptWithin(c.ctx, p.instanceRef, tui.LoginSessionScript(session, tool), tmuxInstallTimeout)
 		return map[string]string{"session": session, "name": tool.Name}, err
 	})
 }

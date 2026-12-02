@@ -1,4 +1,4 @@
-import type { AgentActivity, AgentTool, BackendType, DeployTarget, Fleet, Instance, InstanceRuntime, InstanceStatus, JobStep, KubeClusterStatus, PrStatus } from "../api/proto.gen";
+import type { AgentActivity, AgentTool, BackendType, DeployTarget, Fleet, Instance, InstanceRuntime, InstanceStatus, JobStep, KubeClusterStatus, PrRef, PrReviewState, PrStatus } from "../api/proto.gen";
 
 export interface Ref {
   fleet: string;
@@ -186,6 +186,52 @@ export function prTag(i: Instance, pr: PrStatus | undefined): PrTag | undefined 
     tag.checks = { label: `Checks ${pr.checksPassed}/${pr.checksTotal}`, tone };
   }
   return tag;
+}
+
+/** One PR of the automatic tag. */
+export interface PrBadge {
+  /** The PR; undefined for a daemon that tells only their sum, which this is. */
+  ref?: PrRef;
+  /** "PR" for the only one, its number among several. */
+  label: string;
+  tone: Tone;
+  review?: PrReview;
+  checks?: { label: string; tone: Tone };
+}
+
+export interface PrReview {
+  state: "approved" | "changes" | "pending";
+  word: string;
+  tone: Tone;
+}
+
+export function prReview(r: PrReviewState | undefined): PrReview | undefined {
+  if (r === "PR_REVIEW_STATE_APPROVED") return { state: "approved", word: "Approved", tone: "success" };
+  if (r === "PR_REVIEW_STATE_CHANGES_REQUESTED") return { state: "changes", word: "Changes requested", tone: "danger" };
+  if (r === "PR_REVIEW_STATE_PENDING") return { state: "pending", word: "Waiting for a review", tone: "neutral" };
+  return undefined;
+}
+
+const checksOf = (passed: number, total: number, s: string): PrBadge["checks"] =>
+  total > 0 ? { label: `${passed}/${total}`, tone: s === "PR_SIGNAL_GREEN" ? "success" : s === "PR_SIGNAL_RED" ? "danger" : "neutral" } : undefined;
+
+/** The automatic tag, a badge for each PR: each has its own colour, review and
+ * checks. */
+export function prBadges(i: Instance, pr: PrStatus | undefined): PrBadge[] {
+  const tag = prTag(i, pr);
+  if (!tag || !pr) return [];
+  const prs = pr.prs ?? [];
+  // A daemon before PRs had their own status tells only the sum.
+  if (prs.length === 0 || prs.some((p) => !p.signal || p.signal === "PR_SIGNAL_UNSPECIFIED")) {
+    return [{ ref: prs.length === 1 ? prs[0] : undefined, label: tag.label, tone: tag.tone, review: prReview(pr.review), checks: checksOf(pr.checksPassed, pr.checksTotal, pr.checksSignal) }];
+  }
+  return prs.map((p) => ({
+    ref: p,
+    label: prs.length > 1 ? `#${p.number}` : "PR",
+    tone: signal(p.signal),
+    review: prReview(p.review),
+    checks: checksOf(p.checksPassed ?? 0, p.checksTotal ?? 0, p.checksSignal ?? ""),
+  }));
 }
 
 export function shipped(url: string, pr: PrStatus | undefined): boolean {

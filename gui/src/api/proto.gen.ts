@@ -1352,6 +1352,11 @@ export interface PrRef {
   url: string;
   title: string;
   state: PrState;
+  signal: PrSignal;
+  review: PrReviewState;
+  checksPassed: number;
+  checksTotal: number;
+  checksSignal: PrSignal;
 }
 
 export interface PrStatus {

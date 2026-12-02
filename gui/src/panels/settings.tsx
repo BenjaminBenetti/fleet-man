@@ -20,6 +20,7 @@ import { Loading } from "../ui/overlay";
 import { ArmadaList } from "./armada";
 import { Section, SettingRow, SwitchRow } from "./fleet";
 import { KubeSection } from "./kube";
+import { LayoutsPage } from "./layouts";
 import { PluginsPage } from "./plugins";
 import { PAGES, type PageId } from "./settingsPages";
 
@@ -57,6 +58,7 @@ export function SettingsPanel({ params, api }: IDockviewPanelProps<{ section?: s
       </nav>
       <div className="page-body" ref={body}>
         {page === "appearance" && <Appearance />}
+        {page === "layouts" && <LayoutsPage />}
         {page === "plugins" && <PluginsPage />}
         {page === "general" && <General />}
         {page === "dotfiles" && <Dotfiles />}
@@ -103,6 +105,7 @@ function Appearance() {
   const termCursor = usePref("termCursor");
   const termScrollback = usePref("termScrollback");
   const termWebgl = usePref("termWebgl");
+  const termImages = usePref("termImages");
   const copyOnSelect = usePref("copyOnSelect");
   const themes = allThemes();
   return (
@@ -140,6 +143,7 @@ function Appearance() {
         }} /></SettingRow>
         <SwitchRow label="Copy on select" checked={copyOnSelect} onChange={(v) => setPrefs({ copyOnSelect: v })} />
         <SwitchRow label="Draw with the graphics card" hint="Turn it off when terminals show glitches" checked={termWebgl} onChange={(v) => setPrefs({ termWebgl: v })} />
+        <SwitchRow label="Images from programs" hint="Kitty graphics, as Codex draws them; needs tmux 3.4 or later in the instance" checked={termImages} onChange={(v) => setPrefs({ termImages: v })} />
       </Section>
     </>
   );

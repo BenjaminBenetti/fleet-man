@@ -17,13 +17,24 @@ import (
 	"google.golang.org/grpc"
 )
 
-// Exec answers with what it was asked, on the side and with the code it is told.
+// Exec answers with what it was asked, on the side and with the code it is
+// told; or as d.exec says.
 func (d *fakeDaemon) Exec(s grpc.BidiStreamingServer[fleetgrpc.ExecIn, fleetgrpc.ExecOut]) error {
 	first, err := s.Recv()
 	if err != nil {
 		return err
 	}
 	start := first.GetStart()
+	d.mu.Lock()
+	run := d.exec
+	d.mu.Unlock()
+	if run != nil {
+		out, code := run(start.GetArgv())
+		if err := s.Send(&fleetgrpc.ExecOut{Msg: &fleetgrpc.ExecOut_Stdout{Stdout: []byte(out)}}); err != nil {
+			return err
+		}
+		return s.Send(&fleetgrpc.ExecOut{Msg: &fleetgrpc.ExecOut_Exit{Exit: &fleetgrpc.ExecExit{Code: int32(code)}}})
+	}
 	var stdin []byte
 	for {
 		in, err := s.Recv()

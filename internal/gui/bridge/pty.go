@@ -73,6 +73,8 @@ type ptyParams struct {
 	// Command runs in place of a shell.
 	Command []string `json:"command"`
 	Size    ptySize  `json:"size"`
+	// Images lets the programs of the session draw images in the terminal.
+	Images bool `json:"images"`
 }
 
 // ptyAttach runs a terminal in an instance.
@@ -125,7 +127,7 @@ func (b *Bridge) shellArgv(ctx context.Context, p ptyParams, size ptySize) ([]st
 	if p.Session == "" {
 		return announced(tui.FreshShellCommand(conf)), nil
 	}
-	return announced(tui.ShellCommandForSession(conf, p.Session, int(size.Cols), int(size.Rows), true)), nil
+	return announced(tui.ShellCommandForGUISession(conf, p.Session, int(size.Cols), int(size.Rows), p.Images)), nil
 }
 
 // announced makes a command say its process id first, in an escape sequence

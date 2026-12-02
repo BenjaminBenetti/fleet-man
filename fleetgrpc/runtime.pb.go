@@ -571,11 +571,21 @@ func (x *ForwardedPort) GetLabel() string {
 // PrRef identifies one PR so the TUI can navigate to it (open in a browser),
 // label it in the multi-PR chooser dialog, and tell a shipped PR has merged.
 type PrRef struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Number        int32                  `protobuf:"varint,1,opt,name=number,proto3" json:"number,omitempty"`
-	Url           string                 `protobuf:"bytes,2,opt,name=url,proto3" json:"url,omitempty"`
-	Title         string                 `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
-	State         PrState                `protobuf:"varint,4,opt,name=state,proto3,enum=fleetgrpc.PrState" json:"state,omitempty"`
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Number int32                  `protobuf:"varint,1,opt,name=number,proto3" json:"number,omitempty"`
+	Url    string                 `protobuf:"bytes,2,opt,name=url,proto3" json:"url,omitempty"`
+	Title  string                 `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
+	State  PrState                `protobuf:"varint,4,opt,name=state,proto3,enum=fleetgrpc.PrState" json:"state,omitempty"`
+	// This PR's own status, set for the open PRs of PrStatus.prs so a client can
+	// show each one apart; PrStatus's fields fold them all into one. Colour as
+	// PrStatus.pr_signal (purple for a closed or merged PR).
+	Signal PrSignal `protobuf:"varint,5,opt,name=signal,proto3,enum=fleetgrpc.PrSignal" json:"signal,omitempty"`
+	// Its review decision (UNSPECIFIED when not open).
+	Review PrReviewState `protobuf:"varint,6,opt,name=review,proto3,enum=fleetgrpc.PrReviewState" json:"review,omitempty"`
+	// Its successful and total checks, and their colour.
+	ChecksPassed  int32    `protobuf:"varint,7,opt,name=checks_passed,json=checksPassed,proto3" json:"checks_passed,omitempty"`
+	ChecksTotal   int32    `protobuf:"varint,8,opt,name=checks_total,json=checksTotal,proto3" json:"checks_total,omitempty"`
+	ChecksSignal  PrSignal `protobuf:"varint,9,opt,name=checks_signal,json=checksSignal,proto3,enum=fleetgrpc.PrSignal" json:"checks_signal,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -636,6 +646,41 @@ func (x *PrRef) GetState() PrState {
 		return x.State
 	}
 	return PrState_PR_STATE_UNSPECIFIED
+}
+
+func (x *PrRef) GetSignal() PrSignal {
+	if x != nil {
+		return x.Signal
+	}
+	return PrSignal_PR_SIGNAL_UNSPECIFIED
+}
+
+func (x *PrRef) GetReview() PrReviewState {
+	if x != nil {
+		return x.Review
+	}
+	return PrReviewState_PR_REVIEW_STATE_UNSPECIFIED
+}
+
+func (x *PrRef) GetChecksPassed() int32 {
+	if x != nil {
+		return x.ChecksPassed
+	}
+	return 0
+}
+
+func (x *PrRef) GetChecksTotal() int32 {
+	if x != nil {
+		return x.ChecksTotal
+	}
+	return 0
+}
+
+func (x *PrRef) GetChecksSignal() PrSignal {
+	if x != nil {
+		return x.ChecksSignal
+	}
+	return PrSignal_PR_SIGNAL_UNSPECIFIED
 }
 
 // PrStatus is the aggregated GitHub pull-request state for an instance's
@@ -965,12 +1010,17 @@ const file_runtime_proto_rawDesc = "" +
 	"\vremote_port\x18\x02 \x01(\x05R\n" +
 	"remotePort\x12\x19\n" +
 	"\x05label\x18\x03 \x01(\tH\x00R\x05label\x88\x01\x01B\b\n" +
-	"\x06_label\"q\n" +
+	"\x06_label\"\xd2\x02\n" +
 	"\x05PrRef\x12\x16\n" +
 	"\x06number\x18\x01 \x01(\x05R\x06number\x12\x10\n" +
 	"\x03url\x18\x02 \x01(\tR\x03url\x12\x14\n" +
 	"\x05title\x18\x03 \x01(\tR\x05title\x12(\n" +
-	"\x05state\x18\x04 \x01(\x0e2\x12.fleetgrpc.PrStateR\x05state\"\xfe\x02\n" +
+	"\x05state\x18\x04 \x01(\x0e2\x12.fleetgrpc.PrStateR\x05state\x12+\n" +
+	"\x06signal\x18\x05 \x01(\x0e2\x13.fleetgrpc.PrSignalR\x06signal\x120\n" +
+	"\x06review\x18\x06 \x01(\x0e2\x18.fleetgrpc.PrReviewStateR\x06review\x12#\n" +
+	"\rchecks_passed\x18\a \x01(\x05R\fchecksPassed\x12!\n" +
+	"\fchecks_total\x18\b \x01(\x05R\vchecksTotal\x128\n" +
+	"\rchecks_signal\x18\t \x01(\x0e2\x13.fleetgrpc.PrSignalR\fchecksSignal\"\xfe\x02\n" +
 	"\bPrStatus\x12\x1d\n" +
 	"\n" +
 	"open_count\x18\x01 \x01(\x05R\topenCount\x120\n" +
@@ -1072,26 +1122,29 @@ var file_runtime_proto_goTypes = []any{
 }
 var file_runtime_proto_depIdxs = []int32{
 	5,  // 0: fleetgrpc.PrRef.state:type_name -> fleetgrpc.PrState
-	3,  // 1: fleetgrpc.PrStatus.pr_signal:type_name -> fleetgrpc.PrSignal
-	4,  // 2: fleetgrpc.PrStatus.review:type_name -> fleetgrpc.PrReviewState
-	3,  // 3: fleetgrpc.PrStatus.checks_signal:type_name -> fleetgrpc.PrSignal
-	9,  // 4: fleetgrpc.PrStatus.prs:type_name -> fleetgrpc.PrRef
-	9,  // 5: fleetgrpc.PrStatus.ships:type_name -> fleetgrpc.PrRef
-	0,  // 6: fleetgrpc.InstanceRuntime.live_status:type_name -> fleetgrpc.LiveContainerStatus
-	1,  // 7: fleetgrpc.InstanceRuntime.agent_tool:type_name -> fleetgrpc.AgentTool
-	2,  // 8: fleetgrpc.InstanceRuntime.agent_activity:type_name -> fleetgrpc.AgentActivity
-	6,  // 9: fleetgrpc.InstanceRuntime.stats:type_name -> fleetgrpc.ContainerStats
-	7,  // 10: fleetgrpc.InstanceRuntime.sessions:type_name -> fleetgrpc.TmuxSession
-	8,  // 11: fleetgrpc.InstanceRuntime.forwarded_ports:type_name -> fleetgrpc.ForwardedPort
-	12, // 12: fleetgrpc.InstanceRuntime.updated_at:type_name -> google.protobuf.Timestamp
-	10, // 13: fleetgrpc.InstanceRuntime.pr_status:type_name -> fleetgrpc.PrStatus
-	13, // 14: fleetgrpc.InstanceRuntime.kube:type_name -> fleetgrpc.KubeInstanceRuntime
-	14, // 15: fleetgrpc.InstanceRuntime.share_sync:type_name -> fleetgrpc.ShareSyncStatus
-	16, // [16:16] is the sub-list for method output_type
-	16, // [16:16] is the sub-list for method input_type
-	16, // [16:16] is the sub-list for extension type_name
-	16, // [16:16] is the sub-list for extension extendee
-	0,  // [0:16] is the sub-list for field type_name
+	3,  // 1: fleetgrpc.PrRef.signal:type_name -> fleetgrpc.PrSignal
+	4,  // 2: fleetgrpc.PrRef.review:type_name -> fleetgrpc.PrReviewState
+	3,  // 3: fleetgrpc.PrRef.checks_signal:type_name -> fleetgrpc.PrSignal
+	3,  // 4: fleetgrpc.PrStatus.pr_signal:type_name -> fleetgrpc.PrSignal
+	4,  // 5: fleetgrpc.PrStatus.review:type_name -> fleetgrpc.PrReviewState
+	3,  // 6: fleetgrpc.PrStatus.checks_signal:type_name -> fleetgrpc.PrSignal
+	9,  // 7: fleetgrpc.PrStatus.prs:type_name -> fleetgrpc.PrRef
+	9,  // 8: fleetgrpc.PrStatus.ships:type_name -> fleetgrpc.PrRef
+	0,  // 9: fleetgrpc.InstanceRuntime.live_status:type_name -> fleetgrpc.LiveContainerStatus
+	1,  // 10: fleetgrpc.InstanceRuntime.agent_tool:type_name -> fleetgrpc.AgentTool
+	2,  // 11: fleetgrpc.InstanceRuntime.agent_activity:type_name -> fleetgrpc.AgentActivity
+	6,  // 12: fleetgrpc.InstanceRuntime.stats:type_name -> fleetgrpc.ContainerStats
+	7,  // 13: fleetgrpc.InstanceRuntime.sessions:type_name -> fleetgrpc.TmuxSession
+	8,  // 14: fleetgrpc.InstanceRuntime.forwarded_ports:type_name -> fleetgrpc.ForwardedPort
+	12, // 15: fleetgrpc.InstanceRuntime.updated_at:type_name -> google.protobuf.Timestamp
+	10, // 16: fleetgrpc.InstanceRuntime.pr_status:type_name -> fleetgrpc.PrStatus
+	13, // 17: fleetgrpc.InstanceRuntime.kube:type_name -> fleetgrpc.KubeInstanceRuntime
+	14, // 18: fleetgrpc.InstanceRuntime.share_sync:type_name -> fleetgrpc.ShareSyncStatus
+	19, // [19:19] is the sub-list for method output_type
+	19, // [19:19] is the sub-list for method input_type
+	19, // [19:19] is the sub-list for extension type_name
+	19, // [19:19] is the sub-list for extension extendee
+	0,  // [0:19] is the sub-list for field type_name
 }
 
 func init() { file_runtime_proto_init() }

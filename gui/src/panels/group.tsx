@@ -2,13 +2,15 @@ import { AppWindow, Columns2, Copy, Maximize2, Minimize2, MoreHorizontal, Rotate
 import type { IDockviewPanelProps } from "dockview-react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { DragEvent } from "react";
+import { errorText } from "../api/client";
 import { newSession, showLogs } from "../actions/instances";
-import { openGroup, createSession, liveSessions } from "../actions/sessions";
+import { openGroup, createSession, liveSessions, onCreated } from "../actions/sessions";
 import { dockApi, opened, popout } from "../dock/dock";
 import { displayName, isRunning, STATUS, type Ref } from "../lib/instance";
 import { leaves } from "../lib/splitTree";
 import { useData, useInstance } from "../store/data";
 import { attempt, ui } from "../store/ui";
+import { ensureTmux, hasTmux } from "../term/tmux";
 import { detachPane, GroupController } from "../term/group";
 import { attachFiles, pathsOf } from "../term/attach";
 import type { FleetTerminal, TermState } from "../term/terminal";
@@ -32,10 +34,18 @@ export function GroupPanel({ params, api }: IDockviewPanelProps<Params>) {
     const t = setTimeout(() => setLate(true), 8000);
     return () => clearTimeout(t);
   }, []);
-  // A group that a layout brought back is not created anew without asking.
+  // A group that a layout brought back is not created anew without asking;
+  // it comes back when its sessions do, or one is made under its name here.
   const [again, setAgain] = useState(() => opened.has(api.id));
-  const gone = ready && !ctl && !again && liveSessions(ref, params.group, params.grouped).length === 0;
-  const start = ready && !gone;
+  const alive = useData(() => liveSessions(ref, params.group, params.grouped).length > 0);
+  useEffect(
+    () => onCreated((r, gid) => r.fleet === params.fleet && r.instance === params.instance && gid === params.group && params.grouped && setAgain(true)),
+    [params.fleet, params.instance, params.group, params.grouped],
+  );
+  const gone = ready && !ctl && !again && !alive;
+  // tmux first, so that the panes do not each try to install it.
+  const tmux = useTmux(ref, ready && !gone, inst?.containerId);
+  const start = ready && !gone && tmux.state === "ok";
   useEffect(() => {
     if (!start) return;
     const c = new GroupController(ref, params.group, params.grouped, api.id, () => api.close());
@@ -48,18 +58,22 @@ export function GroupPanel({ params, api }: IDockviewPanelProps<Params>) {
 
   useEffect(() => {
     if (!ctl) return;
+    // The focus goes in later, if the panel is still the active one: another
+    // panel may have been activated meanwhile, and taking the focus from it
+    // would activate this one again, and that one in turn.
+    const refocus = () => api.isActive && ctl.focused && ctl.focus(ctl.focused);
     const moved = () =>
       setTimeout(() => {
         ctl.remount();
-        if (api.isActive && ctl.focused) ctl.focus(ctl.focused);
+        refocus();
       }, 60);
     const subs = [
-      api.onDidActiveChange((e) => e.isActive && setTimeout(() => ctl.focused && ctl.focus(ctl.focused), 0)),
+      api.onDidActiveChange((e) => e.isActive && setTimeout(refocus, 0)),
       api.onDidLocationChange(moved),
       api.onDidGroupChange(moved),
       api.onDidVisibilityChange((e) => e.isVisible && setTimeout(() => ctl.terminals.forEach((t) => t.refit()), 0)),
     ];
-    if (api.isActive) setTimeout(() => ctl.focused && ctl.focus(ctl.focused), 60);
+    if (api.isActive) setTimeout(refocus, 60);
     return () => subs.forEach((s) => s.dispose());
   }, [ctl, api]);
 
@@ -71,6 +85,14 @@ export function GroupPanel({ params, api }: IDockviewPanelProps<Params>) {
     );
   }
   if (!ctl) {
+    if (inst && isRunning(inst) && tmux.state === "failed") {
+      return (
+        <Empty icon={<SquareTerminal size={20} />} title="tmux could not be installed" actions={<><Button onClick={() => api.close()}>Close</Button><Button variant="primary" onClick={tmux.retry}>Try again</Button></>}>
+          <span className="selectable">{tmux.error}</span>
+        </Empty>
+      );
+    }
+    if (inst && isRunning(inst) && tmux.state === "installing") return <Loading what={`Installing tmux in ${displayName(inst)}…`} />;
     if (!inst || isRunning(inst)) return <Loading what="Looking for its sessions…" />;
     return (
       <div className="empty">
@@ -80,6 +102,28 @@ export function GroupPanel({ params, api }: IDockviewPanelProps<Params>) {
     );
   }
   return <GroupView ctl={ctl} panel={api} />;
+}
+
+type TmuxState = { state: "checking" | "installing" | "ok" } | { state: "failed"; error: string };
+
+/** Whether tmux runs in the instance, installing it when it is missing. */
+function useTmux(ref: Ref, wanted: boolean, container: string | undefined): TmuxState & { retry: () => void } {
+  const [s, setS] = useState<TmuxState>(() => ({ state: hasTmux(ref) ? "ok" : "checking" }));
+  const [tries, setTries] = useState(0);
+  useEffect(() => {
+    if (!wanted) return;
+    if (hasTmux(ref)) return setS({ state: "ok" });
+    let alive = true;
+    setS({ state: "checking" });
+    ensureTmux(ref, () => alive && setS({ state: "installing" })).then(
+      () => alive && setS({ state: "ok" }),
+      (e: unknown) => alive && setS({ state: "failed", error: errorText(e) }),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [wanted, ref.fleet, ref.instance, container, tries]);
+  return { ...s, retry: () => setTries((n) => n + 1) };
 }
 
 function GroupView({ ctl, panel }: { ctl: GroupController; panel: IDockviewPanelProps<Params>["api"] }) {

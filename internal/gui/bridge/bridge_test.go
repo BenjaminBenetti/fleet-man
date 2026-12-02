@@ -38,6 +38,8 @@ type fakeDaemon struct {
 	events   chan *fleetgrpc.Event
 	nudges   int
 	writes   int // settings writes taken
+	// exec answers Exec: what the command prints and its exit code.
+	exec func(argv []string) (string, int)
 }
 
 func (d *fakeDaemon) Hello(context.Context, *fleetgrpc.HelloRequest) (*fleetgrpc.HelloReply, error) {

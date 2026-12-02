@@ -258,6 +258,9 @@ can be open side by side, and sessions and their pane layouts are shared.
 - **Images for agents.** Paste a screenshot (`Ctrl+V` or `Ctrl+Shift+V`) or drop
   an image on a terminal, and the coding agent in it gets it as an attachment.
   Shells and editors keep their own `Ctrl+V`.
+- **Images from agents.** What programs draw with Kitty graphics shows in the
+  terminal, such as Codex's image previews and pets. It needs tmux 3.4 or later
+  in the instance; *Settings → Appearance → Images from programs* turns it off.
 - **Themes.** 64 of them — Graphite, Gruvbox, Catppuccin, Tokyo Night, Solarized,
   Nord, Dracula, Rosé Pine, Kanagawa, Everforest, GitHub and more — plus separate
   light and dark choices that follow the system (`Ctrl+Shift+T`).

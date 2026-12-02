@@ -32,6 +32,8 @@ export interface Prefs {
   termCursor: "block" | "bar" | "underline";
   termScrollback: number;
   termWebgl: boolean;
+  /** Programs in sessions draw images (Kitty graphics). */
+  termImages: boolean;
   copyOnSelect: boolean;
   confirmClose: boolean;
   notifyAgents: boolean;
@@ -39,6 +41,8 @@ export interface Prefs {
   /** What a click on an instance does. */
   clickOpens: boolean;
   layouts: SavedLayout[];
+  /** The saved layout last switched to or saved, by name; "" for none. */
+  layout: string;
   /** The arrangement last shown, and that of each daemon by its key. */
   dock?: unknown;
   docks: Record<string, unknown>;
@@ -57,6 +61,8 @@ export interface SavedLayout {
   dock: unknown;
   /** The daemon its instance panels belong to; "" is the local one. */
   endpoint?: string;
+  /** When it was saved, in ms since the epoch. */
+  saved?: number;
 }
 
 export const DEFAULT_PREFS: Prefs = {
@@ -73,12 +79,14 @@ export const DEFAULT_PREFS: Prefs = {
   termCursor: "block",
   termScrollback: 10000,
   termWebgl: true,
+  termImages: true,
   copyOnSelect: false,
   confirmClose: false,
   notifyAgents: true,
   nativeFrame: false,
   clickOpens: false,
   layouts: [],
+  layout: "",
   docks: {},
   expanded: {},
   collapsedFleets: {},

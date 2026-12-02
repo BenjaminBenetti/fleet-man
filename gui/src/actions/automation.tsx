@@ -12,6 +12,7 @@ import { startRun } from "../panels/runs";
 import { createInstance } from "./instances";
 import { openGroup } from "./sessions";
 import { groupOf } from "../lib/sessions";
+import { ensureTmux } from "../term/tmux";
 
 type Kind = "agent" | "trigger" | "workflow";
 
@@ -182,6 +183,7 @@ export function checkLogin(): void {
 async function openLogin(r: Ref, tool: string, name: string): Promise<void> {
   notify("info", `Opening ${name} in ${r.instance} to log in`);
   try {
+    await ensureTmux(r);
     const { session } = await bridge().call<{ session: string }>("session.login", { ...r, tool });
     openGroup(r, groupOf(r.instance, session) ?? session, true);
   } catch (e) {

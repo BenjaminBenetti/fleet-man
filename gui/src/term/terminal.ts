@@ -12,6 +12,11 @@ import { ui, useUI, type Prefs } from "../store/ui";
 import { currentTheme } from "../theme/current";
 import { attachFiles, pathsOf } from "./attach";
 import { Gate, type Hold } from "./gate";
+import { ApcFilter } from "./kitty/apc";
+import { decodePicture } from "./kitty/decode";
+import { KittyImages } from "./kitty/images";
+import { ImageLayer, type Colors } from "./kitty/layer";
+import { hasPlaceholder } from "./kitty/placeholders";
 
 export interface Source {
   method: "pty.attach" | "pty.local";
@@ -44,6 +49,16 @@ export function termTheme(): ITheme {
   };
 }
 
+/** The answer to XTVERSION, the name tmux asks of its client's terminal and
+ * tells programs as #{client_termtype}. Those that draw with Kitty graphics in
+ * tmux, such as Codex, look for kitty there, which is what the images are. */
+const XTVERSION = "\x1bP>|kitty(fleet) xterm.js\x1b\\";
+
+function imageColors(): Colors {
+  const t = currentTheme().terminal;
+  return { background: t.background, ansi: t.ansi };
+}
+
 export class FleetTerminal {
   readonly term: Terminal;
   readonly element: HTMLDivElement;
@@ -59,6 +74,12 @@ export class FleetTerminal {
   /** What is being pasted for. */
   private ahead?: Hold;
   private note?: HTMLDivElement;
+  /** The images programs draw with Kitty graphics, which xterm.js does not. */
+  private images = new KittyImages(decodePicture, () => this.layer.schedule());
+  private kitty = new ApcFilter((body) => ui().prefs.termImages && this.images.command(body));
+  private layer: ImageLayer;
+  /** Placeholders have been in the output: the layer looks for them. */
+  private placeholders = false;
   state: TermState = { state: "connecting" };
   onState?: (s: TermState) => void;
   onFocus?: () => void;
@@ -99,6 +120,14 @@ export class FleetTerminal {
         },
       }),
     );
+    this.layer = new ImageLayer(this.term, this.images, imageColors, () => ui().prefs.termImages, () => this.placeholders);
+    // Only a session's terminal has tmux for a client, which asks.
+    const tmux = source.method === "pty.attach" && !!source.params["session"];
+    this.term.parser.registerCsiHandler({ prefix: ">", final: "q" }, (params) => {
+      if (!tmux || !ui().prefs.termImages || params.some((p) => p !== 0)) return false;
+      this.write(XTVERSION);
+      return true;
+    });
     this.term.attachCustomKeyEventHandler((e) => {
       if (e.type === "keydown" && keyHook(e, this)) {
         e.preventDefault();
@@ -172,11 +201,12 @@ export class FleetTerminal {
     let ended = false;
     const stream = bridge().stream<{ exit?: Exit; ready?: boolean }>(
       this.source.method,
-      { ...this.source.params, size: { cols: this.term.cols, rows: this.term.rows } },
+      { ...this.source.params, size: { cols: this.term.cols, rows: this.term.rows }, images: ui().prefs.termImages },
       {
         data: (b) => {
           if (this.state.state === "connecting") this.set({ state: "running" });
-          this.term.write(b);
+          if (!this.placeholders && hasPlaceholder(b)) this.placeholders = true;
+          this.term.write(this.kitty.feed(b));
           this.onActivity?.();
         },
         event: (e) => {
@@ -204,6 +234,8 @@ export class FleetTerminal {
   reconnect(): void {
     this.stream?.cancel();
     this.stream = undefined;
+    this.kitty.reset();
+    this.images.clear();
     this.term.reset();
     this.connect();
   }
@@ -267,6 +299,8 @@ export class FleetTerminal {
     this.observer?.disconnect();
     this.stream?.cancel();
     this.webgl?.dispose();
+    this.layer.dispose();
+    this.images.clear();
     this.term.dispose();
     this.element.remove();
   }
@@ -281,6 +315,7 @@ export class FleetTerminal {
     Object.assign(this.term.options, options(p), { theme: termTheme(), scrollback: p.termScrollback });
     if (this.opened && p.termWebgl !== !!this.webgl) this.useWebgl();
     this.refit();
+    this.layer.schedule();
   }
 
   /** The GPU renderer belongs to one document, so it is made anew in each. */
