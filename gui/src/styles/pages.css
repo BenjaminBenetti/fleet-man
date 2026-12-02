@@ -163,8 +163,22 @@
 .wf-palette > button:not(.btn):hover { border-color: var(--border-strong); }
 .wf-palette > button > svg { color: var(--muted); flex: none; }
 .wf-stage { flex: 1; min-width: 0; position: relative; }
-.wf-side { width: 310px; flex: none; border-left: 1px solid var(--border-soft); overflow: hidden; display: flex; }
+.wf-side { width: 310px; flex: none; border-left: 1px solid var(--border-soft); overflow: hidden; display: flex; flex-direction: column; }
 .wf-side > .item-body { width: 100%; }
+.wf-triggers { flex: none; max-height: 48%; overflow: auto; padding: 8px 10px 10px 12px; border-bottom: 1px solid var(--border-soft); display: flex; flex-direction: column; gap: 6px; }
+.wf-triggers > header { display: flex; align-items: center; gap: 2px; }
+.wf-triggers-toggle { display: flex; align-items: center; gap: 6px; padding: 3px 5px 3px 2px; border: 0; border-radius: var(--r-sm); background: none; color: var(--text-strong); cursor: pointer; }
+.wf-triggers-toggle:hover { background: var(--hover-soft); }
+.wf-triggers > p { font-size: 12px; }
+.wf-triggers ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 5px; }
+.wf-triggers li { display: flex; align-items: flex-start; gap: 8px; padding: 7px 4px 7px 9px; border: 1px solid var(--border-soft); border-radius: 9px; background: var(--card); min-width: 0; }
+.wf-triggers li.is-pending { border-style: dashed; border-color: color-mix(in srgb, var(--warning) 55%, var(--border)); }
+.wf-triggers li.is-bad { border-color: color-mix(in srgb, var(--danger) 60%, var(--border)); }
+.wf-triggers li > .grow { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.wf-triggers li .muted, .wf-triggers li .faint, .wf-triggers li .field-error { font-size: 11.5px; }
+.wf-trigger-icon { color: var(--muted); margin-top: 2px; flex: none; }
+.wf-trigger-state { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; flex: none; }
+.item-dialog .dialog-foot > .faint { font-size: 12px; }
 .wf-status { display: flex; align-items: center; gap: 10px; min-height: 32px; padding: 0 12px; border-top: 1px solid var(--border-soft); color: var(--muted); font-size: 12px; }
 .wf-status.is-bad { color: var(--danger); }
 .wf-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; pointer-events: none; color: var(--muted); text-align: center; padding: 20px; }
@@ -184,6 +198,8 @@
 .wf-label:empty { display: none; }
 .wf-label.is-loop { color: var(--warning); }
 .wf-label.is-previous { color: var(--info); }
+.wf-label.is-case { color: var(--accent-text); border-color: color-mix(in srgb, var(--accent) 40%, var(--border-soft)); font-family: var(--mono); }
+.wf-label.is-decides { font-family: var(--mono); }
 .wf-node { width: 220px; border: 1.5px solid var(--border); border-radius: 13px; background: var(--card); font-size: 12.5px; transition: border-color 0.12s, opacity 0.12s; }
 .wf-canvas .react-flow__node-stage { cursor: pointer; }
 .wf-canvas .react-flow__node-stage.dragging { cursor: grabbing; }
@@ -209,6 +225,28 @@
 .wf-case.is-succeeded > span:last-child { color: var(--success); }
 .wf-case.is-failed > span:last-child { color: var(--danger); }
 .wf-case.is-needs_attention > span:last-child { color: var(--warning); }
+.wf-decision { width: 236px; border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); border-radius: 13px 13px 13px 13px; background: color-mix(in srgb, var(--accent-soft) 35%, var(--card)); }
+.wf-decision .wf-mark { background: var(--accent); color: var(--bg); rotate: 0deg; }
+.wf-canvas .react-flow__node-decision { cursor: pointer; }
+.wf-decision .wf-case { position: relative; }
+.wf-decision .wf-case > span:first-child { font-family: var(--mono); font-size: 11px; }
+.wf-decision .wf-case.is-to > span:last-child { color: var(--accent-text); }
+.wf-decision .wf-case .react-flow__handle { right: -18px; }
+.wf-decision .wf-case.is-new { color: var(--faint); }
+.wf-decision .wf-case.is-new > span:first-child { color: var(--accent-text); font-family: inherit; display: inline-flex; align-items: center; gap: 3px; }
+.wf-decision .wf-case.is-chosen { background: var(--accent-soft); margin: 0 -6px; padding: 0 6px; border-radius: 6px; }
+.wf-decision .wf-case.is-chosen > span:first-child::after { content: " ✓"; color: var(--success); }
+.wf-node.is-skipped { opacity: 0.45; border-style: dotted; }
+.wf-edge-decides .react-flow__edge-path { stroke: color-mix(in srgb, var(--accent) 60%, var(--border-strong)) !important; }
+.wf-edge-case .react-flow__edge-path { stroke: var(--accent) !important; }
+.wf-edge-case.is-other .react-flow__edge-path, .wf-edge-loop.is-other .react-flow__edge-path { opacity: 0.3; }
+.wf-edge-case.is-chosen .react-flow__edge-path { stroke-width: 2.6; }
+.wf-palette > button.wf-palette-decision { cursor: pointer; border-style: dashed; color: var(--accent-text); }
+.wf-guard { padding: 7px 10px; border-radius: 9px; background: var(--accent-soft); color: var(--accent-text); font-size: 12px; }
+.wf-guard code { font-size: 11.5px; }
+.wf-rule.is-to { border-left-color: var(--accent); }
+.wf-brief > summary { cursor: pointer; font-weight: 500; }
+.wf-brief pre { max-height: 360px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11.5px; margin: 6px 0; }
 .wf-trigger { display: flex; align-items: center; gap: 7px; height: 32px; padding: 0 14px 0 11px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-text); font-size: 12px; font-weight: 500; }
 .wf-canvas .react-flow__handle { width: 11px; height: 11px; background: var(--card); border: 2px solid var(--border-strong); transition: background 0.12s, border-color 0.12s; }
 .wf-canvas .react-flow__handle.connectable:hover, .wf-canvas .react-flow__handle.connectingto { background: var(--accent); border-color: var(--accent); }

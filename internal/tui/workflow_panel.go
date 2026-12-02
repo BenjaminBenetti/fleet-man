@@ -162,6 +162,30 @@ func (e *workflowEditor) drawEditor(p *workflowPanel) {
 				}
 			}
 		}
+		if prompt := strings.TrimSpace(st.Prompt); prompt != "" {
+			first, _, more := strings.Cut(prompt, "\n")
+			if more {
+				first += " …"
+			}
+			p.line(dimStyle.Render("Instructions: ") + first)
+		}
+		if d, dec, ok := e.draft.DecisionAfter(e.selected); ok {
+			p.line(dialogLabel.Render("◇ Decision " + d + " on " + dec.Field))
+			for _, value := range slices.Sorted(maps.Keys(dec.Cases)) {
+				c := dec.Cases[value]
+				switch {
+				case c.To != "":
+					p.line(value + " → " + c.To)
+				case c.Finish != "":
+					p.line(value + " → " + c.Finish)
+				default:
+					p.line(fmt.Sprintf("%s ↶ %s  ·  max %d → %s", value, c.ReturnTo, c.MaxReturns, c.OnLimit))
+				}
+			}
+		}
+		if d, cases, ok := e.draft.Guard(e.selected); ok {
+			p.line(dimStyle.Render("Runs only when decision " + d + " is " + strings.Join(cases, " or ")))
+		}
 		if len(st.Inputs)+len(st.ReturnInputs) > 0 {
 			p.line(dimStyle.Render("Receives  ·  click a name to rename"))
 		}

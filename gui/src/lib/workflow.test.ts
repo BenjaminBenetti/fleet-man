@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { Workflow } from "../api/proto.gen";
 import * as wf from "./workflow";
 
 function review() {
@@ -12,6 +13,13 @@ function review() {
   w = wf.connect(w, "code", "combine").workflow;
   w = wf.connect(w, "tests", "combine").workflow;
   return w;
+}
+
+/** A review as older definitions have it: routes on the deciding stage. */
+function legacyReview(w: Workflow, stage: string, returnTo: string, maxReturns: number) {
+  let n = wf.setRoute(w, stage, "output.decision", "approve", { finish: "succeeded" });
+  n = wf.setRoute(n, stage, "output.decision", "reject", { returnTo, maxReturns, onLimit: "needs_attention" });
+  return wf.bind(n, returnTo, wf.inputNameFor(n.stages[returnTo]!, stage), wf.previousRef(stage));
 }
 
 describe("workflow edits", () => {
@@ -43,29 +51,29 @@ describe("workflow edits", () => {
     expect(r).toMatchObject({ name: "code", already: true });
     expect(wf.inputNameFor(w.stages.combine!, "code")).toBe("code_2");
   });
-  it("sets up a review", () => {
-    const w = wf.reviewPreset(review(), "combine", "summarize", 2);
+  it("keeps editing a stage's own routes", () => {
+    const w = legacyReview(review(), "combine", "summarize", 2);
     expect(w.stages.combine!.switchOn).toBe("output.decision");
     expect(w.stages.combine!.routes.reject).toEqual({ finish: "", returnTo: "summarize", maxReturns: 2, onLimit: "needs_attention" });
     expect(w.stages.summarize!.returnInputs).toEqual({ combine: "previous.combine.output" });
     expect(wf.strayReturnInputs(w)).toEqual([]);
     expect(wf.strayReturnInputs(wf.removeRoute(w, "combine", "reject"))).toEqual([{ stage: "summarize", name: "combine" }]);
-    expect(() => wf.reviewPreset(w, "combine", "code", 1)).toThrow();
     expect(() => wf.setRoute(wf.setRoute(w, "combine", "", "ok", { finish: "succeeded" }), "combine", "", "ok", { finish: "failed" })).toThrow(/already/);
     expect(() => wf.setRoute(w, "combine", "", "again", { returnTo: "code", maxReturns: 0, onLimit: "failed" })).toThrow(/positive/);
+    expect(() => wf.addDecision(w, "combine")).toThrow(/convert/);
   });
   it("removes a stage with its connections", () => {
-    const w = wf.removeStage(wf.reviewPreset(review(), "combine", "summarize", 2), "summarize");
+    const w = wf.removeStage(legacyReview(review(), "combine", "summarize", 2), "summarize");
     expect(w.entryStage).toBe("code");
     expect(w.stages.code!.inputs).toEqual({});
     expect(w.stages.combine!.routes).toEqual({ approve: { finish: "succeeded", returnTo: "", maxReturns: 0, onLimit: "" } });
   });
   it("renames a stage everywhere", () => {
-    const w = wf.renameStage(wf.reviewPreset(review(), "combine", "summarize", 2), "summarize", "intro");
+    const w = wf.renameStage(legacyReview(review(), "combine", "summarize", 2), "summarize", "intro");
     expect(w.entryStage).toBe("intro");
     expect(w.stages.code!.inputs).toEqual({ summarize: "stages.intro.output" });
     expect(w.stages.combine!.routes.reject!.returnTo).toBe("intro");
-    expect(wf.renameStage(wf.reviewPreset(review(), "combine", "summarize", 2), "combine", "judge").stages.summarize!.returnInputs).toEqual({ combine: "previous.judge.output" });
+    expect(wf.renameStage(legacyReview(review(), "combine", "summarize", 2), "combine", "judge").stages.summarize!.returnInputs).toEqual({ combine: "previous.judge.output" });
   });
   it("renames and removes inputs", () => {
     const w = wf.renameInput(review(), "combine", "code", "review");

@@ -165,8 +165,9 @@ func (s *service) GetWorkflowRun(req *fleetgrpc.GetWorkflowRunRequest, stream fl
 	}
 	// Expose waiting producers even when their consumer has no visit yet.
 	pending := map[string][]string{}
+	skipped := r.skippedStages()
 	for id, stage := range r.Definition.Stages {
-		if _, ok := r.Current[id]; ok {
+		if _, ok := r.Current[id]; ok || slices.Contains(skipped, id) {
 			continue
 		}
 		for k, ref := range stage.Inputs {
@@ -174,13 +175,17 @@ func (s *service) GetWorkflowRun(req *fleetgrpc.GetWorkflowRunRequest, stream fl
 				pending[id] = append(pending[id], k)
 			}
 		}
+		if d, _, ok := r.Definition.Guard(id); ok && !r.chosen(id) {
+			pending[id] = append(pending[id], "decision "+d)
+		}
 		slices.Sort(pending[id])
 	}
 	b, err := json.Marshal(struct {
 		*workflowRun
 		Agents  any                 `json:"agents,omitempty"`
 		Pending map[string][]string `json:"pending_inputs"`
-	}{workflowRun: r, Pending: pending})
+		Skipped []string            `json:"skipped,omitempty"`
+	}{workflowRun: r, Pending: pending, Skipped: skipped})
 	if err != nil {
 		return err
 	}
@@ -250,6 +255,9 @@ func (r *workflowRun) ready(target string, feedback map[string]json.RawMessage) 
 		if _, ok := r.Current[id]; ok {
 			continue
 		}
+		if r.skipped(id, nil) || !r.chosen(id) {
+			continue
+		}
 		stage := r.Definition.Stages[id]
 		inputs := map[string]json.RawMessage{}
 		for k, ref := range stage.Inputs {
@@ -267,6 +275,64 @@ func (r *workflowRun) ready(target string, feedback map[string]json.RawMessage) 
 		r.Visits = append(r.Visits, &workflowVisit{Stage: id, Agent: stage.Agent, Round: r.Round, Instance: fmt.Sprintf("wf-%s-%d", r.ID, n+1), Status: "pending", Inputs: inputs, Started: time.Now().UTC()})
 		r.Current[id] = n
 	}
+}
+
+// decided is the case a decision took this round, if its stage published.
+func (r *workflowRun) decided(decision string) (string, bool) {
+	i, ok := r.Current[r.Definition.Decisions[decision].From]
+	if !ok || r.Visits[i].Status != "succeeded" {
+		return "", false
+	}
+	return r.Visits[i].Decision, true
+}
+
+// chosen reports whether the decision leading to a stage, if any, took one of
+// the cases that lead there this round.
+func (r *workflowRun) chosen(id string) bool {
+	d, cases, ok := r.Definition.Guard(id)
+	if !ok {
+		return true
+	}
+	value, ok := r.decided(d)
+	return ok && slices.Contains(cases, value)
+}
+
+// skipped reports a stage that cannot run this round: a decision took another
+// case, or it needs the result of a stage that cannot run. It is neither
+// started nor waited for.
+func (r *workflowRun) skipped(id string, seen map[string]bool) bool {
+	if seen == nil {
+		seen = map[string]bool{}
+	}
+	if seen[id] {
+		return false
+	}
+	seen[id] = true
+	if d, cases, ok := r.Definition.Guard(id); ok {
+		if value, ok := r.decided(d); ok && !slices.Contains(cases, value) {
+			return true
+		}
+		if r.skipped(r.Definition.Decisions[d].From, seen) {
+			return true
+		}
+	}
+	for _, ref := range r.Definition.Stages[id].Inputs {
+		if src, ok := fleet.WorkflowSource(ref, "stages"); ok && r.skipped(src, seen) {
+			return true
+		}
+	}
+	return false
+}
+
+// skippedStages lists the stages that cannot run this round.
+func (r *workflowRun) skippedStages() []string {
+	var out []string
+	for _, id := range slices.Sorted(maps.Keys(r.Definition.Stages)) {
+		if _, ok := r.Current[id]; !ok && r.skipped(id, nil) {
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 func (r *workflowRun) finish(outcome string, v *workflowVisit) {
@@ -292,6 +358,10 @@ func (r *workflowRun) fail(v *workflowVisit, err error) {
 }
 
 func (r *workflowRun) published(v *workflowVisit, data []byte) {
+	// A result is taken once: a replayed publication changes nothing.
+	if v.Finished != nil || r.Status != "running" {
+		return
+	}
 	var obj map[string]json.RawMessage
 	if err := json.Unmarshal(data, &obj); err != nil || obj == nil {
 		r.fail(v, fmt.Errorf("result must be a JSON object"))
@@ -319,43 +389,74 @@ func (r *workflowRun) published(v *workflowVisit, data []byte) {
 			r.finish(route.Finish, v)
 			return
 		}
-		key := v.Stage + "." + v.Decision
-		if r.Returns[key] >= int32(route.MaxReturns) {
-			r.finish(route.OnLimit, v)
+		r.goBack(v, v.Stage+"."+v.Decision, route)
+		return
+	}
+	if id, d, ok := r.Definition.DecisionAfter(v.Stage); ok {
+		// Nothing after this stage starts before its decision is known to be valid.
+		value, err := fleet.DecisionValue(data, d.Field)
+		c, known := d.Cases[value]
+		if err == nil && !known {
+			err = fmt.Errorf("%q is not one of its cases", value)
+		}
+		if err != nil {
+			cases := slices.Sorted(maps.Keys(d.Cases))
+			r.fail(v, fmt.Errorf("decision %s on field %q: %v; expected one of %q", id, d.Field, err, cases))
 			return
 		}
-		r.Returns[key]++
-		feedback := map[string]json.RawMessage{}
-		for k, ref := range r.Definition.Stages[route.ReturnTo].ReturnInputs {
-			src, _ := fleet.WorkflowSource(ref, "previous")
-			i, ok := r.Current[src]
-			if !ok || r.Visits[i].Status != "succeeded" {
-				r.fail(v, fmt.Errorf("return input %s unavailable", ref))
-				return
-			}
-			feedback[k] = r.Visits[i].Output
+		v.Decision = value
+		switch {
+		case c.Finish != "":
+			r.finish(c.Finish, v)
+			return
+		case c.ReturnTo != "":
+			r.goBack(v, id+"."+value, fleet.WorkflowRoute{ReturnTo: c.ReturnTo, MaxReturns: c.MaxReturns, OnLimit: c.OnLimit})
+			return
 		}
-		for id, i := range r.Current {
-			if r.Definition.Ancestors(id)[route.ReturnTo] {
-				if old := r.Visits[i]; old.Finished == nil {
-					old.Status = "cancelled"
-					old.Finished = &now
-				}
-				delete(r.Current, id)
-			}
-		}
-		r.Round++
-		r.ready(route.ReturnTo, feedback)
-		return
 	}
 	r.ready("", nil)
 	for id := range r.Definition.Stages {
+		if r.skipped(id, nil) {
+			continue
+		}
 		i, ok := r.Current[id]
 		if !ok || r.Visits[i].Status != "succeeded" {
 			return
 		}
 	}
 	r.finish("succeeded", v)
+}
+
+// goBack sends the run back to an earlier stage for another round, or ends
+// it once the return counted under key reached its limit.
+func (r *workflowRun) goBack(v *workflowVisit, key string, route fleet.WorkflowRoute) {
+	if r.Returns[key] >= int32(route.MaxReturns) {
+		r.finish(route.OnLimit, v)
+		return
+	}
+	r.Returns[key]++
+	feedback := map[string]json.RawMessage{}
+	for k, ref := range r.Definition.Stages[route.ReturnTo].ReturnInputs {
+		src, _ := fleet.WorkflowSource(ref, "previous")
+		i, ok := r.Current[src]
+		if !ok || r.Visits[i].Status != "succeeded" {
+			r.fail(v, fmt.Errorf("return input %s unavailable", ref))
+			return
+		}
+		feedback[k] = r.Visits[i].Output
+	}
+	now := time.Now().UTC()
+	for id, i := range r.Current {
+		if r.Definition.Ancestors(id)[route.ReturnTo] {
+			if old := r.Visits[i]; old.Finished == nil {
+				old.Status = "cancelled"
+				old.Finished = &now
+			}
+			delete(r.Current, id)
+		}
+	}
+	r.Round++
+	r.ready(route.ReturnTo, feedback)
 }
 
 // One actor reconciles each journal. Every dispatch is recorded before creating

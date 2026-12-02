@@ -3,7 +3,7 @@ import type { IDockviewPanelProps } from "dockview-react";
 import { Play, RefreshCw, RotateCcw, SquareTerminal, Workflow } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { bridge, errorText, rpc } from "../api/client";
-import type { WorkflowRunSummary } from "../api/proto.gen";
+import type { Workflow as Definition, WorkflowRunSummary } from "../api/proto.gen";
 import { openGroup } from "../actions/sessions";
 import { select, useActiveKey } from "../store/ui";
 import { ago, duration, refKey, type Tone } from "../lib/instance";
@@ -195,6 +195,7 @@ function RunView({ fleet, id, visible, onStatus }: { fleet: string; id: string; 
     for (const s of Object.keys(definition?.stages ?? {})) out[s] = { state: wf.stageState(run!, s), rounds: run!.visits?.filter((v) => v.stage === s).length ?? 0 };
     return out;
   }, [run, definition]);
+  const decided = useMemo(() => (run ? wf.decided(run) : {}), [run]);
   if (problem && !run) return <Callout tone="danger">{problem}</Callout>;
   if (!run || !definition) return <Loading what="Loading…" />;
   const visits = (run.visits ?? []).filter((v) => !stage || v.stage === stage);
@@ -221,15 +222,16 @@ function RunView({ fleet, id, visible, onStatus }: { fleet: string; id: string; 
       </header>
       {problem && <Callout tone="warning">{problem}</Callout>}
       {run.failure && <Callout tone="danger">{run.failure}</Callout>}
-      <div className="run-graph"><WorkflowGraph workflow={definition} states={states} selected={stage} onSelect={setStage} /></div>
+      <div className="run-graph"><WorkflowGraph workflow={definition} states={states} decided={decided} selected={stage} onSelect={setStage} /></div>
       <div className="run-detail selectable">
         {running && Object.entries(run.pending_inputs ?? {}).map(([s, names]) => <p key={s} className="muted">{s} waiting for {[...names].sort().join(", ")}</p>)}
+        {!stage && (run.skipped?.length ?? 0) > 0 && <p className="muted" data-skipped>Not taken this round: {[...run.skipped!].sort().join(", ")}</p>}
         {run.result !== undefined && !stage && <Json title="Result" value={run.result} open />}
         {!stage && run.trigger_payload !== undefined && <Json title="Trigger payload" value={run.trigger_payload} />}
         {!stage && run.prompt && <details><summary>Prompt</summary><pre className="code">{run.prompt}</pre></details>}
         {stage && <div className="row"><b>{stage}</b><Button size="sm" variant="ghost" onClick={() => setStage(undefined)}>Show every stage</Button></div>}
-        {stage && visits.length === 0 && <p className="muted">Not reached{run.pending_inputs?.[stage] ? `: waits for ${run.pending_inputs[stage].join(", ")}` : ""}</p>}
-        {visits.map((v, i) => <VisitCard key={`${v.instance}${i}`} fleet={fleet} v={v} />)}
+        {stage && visits.length === 0 && <p className="muted">{run.skipped?.includes(stage) ? "Not taken: a decision chose another case" : `Not reached${run.pending_inputs?.[stage] ? `: waits for ${run.pending_inputs[stage].join(", ")}` : ""}`}</p>}
+        {visits.map((v, i) => <VisitCard key={`${v.instance}${i}`} fleet={fleet} v={v} w={definition} />)}
       </div>
     </>
   );
@@ -237,7 +239,14 @@ function RunView({ fleet, id, visible, onStatus }: { fleet: string; id: string; 
 
 const runWorkflowOf = wf.runWorkflow;
 
-function VisitCard({ fleet, v }: { fleet: string; v: wf.Visit }) {
+/** What a visit's choice led to, by the run's frozen definition. */
+function ledTo(w: Definition, v: wf.Visit): string {
+  const id = wf.decisionAfter(w, v.stage);
+  const c = id && v.decision ? w.decisions[id]!.cases[v.decision] : undefined;
+  return c ? ` → ${wf.caseText(w.decisions[id!]!, c)}` : "";
+}
+
+function VisitCard({ fleet, v, w }: { fleet: string; v: wf.Visit; w: Definition }) {
   const there = data().state?.fleets[fleet]?.instances.some((i) => i.name === v.instance);
   const active = useActiveKey() === refKey({ fleet, instance: v.instance });
   const go = () => there && select({ kind: "instance", fleet, instance: v.instance });
@@ -253,7 +262,7 @@ function VisitCard({ fleet, v }: { fleet: string; v: wf.Visit }) {
       </div>
       <p className="faint row">
         {there ? <button type="button" className="link mono truncate" onClick={go}>{v.instance}</button> : <span className="mono truncate">{v.instance}{v.released && " (gone)"}</span>}
-        {v.decision && <Badge tone="accent">decided {v.decision}</Badge>}
+        {v.decision && <Badge tone="accent">decided {v.decision}{ledTo(w, v)}</Badge>}
       </p>
       {v.error && <Callout tone="danger">{v.error}</Callout>}
       {v.waiting && <Callout tone="warning">{v.waiting}</Callout>}

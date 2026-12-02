@@ -42,6 +42,8 @@ type services struct {
 	cfgMu     sync.Mutex
 	config    *fleetgrpc.Config
 	outputRev uint64
+	// cfgMu serializes admission of reconnect reloads with cancellation.
+	reloads sync.WaitGroup
 }
 
 func newServices(b *Bridge) *services {
@@ -67,7 +69,10 @@ func (s *services) start() {
 }
 
 func (s *services) stop() {
+	s.cfgMu.Lock()
 	s.end()
+	s.cfgMu.Unlock()
+	s.reloads.Wait()
 	s.forwards.Shutdown()
 	s.audio.wait(2 * time.Second)
 }
@@ -75,9 +80,15 @@ func (s *services) stop() {
 // connected runs on every (re)connect of the Watch stream.
 func (s *services) connected(gen int) {
 	s.cfgMu.Lock()
+	if s.ctx.Err() != nil {
+		s.cfgMu.Unlock()
+		return
+	}
+	s.reloads.Add(1)
 	s.outputRev = 0
 	s.cfgMu.Unlock()
 	go func() {
+		defer s.reloads.Done()
 		for backoff := time.Second; gen == s.b.link.generation() && s.ctx.Err() == nil; backoff = min(2*backoff, 30*time.Second) {
 			ctx, cancel := context.WithTimeout(s.ctx, mutationTimeout)
 			_, err := s.reloadConfig(ctx)

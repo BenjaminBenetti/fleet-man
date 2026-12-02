@@ -4,7 +4,7 @@ import type { Agent, MutationReply } from "../api/proto.gen";
 import { agentRefs, agentStatus, workflowRefs } from "../lib/automation";
 import { targetLabel, withWarnings, isRunning, isFailed, type Ref } from "../lib/instance";
 import { data, onSwitch } from "../store/data";
-import { notify } from "../store/ui";
+import { notify, ui } from "../store/ui";
 import { confirm, type MenuItem } from "../ui/overlay";
 import { KeyRound, History, Pause, Play, ScrollText, Trash2 } from "lucide-react";
 import { openAutomationItem, openRuns, openTriggerLogs, openWorkflow } from "../dock/open";
@@ -62,9 +62,15 @@ export async function addAgentToTrigger(fleet: string, trigger: string, agent: s
 
 export type List = "triggers" | "agents" | "workflows";
 
-/** Opens an item, or the form of a new one. */
+/** Workflow editors that add an agent in a dialog over themselves, by panel id. */
+export const agentDialogs = new Map<string, { fleet: string; open: () => void }>();
+
+/** Opens an item, or the form of a new one. A new agent of the fleet the
+ * active workflow editor is of is added over that editor, which stays. */
 export function editItem(fleet: string, list: List, name: string): void {
+  const editor = agentDialogs.get(ui().activePanel ?? "");
   if (list === "workflows") openWorkflow(fleet, name, name ? undefined : "New workflow");
+  else if (list === "agents" && !name && editor?.fleet === fleet) editor.open();
   else openAutomationItem(fleet, list === "agents" ? "agent" : "trigger", name);
 }
 

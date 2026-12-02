@@ -223,6 +223,7 @@ func TestAsk(t *testing.T) {
 	startDaemon(t)
 	b, url := startBridge(t)
 	c := dial(t, b, url)
+	c.push("ready", nil)
 	ask := func(token, what string) (int, askReply) {
 		t.Helper()
 		resp, err := http.Post(url+"/ask?token="+token, "application/json", strings.NewReader(fmt.Sprintf(`{"what": %q, "params": {"x": 1}}`, what)))

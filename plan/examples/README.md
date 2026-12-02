@@ -8,17 +8,25 @@ for agent in summarizer code-reviewer test-reviewer review-combiner checksum inv
   fleet agent create workflow-demo "$agent" --command "python3 stage.py $agent"
 done
 
+fleet agent create workflow-demo coordinator --command "python3 stage.py coordinator"
+
 fleet workflow apply workflow-demo plan/examples/review-brief.yaml
+fleet workflow apply workflow-demo plan/examples/visit-requests.yaml
 fleet workflow apply workflow-demo plan/examples/canonical-digest.yaml
 fleet workflow apply workflow-demo plan/examples/invoice-settlement.yaml
 
 fleet workflow run workflow-demo 'Review brief' --input plan/examples/inputs/review.json
 fleet workflow run workflow-demo 'Canonical digest' --input plan/examples/inputs/digest.json
 fleet workflow run workflow-demo 'Invoice settlement' --input plan/examples/inputs/invoice.json
+for request in book clarify archive; do
+  fleet workflow run workflow-demo 'Visit requests' --input "plan/examples/inputs/visit-$request.json"
+done
 fleet workflow history workflow-demo
 ```
 
 Each `run` prints a run ID. Use `fleet workflow inspect workflow-demo RUN_ID` to see each visit's inputs, instance, published output, decision, and eventual result. On PR 42, the code reviewer rejects commit `abc1234` because eviction removes pinned entries. The test reviewer reports passing tests. The revised submission `def5678` goes to both reviewers and the combiner publishes an approved checklist. This takes eight visits across two rounds. The digest returns the SHA-256 of the 74-byte canonical JSON document. The invoice returns a receipt for USD 51.25.
+
+**Visit requests** routes on an agent's answer instead of a review. One `coordinator` agent runs three stages, each with its own `prompt` (the stage's instructions). The decision `next_step` reads `classify`'s result: `book` runs only `schedule_visit`, `clarify` runs only `ask_for_details`, and `archive` ends the run as succeeded. The three inputs take one path each. The coordinator command does not read `${PROMPT}`: it finds the stage's instructions and the decision's cases in `$FLEET_WORKFLOW_CONTEXT`. See [Decisions and stage instructions](../../docs/workflows/decisions.md).
 
 ## Defining a handoff
 

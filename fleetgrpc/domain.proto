@@ -262,6 +262,8 @@ message Workflow {
   string name = 1;
   string entry_stage = 2;
   map<string, WorkflowStage> stages = 3;
+  // decisions route a run on a stage's result, keyed by an id no stage has.
+  map<string, WorkflowDecision> decisions = 4;
 }
 message WorkflowStage {
   string agent = 1;
@@ -269,12 +271,33 @@ message WorkflowStage {
   map<string, string> return_inputs = 3;
   string switch_on = 4;
   map<string, WorkflowRoute> routes = 5;
+  // prompt is this stage's own instructions, added to each visit's task. It
+  // belongs to the workflow, not the agent: the agent's system_prompt stays.
+  string prompt = 6;
 }
 message WorkflowRoute {
   string finish = 1;
   string return_to = 2;
   int32 max_returns = 3;
   string on_limit = 4;
+}
+// WorkflowDecision takes exactly one of its cases each time the stage `from`
+// publishes, by the string at `field` (a dot path) of that result.
+message WorkflowDecision {
+  string from = 1;
+  string field = 2;
+  map<string, WorkflowCase> cases = 3;
+}
+// WorkflowCase does one thing: runs stage `to`, finishes the run, or returns
+// to an earlier stage at most max_returns times. `meaning` tells the deciding
+// agent when to choose it.
+message WorkflowCase {
+  string meaning = 1;
+  string to = 2;
+  string finish = 3;
+  string return_to = 4;
+  int32 max_returns = 5;
+  string on_limit = 6;
 }
 
 // CoderParameter mirrors internal/fleet.CoderParameter — one Coder template

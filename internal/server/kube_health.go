@@ -169,6 +169,8 @@ type kubeManager struct {
 	loaded  bool
 	records []fleet.KubeCluster // registry order
 	workers map[string]*kubeWorker
+	// run joins even a removed worker still finishing its registry update.
+	probeLoops sync.WaitGroup
 	// images is the daemon's image delivery (kube_image.go); nil until
 	// Serve starts it, so a connection judged without it skips the image
 	// delivery check. pullPush and registrySettle are its pending pushes,
@@ -244,6 +246,7 @@ func (m *kubeManager) run(ctx context.Context) {
 	for _, w := range workers {
 		w.stop()
 	}
+	m.probeLoops.Wait()
 }
 
 // sync reloads the registry and converges the workers on it: new records
@@ -262,7 +265,9 @@ func (m *kubeManager) sync() {
 	m.mu.Lock()
 	m.records, m.loaded = reg.Clusters, true
 	var stopped []*kubeWorker
-	if m.ctx != nil {
+	// Once run takes mu after cancellation it can safely wait for all loops:
+	// a final bookkeeping sync cannot start a replacement worker.
+	if m.ctx != nil && m.ctx.Err() == nil {
 		seen := map[string]bool{}
 		for _, rec := range reg.Clusters {
 			seen[rec.ID] = true
@@ -495,7 +500,7 @@ func (w *kubeWorker) start(ctx context.Context) {
 	w.mu.Lock()
 	w.ctx = ctx
 	w.mu.Unlock()
-	go w.loop(ctx)
+	w.m.probeLoops.Go(func() { w.loop(ctx) })
 }
 
 func (w *kubeWorker) stop() {
