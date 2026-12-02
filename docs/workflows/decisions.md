@@ -35,13 +35,18 @@ screenshots show it in the GUI's (`fleet gui`) workflow editor and run view.
 3. Add `schedule_visit` and `ask_for_details` the same way, each with its own
    instructions, and give each the trigger payload as `request` (**Add an
    input… → Trigger payload**).
-4. Select `classify` and click **Decision** in the toolbar (or press **D**, or
-   choose **Decide on its result** in the stage's menu). The decision node
-   `next_step` appears right of `classify`. It reads the field `next_step` of
-   `classify`'s result and starts with no cases: nothing, not even
-   approve/reject, is assumed.
-5. Add a case for each value the agent may choose. Drag the decision's
-   **+ case** port onto a stage, or click **Add a case**. Each case has
+4. Drag **Decision** from the palette onto `classify`. Or select `classify`
+   and click **Decision** in the toolbar (or press **D**), or drag a line from
+   `classify`'s right edge onto the empty canvas and choose **Decision on its
+   result**. The decision node `next_step` appears right of `classify`. It
+   reads the field `next_step` of `classify`'s result and starts with no
+   cases: nothing, not even approve/reject, is assumed. Dropped on the empty
+   canvas, a decision asks which stage's result it reads: click that stage.
+5. Add a case for each value the agent may choose. Click the decision's
+   **+ case** and type the value in its row: **Enter** adds it, **Esc** leaves
+   it. A new case finishes the run until you drag its port to the stage it
+   should run. Or drag **+ case** onto that stage first and type the value
+   then. **Add a case** in the inspector opens the same as a form. Each case has
    - a **value**: the exact string the agent writes, any text up to 64 bytes;
    - a **meaning**: when the agent should choose it, in plain words;
    - what happens **then**: *Run a stage*, *Finish the run* with an outcome, or
@@ -60,13 +65,15 @@ screenshots show it in the GUI's (`fleet gui`) workflow editor and run view.
 ![The Visit requests graph: classify, the next_step decision with its three cases, and the stage each case runs](screenshots/gui-decision.png)
 
 Keys: **D** adds a decision on the selected stage, **n** a case to the selected
-decision, **f** a case that finishes the run, and **r** one that goes back. For
+decision, **f** a case that finishes the run, and **r** one that goes back;
+each opens the case's row on the decision for its value. For
 a review loop, the decision's menu (right-click it) offers **Approve or request
 changes…**: `approve` finishes the run and `reject` sends it back to the stage
 you choose, with the result as feedback. Nothing adds those two by itself.
 
-To change a case, edit it in the inspector, drag its port to another stage, or
-right-click its edge. **Undo** (Ctrl+Z) covers every edit. The editor refuses
+To change a case, drag its port to another stage (to an earlier one, or the
+deciding stage, it goes back there, with the result as feedback), double-click
+its value to rename it, edit it in the inspector, or right-click its edge. **Undo** (Ctrl+Z) covers every edit. The editor refuses
 what could not run, and says why: a value used twice, an empty or padded value,
 a case that would run a stage before the decision (use *Go back* for that), a
 stage that two decisions lead to, a return without a positive limit, or a stage

@@ -200,6 +200,10 @@
 .wf-label.is-previous { color: var(--info); }
 .wf-label.is-case { color: var(--accent-text); border-color: color-mix(in srgb, var(--accent) 40%, var(--border-soft)); font-family: var(--mono); }
 .wf-label.is-decides { font-family: var(--mono); }
+/* React Flow marks nodes "selectable", which is also the app's class for text
+   that can be selected: a drag from a port would select the nodes' text. */
+.wf-canvas .react-flow__node.selectable, .wf-canvas .react-flow__node.selectable :not(input, textarea, .react-flow__handle) { user-select: none; }
+.wf-canvas .react-flow__node.selectable :not(input, textarea, .react-flow__handle) { cursor: inherit; }
 .wf-node { width: 220px; border: 1.5px solid var(--border); border-radius: 13px; background: var(--card); font-size: 12.5px; transition: border-color 0.12s, opacity 0.12s; }
 .wf-canvas .react-flow__node-stage { cursor: pointer; }
 .wf-canvas .react-flow__node-stage.dragging { cursor: grabbing; }
@@ -233,7 +237,11 @@
 .wf-decision .wf-case.is-to > span:last-child { color: var(--accent-text); }
 .wf-decision .wf-case .react-flow__handle { right: -18px; }
 .wf-decision .wf-case.is-new { color: var(--faint); }
-.wf-decision .wf-case.is-new > span:first-child { color: var(--accent-text); font-family: inherit; display: inline-flex; align-items: center; gap: 3px; }
+.wf-decision .wf-case.is-new > button { display: inline-flex; align-items: center; gap: 3px; margin-left: -5px; padding: 1px 5px; border: 0; background: none; border-radius: 6px; color: var(--accent-text); font-weight: 500; cursor: pointer; }
+.wf-decision .wf-case.is-new > button:hover { background: var(--accent-soft); }
+.wf-case-input { flex: 1; min-width: 0; height: 19px; padding: 0 5px; border: 1px solid var(--accent); border-radius: 5px; background: var(--bg); color: var(--text); font: 11px var(--mono); outline: none; user-select: text; cursor: text; }
+.wf-case-input.is-bad { border-color: var(--danger); }
+.wf-decision .wf-case.is-adding > span:last-child { flex: none; max-width: 46%; }
 .wf-decision .wf-case.is-chosen { background: var(--accent-soft); margin: 0 -6px; padding: 0 6px; border-radius: 6px; }
 .wf-decision .wf-case.is-chosen > span:first-child::after { content: " ✓"; color: var(--success); }
 .wf-node.is-skipped { opacity: 0.45; border-style: dotted; }
@@ -241,7 +249,7 @@
 .wf-edge-case .react-flow__edge-path { stroke: var(--accent) !important; }
 .wf-edge-case.is-other .react-flow__edge-path, .wf-edge-loop.is-other .react-flow__edge-path { opacity: 0.3; }
 .wf-edge-case.is-chosen .react-flow__edge-path { stroke-width: 2.6; }
-.wf-palette > button.wf-palette-decision { cursor: pointer; border-style: dashed; color: var(--accent-text); }
+.wf-palette > button.wf-palette-decision { border-style: dashed; color: var(--accent-text); }
 .wf-guard { padding: 7px 10px; border-radius: 9px; background: var(--accent-soft); color: var(--accent-text); font-size: 12px; }
 .wf-guard code { font-size: 11.5px; }
 .wf-rule.is-to { border-left-color: var(--accent); }
