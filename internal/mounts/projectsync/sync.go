@@ -190,7 +190,7 @@ func exchange(ctx context.Context, b backend.Backend, ws string, req ps.Request)
 		return reply, errTransport
 	}
 	if reply.Problem != "" {
-		for _, safe := range []error{ps.ErrAtomic, ps.ErrScope, ps.ErrPath, ps.ErrIgnore, ps.ErrJSON, ps.ErrChanged, ps.ErrLegacy, ps.ErrConflict} {
+		for _, safe := range []error{ps.ErrAtomic, ps.ErrScope, ps.ErrPath, ps.ErrIgnore, ps.ErrJSON, ps.ErrChanged, ps.ErrLegacy, ps.ErrLocation, ps.ErrConflict} {
 			if reply.Problem == safe.Error() {
 				return reply, safe
 			}

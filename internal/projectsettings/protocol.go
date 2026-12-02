@@ -25,6 +25,7 @@ var (
 	ErrIgnore   = errors.New("checkout settings must be excluded by Git and writable by the remote user")
 	ErrJSON     = errors.New("settings must be a complete JSON object of at most 256 KiB")
 	ErrChanged  = errors.New("checkout changed during synchronization")
+	ErrLocation = errors.New("review the previous launch-directory settings and receipt before synchronizing the Git-root file")
 	ErrLegacy   = errors.New("review the existing local and legacy settings before synchronizing")
 	ErrConflict = errors.New("local and shared settings have diverged; review both copies")
 )

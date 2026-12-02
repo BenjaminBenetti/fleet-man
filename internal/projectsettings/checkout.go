@@ -21,18 +21,19 @@ const receiptPrefix = ".git/fleet-project-settings-"
 
 type receipt struct {
 	Common
-	Head string
-	Root string
+	Binding string `json:",omitempty"` // provisional scope before the first acknowledgement
+	Head    string
+	Root    string
 }
 
 type checkout struct {
-	tree   *safefs.Root
-	dir    string
-	prefix string
-	marker string
-	last   receipt
-	parent fs.FileInfo
-	info   fs.FileInfo
+	tree         *safefs.Root
+	rootDir      string
+	launchPrefix string
+	marker       string
+	last         receipt
+	parent       fs.FileInfo
+	info         fs.FileInfo
 }
 
 func git(ctx context.Context, dir string, args ...string) (string, error) {
@@ -55,27 +56,28 @@ func read(root *safefs.Root, name string, max int64) ([]byte, error) {
 	return ReadBounded(f, max)
 }
 
-func openCheckout(ctx context.Context, dir string) (*checkout, error) {
-	top, err := git(ctx, dir, "rev-parse", "--show-toplevel")
-	if err != nil || !filepath.IsAbs(top) {
-		return nil, ErrScope
+func markerFor(prefix string) string { return receiptPrefix + Hash([]byte(prefix)) + ".json" }
+
+func openCheckout(ctx context.Context, dir string, mounts mountPoints) (*checkout, error) {
+	root, err := checkoutRoot(dir, mounts)
+	if err != nil {
+		return nil, err
 	}
-	metadata, err := git(ctx, dir, "rev-parse", "--absolute-git-dir")
-	if err != nil || metadata != filepath.Join(top, ".git") {
+	top := root.Name()
+	reported, err := git(ctx, dir, "rev-parse", "--show-toplevel", "--absolute-git-dir")
+	if err != nil || reported != top+"\n"+filepath.Join(top, ".git") {
+		root.Close()
 		return nil, ErrScope
 	}
 	rel, err := filepath.Rel(top, dir)
 	if err != nil || !filepath.IsLocal(rel) || strings.ContainsAny(rel, "\r\n*?[\\") {
+		root.Close()
 		return nil, ErrScope
 	}
-	root, err := safefs.Open(top, safefs.Options{})
-	if err != nil {
-		return nil, ErrScope
-	}
-	c := &checkout{tree: root, dir: dir, prefix: rel, marker: receiptPrefix + Hash([]byte(rel)) + ".json"}
+	c := &checkout{tree: root, rootDir: top, launchPrefix: rel, marker: markerFor(".")}
 	b, err := read(root, c.marker, 2048)
 	if err == nil {
-		if json.Unmarshal(b, &c.last) != nil || !ValidHash(c.last.Scope) || !ValidHash(c.last.Digest) {
+		if json.Unmarshal(b, &c.last) != nil || !c.last.valid() {
 			err = ErrScope
 		}
 	}
@@ -86,17 +88,45 @@ func openCheckout(ctx context.Context, dir string) (*checkout, error) {
 	return c, nil
 }
 
+func (r receipt) valid() bool {
+	if r.Binding != "" {
+		return ValidHash(r.Binding) && r.Common == (Common{})
+	}
+	return ValidHash(r.Scope) && ValidHash(r.Digest)
+}
+
+// Claim one scope before sending root bytes to the daemon. Different scopes
+// have different daemon locks and could otherwise both publish the same file.
+func (c *checkout) bind(scope string) error {
+	if c.last.Scope != "" || c.last.Binding != "" {
+		return nil
+	}
+	f, err := c.tree.OpenFile(c.marker, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if errors.Is(err, fs.ErrExist) {
+		return ErrChanged
+	}
+	if err != nil {
+		return ErrIgnore
+	}
+	err = json.NewEncoder(f).Encode(receipt{Binding: scope})
+	closeErr := f.Close()
+	if err != nil || closeErr != nil {
+		return ErrIgnore
+	}
+	return nil
+}
+
 func (c *checkout) scope(ctx context.Context, project string) (string, error) {
-	head, err := git(ctx, c.dir, "rev-parse", "--verify", "HEAD")
+	head, err := git(ctx, c.rootDir, "rev-parse", "--verify", "HEAD")
 	if err != nil {
 		return "", ErrScope
 	}
 	if c.last.Head != head || c.last.Root == "" {
-		shallow, err := git(ctx, c.dir, "rev-parse", "--is-shallow-repository")
+		shallow, err := git(ctx, c.rootDir, "rev-parse", "--is-shallow-repository")
 		if err != nil || shallow != "false" {
 			return "", ErrScope
 		}
-		root, err := git(ctx, c.dir, "--no-replace-objects", "rev-list", "--first-parent", "--max-parents=0", "HEAD")
+		root, err := git(ctx, c.rootDir, "--no-replace-objects", "rev-list", "--first-parent", "--max-parents=0", "HEAD")
 		if err != nil || (len(root) != 40 && len(root) != 64) {
 			return "", ErrScope
 		}
@@ -104,8 +134,12 @@ func (c *checkout) scope(ctx context.Context, project string) (string, error) {
 	}
 	// Include the effective declaration contents in every directory between
 	// the configured workspace and the checkout root, including uncommitted edits.
-	parts := []string{project, c.last.Root, c.prefix}
-	for dir := c.prefix; ; dir = filepath.Dir(dir) {
+	parts := []string{project, c.last.Root, c.launchPrefix}
+	if c.launchPrefix != "." {
+		// Older revisions for this launch path describe the nested leaf.
+		parts = append(parts, "git-root-local")
+	}
+	for dir := c.launchPrefix; ; dir = filepath.Dir(dir) {
 		b, err := read(c.tree, filepath.Join(dir, ".mcp.json"), MaxDocument)
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
@@ -122,10 +156,10 @@ func (c *checkout) scope(ctx context.Context, project string) (string, error) {
 	return Hash([]byte(strings.Join(parts, "\x00"))), nil
 }
 
-func (c *checkout) protect(ctx context.Context) error {
+func protect(ctx context.Context, dir string) error {
 	// Check both the index and HEAD, including staged removal of a tracked
 	// leaf or parent. Neighbouring tracked settings and hooks are welcome.
-	idx, err := git(ctx, c.dir, "ls-files", "-z", "--", ".claude")
+	idx, err := git(ctx, dir, "ls-files", "-z", "--", ".claude")
 	if err != nil {
 		return ErrPath
 	}
@@ -135,11 +169,11 @@ func (c *checkout) protect(ctx context.Context) error {
 			return ErrPath
 		}
 	}
-	parent, err := git(ctx, c.dir, "ls-tree", "HEAD", "--", ".claude")
+	parent, err := git(ctx, dir, "ls-tree", "HEAD", "--", ".claude")
 	if err != nil || (parent != "" && !strings.HasPrefix(parent, "040000 tree ")) {
 		return ErrPath
 	}
-	tracked, err := git(ctx, c.dir, "ls-tree", "-z", "HEAD", "--", targets[0], targets[1])
+	tracked, err := git(ctx, dir, "ls-tree", "-z", "HEAD", "--", targets[0], targets[1])
 	if err != nil || tracked != "" {
 		return ErrPath
 	}
@@ -148,7 +182,7 @@ func (c *checkout) protect(ctx context.Context) error {
 
 func (c *checkout) exclude(ctx context.Context) error {
 	for _, target := range []string{leaf, ".claude/.fleet-settings-swap"} {
-		_, err := git(ctx, c.dir, "check-ignore", "--quiet", "--", target)
+		_, err := git(ctx, c.rootDir, "check-ignore", "--quiet", "--", target)
 		if err == nil {
 			continue
 		}
@@ -156,7 +190,7 @@ func (c *checkout) exclude(ctx context.Context) error {
 		if !errors.As(err, &status) || status.ExitCode() != 1 {
 			return ErrIgnore
 		}
-		rule := "/" + filepath.Join(c.prefix, target)
+		rule := "/" + target
 		exclude := ".git/info/exclude"
 		b, err := read(c.tree, exclude, MaxDocument)
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -181,7 +215,7 @@ func (c *checkout) exclude(ctx context.Context) error {
 				return ErrIgnore
 			}
 		}
-		if _, err := git(ctx, c.dir, "check-ignore", "--quiet", "--", target); err != nil {
+		if _, err := git(ctx, c.rootDir, "check-ignore", "--quiet", "--", target); err != nil {
 			return ErrIgnore
 		}
 	}
@@ -215,45 +249,67 @@ func checkoutDocument(tree *safefs.Root, name string, expected fs.FileInfo) ([]b
 	return data, nil
 }
 
+// Modern Claude can still read an older launch-local file alongside the
+// root file. Even an empty legacy link can change through its shared backing.
+func (c *checkout) checkOldLocation(ctx context.Context) error {
+	if c.launchPrefix == "." {
+		return nil
+	}
+	if err := protect(ctx, filepath.Join(c.rootDir, c.launchPrefix)); err != nil {
+		return err
+	}
+	marker := markerFor(c.launchPrefix)
+	for _, name := range []string{filepath.Join(c.launchPrefix, leaf), filepath.Join(c.launchPrefix, ".claude/.fleet-settings-swap"), marker, marker + ".pending", marker + ".reviewed"} {
+		if _, err := c.tree.Lstat(name); !errors.Is(err, fs.ErrNotExist) {
+			return ErrLocation
+		}
+	}
+	return nil
+}
+
 func (c *checkout) inspect(ctx context.Context, project, legacy string) (Snapshot, error) {
 	s := Snapshot{Common: c.last.Common, Data: []byte("{}")}
 	var err error
 	previousHead := c.last.Head
 	s.Scope, err = c.scope(ctx, project)
-	if err != nil || (c.last.Scope != "" && c.last.Scope != s.Scope) {
+	if err != nil || (c.last.Scope != "" && c.last.Scope != s.Scope) || (c.last.Binding != "" && c.last.Binding != s.Scope) {
 		return s, ErrScope
 	}
 	s.Refresh = previousHead != c.last.Head
-	if err := c.protect(ctx); err != nil {
+	if err := c.checkOldLocation(ctx); err != nil {
 		return s, err
 	}
-	parent := filepath.Join(c.prefix, ".claude")
-	if err := c.tree.MkdirAll(parent, 0700); err != nil {
+	if err := protect(ctx, c.rootDir); err != nil {
+		return s, err
+	}
+	if err := c.tree.MkdirAll(".claude", 0700); err != nil {
 		return s, ErrPath
 	}
-	c.parent, err = c.tree.Lstat(parent)
-	if err != nil || !c.parent.IsDir() || syscall.Access(filepath.Join(c.dir, ".claude"), 3) != nil {
+	c.parent, err = c.tree.Lstat(".claude")
+	if err != nil || !ownedDir(c.parent) {
+		return s, ErrPath
+	}
+	if syscall.Access(filepath.Join(c.rootDir, ".claude"), 3) != nil {
 		return s, ErrIgnore
 	}
-	if _, err := c.tree.Lstat(filepath.Join(parent, ".fleet-settings-swap")); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := c.tree.Lstat(".claude/.fleet-settings-swap"); !errors.Is(err, fs.ErrNotExist) {
 		return s, ErrConflict
 	}
-	name := filepath.Join(c.prefix, leaf)
-	c.info, err = c.tree.Lstat(name)
+	c.info, err = c.tree.Lstat(leaf)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		s.Kind = "missing"
 	case err != nil:
 		return s, ErrPath
 	case c.info.Mode()&os.ModeSymlink != 0:
-		link, err := c.tree.Readlink(name)
-		if err != nil || link != legacy || c.last.Scope != "" {
+		link, err := c.tree.Readlink(leaf)
+		if err != nil || link != legacy || c.last.Scope != "" || int(c.info.Sys().(*syscall.Stat_t).Uid) != os.Geteuid() {
 			return s, ErrPath
 		}
 		s.Kind = "legacy"
 	case c.info.Mode().IsRegular():
 		s.Kind = "regular"
-		s.Data, err = checkoutDocument(c.tree, name, c.info)
+		s.Data, err = checkoutDocument(c.tree, leaf, c.info)
 		if err != nil {
 			return s, err
 		}
@@ -300,7 +356,7 @@ func (c *checkout) inspect(ctx context.Context, project, legacy string) (Snapsho
 	if err := c.exclude(ctx); err != nil {
 		return s, err
 	}
-	return s, nil
+	return s, c.bind(s.Scope)
 }
 
 // Historical Fleet backings did not identify the declaration a choice was
@@ -331,34 +387,35 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	if err != nil {
 		return ErrPath
 	}
-	dir, err = filepath.EvalSymlinks(dir)
-	if err != nil {
-		return ErrPath
-	}
-	if !mountedShare(dir) {
-		return json.NewEncoder(out).Encode(Reply{Problem: ErrLegacy.Error()})
-	}
-	return ServeCheckout(ctx, in, out, dir, LegacyFile)
+	return serve(ctx, in, out, dir, LegacyFile, true)
 }
 
 // ServeCheckout processes one request inside the resolved workspace and mount layout.
 func ServeCheckout(ctx context.Context, in io.Reader, out io.Writer, dir, legacy string) error {
+	return serve(ctx, in, out, dir, legacy, false)
+}
+
+func serve(ctx context.Context, in io.Reader, out io.Writer, dir, legacy string, requireShare bool) error {
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
-	reply, err := process(ctx, in, dir, legacy)
+	mounts, err := readMountPoints()
+	if err != nil || (requireShare && !mounts[filepath.Dir(LegacyFile)]) {
+		return json.NewEncoder(out).Encode(Reply{Problem: ErrLegacy.Error()})
+	}
+	reply, err := process(ctx, in, dir, legacy, mounts)
 	if err != nil {
 		reply = Reply{Problem: err.Error()}
 	}
 	return json.NewEncoder(out).Encode(reply)
 }
 
-func process(ctx context.Context, in io.Reader, dir, legacy string) (Reply, error) {
+func process(ctx context.Context, in io.Reader, dir, legacy string, mounts mountPoints) (Reply, error) {
 	var req Request
 	b, err := ReadBounded(in, MaxMessage)
 	if err != nil || json.Unmarshal(b, &req) != nil || !ValidHash(req.Project) {
 		return Reply{}, ErrScope
 	}
-	c, err := openCheckout(ctx, dir)
+	c, err := openCheckout(ctx, dir, mounts)
 	if err != nil {
 		return Reply{}, err
 	}
@@ -384,6 +441,7 @@ func process(ctx context.Context, in io.Reader, dir, legacy string) (Reply, erro
 			return Reply{}, err
 		}
 	}
+	c.last.Binding = ""
 	c.last.Common = Common{s.Scope, req.Revision, Hash(req.Data)}
 	b, err = json.Marshal(c.last)
 	if err != nil {
@@ -393,36 +451,4 @@ func process(ctx context.Context, in io.Reader, dir, legacy string) (Reply, erro
 		return Reply{}, ErrIgnore
 	}
 	return Reply{}, nil
-}
-
-func mountedShare(dir string) bool {
-	f, err := os.Open("/proc/self/mountinfo")
-	if err != nil {
-		return false
-	}
-	defer f.Close()
-	b, err := ReadBounded(f, 4<<20)
-	if err != nil {
-		return false
-	}
-	home, err := os.UserHomeDir()
-	if err != nil || dir == home || dir == filepath.Join(home, ".claude") || strings.HasPrefix(dir, filepath.Join(home, ".claude")+"/") {
-		return false
-	}
-	found := false
-	escape := strings.NewReplacer("\\", "\\134", " ", "\\040", "\t", "\\011", "\n", "\\012")
-	parent := escape.Replace(filepath.Join(dir, ".claude"))
-	for line := range strings.SplitSeq(string(b), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) <= 4 {
-			continue
-		}
-		switch fields[4] {
-		case filepath.Dir(LegacyFile):
-			found = true
-		case parent, parent + "/settings.local.json":
-			return false
-		}
-	}
-	return found
 }

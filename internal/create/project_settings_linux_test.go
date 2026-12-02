@@ -4,6 +4,7 @@ package create
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -36,6 +37,7 @@ func TestProjectSettingsPeer(t *testing.T) {
 type settingsBackend struct {
 	backend.Backend
 	backings map[string]string
+	workdirs map[string]string
 	rebuilds int
 }
 
@@ -51,7 +53,7 @@ func (b *settingsBackend) ExecCommandQuiet(ws string, args []string) *backend.Cm
 		panic(fmt.Sprintf("unexpected exec %q", args))
 	}
 	cmd := exec.Command(os.Args[0], "-test.run=^TestProjectSettingsPeer$")
-	cmd.Dir = ws
+	cmd.Dir = b.workdirs[ws]
 	cmd.Env = append(os.Environ(), "FLEET_TEST_PROJECT_BACKING="+b.backings[ws])
 	return backend.NewCmd(cmd, nil)
 }
@@ -62,17 +64,21 @@ func (b *settingsBackend) ExecCommand(string, []string) *backend.Cmd {
 
 func TestProjectSettingsTwoCheckoutsAndRebuild(t *testing.T) {
 	for _, tier := range []string{"shared", "copy"} {
-		t.Run(tier, func(t *testing.T) { exerciseCheckouts(t, tier) })
+		t.Run(tier, func(t *testing.T) { exerciseCheckouts(t, tier, ".") })
 	}
 }
 
-func exerciseCheckouts(t *testing.T, tier string) {
+func TestProjectSettingsNestedWorkspaceAndRebuild(t *testing.T) {
+	exerciseCheckouts(t, "shared", "packages/app")
+}
+
+func exerciseCheckouts(t *testing.T, tier, workspace string) {
 	t.Setenv("HOME", t.TempDir())
 	repo := gitFixtureRepo(t)
 	ctx := context.Background()
 	settings := fleet.FleetSettings{ClaudeCodeMount: true}
 	f := &fleet.Fleet{Name: "alpha", Remote: repo, Settings: settings}
-	backendFixture := &settingsBackend{backings: map[string]string{}}
+	backendFixture := &settingsBackend{backings: map[string]string{}, workdirs: map[string]string{}}
 	shared := filepath.Join(t.TempDir(), "claude-settings.local.json")
 	syncOne := func(ws string) {
 		t.Helper()
@@ -81,10 +87,47 @@ func exerciseCheckouts(t *testing.T, tier string) {
 		}
 	}
 	const leaf = ".claude/settings.local.json"
+	const mount = "/workspaces/custom-workspace"
+	if workspace != "." {
+		if err := os.MkdirAll(filepath.Join(repo, workspace), 0700); err != nil {
+			t.Fatal(err)
+		}
+		for name, contents := range map[string]string{
+			".devcontainer/devcontainer.json":     `{"workspaceFolder":"/workspaces/custom-workspace/packages/app"}`,
+			filepath.Join(workspace, ".mcp.json"): `{"mcpServers":{"fixture-yes":{},"fixture-no":{}}}`,
+		} {
+			if err := os.WriteFile(filepath.Join(repo, name), []byte(contents), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, args := range [][]string{{"add", "."}, {"-c", "user.name=fixture", "-c", "user.email=fixture@localhost", "commit", "-qm", "nested workspace"}} {
+			cmd := exec.Command("git", args...)
+			cmd.Dir = repo
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatal(string(out), err)
+			}
+		}
+	}
 	for _, name := range []string{"first", "second"} {
 		ws := filepath.Join(t.TempDir(), "custom-workspace")
 		if out, err := exec.Command("git", "clone", "-q", "--", repo, ws).CombinedOutput(); err != nil {
 			t.Fatal(string(out), err)
+		}
+		cfg := struct{ WorkspaceFolder string }{mount}
+		config, err := os.ReadFile(filepath.Join(ws, ".devcontainer/devcontainer.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(config, &cfg); err != nil {
+			t.Fatal(err)
+		}
+		cwd, err := filepath.Rel(mount, cfg.WorkspaceFolder)
+		if err != nil || cwd != workspace {
+			t.Fatalf("unexpected configured workspace %q", cfg.WorkspaceFolder)
+		}
+		backendFixture.workdirs[ws] = filepath.Join(ws, cwd)
+		if err := os.MkdirAll(filepath.Join(ws, ".claude"), 0700); err != nil {
+			t.Fatal(err)
 		}
 		backing := shared
 		if tier == "copy" {
@@ -114,15 +157,19 @@ func exerciseCheckouts(t *testing.T, tier string) {
 	}
 	launch := func(ws, data string) {
 		t.Helper()
-		cmd := exec.Command("sh", "-ec", `test -f "$1" && test ! -L "$1" && git check-ignore -q -- "$1" && cat "$1"`, "reader", leaf)
-		cmd.Dir = ws
+		cmd := exec.Command("sh", "-ec", `cd "$(git rev-parse --show-toplevel)" && test -f "$1" && test ! -L "$1" && git check-ignore -q -- "$1" && cat "$1"`, "reader", leaf)
+		cmd.Dir = backendFixture.workdirs[ws]
 		if out, err := cmd.Output(); err != nil || string(out) != data {
-			t.Fatalf("fresh reader got %q: %v", out, err)
+			t.Fatalf("fresh Git-root reader in %s (workspace %s) got %q: %v", ws, workspace, out, err)
 		}
 	}
 	save(first, choices)
 	syncOne(first)
 	syncOne(second)
+	if _, err := os.Lstat(filepath.Join(second, leaf)); err != nil {
+		nested, nestedErr := os.ReadFile(filepath.Join(backendFixture.workdirs[second], leaf))
+		t.Fatalf("after root atomic save and both syncs, sibling root leaf: %v; launch-directory leaf = %q (%v)", err, nested, nestedErr)
+	}
 	for range 2 {
 		launch(first, choices)
 		launch(second, choices)
@@ -131,7 +178,9 @@ func exerciseCheckouts(t *testing.T, tier string) {
 	// Leave the second checkout one revision behind. Only the actual
 	// rebuild provisioning hook can bring that revision in.
 	choices = choices[:len(choices)-1] + `,"beforeRebuild":true}`
-	save(first, choices)
+	if err := os.WriteFile(filepath.Join(first, leaf), []byte(choices), 0600); err != nil {
+		t.Fatal(err)
+	}
 	syncOne(first)
 	stubInstanceBackend(t, backendFixture)
 	previous := sharedServicesFor
@@ -145,8 +194,13 @@ func exerciseCheckouts(t *testing.T, tier string) {
 	}
 	for _, ws := range []string{first, second} {
 		launch(ws, choices)
+		if workspace != "." {
+			if _, err := os.Lstat(filepath.Join(backendFixture.workdirs[ws], leaf)); !os.IsNotExist(err) {
+				t.Fatalf("unexpected launch-local entry in %s: %v", workspace, err)
+			}
+		}
 	}
-	t.Log("RunRebuild completed; both checkouts still have regular, ignored files with both decisions")
+	t.Log("in-place save followed by RunRebuild completed; both checkouts still have regular, ignored files with both decisions")
 	// Both edit from the same base. A rejection stays in the losing checkout
 	// and is never replaced with the winner's approval.
 	save(first, `{"enabledMcpjsonServers":["fixture-new"]}`)

@@ -198,10 +198,24 @@ func TestHeldPaths(t *testing.T) {
 }
 
 func TestProjectScope(t *testing.T) {
+	scope := func(f fixture) string {
+		t.Helper()
+		c, err := openCheckout(context.Background(), f.ws, nil)
+		must(t, err)
+		defer c.tree.Close()
+		s, err := c.scope(context.Background(), f.project)
+		must(t, err)
+		return s
+	}
 	f := makeFixture(t)
-	first := f.inspect(t).Scope
+	first := scope(f)
+	rootCommit, err := git(context.Background(), f.ws, "rev-parse", "HEAD")
+	must(t, err)
+	if first != Hash([]byte(f.project+"\x00"+rootCommit+"\x00.\x00absent")) {
+		t.Fatal("ordinary root lost its established revision namespace")
+	}
 	f.project = Hash([]byte("second fleet"))
-	if f.inspect(t).Scope == first {
+	if scope(f) == first {
 		t.Fatal("cross-fleet scope")
 	}
 	f.project = Hash([]byte("fixture fleet"))
@@ -209,13 +223,14 @@ func TestProjectScope(t *testing.T) {
 	must(t, os.MkdirAll(other, 0700))
 	nested := f
 	nested.ws = other
-	if nested.inspect(t).Scope == first {
-		t.Fatal("nested launch directory shared approvals")
+	oldNested := Hash([]byte(f.project + "\x00" + rootCommit + "\x00sub/custom workspace\x00absent\x00absent\x00absent"))
+	if got := scope(nested); got == first || got == oldNested {
+		t.Fatal("nested launch shared root-launch or historical launch-local approvals")
 	}
 	must(t, os.WriteFile(filepath.Join(f.ws, ".mcp.json"), []byte(`{"mcpServers":{"fixture":{"command":"first"}}}`), 0600))
-	first = f.inspect(t).Scope
+	first = scope(f)
 	must(t, os.WriteFile(filepath.Join(f.ws, ".mcp.json"), []byte(`{"mcpServers":{"fixture":{"command":"second"}}}`), 0600))
-	if f.inspect(t).Scope == first {
+	if scope(f) == first {
 		t.Fatal("same short name shared decisions across different declarations")
 	}
 }
@@ -264,7 +279,7 @@ func TestExchangeRetainsRacingSave(t *testing.T) {
 	f := makeFixture(t)
 	path := filepath.Join(f.ws, leaf)
 	must(t, os.WriteFile(path, []byte("{}"), 0600))
-	c, err := openCheckout(context.Background(), f.ws)
+	c, err := openCheckout(context.Background(), f.ws, nil)
 	must(t, err)
 	defer c.tree.Close()
 	s, err := c.inspect(context.Background(), f.project, f.backing)

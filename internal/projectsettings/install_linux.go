@@ -17,7 +17,7 @@ import (
 // displaced inode recoverable even if a user saved again between inspection
 // and rename. An interrupted exchange leaves the ignored swap for review.
 func install(c *checkout, s Snapshot, data []byte) error {
-	dfd, err := unix.Open(filepath.Join(c.dir, ".claude"), unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	dfd, err := unix.Open(filepath.Join(c.rootDir, ".claude"), unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return ErrPath
 	}
@@ -60,7 +60,7 @@ func install(c *checkout, s Snapshot, data []byte) error {
 	// Restore the racing writer's entry while the pathname still holds our
 	// untouched temp inode. Keep both sides for review in either case.
 	conflict := func() error {
-		if current, err := c.tree.Lstat(filepath.Join(c.prefix, leaf)); err == nil && os.SameFile(current, staged) && current.ModTime().Equal(staged.ModTime()) && current.Size() == staged.Size() {
+		if current, err := c.tree.Lstat(leaf); err == nil && os.SameFile(current, staged) && current.ModTime().Equal(staged.ModTime()) && current.Size() == staged.Size() {
 			_ = unix.Renameat2(dfd, swap, dfd, name, unix.RENAME_EXCHANGE)
 		}
 		return ErrConflict
