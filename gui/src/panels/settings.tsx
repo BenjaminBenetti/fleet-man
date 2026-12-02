@@ -105,6 +105,7 @@ function Appearance() {
   const termCursor = usePref("termCursor");
   const termScrollback = usePref("termScrollback");
   const termWebgl = usePref("termWebgl");
+  const termImages = usePref("termImages");
   const copyOnSelect = usePref("copyOnSelect");
   const themes = allThemes();
   return (
@@ -142,6 +143,7 @@ function Appearance() {
         }} /></SettingRow>
         <SwitchRow label="Copy on select" checked={copyOnSelect} onChange={(v) => setPrefs({ copyOnSelect: v })} />
         <SwitchRow label="Draw with the graphics card" hint="Turn it off when terminals show glitches" checked={termWebgl} onChange={(v) => setPrefs({ termWebgl: v })} />
+        <SwitchRow label="Images from programs" hint="Kitty graphics, as Codex draws them; needs tmux 3.4 or later in the instance" checked={termImages} onChange={(v) => setPrefs({ termImages: v })} />
       </Section>
     </>
   );

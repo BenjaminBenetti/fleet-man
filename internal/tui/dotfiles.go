@@ -73,6 +73,46 @@ func shellCommand(config *configutil.Config, instanceName string, cols, rows int
 // connecting to a specific named session rather than the default one derived
 // from the instance name.
 func ShellCommandForSession(config *configutil.Config, session string, cols, rows int, nested bool) []string {
+	return sessionCommand(config, session, cols, rows, nested, attachExtras{})
+}
+
+// ShellCommandForGUISession is the attach of a terminal of the desktop GUI: a
+// pane's (nested) one, with what that terminal can do. Its tmux client is
+// told the terminal has 24-bit colour, which tmux takes from COLORTERM only
+// since 3.6. With images, the windows of the session pass escape sequences
+// through to it (allow-passthrough, from tmux 3.3; "all", which Codex wants,
+// from 3.4), so that programs draw images with Kitty graphics there; without,
+// they no longer do.
+func ShellCommandForGUISession(config *configutil.Config, session string, cols, rows int, images bool) []string {
+	return sessionCommand(config, session, cols, rows, true, guiAttach(images))
+}
+
+// attachExtras are what one kind of client adds to a session's attach: a
+// script run before it, flags of the tmux client, and tmux commands run after
+// the rest.
+type attachExtras struct {
+	pre, clientFlags, tail string
+}
+
+// tmuxClass sorts the instance's tmux for the GUI's attach: all (3.4 and
+// later, or a build that names no version), on (3.3), rgb (3.2) or nothing.
+const tmuxClass = `__fleet_tc=$(tmux -V 2>/dev/null | awk '{v=$2; sub(/^[^0-9]*/,"",v); split(v,a,"."); m=a[1]+0; n=a[2]+0; if (v=="" || m>3 || (m==3&&n>=4)) print "all"; else if (m==3&&n==3) print "on"; else if (m==3&&n==2) print "rgb"}'); `
+
+func guiAttach(images bool) attachExtras {
+	// The tmux commands go into the positional parameters, which keep the
+	// hook's command one word.
+	passthrough := `set -- \; set -wu allow-passthrough \; set-hook -u after-new-window`
+	if images {
+		passthrough = `set -- \; set -w allow-passthrough "$__fleet_tc" \; set-hook after-new-window "set -w allow-passthrough $__fleet_tc"`
+	}
+	return attachExtras{
+		pre: tmuxClass + `__fleet_tf=; set --; case "$__fleet_tc" in all|on) __fleet_tf='-T RGB'; ` + passthrough + ` ;; rgb) __fleet_tf='-T RGB' ;; esac; `,
+		clientFlags: ` $__fleet_tf`,
+		tail:        ` "$@"`,
+	}
+}
+
+func sessionCommand(config *configutil.Config, session string, cols, rows int, nested bool, extras attachExtras) []string {
 	setup := dotfilesSetup(config)
 	// coder ssh may report incorrect terminal dimensions (e.g. 128x128).
 	// We fix the PTY size with stty before tmux starts and pass -x/-y for
@@ -195,10 +235,8 @@ func ShellCommandForSession(config *configutil.Config, session string, cols, row
 		` \; bind -T copy-mode-vi MouseDragEnd1Pane send-keys -X copy-selection` +
 		` \; unbind -n MouseDown2Pane`
 	clipboardFeatures := ` \; set -as terminal-features ',*:clipboard'`
-	inner := setup + tmuxEnsureInstalled + sizefix + sshAgentFix + hookClear + fmt.Sprintf(
-		`exec tmux -u new-session -A -s %s`+tmuxSize+` \; set -g mouse on`+clipboardConf+mouseBindings+detachKeys+tabBarConf+statusConf+modeConf+sessionKeys+resizeHook+clipboardFeatures,
-		shQuote(session),
-	)
+	inner := setup + tmuxEnsureInstalled + sizefix + sshAgentFix + hookClear + extras.pre +
+		`exec tmux -u` + extras.clientFlags + ` new-session -A -s ` + shQuote(session) + tmuxSize + ` \; set -g mouse on` + clipboardConf + mouseBindings + detachKeys + tabBarConf + statusConf + modeConf + sessionKeys + resizeHook + clipboardFeatures + extras.tail
 	return []string{"sh", "-c", inner}
 }
 

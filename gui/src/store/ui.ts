@@ -32,6 +32,8 @@ export interface Prefs {
   termCursor: "block" | "bar" | "underline";
   termScrollback: number;
   termWebgl: boolean;
+  /** Programs in sessions draw images (Kitty graphics). */
+  termImages: boolean;
   copyOnSelect: boolean;
   confirmClose: boolean;
   notifyAgents: boolean;
@@ -77,6 +79,7 @@ export const DEFAULT_PREFS: Prefs = {
   termCursor: "block",
   termScrollback: 10000,
   termWebgl: true,
+  termImages: true,
   copyOnSelect: false,
   confirmClose: false,
   notifyAgents: true,

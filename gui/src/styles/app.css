@@ -173,6 +173,8 @@ body.popout .dv-groupview { border-radius: 0; border: 0; }
 .term-host.is-over::after { content: "Drop to attach"; position: absolute; inset: 4px; z-index: 6; display: grid; place-items: center; border-radius: 9px; border: 1.5px solid var(--accent); background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--text-strong); font-weight: 600; pointer-events: none; }
 .term-wait { position: absolute; right: 10px; bottom: 10px; z-index: 6; max-width: calc(100% - 20px); padding: 5px 11px; border-radius: 999px; border: 1px solid var(--border); background: var(--panel); color: var(--text); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; box-shadow: 0 6px 20px var(--shadow); pointer-events: none; }
 .term .xterm { height: 100%; }
+/* Over the text, under the search marks; the mouse goes through to the text. */
+.term .xterm-screen canvas.kitty-images { z-index: 2; pointer-events: none; }
 .term .xterm-viewport { background: transparent !important; }
 .pane-note { position: absolute; right: 12px; bottom: 10px; display: flex; gap: 8px; align-items: center; padding: 5px 10px; border-radius: 9px; background: var(--raised); color: var(--muted); font-size: 12px; }
 .pane-over { position: absolute; inset: 0; display: grid; place-items: center; background: color-mix(in srgb, var(--term-bg) 72%, transparent); z-index: 4; padding: 14px; }
