@@ -31,23 +31,47 @@ info "asserting host-side fleet mount root exists"
 assert_file_exists "$(itest_share_dir "${FIXTURE_REPO_NAME}" .claude)"
 assert_file_exists "$(itest_share_dir "${FIXTURE_REPO_NAME}" files/.claude.json)"
 
-# Project overrides share one per-fleet file, without replacing the repo's
-# other .claude files. Use devcontainer exec's workspace, not a guessed path.
-project_link=$("${FLEET_BIN}" exec "${FIXTURE_REPO_NAME}/alpha" -- readlink .claude/settings.local.json)
-assert_equals "/fleet-mounts/files/claude-settings.local.json" "${project_link}" "project overrides must point to fleet storage"
-"${FLEET_BIN}" exec "${FIXTURE_REPO_NAME}/alpha" -- sh -c 'printf "%s" "{\"permissions\":{\"allow\":[\"Bash(go test:*)\"]}}" > .claude/settings.local.json'
-settings=$("${FLEET_BIN}" exec "${FIXTURE_REPO_NAME}/alpha" -- cat .claude/settings.local.json)
-itest_share_sync "${FIXTURE_REPO_NAME}"
-assert_equals "${settings}" "$(cat "$(itest_share_dir "${FIXTURE_REPO_NAME}" files/claude-settings.local.json)")" "project settings must persist on the host"
+# Read in a fresh process each time. The same exec path reaches a Docker
+# bind, a shared PVC or a per-instance disk on the Kubernetes copy tier.
+read_settings() {
+  "${FLEET_BIN}" exec "${FIXTURE_REPO_NAME}/$1" -- sh -ec '
+    p=.claude/settings.local.json
+    test -f "$p" && test ! -L "$p" && test "$(stat -c %u "$p")" = "$(id -u)" && git check-ignore -q -- "$p" && cat "$p"'
+}
+
+wait_settings() {
+  local instance="$1" expected="$2" deadline
+  deadline=$((SECONDS + $(_scale_timeout 60)))
+  until [[ "$(read_settings "${instance}")" == "${expected}" ]]; do
+    (( SECONDS < deadline )) || fail "settings did not converge in ${instance}"
+    sleep 1
+  done
+}
 
 fleet_up beta
-assert_equals "${settings}" "$("${FLEET_BIN}" exec "${FIXTURE_REPO_NAME}/beta" -- cat .claude/settings.local.json)" "new instances must share project overrides (#248)"
-"${FLEET_BIN}" exec "${FIXTURE_REPO_NAME}/beta" -- sh -c 'printf "%s" "{\"permissions\":{\"allow\":[\"Bash(go vet:*)\"]}}" > .claude/settings.local.json'
-updated=$("${FLEET_BIN}" exec "${FIXTURE_REPO_NAME}/beta" -- cat .claude/settings.local.json)
-assert_equals "${updated}" "$("${FLEET_BIN}" exec "${FIXTURE_REPO_NAME}/alpha" -- cat .claude/settings.local.json)" "existing instances must see updates"
+assert_equals '{}' "$(read_settings alpha)" "initial project settings"
+assert_equals '{}' "$(read_settings beta)" "sibling has a separate regular file"
 
+settings='{"enabledMcpjsonServers":["fixture-yes"],"disabledMcpjsonServers":["fixture-no"],"futureSetting":{"n":17}}'
+"${FLEET_BIN}" exec "${FIXTURE_REPO_NAME}/alpha" -- sh -ec '
+  umask 077
+  tmp=$(mktemp .claude/save.XXXXXX)
+  printf "%s" "$1" > "$tmp"
+  mv "$tmp" .claude/settings.local.json' writer "${settings}"
+wait_settings beta "${settings}"
+for instance in alpha beta; do
+  assert_equals "${settings}" "$(read_settings "${instance}")" "second reader sees approval, rejection and unknown setting"
+done
+
+info "restart the test daemon before editing the sibling"
+itest_stop_daemons 30
+updated='{"enabledMcpjsonServers":["fixture-yes"],"disabledMcpjsonServers":["fixture-no","fixture-two"],"futureSetting":{"n":19}}'
+"${FLEET_BIN}" exec "${FIXTURE_REPO_NAME}/beta" -- sh -ec 'printf "%s" "$1" > .claude/settings.local.json' writer "${updated}"
+wait_settings alpha "${updated}"
+"${FLEET_BIN}" rebuild "${FIXTURE_REPO_NAME}/alpha"
+assert_equals "${updated}" "$(read_settings alpha)" "approval and rejections survived rebuild"
 "${FLEET_BIN}" down "${FIXTURE_REPO_NAME}/alpha"
 fleet_up alpha
-assert_equals "${updated}" "$("${FLEET_BIN}" exec "${FIXTURE_REPO_NAME}/alpha" -- cat .claude/settings.local.json)" "project overrides must survive instance recreation"
+assert_equals "${updated}" "$(read_settings alpha)" "new checkout restored both choices"
 
-pass "claude home and project mounts shared and persisted"
+pass "shared home login and regular, synchronized checkout settings"

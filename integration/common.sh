@@ -742,7 +742,7 @@ itest_poison_docker() {
     *":${shim_dir}:"*) ;;
     *) export PATH="${shim_dir}:${PATH}" ;;
   esac
-  _itest_poison_docker_stop_daemons
+  itest_stop_daemons
 }
 
 # itest_poison_docker_log — every docker call the shim saw since
@@ -754,14 +754,14 @@ itest_poison_docker_log() { cat "${FLEET_ITEST_DOCKER_LOG}" 2>/dev/null || true;
 # grep -q at the end of a pipe would trip pipefail with SIGPIPE.
 itest_poison_docker_saw() { grep -qE -- "$1" "${FLEET_ITEST_DOCKER_LOG}" 2>/dev/null; }
 
-# _itest_poison_docker_stop_daemons — stop every daemon of the binary under
+# itest_stop_daemons — stop every daemon of the binary under
 # test and wait until they are gone, so the next fleet command cold-spawns one
-# with the shim on its PATH.
-_itest_poison_docker_stop_daemons() {
+# with the suite's current environment.
+itest_stop_daemons() {
   pkill -f "${FLEET_BIN} server" >/dev/null 2>&1 || true
-  local deadline=$(( $(date +%s) + $(_scale_timeout 10) ))
+  local deadline=$(( $(date +%s) + $(_scale_timeout "${1:-10}") ))
   while [ "$(server_count)" != "0" ]; do
-    [ "$(date +%s)" -lt "${deadline}" ] || fail "itest_poison_docker: a daemon of ${FLEET_BIN} would not exit"
+    [ "$(date +%s)" -lt "${deadline}" ] || fail "a daemon of ${FLEET_BIN} would not exit"
     sleep 0.2
   done
 }

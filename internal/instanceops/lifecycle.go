@@ -1,11 +1,14 @@
 package instanceops
 
 import (
+	"context"
 	"fmt"
 	"time"
 
+	"github.com/BenjaminBenetti/fleet-man/internal/backend"
 	"github.com/BenjaminBenetti/fleet-man/internal/fleet"
 	"github.com/BenjaminBenetti/fleet-man/internal/flog"
+	"github.com/BenjaminBenetti/fleet-man/internal/mounts/projectsync"
 	"github.com/BenjaminBenetti/fleet-man/internal/state"
 )
 
@@ -71,6 +74,11 @@ func transitionLoadedInstance(st *state.State, instance *fleet.Instance, fleetNa
 	case fleet.StatusStopped:
 		if instance.Status != fleet.StatusRunning && instance.Status != fleet.StatusStopping {
 			return nil, fmt.Errorf("instance %s/%s cannot be stopped from status %q", fleetName, instanceName, instance.Status)
+		}
+		if b, ok := instanceBackend.(backend.Backend); ok {
+			if err := projectsync.Sync(context.Background(), st.Fleets[fleetName], b, instance.WorkspaceDir); err != nil {
+				state.WriteWarn(fleetName, instanceName, fmt.Sprintf("project settings: %v", err))
+			}
 		}
 		recordLastBranch(instance)
 		if err := instanceBackend.Stop(instance.ContainerID); err != nil {

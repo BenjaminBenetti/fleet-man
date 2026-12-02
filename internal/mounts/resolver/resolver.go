@@ -115,7 +115,8 @@ func Resolve(fleetName string, fleetSettings fleet.FleetSettings) (Resolved, err
 
 	// File mounts: one shared host directory bind-mounted into the
 	// container, plus a symlink per file pointing the agent's
-	// expected path at the file inside the shared mount.
+	// expected path at the file inside the shared mount. A layout-only file
+	// remains accessible as a migration source without a link.
 	if len(fileSpecs) > 0 {
 		if err := layout.ensureDir(sharedFilesSubdir); err != nil {
 			return Resolved{}, logRefusal(fleetName, fmt.Errorf("preparing shared files mount: %w%s",
@@ -134,6 +135,9 @@ func Resolve(fleetName string, fleetSettings fleet.FleetSettings) (Resolved, err
 					spec.name, err, symlinkFix(err, "replace it with a regular file")))
 			}
 			resolved.Layout = append(resolved.Layout, LayoutEntry{Path: sharedFilesSubdir + "/" + spec.filename, Mode: layoutFileMode, Seed: spec.seedContent})
+			if spec.symlinkTarget == "" {
+				continue
+			}
 			resolved.Symlinks = append(resolved.Symlinks, Symlink{
 				Source:      sharedFilesContainerPath + "/" + spec.filename,
 				Target:      spec.symlinkTarget,

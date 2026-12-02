@@ -11,6 +11,7 @@ import (
 	"github.com/BenjaminBenetti/fleet-man/internal/backend"
 	"github.com/BenjaminBenetti/fleet-man/internal/fleet"
 	"github.com/BenjaminBenetti/fleet-man/internal/flog"
+	"github.com/BenjaminBenetti/fleet-man/internal/mounts/projectsync"
 	"github.com/BenjaminBenetti/fleet-man/internal/state"
 )
 
@@ -98,6 +99,11 @@ func RunRebuild(ctx context.Context, fleetName, instanceName string, verbose boo
 	}
 	// RebuildContext hands the job's ctx (cancellation, JobLog) to a backend
 	// that takes one, and falls back to the plain Rebuild for the rest.
+	if inst.ContainerID != "" {
+		if err := projectsync.BeforeRemoval(ctx, f, instanceBackend, inst.WorkspaceDir); err != nil {
+			provisionWarning(ctx, fleetName, instanceName, fmt.Sprintf("pre-rebuild project settings: %v", err))
+		}
+	}
 	backend.ReportStep(ctx, fleet.StepBackendUp, "rebuild "+string(inst.Backend))
 	result, err := backend.RebuildContext(ctx, instanceBackend, inst.ContainerID, backend.UpRequest{WorkspaceDir: inst.WorkspaceDir, Mounts: resolvedMounts.Mounts, Layout: resolvedMounts.Layout})
 	if err != nil {

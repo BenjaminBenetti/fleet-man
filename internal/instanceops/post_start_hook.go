@@ -1,11 +1,13 @@
 package instanceops
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/BenjaminBenetti/fleet-man/internal/backendutil"
 	"github.com/BenjaminBenetti/fleet-man/internal/fleet"
 	"github.com/BenjaminBenetti/fleet-man/internal/fleetlaunch"
+	"github.com/BenjaminBenetti/fleet-man/internal/mounts/projectsync"
 	"github.com/BenjaminBenetti/fleet-man/internal/state"
 )
 
@@ -24,6 +26,9 @@ var postStartHook = func(fleetName string, instance *fleet.Instance, homeDir str
 	instanceBackend := backendutil.NewForInstance(instance, false)
 	if _, err := fleetlaunch.EnsureFresh(instanceBackend, instance.WorkspaceDir, nil); err != nil {
 		state.WriteWarn(fleetName, instance.Name, fmt.Sprintf("stage fleet-launch: %v", err))
+	}
+	if err := projectsync.ForFleet(context.Background(), fleetName, instanceBackend, instance.WorkspaceDir); err != nil {
+		state.WriteWarn(fleetName, instance.Name, fmt.Sprintf("project settings: %v", err))
 	}
 	if err := fleetlaunch.ConfigureCodex(instanceBackend, instance.WorkspaceDir); err != nil {
 		state.WriteWarn(fleetName, instance.Name, err.Error())

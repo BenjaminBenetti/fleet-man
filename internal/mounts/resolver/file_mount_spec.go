@@ -13,7 +13,7 @@ type fileMountSpec struct {
 	filename string
 	// symlinkTarget is a container path, absolute or relative to the remote
 	// workspace, where the symlink is created.
-	symlinkTarget string
+	symlinkTarget string // empty for a preserved migration source
 	// seedContent is written into the host file after the symlink is
 	// established when the file is still empty (i.e. nothing to
 	// migrate from the container). Empty means no seeding.
@@ -38,10 +38,9 @@ func fileMountSpecsFor(fleetSettings fleet.FleetSettings, containerHome string) 
 		}, fileMountSpec{
 			name:     "Claude Code project settings",
 			filename: "claude-settings.local.json",
-			// Exec runs in the configured remote workspace, which need not be
-			// /workspaces/<repo> (workspaceFolder can override it).
-			symlinkTarget: ".claude/settings.local.json",
-			seedContent:   "{}",
+			// Retain the original Fleet layout for old instances and migration.
+			// New instances install a regular project-local file.
+			seedContent: "{}",
 		})
 	}
 	return specs

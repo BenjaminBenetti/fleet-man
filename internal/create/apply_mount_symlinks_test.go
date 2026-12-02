@@ -10,7 +10,7 @@ import (
 	mountresolver "github.com/BenjaminBenetti/fleet-man/internal/mounts/resolver"
 )
 
-// Execute the actual provisioning script in an isolated local workspace.
+// Execute the actual home/login provisioning script in an isolated directory.
 type localMountBackend struct{ backend.Backend }
 
 func (localMountBackend) ExecCommand(workspace string, command []string) *backend.Cmd {
@@ -19,47 +19,25 @@ func (localMountBackend) ExecCommand(workspace string, command []string) *backen
 	return backend.NewCmd(cmd, nil)
 }
 
-func TestProjectSettingsSharedAcrossInstances(t *testing.T) {
-	shared := filepath.Join(t.TempDir(), "claude-settings.local.json")
+func TestSharedLoginLinkSurvivesProvision(t *testing.T) {
+	shared := filepath.Join(t.TempDir(), ".claude.json")
 	if err := os.WriteFile(shared, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	link := mountresolver.Symlink{Source: shared, Target: ".claude/settings.local.json", SeedContent: "{}"}
 	first, second := t.TempDir(), t.TempDir()
-	original := `{"permissions":{"allow":["Bash(go test:*)"]}}`
-	if err := os.MkdirAll(filepath.Join(first, ".claude"), 0755); err != nil {
+	if err := os.WriteFile(filepath.Join(first, ".claude.json"), []byte(`{"fixture":1}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(first, link.Target), []byte(original), 0600); err != nil {
-		t.Fatal(err)
-	}
-	// Keep project-owned config next to the local overrides intact.
-	tracked := filepath.Join(first, ".claude", "settings.json")
-	if err := os.WriteFile(tracked, []byte("tracked"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	for _, ws := range []string{first, second} {
+	for _, ws := range []string{first, second, first} {
+		link := mountresolver.Symlink{Source: shared, Target: filepath.Join(ws, ".claude.json"), SeedContent: "{}"}
 		if err := applyMountSymlinks(localMountBackend{}, ws, []mountresolver.Symlink{link}); err != nil {
 			t.Fatal(err)
 		}
-		if got, err := os.ReadFile(filepath.Join(ws, link.Target)); err != nil || string(got) != original {
-			t.Fatalf("settings in %s = %s, %v", ws, got, err)
+		if got, err := os.Readlink(link.Target); err != nil || got != shared {
+			t.Fatalf("login link %q: %v", got, err)
 		}
-	}
-	updated := `{"permissions":{"allow":["Bash(go vet:*)"]}}`
-	if err := os.WriteFile(filepath.Join(second, link.Target), []byte(updated), 0600); err != nil {
-		t.Fatal(err)
-	}
-	// Rebuild/clone provisioning must preserve existing shared overrides.
-	for _, ws := range []string{first, second, t.TempDir()} {
-		if err := applyMountSymlinks(localMountBackend{}, ws, []mountresolver.Symlink{link}); err != nil {
-			t.Fatal(err)
+		if got, err := os.ReadFile(link.Target); err != nil || string(got) != `{"fixture":1}` {
+			t.Fatalf("login changed: %v", err)
 		}
-		if got, err := os.ReadFile(filepath.Join(ws, link.Target)); err != nil || string(got) != updated {
-			t.Fatalf("shared settings = %s, %v", got, err)
-		}
-	}
-	if got, err := os.ReadFile(tracked); err != nil || string(got) != "tracked" {
-		t.Fatalf("project settings modified: %s, %v", got, err)
 	}
 }

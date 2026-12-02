@@ -152,6 +152,7 @@ func Serve(ctx context.Context) error {
 	// runtime subscriber, so they stay idle until a TUI connects with
 	// subscribe_runtime — no backend traffic for plain `fleet ls`.
 	startRuntimePollers(hubCtx, svc.hub)
+	loops = append(loops, goLoop(func() { pollProjectSettings(hubCtx) }))
 	// The fleet status mod's files in each instance's control directory, while
 	// the global setting is on (refreshed only while the runtime is polled).
 	go newClaudeStatus(svc.hub).run(hubCtx)

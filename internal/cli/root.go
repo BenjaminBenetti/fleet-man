@@ -60,6 +60,7 @@ func NewRootCmd() *cobra.Command {
 		newMCPBridgeCmd(),
 		newMCPEnvCmd(),
 		newClaudeModEnvCmd(),
+		newProjectSettingsCmd(),
 		newCodexSetupCmd(),
 		newCodexHookCmd(),
 		newCodexFooterCmd(),
