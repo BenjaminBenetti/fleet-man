@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
@@ -156,6 +157,45 @@ func startBridge(t *testing.T) (*Bridge, string) {
 		srv.Close()
 	})
 	return b, srv.URL
+}
+
+// Close must keep the logger alive until even an in-flight reload has returned.
+func TestCloseWaitsForConfigReload(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv(fleetclient.EnvGateway, "invalid://fixture")
+	t.Setenv(fleetclient.EnvToken, "fixture")
+	synctest.Test(t, func(t *testing.T) {
+		logging, release := make(chan struct{}), make(chan struct{})
+		b, err := New(Options{Logf: func(format string, args ...any) {
+			t.Logf(format, args...)
+			close(logging)
+			<-release
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.svc.connected(b.link.generation())
+		<-logging
+		closed := make(chan struct{})
+		go func() { b.Close(); close(closed) }()
+		<-b.svc.ctx.Done()
+		synctest.Wait()
+		select {
+		case <-closed:
+			t.Error("Close returned while the reload was still logging")
+		default:
+		}
+		// A Watch notification already on its way must not reset the
+		// revision or start a new reload after shutdown began.
+		b.svc.outputRev = 7
+		b.svc.connected(b.link.generation())
+		if b.svc.outputRev != 7 {
+			t.Error("late connection admitted during shutdown")
+		}
+		close(release)
+		<-closed
+		b.Close()
+	})
 }
 
 // client is a renderer stand-in.

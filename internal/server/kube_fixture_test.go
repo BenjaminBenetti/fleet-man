@@ -10,6 +10,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	authenticationv1 "k8s.io/api/authentication/v1"
@@ -196,9 +197,13 @@ users:%s`, current, contexts, users)
 func (f *kubeFixture) start() {
 	f.t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	f.t.Cleanup(cancel)
-	go f.svc.hub.run(ctx)
-	go f.svc.kube.run(ctx)
+	var loops sync.WaitGroup
+	f.t.Cleanup(func() {
+		cancel()
+		loops.Wait()
+	})
+	loops.Go(func() { f.svc.hub.run(ctx) })
+	loops.Go(func() { f.svc.kube.run(ctx) })
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		f.svc.kube.mu.Lock()
@@ -212,6 +217,48 @@ func (f *kubeFixture) start() {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
+}
+
+// A worker publishes Ready before it persists the probe's bookkeeping.
+// Hold that publication while the fixture's manager is shutting down.
+func TestKubeManagerJoinsBookkeeping(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newRecoveryFixture(t)
+		m, h := f.svc.kube, f.svc.hub
+		h.in = make(chan func(*hub))
+		endHub := sync.OnceFunc(func() { close(h.done) })
+		defer endHub()
+		connect := m.connect
+		startProbe := make(chan struct{})
+		m.connect = func(rec fleet.KubeCluster, env []string) (*kubeLink, error) {
+			<-startProbe
+			return connect(rec, env)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		stopped := make(chan struct{})
+		go func() { m.run(ctx); close(stopped) }()
+		<-h.in // the manager's initial registry snapshot
+		close(startProbe)
+		f.awaitState(f.id, fleetgrpc.KubeClusterState_KUBE_CLUSTER_STATE_READY)
+		synctest.Wait()
+		if !f.stored(f.id).VerifiedAt.IsZero() {
+			t.Error("bookkeeping preceded the held Ready publication")
+		}
+		cancel()
+		synctest.Wait()
+		select {
+		case <-stopped:
+			t.Error("manager returned with the probe's registry write still pending")
+		default:
+		}
+		endHub() // release the worker just as a stopped hub does
+		<-stopped
+		synctest.Wait()
+		if f.stored(f.id).VerifiedAt.IsZero() {
+			t.Error("probe did not persist its result in the temporary registry")
+		}
+	})
 }
 
 // add adds a connection and fails the test on error.
