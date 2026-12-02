@@ -143,14 +143,16 @@ fleet mic attach                        # provide the microphone without a TUI o
 
 ## Agent state and container lifecycle
 
-Enabling a fleet's **Claude Code mount** shares `~/.claude`, `~/.claude.json`,
-and the project's `.claude/settings.local.json` across its devcontainer instances.
-Project overrides survive instance deletion and recreation; other project
-`.claude` files remain part of each workspace. Rebuild existing instances to
-apply newly enabled mounts and project settings links. On a Kubernetes cluster
-these live on the fleet's share there, kept in sync with the daemon host, and
-each cluster logs in once per fleet (see [Shared folders, logins and
-sync](doc/kubernetes.md#7-shared-folders-logins-and-sync)).
+Enabling a fleet's **Claude Code mount** shares `~/.claude` and the separate
+home config `~/.claude.json`. In each eligible Git checkout, Fleet
+creates a regular, Git-excluded `.claude/settings.local.json` owned by the
+remote user. Fleet synchronizes that file between instances of the same
+project, including saves that replace the file. Both MCP approvals and
+rejections survive rebuild and recreation. Other project settings and hooks
+belong to the checkout. This works on devcontainer and on both Kubernetes
+storage tiers. Kubernetes still keeps a login per cluster and fleet.
+See [project settings and migration](doc/project-settings.md)
+and [Kubernetes shared folders and logins](doc/kubernetes.md#7-shared-folders-logins-and-sync).
 
 Enabling a fleet's **Codex mount** shares `~/.codex` and installs Codex in each
 instance. Creation and rebuilds also configure Codex's default permissions for

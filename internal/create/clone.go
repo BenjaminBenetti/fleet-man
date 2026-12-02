@@ -15,6 +15,7 @@ import (
 	"github.com/BenjaminBenetti/fleet-man/internal/fleet"
 	"github.com/BenjaminBenetti/fleet-man/internal/fleetlaunch"
 	"github.com/BenjaminBenetti/fleet-man/internal/flog"
+	"github.com/BenjaminBenetti/fleet-man/internal/mounts/projectsync"
 	"github.com/BenjaminBenetti/fleet-man/internal/state"
 )
 
@@ -191,6 +192,10 @@ func RunClone(ctx context.Context, fleetName, srcInstance, destInstance string, 
 	}
 	if err := applyMountSymlinks(instanceBackend, destWorkspaceDir, resolvedMounts.Symlinks); err != nil {
 		provisionWarning(ctx, fleetName, destInstance, fmt.Sprintf("setting up agentic mount symlinks: %v", err))
+	}
+
+	if err := projectsync.ForFleet(ctx, fleetName, instanceBackend, destWorkspaceDir); err != nil {
+		provisionWarning(ctx, fleetName, destInstance, fmt.Sprintf("project settings: %v", err))
 	}
 
 	// Re-point the clone's docker buildx at the fleet's shared buildkit server.

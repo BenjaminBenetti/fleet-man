@@ -80,6 +80,8 @@ linters:
             # The pod's half of the fleet's share (the share-layout init
             # container, the spoke) runs inside pods too.
             - "**/internal/podshare/**"
+            # The checkout settings helper runs as the instance user.
+            - "**/internal/projectsettings/**"
             # The SSH-agent provider runs where the human's ssh-agent is (TUI,
             # CLI), possibly far from the daemon: client code, like internal/mic.
             - "**/internal/agentfwd/**"

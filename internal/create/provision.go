@@ -9,6 +9,7 @@ import (
 	"github.com/BenjaminBenetti/fleet-man/internal/dotfiles"
 	"github.com/BenjaminBenetti/fleet-man/internal/fleet"
 	"github.com/BenjaminBenetti/fleet-man/internal/fleetlaunch"
+	"github.com/BenjaminBenetti/fleet-man/internal/mounts/projectsync"
 	mountresolver "github.com/BenjaminBenetti/fleet-man/internal/mounts/resolver"
 	"github.com/BenjaminBenetti/fleet-man/internal/state"
 	"github.com/BenjaminBenetti/fleet-man/internal/svcruntime"
@@ -123,6 +124,10 @@ func finishProvision(ctx context.Context, instanceBackend backend.Backend, servi
 	}
 	if err := applyMountSymlinks(instanceBackend, wsDir, symlinks); err != nil {
 		provisionWarning(ctx, fleetName, instanceName, fmt.Sprintf("setting up agentic mount symlinks: %v", err))
+	}
+
+	if err := projectsync.ForFleet(ctx, fleetName, instanceBackend, wsDir); err != nil {
+		provisionWarning(ctx, fleetName, instanceName, fmt.Sprintf("project settings: %v", err))
 	}
 
 	// Point the instance's docker buildx at the fleet's shared buildkit server

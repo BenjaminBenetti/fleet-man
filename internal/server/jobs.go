@@ -19,6 +19,7 @@ import (
 	"github.com/BenjaminBenetti/fleet-man/internal/flog"
 	"github.com/BenjaminBenetti/fleet-man/internal/gitutil"
 	"github.com/BenjaminBenetti/fleet-man/internal/instanceops"
+	"github.com/BenjaminBenetti/fleet-man/internal/mounts/projectsync"
 	"github.com/BenjaminBenetti/fleet-man/internal/protoconv"
 	"github.com/BenjaminBenetti/fleet-man/internal/state"
 	"google.golang.org/grpc/codes"
@@ -968,9 +969,11 @@ func (s *service) destroy(fleetName, instanceName string, destroyFleet bool) []s
 	// destroy_fleet can tear down the fleet's shared buildkit server after its
 	// instances are down. Only meaningful when destroyFleet is set. The deb/image
 	// cache + network teardown does NOT gate on the setting (see below).
+	var settingsFleet *fleet.Fleet
 	var buildkitEnabled bool
 	if st, err := state.Load(); err == nil {
 		if f, ok := st.Fleets[fleetName]; ok {
+			settingsFleet = f
 			buildkitEnabled = f.Settings.BuildkitServer
 			for _, inst := range f.Instances {
 				if destroyFleet || inst.Name == instanceName {
@@ -984,6 +987,11 @@ func (s *service) destroy(fleetName, instanceName string, destroyFleet bool) []s
 	// the daemon host before they go (a fleet's shares go after, below).
 	flushed := s.shareSync.beforeDestroy(fleetName, instanceName, destroyFleet)
 	for _, t := range targets {
+		if t.inst.ContainerID != "" && settingsFleet.Settings.ClaudeCodeMount {
+			if err := projectsync.BeforeRemoval(context.Background(), settingsFleet, backendutil.NewForInstance(t.inst, false), t.workspaceDir); err != nil {
+				warnings = append(warnings, fmt.Sprintf("final project settings sync %s/%s: %v", fleetName, t.name, err))
+			}
+		}
 		// A Kubernetes instance's key is tombstoned first: what of it the
 		// teardown leaves is known garbage (kube_reconcile.go).
 		s.kubeRecovery.destroying(fleetName, t.inst)

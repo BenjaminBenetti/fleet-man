@@ -84,8 +84,8 @@ func TestResolveCreatesClaudeJSONSymlinkAndHostFile(t *testing.T) {
 		t.Fatalf("Resolve() error = %v", err)
 	}
 
-	if len(resolved.Symlinks) != 2 {
-		t.Fatalf("len(Symlinks) = %d, want 2: %+v", len(resolved.Symlinks), resolved.Symlinks)
+	if len(resolved.Symlinks) != 1 {
+		t.Fatalf("len(Symlinks) = %d, want 1: %+v", len(resolved.Symlinks), resolved.Symlinks)
 	}
 	link := resolved.Symlinks[0]
 	if link.Target != "/home/vscode/.claude.json" {
@@ -116,8 +116,8 @@ func TestResolveClaudeJSONSymlinkCarriesSeedContent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Resolve() error = %v", err)
 	}
-	if len(resolved.Symlinks) != 2 {
-		t.Fatalf("len(Symlinks) = %d, want 2", len(resolved.Symlinks))
+	if len(resolved.Symlinks) != 1 {
+		t.Fatalf("len(Symlinks) = %d, want 1", len(resolved.Symlinks))
 	}
 	if got := resolved.Symlinks[0].SeedContent; got != "{}" {
 		t.Errorf("Symlink.SeedContent = %q, want %q", got, "{}")
@@ -176,7 +176,7 @@ func TestResolveUsesHomeDirSetting(t *testing.T) {
 		t.Errorf("expected /root/.claude mount, got %+v", resolved.Mounts)
 	}
 
-	if len(resolved.Symlinks) != 2 || resolved.Symlinks[0].Target != "/root/.claude.json" {
+	if len(resolved.Symlinks) != 1 || resolved.Symlinks[0].Target != "/root/.claude.json" {
 		t.Errorf("expected symlink at /root/.claude.json, got %+v", resolved.Symlinks)
 	}
 }
@@ -469,14 +469,8 @@ func TestResolveClaudeProjectSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var link Symlink
-	for _, candidate := range first.Symlinks {
-		if candidate.Target == ".claude/settings.local.json" {
-			link = candidate
-		}
-	}
-	if link.Source != "/fleet-mounts/files/claude-settings.local.json" || link.SeedContent != "{}" {
-		t.Fatalf("project settings link = %#v", link)
+	if len(first.Symlinks) != 1 || first.Symlinks[0].Target != "/custom/home/.claude.json" {
+		t.Fatalf("only the home login should be linked: %#v", first.Symlinks)
 	}
 	hostFile := filepath.Join(fleetMountDir("one"), "files", "claude-settings.local.json")
 	contents := []byte(`{"permissions":{"allow":["Bash(go test:*)"]}}`)
@@ -502,7 +496,7 @@ func TestResolveClaudeProjectSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, candidate := range disabled.Symlinks {
-		if candidate.Target == link.Target {
+		if candidate.Target == ".claude/settings.local.json" {
 			t.Fatal("project settings linked with Claude disabled")
 		}
 	}
