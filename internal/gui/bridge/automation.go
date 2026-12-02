@@ -71,8 +71,9 @@ func workflowsEqual(a, b fleet.Workflow) bool {
 }
 
 // saveWorkflow stores draft. base is the definition it was edited from, empty
-// for a new one.
-func (b *Bridge) saveWorkflow(ctx context.Context, fleetName string, base *fleet.Workflow, draft fleet.Workflow) (*fleetgrpc.MutationReply, error) {
+// for a new one. links are the editor's changes to which triggers start it:
+// they are written with the definition, or nothing is.
+func (b *Bridge) saveWorkflow(ctx context.Context, fleetName string, base *fleet.Workflow, draft fleet.Workflow, links []triggerLink) (*fleetgrpc.MutationReply, error) {
 	return b.editAutomation(ctx, fleetName, func(s fleet.FleetSettings) (fleet.FleetSettings, error) {
 		stored, exists := fleet.FindWorkflow(s.Workflows, draft.Name)
 		switch {
@@ -81,8 +82,95 @@ func (b *Bridge) saveWorkflow(ctx context.Context, fleetName string, base *fleet
 		case base != nil && (!exists || !workflowsEqual(stored, *base)):
 			return s, errors.New("This workflow changed in another editor. Reopen it to load the saved version.") //nolint:staticcheck // shown as is
 		}
-		return fleet.UpsertWorkflow(s, draft)
+		s, err := fleet.UpsertWorkflow(s, draft)
+		if err != nil {
+			return s, err
+		}
+		return linkTriggers(s, draft.Name, links)
 	})
+}
+
+// triggerLink is one change the workflow editor makes to which triggers start
+// its workflow: a stored trigger assigned to it, or a new trigger.
+type triggerLink struct {
+	// Attach names a stored trigger that is to start the workflow instead of
+	// what it starts now. Was is that trigger as the user saw it when they
+	// confirmed replacing its target.
+	Attach string          `json:"attach,omitempty"`
+	Was    json.RawMessage `json:"was,omitempty"`
+	// Create is a new trigger that starts the workflow.
+	Create json.RawMessage `json:"create,omitempty"`
+}
+
+// maxTriggerLinks bounds one save's trigger changes.
+const maxTriggerLinks = 64
+
+// linkTriggers points the linked triggers at workflow, in s where the
+// workflow is stored already. Only an assigned trigger's target changes: its
+// type, schedule, filter, script, prompt, enabled state and name stay as they
+// are stored now, even when they changed since it was chosen. It refuses
+// (and so the whole save) when a trigger was deleted, or now starts something
+// else than what the user agreed to replace.
+func linkTriggers(s fleet.FleetSettings, workflow string, links []triggerLink) (fleet.FleetSettings, error) {
+	if len(links) > maxTriggerLinks {
+		return s, fmt.Errorf("too many trigger changes in one save (%d, max %d)", len(links), maxTriggerLinks)
+	}
+	for _, l := range links {
+		var err error
+		switch {
+		case l.Attach != "" && len(l.Create) == 0:
+			s, err = attachTrigger(s, workflow, l)
+		case l.Attach == "" && len(l.Create) > 0:
+			msg := &fleetgrpc.Trigger{}
+			if err := decodeProto(l.Create, msg); err != nil {
+				return s, err
+			}
+			t := protoconv.TriggersFromProto([]*fleetgrpc.Trigger{msg})[0]
+			t.Workflow, t.AgentNames = workflow, nil
+			s, err = fleet.AddTrigger(s, t)
+		default:
+			err = errors.New("a trigger change either assigns a stored trigger or adds a new one")
+		}
+		if err != nil {
+			return s, err
+		}
+	}
+	return s, nil
+}
+
+func attachTrigger(s fleet.FleetSettings, workflow string, l triggerLink) (fleet.FleetSettings, error) {
+	have, ok := fleet.FindTrigger(s.Triggers, l.Attach)
+	if !ok {
+		return s, fmt.Errorf("Trigger %q was deleted in the meantime, so nothing was saved: remove it from this workflow's triggers and save again", l.Attach) //nolint:staticcheck // shown as is
+	}
+	if have.Workflow == workflow && len(have.AgentNames) == 0 {
+		return s, nil
+	}
+	if len(l.Was) == 0 {
+		return s, fmt.Errorf("assigning trigger %q needs the target it was confirmed with", l.Attach)
+	}
+	was := &fleetgrpc.Trigger{}
+	if err := decodeProto(l.Was, was); err != nil {
+		return s, err
+	}
+	if have.Workflow != was.GetWorkflow() || !slices.Equal(have.AgentNames, was.GetAgentNames()) {
+		return s, fmt.Errorf("Trigger %q now starts %s, not what you agreed to replace, so nothing was saved: remove it from this workflow's triggers and assign it again", l.Attach, describeTarget(have)) //nolint:staticcheck // shown as is
+	}
+	have.Workflow, have.AgentNames = workflow, nil
+	return fleet.UpdateTrigger(s, l.Attach, have)
+}
+
+// describeTarget says what a trigger starts.
+func describeTarget(t fleet.Trigger) string {
+	switch {
+	case t.Workflow != "":
+		return fmt.Sprintf("workflow %q", t.Workflow)
+	case len(t.AgentNames) == 1:
+		return fmt.Sprintf("agent %q", t.AgentNames[0])
+	case len(t.AgentNames) > 1:
+		return fmt.Sprintf("agents %q", strings.Join(t.AgentNames, ", "))
+	}
+	return "nothing"
 }
 
 // orderBy returns in, reordered as names lists it; what names leaves out keeps
@@ -111,6 +199,9 @@ func (b *Bridge) registerAutomation() {
 		Patch    json.RawMessage `json:"patch"` // of the item edited
 		Base     json.RawMessage `json:"base"`
 		Disabled bool            `json:"disabled"`
+		// Triggers are the workflow editor's trigger changes, saved with
+		// the workflow.
+		Triggers []triggerLink `json:"triggers"`
 		// Gen is the connection the item was edited on: a form that outlives
 		// a switch must not save to the daemon the GUI is on by then.
 		Gen int `json:"gen"`
@@ -221,6 +312,35 @@ func (b *Bridge) registerAutomation() {
 		}
 		return problems, nil
 	})
+	// trigger.check is what adding a new trigger would refuse, without adding
+	// it: the workflow editor keeps a trigger for a workflow it has not saved
+	// until it saves both. It answers the trigger as it would be stored.
+	on("trigger.check", func(_ *Call, p itemParams) (any, error) {
+		msg := &fleetgrpc.Trigger{}
+		if err := decodeProto(p.Item, msg); err != nil {
+			return nil, err
+		}
+		t := protoconv.TriggersFromProto([]*fleetgrpc.Trigger{msg})[0]
+		f := fleetNamed(b.link.lastState(), p.Fleet)
+		if f == nil {
+			return nil, fmt.Errorf("fleet %s not found", p.Fleet)
+		}
+		s := protoconv.FleetSettingsFromProto(f.GetSettings())
+		target := t.Workflow
+		t.AgentNames = nil
+		if target == "" {
+			t.Workflow = "\x00the workflow being edited"
+		}
+		norm, err := fleet.NormalizeTrigger(t, nil, append(slices.Clone(s.Workflows), fleet.Workflow{Name: t.Workflow})...)
+		if err != nil {
+			return nil, err
+		}
+		if _, taken := fleet.FindTrigger(s.Triggers, norm.Name); taken {
+			return nil, fmt.Errorf("trigger %q already exists", norm.Name)
+		}
+		norm.Workflow = target
+		return protoconv.TriggersToProto([]fleet.Trigger{norm})[0], nil
+	})
 	// trigger.test runs a webhook trigger's filter over a sample body.
 	b.on("trigger.test", func(_ *Call, raw json.RawMessage) (any, error) {
 		var p struct {
@@ -252,7 +372,7 @@ func (b *Bridge) registerAutomation() {
 			}
 			base = &w
 		}
-		return b.saveWorkflow(c.ctx, p.Fleet, base, draft)
+		return b.saveWorkflow(c.ctx, p.Fleet, base, draft, p.Triggers)
 	})
 	on("workflow.delete", func(c *Call, p itemParams) (any, error) {
 		return b.editAutomation(c.ctx, p.Fleet, func(s fleet.FleetSettings) (fleet.FleetSettings, error) {

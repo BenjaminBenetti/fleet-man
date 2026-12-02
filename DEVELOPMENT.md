@@ -110,7 +110,10 @@ renderer to an ordinary browser, talking to the real bridge over a stand-in
 daemon with made-up state: no fleetd, instances or agents. It is skipped unless
 `FLEET_GUI_DEMO` names a folder and `FLEET_GUI_DEMO_APP` the build
 (`gui/dist/renderer`); it writes the page's address to `url` there, waits for a
-file `done`, then writes the fleet's saved workflows to `saved.json`. Drive it
+file `done`, then writes the fleet's saved workflows to `saved.json`, and all
+its settings as they started and ended, with the number of settings writes, to
+`settings.json`. `FLEET_GUI_DEMO_WORKFLOWS` and `FLEET_GUI_DEMO_TRIGGERS` name
+JSON lists of workflows and triggers the fleet starts with. Drive it
 by hand or from a browser script, for example in a throwaway
 `mcr.microsoft.com/playwright` container. `FLEET_GUI_DEMO_RUNS` serves run
 snapshots, such as those `FLEET_WORKFLOW_E2E_RUNS` makes

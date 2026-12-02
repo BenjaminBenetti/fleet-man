@@ -6,19 +6,22 @@ import { Bot, Code2, Crosshair, FileText, GitFork, History, LayoutGrid, Play, Pl
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { bridge, errorText } from "../api/client";
 import type { Agent, MutationReply, Workflow, WorkflowCase } from "../api/proto.gen";
-import { deleteItem } from "../actions/automation";
+import { agentDialogs, deleteItem } from "../actions/automation";
 import { closeGuards } from "../dock/dock";
-import { openAutomationItem, openRuns, openWorkflow } from "../dock/open";
+import { openRuns, openWorkflow } from "../dock/open";
 import { withWarnings } from "../lib/instance";
 import * as wf from "../lib/workflow";
+import * as wt from "../lib/workflowTriggers";
 import { useFleet } from "../store/data";
 import { hasDialog, notify, setPrefs, ui, usePref } from "../store/ui";
 import { Badge, Button, Callout, CommitInput, cx, Empty, Field, IconButton, Input, Select, TextArea } from "../ui/basic";
 import { endDrag, startDrag } from "../ui/dnd";
 import { confirm, Dialog, openMenu, prompt, type MenuItem } from "../ui/overlay";
 import { openDialog } from "../store/ui";
+import { AgentDialog } from "./automation";
 import { startRun } from "./runs";
 import { WorkflowGraph, type EdgeInfo, type XY } from "./workflowGraph";
+import { WorkflowTriggers } from "./workflowTriggers";
 
 const OUTCOME: Record<wf.Outcome, string> = { succeeded: "Succeeded", needs_attention: "Needs attention", failed: "Failed" };
 const outcomes = wf.OUTCOMES.map((value) => ({ value, label: OUTCOME[value] }));
@@ -51,16 +54,19 @@ export function WorkflowPanel({ params, api }: IDockviewPanelProps<{ fleet: stri
   const [visible, setVisible] = useState(api.isVisible);
   const posKey = `${params.fleet}/${params.name || "@new"}`;
   const positions = usePref("workflowPositions")[posKey] ?? NONE;
-  const dirty = base ? !wf.same(draft, base) : Object.keys(draft.stages).length > 0 || !!draft.name;
-  const live = useRef({ draft, base, dirty });
-  live.current = { draft, base, dirty };
+  // Which triggers start it, as changed here: saved with the graph.
+  const [links, setLinks] = useState<wt.TriggerLink[]>([]);
+  const edited = base ? !wf.same(draft, base) : Object.keys(draft.stages).length > 0 || !!draft.name;
+  const dirty = edited || links.length > 0;
+  const live = useRef({ draft, base, dirty, links });
+  live.current = { draft, base, dirty, links };
 
   // The stored definition, while it was opened before the fleet was loaded,
   // or while nothing was changed here.
   const changedElsewhere = !!base && !!stored && !wf.same(wf.normalize(stored), base);
   const gone = !!base && !!f && !stored;
   useEffect(() => {
-    if (!stored || (base && (!changedElsewhere || dirty))) return;
+    if (!stored || (base && (!changedElsewhere || edited))) return;
     const next = wf.normalize(stored);
     setBase(next);
     setDraft(next);
@@ -85,16 +91,27 @@ export function WorkflowPanel({ params, api }: IDockviewPanelProps<{ fleet: stri
     const id = api.id;
     closeGuards.set(id, {
       dirty: () => live.current.dirty,
-      ask: () => confirm({ title: "Discard unsaved changes?", body: `The workflow "${live.current.draft.name || "New workflow"}" has unsaved changes.`, confirm: "Discard", danger: true }),
+      ask: () => {
+        const n = live.current.links.length;
+        const also = n ? `, and ${n === 1 ? "a trigger change" : `${n} trigger changes`} that ${n === 1 ? "is" : "are"} saved with it` : "";
+        return confirm({ title: "Discard unsaved changes?", body: `The workflow "${live.current.draft.name || "New workflow"}" has unsaved changes${also}.`, confirm: "Discard", danger: true });
+      },
     });
     return () => void closeGuards.delete(id);
   }, [api.id]);
 
   useEffect(() => {
-    if (!dirty || !Object.keys(draft.stages).length) return setProblem("");
+    if (!edited || !Object.keys(draft.stages).length) return setProblem("");
     const h = setTimeout(() => void bridge().call<{ error: string }>("workflow.validate", { fleet: params.fleet, item: { ...draft, name: draft.name || "new" } }).then((r) => setProblem(r.error), () => undefined), 200);
     return () => clearTimeout(h);
-  }, [draft, dirty, agents]);
+  }, [draft, edited, agents]);
+
+  // The command palette's New agent, while this editor is the active panel.
+  const paletteAgent = useRef(() => {});
+  useEffect(() => {
+    agentDialogs.set(api.id, { fleet: params.fleet, open: () => paletteAgent.current() });
+    return () => void agentDialogs.delete(api.id);
+  }, [api.id, params.fleet]);
 
   if (!f) return <Empty title={`Fleet ${params.fleet} not found`} />;
 
@@ -146,10 +163,22 @@ export function WorkflowPanel({ params, api }: IDockviewPanelProps<{ fleet: stri
     // A case dragged onto the canvas runs the stage it made.
     if (decision) askCase(decision, { to: id });
   };
+  /** The agent form over the editor, which stays as it is; then, once the
+   * agent is added, what it was asked for. */
+  const newAgent = (then?: (agent: string) => void, why?: string) =>
+    openDialog((close) => <AgentDialog fleet={params.fleet} subtitle={why} onClose={close} onAdded={(name) => (setHint({ text: `Added agent ${name}` }), then?.(name))} />);
   const askStage = (e: MouseEvent | HTMLElement, at?: XY, from?: string) => {
-    if (!agents.length) return setHint({ text: "No available choices for Agent definition: add an agent first", bad: true });
-    openMenu(e, [{ heading: "Stage run by" }, ...agents.map((a) => ({ label: a.name, icon: <Bot size={14} />, run: () => addStage(a.name, at, from) }))]);
+    const make = () => newAgent((a) => addStage(a, at, from), "It runs the stage you are adding. The workflow stays as it is.");
+    if (!agents.length) return make();
+    openMenu(e, [{ heading: "Stage run by" }, ...agents.map((a) => ({ label: a.name, icon: <Bot size={14} />, run: () => addStage(a.name, at, from) })), { separator: true }, { label: "New agent…", icon: <Plus size={14} />, run: make }]);
   };
+  paletteAgent.current = () => newAgent(undefined, "It joins the palette: drag it onto the canvas, or choose it for a stage. The workflow stays as it is.");
+  const onLinks = (edit: (l: wt.TriggerLink[]) => wt.TriggerLink[]) => {
+    const next = edit(live.current.links);
+    live.current.links = next;
+    setLinks(next);
+  };
+  const runBy = (id: string, agent: string) => apply((w) => wf.setAgent(w, id, agent), `${id} is run by ${agent}`);
   const deleteStage = async (id: string) => {
     if (await confirm({ title: "Remove stage and its connections?", body: `Remove stage "${id}" from the draft?`, confirm: "Remove", danger: true })) {
       apply((w) => wf.removeStage(w, id));
@@ -261,17 +290,21 @@ export function WorkflowPanel({ params, api }: IDockviewPanelProps<{ fleet: stri
     }
     const sent = live.current.draft;
     const item = { ...sent, name };
+    // Trigger changes are saved with the graph, or neither is.
+    const linked = live.current.links;
     saving.current = true;
     setBusy(true);
     try {
-      const r = await bridge().call<Partial<MutationReply> | null>("workflow.save", { fleet: params.fleet, item, base: base ?? null });
-      notify(r?.warnings?.length ? "warning" : "success", withWarnings(`Saved ${name}`, r?.warnings));
+      const r = await bridge().call<Partial<MutationReply> | null>("workflow.save", { fleet: params.fleet, item, base: base ?? null, triggers: wt.linksToSend(linked) });
+      const also = linked.length ? ` with ${linked.length === 1 ? "1 trigger change" : `${linked.length} trigger changes`}` : "";
+      notify(r?.warnings?.length ? "warning" : "success", withWarnings(`Saved ${name}${also}`, r?.warnings));
       setHint(undefined);
       if (base) {
         const kept = r?.state?.fleets[params.fleet]?.settings?.workflows.find((w) => w.name === name);
         const next = kept ? wf.normalize(kept) : item;
         setBase(next);
         if (live.current.draft === sent) setDraft(next);
+        onLinks((l) => l.filter((x) => !linked.includes(x)));
         return;
       }
       live.current.dirty = false;
@@ -316,7 +349,7 @@ export function WorkflowPanel({ params, api }: IDockviewPanelProps<{ fleet: stri
       { label: "Finish the run on a value…", hint: "f", disabled: legacy, run: () => askFinish(id) },
       { label: "Approve or request changes…", disabled: legacy || !wf.returnTargets(draft, id).length, run: () => askReview(id) },
       { separator: true },
-      { label: "Run by", icon: <Bot size={14} />, items: agents.map((a) => ({ label: a.name, checked: a.name === s.agent, run: () => apply((w) => wf.setAgent(w, id, a.name)) })) },
+      { label: "Run by", icon: <Bot size={14} />, items: [...agents.map((a) => ({ label: a.name, checked: a.name === s.agent, run: () => apply((w) => wf.setAgent(w, id, a.name)) })), { separator: true }, { label: "New agent…", icon: <Plus size={14} />, run: () => newAgent((a) => runBy(id, a), `It runs ${id}. The workflow stays as it is.`) }] },
       { label: "Make entry stage", disabled: draft.entryStage === id, run: () => apply((w) => wf.setEntry(w, id)) },
       { separator: true },
       { label: "Remove stage…", icon: <Trash2 size={14} />, hint: "d", danger: true, run: () => void deleteStage(id) },
@@ -430,10 +463,10 @@ export function WorkflowPanel({ params, api }: IDockviewPanelProps<{ fleet: stri
         {base && <Button size="sm" variant="ghost" icon={<History size={14} />} onClick={() => openRuns(f.name, base.name)}>Runs</Button>}
         {base && <Button size="sm" variant="ghost" icon={<Play size={14} />} tip={dirty ? "Runs the saved definition" : undefined} onClick={() => startRun(f.name, base.name, dirty)}>Run…</Button>}
         {base && <IconButton size="sm" variant="danger" tip="Delete…" icon={<Trash2 size={14} />} onClick={() => void deleteItem(f.name, "workflow", base.name).then((ok) => ok && ((live.current.dirty = false), api.close()))} />}
-        <Button size="sm" variant="primary" icon={<Save size={14} />} busy={busy} disabled={!dirty} onClick={() => void save()}>Save</Button>
+        <Button size="sm" variant="primary" icon={<Save size={14} />} busy={busy} disabled={!dirty} tip={links.length ? "Saves the workflow and its pending trigger changes together" : undefined} onClick={() => void save()}>Save</Button>
       </div>
       {gone && <Callout tone="warning">This workflow was deleted elsewhere. Saving is refused; copy it as YAML to keep it.</Callout>}
-      {changedElsewhere && dirty && (
+      {changedElsewhere && edited && (
         <Callout tone="warning" title="This workflow changed in another editor">
           <div className="row wrap">
             <Button size="sm" onClick={reload}>Load the saved version</Button>
@@ -449,7 +482,7 @@ export function WorkflowPanel({ params, api }: IDockviewPanelProps<{ fleet: stri
               <Bot size={13} /> <span className="truncate">{a.name}</span>
             </button>
           ))}
-          <Button size="sm" variant="ghost" icon={<Plus size={13} />} onClick={() => openAutomationItem(f.name, "agent", "")}>New agent</Button>
+          <Button size="sm" variant="ghost" icon={<Plus size={13} />} data-new-agent tip="Add an agent without leaving the workflow" onClick={() => paletteAgent.current()}>New agent</Button>
           <p className="faint">Route on a result</p>
           <button type="button" className="wf-palette-decision" onClick={addDecision}>
             <Split size={13} /> <span className="truncate">Decision</span>
@@ -497,10 +530,11 @@ export function WorkflowPanel({ params, api }: IDockviewPanelProps<{ fleet: stri
           {pick && <div className="wf-pick"><Crosshair size={14} /> {pick.options.length ? pick.what : "No stage can be chosen"} <Button size="sm" variant="ghost" onClick={() => setPick(undefined)}>Cancel</Button></div>}
         </div>
         <aside className="wf-side">
+          <WorkflowTriggers f={f} stored={base?.name} name={draft.name.trim()} links={links} onLinks={onLinks} current={() => live.current.links} say={(text, bad) => setHint({ text, bad })} />
           {decision && selected ? (
             <DecisionPane key={selected} w={draft} id={selected} apply={apply} onRename={(to) => (apply((w) => wf.renameDecision(w, selected, to)) && (positions[selected] && move({ [to]: positions[selected] }), setSelected(to)))} onCase={(preset, was) => askCase(selected, preset, was)} onReview={() => openDialog((close) => <ReviewDialog w={draft} decision={selected} onApply={apply} onClose={close} />)} onSelect={setSelected} onDelete={() => void deleteDecision(selected)} />
           ) : stage && selected ? (
-            <StagePane key={selected} w={draft} id={selected} agents={agents} apply={apply} onRename={(to) => (apply((w) => wf.renameStage(w, selected, to)) && (positions[selected] && move({ [to]: positions[selected] }), setSelected(to)))} onPick={setPick} onSelect={setSelected} onDelete={() => void deleteStage(selected)} onDecide={() => void addDecisionOn(selected)} onConvert={() => convert(selected)} />
+            <StagePane key={selected} w={draft} id={selected} agents={agents} apply={apply} onNewAgent={() => newAgent((a) => runBy(selected, a), `It runs ${selected}. The workflow stays as it is.`)} onRename={(to) => (apply((w) => wf.renameStage(w, selected, to)) && (positions[selected] && move({ [to]: positions[selected] }), setSelected(to)))} onPick={setPick} onSelect={setSelected} onDelete={() => void deleteStage(selected)} onDecide={() => void addDecisionOn(selected)} onConvert={() => convert(selected)} />
           ) : (
             <div className="item-body">
               <Field label="Workflow name" hint={base ? "Triggers name it, so it stays" : undefined}>
@@ -525,7 +559,10 @@ const NONE: Record<string, XY> = {};
 
 type Apply = (edit: (w: Workflow) => Workflow, done?: string | (() => string)) => boolean;
 
-function StagePane({ w, id, agents, apply, onRename, onPick, onSelect, onDelete, onDecide, onConvert }: { w: Workflow; id: string; agents: Agent[]; apply: Apply; onRename: (to: string) => void; onPick: (p: Picking) => void; onSelect: (id: string) => void; onDelete: () => void; onDecide: () => void; onConvert: () => void }) {
+/** The stage agent select's choice that opens the agent form: agent names are trimmed, so none is this. */
+const NEW_AGENT = " new agent";
+
+function StagePane({ w, id, agents, apply, onRename, onPick, onSelect, onDelete, onDecide, onConvert, onNewAgent }: { w: Workflow; id: string; agents: Agent[]; apply: Apply; onRename: (to: string) => void; onPick: (p: Picking) => void; onSelect: (id: string) => void; onDelete: () => void; onDecide: () => void; onConvert: () => void; onNewAgent: () => void }) {
   const s = w.stages[id]!;
   const order = wf.stageOrder(w);
   const loops = wf.returnTargets(w, id);
@@ -557,7 +594,7 @@ function StagePane({ w, id, agents, apply, onRename, onPick, onSelect, onDelete,
       )}
       <Field label="Stage ID"><CommitInput value={id} onCommit={(v) => onRename(v.trim())} /></Field>
       <Field label="Run by" error={known ? undefined : `unknown agent "${s.agent}"`}>
-        <Select value={s.agent} options={[...(known ? [] : [{ value: s.agent, label: `${s.agent} (missing)` }]), ...agents.map((a) => ({ value: a.name, label: a.name }))]} onValue={(a) => apply((n) => wf.setAgent(n, id, a))} />
+        <Select value={s.agent} options={[...(known ? [] : [{ value: s.agent, label: `${s.agent} (missing)` }]), ...agents.map((a) => ({ value: a.name, label: a.name })), { value: NEW_AGENT, label: "New agent…" }]} onValue={(a) => (a === NEW_AGENT ? onNewAgent() : apply((n) => wf.setAgent(n, id, a)))} />
       </Field>
       <Field
         label={<><FileText size={13} /> Stage instructions <span className="faint">(optional)</span></>}

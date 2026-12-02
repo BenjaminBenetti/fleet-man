@@ -19,6 +19,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
 )
@@ -30,19 +31,61 @@ import (
 //
 //	FLEET_GUI_DEMO       a folder to talk through: the page's address is
 //	                     written to url, and the demo ends when done appears;
-//	                     then saved.json holds the fleet's saved workflows
+//	                     then saved.json holds the fleet's saved workflows,
+//	                     settings.json all its settings, as they started and
+//	                     as they ended, and how many writes changed them
 //	FLEET_GUI_DEMO_APP   the built renderer (gui/dist/renderer)
 //	FLEET_GUI_DEMO_RUNS  optional: run snapshots (GetWorkflowRun JSON) to serve
 //	FLEET_GUI_DEMO_WORKFLOWS optional: workflows the fleet starts with, as
 //	                     saved.json has them
+//	FLEET_GUI_DEMO_TRIGGERS optional: triggers the fleet starts with, a JSON
+//	                     list of protojson Triggers
 //	FLEET_GUI_DEMO_PORT  optional: the page's port on 127.0.0.1
 const (
 	envDemo          = "FLEET_GUI_DEMO"
 	envDemoApp       = "FLEET_GUI_DEMO_APP"
 	envDemoRuns      = "FLEET_GUI_DEMO_RUNS"
 	envDemoWorkflows = "FLEET_GUI_DEMO_WORKFLOWS"
+	envDemoTriggers  = "FLEET_GUI_DEMO_TRIGGERS"
 	envDemoPort      = "FLEET_GUI_DEMO_PORT"
 )
+
+// ListDeployTargets offers the demo's agents a devcontainer, by default, or
+// Coder: no machine is asked.
+func (d *fakeDaemon) ListDeployTargets(context.Context, *fleetgrpc.ListDeployTargetsRequest) (*fleetgrpc.ListDeployTargetsReply, error) {
+	dev := &fleetgrpc.DeployTarget{Backend: fleetgrpc.BackendType_BACKEND_TYPE_DEVCONTAINER}
+	return &fleetgrpc.ListDeployTargetsReply{
+		Targets:       []*fleetgrpc.DeployTargetOption{{Target: dev, Available: true}, {Target: &fleetgrpc.DeployTarget{Backend: fleetgrpc.BackendType_BACKEND_TYPE_CODER}, Available: true}},
+		DefaultTarget: dev,
+	}, nil
+}
+
+// readDemoList reads a JSON list of protojson messages from the file an
+// environment variable names, if it names one.
+func readDemoList[M proto.Message](t *testing.T, env string, newMsg func() M) []M {
+	t.Helper()
+	path := os.Getenv(env)
+	if path == "" {
+		return nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var raw []json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		t.Fatal(err)
+	}
+	out := make([]M, 0, len(raw))
+	for _, r := range raw {
+		m := newMsg()
+		if err := protojson.Unmarshal(r, m); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, m)
+	}
+	return out
+}
 
 // demoRuns are the runs the fake daemon serves, by id.
 var demoRuns = map[string][]byte{}
@@ -114,26 +157,10 @@ func TestEditorDemo(t *testing.T) {
 		{Name: "coordinator", SystemPrompt: "You coordinate home visits for a small repair business.", Command: "claude --dangerously-skip-permissions --append-system-prompt ${SYS_PROMPT} ${PROMPT}"},
 		{Name: "notifier", SystemPrompt: "You write short messages to customers."},
 	}
+	d.state.Fleets["alpha"].Settings.Workflows = readDemoList(t, envDemoWorkflows, func() *fleetgrpc.Workflow { return &fleetgrpc.Workflow{} })
+	d.state.Fleets["alpha"].Settings.Triggers = readDemoList(t, envDemoTriggers, func() *fleetgrpc.Trigger { return &fleetgrpc.Trigger{} })
+	started := proto.CloneOf(d.state.Fleets["alpha"].GetSettings())
 	d.mu.Unlock()
-	if path := os.Getenv(envDemoWorkflows); path != "" {
-		data, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var raw []json.RawMessage
-		if err := json.Unmarshal(data, &raw); err != nil {
-			t.Fatal(err)
-		}
-		for _, r := range raw {
-			var w fleetgrpc.Workflow
-			if err := protojson.Unmarshal(r, &w); err != nil {
-				t.Fatal(err)
-			}
-			d.mu.Lock()
-			d.state.Fleets["alpha"].Settings.Workflows = append(d.state.Fleets["alpha"].Settings.Workflows, &w)
-			d.mu.Unlock()
-		}
-	}
 	b, bridgeURL := startBridge(t)
 
 	page := strings.Replace(string(index), "<script", fmt.Sprintf(hostShim, "ws"+strings.TrimPrefix(bridgeURL, "http")+"/ws?token="+url.QueryEscape(b.Token()))+"\n<script", 1)
@@ -175,8 +202,26 @@ func TestEditorDemo(t *testing.T) {
 	}
 
 	d.mu.Lock()
-	saved := d.state.Fleets["alpha"].GetSettings().GetWorkflows()
+	ended := proto.CloneOf(d.state.Fleets["alpha"].GetSettings())
+	writes := d.writes
 	d.mu.Unlock()
+	saved := ended.GetWorkflows()
+	var all bytes.Buffer
+	fmt.Fprintf(&all, "{\"writes\": %d,\n\"started\": ", writes)
+	for i, s := range []*fleetgrpc.FleetSettings{started, ended} {
+		if i > 0 {
+			all.WriteString(",\n\"ended\": ")
+		}
+		j, err := protojson.MarshalOptions{Multiline: true}.Marshal(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		all.Write(j)
+	}
+	all.WriteString("}\n")
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), all.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	var out bytes.Buffer
 	out.WriteString("[")
 	for i, w := range saved {

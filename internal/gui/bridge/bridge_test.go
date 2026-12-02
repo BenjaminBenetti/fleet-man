@@ -37,6 +37,7 @@ type fakeDaemon struct {
 	conflict func(*fleetgrpc.State) // runs once, before a settings write is compared
 	events   chan *fleetgrpc.Event
 	nudges   int
+	writes   int // settings writes taken
 }
 
 func (d *fakeDaemon) Hello(context.Context, *fleetgrpc.HelloRequest) (*fleetgrpc.HelloReply, error) {
@@ -75,6 +76,7 @@ func (d *fakeDaemon) SetFleetSettings(_ context.Context, r *fleetgrpc.SetFleetSe
 		return nil, status.Error(codes.Aborted, "the settings changed")
 	}
 	f.Settings = r.GetSettings()
+	d.writes++
 	return &fleetgrpc.MutationReply{State: proto.CloneOf(d.state)}, nil
 }
 

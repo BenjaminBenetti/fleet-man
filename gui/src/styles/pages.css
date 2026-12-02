@@ -163,8 +163,22 @@
 .wf-palette > button:not(.btn):hover { border-color: var(--border-strong); }
 .wf-palette > button > svg { color: var(--muted); flex: none; }
 .wf-stage { flex: 1; min-width: 0; position: relative; }
-.wf-side { width: 310px; flex: none; border-left: 1px solid var(--border-soft); overflow: hidden; display: flex; }
+.wf-side { width: 310px; flex: none; border-left: 1px solid var(--border-soft); overflow: hidden; display: flex; flex-direction: column; }
 .wf-side > .item-body { width: 100%; }
+.wf-triggers { flex: none; max-height: 48%; overflow: auto; padding: 8px 10px 10px 12px; border-bottom: 1px solid var(--border-soft); display: flex; flex-direction: column; gap: 6px; }
+.wf-triggers > header { display: flex; align-items: center; gap: 2px; }
+.wf-triggers-toggle { display: flex; align-items: center; gap: 6px; padding: 3px 5px 3px 2px; border: 0; border-radius: var(--r-sm); background: none; color: var(--text-strong); cursor: pointer; }
+.wf-triggers-toggle:hover { background: var(--hover-soft); }
+.wf-triggers > p { font-size: 12px; }
+.wf-triggers ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 5px; }
+.wf-triggers li { display: flex; align-items: flex-start; gap: 8px; padding: 7px 4px 7px 9px; border: 1px solid var(--border-soft); border-radius: 9px; background: var(--card); min-width: 0; }
+.wf-triggers li.is-pending { border-style: dashed; border-color: color-mix(in srgb, var(--warning) 55%, var(--border)); }
+.wf-triggers li.is-bad { border-color: color-mix(in srgb, var(--danger) 60%, var(--border)); }
+.wf-triggers li > .grow { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.wf-triggers li .muted, .wf-triggers li .faint, .wf-triggers li .field-error { font-size: 11.5px; }
+.wf-trigger-icon { color: var(--muted); margin-top: 2px; flex: none; }
+.wf-trigger-state { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; flex: none; }
+.item-dialog .dialog-foot > .faint { font-size: 12px; }
 .wf-status { display: flex; align-items: center; gap: 10px; min-height: 32px; padding: 0 12px; border-top: 1px solid var(--border-soft); color: var(--muted); font-size: 12px; }
 .wf-status.is-bad { color: var(--danger); }
 .wf-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; pointer-events: none; color: var(--muted); text-align: center; padding: 20px; }

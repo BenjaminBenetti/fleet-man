@@ -19,7 +19,10 @@ screenshots show it in the GUI's (`fleet gui`) workflow editor and run view.
 
 1. Open the command palette (**Ctrl+Shift+P**) and choose **New workflow**, or
    **Workflows → +** in a fleet's automation panel.
-2. Click **+ Stage** and choose `coordinator`. In the inspector, name it
+2. Click **+ Stage** and choose `coordinator` (or **New agent…** to add it
+   without leaving the editor: see
+   [Agents and triggers from the workflow editor](editor-agents-triggers.md)).
+   In the inspector, name it
    `classify` and write its **Stage instructions**:
 
    ```text
@@ -50,7 +53,9 @@ screenshots show it in the GUI's (`fleet gui`) workflow editor and run view.
    renames it to `triage`.
 6. Open **What coordinator is told at classify** at the foot of the inspector
    to see the instructions and decision exactly as the daemon will give them.
-7. **Save**, name it `Visit requests`.
+7. Optionally, under **Triggers**, **Assign** a trigger of the fleet or add a
+   **New** one: they are saved with the workflow.
+8. **Save**, name it `Visit requests`.
 
 ![The Visit requests graph: classify, the next_step decision with its three cases, and the stage each case runs](screenshots/gui-decision.png)
 

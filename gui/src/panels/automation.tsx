@@ -17,7 +17,7 @@ import { data, onSwitch, useData, useFleet } from "../store/data";
 import { notify } from "../store/ui";
 import { Badge, Button, Callout, CheckBox, cx, Empty, Field, IconButton, Input, Segmented, TextArea, Toggle } from "../ui/basic";
 import { dragged, dropOn, endDrag, startDrag } from "../ui/dnd";
-import { confirm, Loading, openMenu } from "../ui/overlay";
+import { confirm, Dialog, Loading, openMenu } from "../ui/overlay";
 import { LogView } from "./simple";
 
 interface Pick {
@@ -237,17 +237,24 @@ interface ItemForm<T> {
   blocked?: (v: T) => string;
   guard: RefObject<CloseGuard | undefined>;
   onName: (name: string) => void;
+  /** Whether what is typed into a new item is kept while it is not shown:
+   * not in a dialog, whose Cancel adds nothing. */
+  keep?: boolean;
+  /** Where a new item goes instead of the daemon: it checks the item and
+   * keeps it, or throws why not. */
+  stage?: (v: T) => Promise<void>;
 }
 
 /** A form over a stored item: an existing one saves by itself a moment after
  * each change; a new one saves with its button. */
 function useItem<T extends { name: string }>(o: ItemForm<T>) {
   const draftKey = `${o.fleet}/${o.kind}`;
+  const keep = o.keep ?? true;
   const load = o.load ?? ((v: T) => v);
   const [, redraw] = useReducer((n: number) => n + 1, 0);
   const form = useRef<ItemState<T>>(undefined);
   if (!form.current) {
-    const value = o.stored ? load(o.stored) : ((drafts.get(draftKey) as T | undefined) ?? o.initial);
+    const value = o.stored ? load(o.stored) : ((keep ? (drafts.get(draftKey) as T | undefined) : undefined) ?? o.initial);
     form.current = { value, clean: o.stored ? value : o.initial, base: o.stored };
   }
   const [problem, setProblem] = useState("");
@@ -289,6 +296,22 @@ function useItem<T extends { name: string }>(o: ItemForm<T>) {
       const isNew = !name.current;
       const block = opts.current.blocked?.(value);
       if (block) return setProblem(block), block;
+      const stage = opts.current.stage;
+      if (isNew && stage) {
+        setBusy(true);
+        try {
+          await stage(value);
+          discarded.current = true;
+          setProblem("");
+          opts.current.onName(value.name.trim());
+          return "";
+        } catch (e) {
+          setProblem(errorText(e));
+          return errorText(e) || "failed";
+        } finally {
+          setBusy(false);
+        }
+      }
       if (!isNew && !changed()) return "";
       const sent: Partial<T> = isNew ? value : patchOf(now(), typingName.current ? ["name"] : []);
       if (!Object.keys(sent).length) return "";
@@ -301,7 +324,7 @@ function useItem<T extends { name: string }>(o: ItemForm<T>) {
         const list = (o.kind === "agent" ? settings?.agents : settings?.triggers) as { name: string }[] | undefined;
         set(acknowledge(now(), sent, list?.find((x) => x.name === to) as T | undefined, load));
         setProblem("");
-        if (isNew) drafts.delete(draftKey);
+        if (isNew && keep) drafts.delete(draftKey);
         if (to !== name.current) {
           name.current = to;
           opts.current.onName(to);
@@ -372,6 +395,7 @@ function useItem<T extends { name: string }>(o: ItemForm<T>) {
       // What was typed for another daemon stays with it.
       if (data().conn?.gen !== gen.current) return;
       if (!name.current) {
+        if (!keep) return;
         if (!discarded.current && changed()) drafts.set(draftKey, now().value);
         else drafts.delete(draftKey);
       } else if (!discarded.current && changed()) {
@@ -399,11 +423,88 @@ interface FormProps<T> {
   guard: RefObject<CloseGuard | undefined>;
   onName: (name: string) => void;
   onClose: () => void;
+  /** Where the form is shown: the automation panel's drawer by default. */
+  shell?: Shell;
+  /** Whether a new item's typing is kept while the form is not shown. */
+  keep?: boolean;
 }
+
+/** A form's parts, apart from where it is shown. */
+interface Frame {
+  icon: ReactNode;
+  title: string;
+  isNew: boolean;
+  /** How saving a stored item goes. */
+  status: ReactNode;
+  /** A stored item's own actions, in the drawer. */
+  tools?: ReactNode;
+  notes: ReactNode;
+  body: ReactNode;
+  /** The label of the button that adds a new item. */
+  add: string;
+  busy: boolean;
+  /** Enter, or the add button: adds a new item, saves a stored one now. */
+  submit: () => void;
+  /** Discards a new item, closes a stored one. */
+  close: () => void;
+}
+type Shell = (f: Frame) => ReactNode;
+
+const drawer: Shell = (f) => (
+  <form className="item-form" onSubmit={(e) => (e.preventDefault(), f.submit())}>
+    <header>
+      {f.icon}
+      <h2>{f.title}</h2>
+      <span className="spacer" />
+      {f.status}
+      {f.tools}
+      <Button size="sm" variant="ghost" onClick={f.close}>{f.isNew ? "Discard" : "Close"}</Button>
+    </header>
+    {f.notes}
+    <div className="item-body">
+      {f.body}
+      {f.isNew && <Button variant="primary" type="submit" busy={f.busy}>{f.add}</Button>}
+    </div>
+  </form>
+);
+
+/** The form in a dialog over another panel. A new item is added by its button
+ * only: Cancel, Escape and closing add nothing. A failed add stays open with
+ * what was typed. */
+const inDialog =
+  (subtitle?: ReactNode): Shell =>
+  (f) => (
+    <Dialog
+      title={f.title}
+      subtitle={subtitle}
+      icon={f.icon}
+      size="lg"
+      className="item-dialog"
+      onClose={f.close}
+      onSubmit={f.submit}
+      footer={
+        <>
+          {f.status}
+          <span className="spacer" />
+          {f.isNew ? (
+            <>
+              <Button variant="ghost" onClick={f.close}>Cancel</Button>
+              <Button variant="primary" type="submit" busy={f.busy}>{f.add}</Button>
+            </>
+          ) : (
+            <Button variant="primary" onClick={f.close}>Done</Button>
+          )}
+        </>
+      }
+    >
+      {f.notes}
+      {f.body}
+    </Dialog>
+  );
 
 const sameTarget = (a: { backend: string; kubeCluster?: string } | undefined, b: { backend: string; kubeCluster?: string } | undefined) => a?.backend === b?.backend && (a?.kubeCluster ?? "") === (b?.kubeCluster ?? "");
 
-function AgentForm({ f, name, stored, guard, onName, onClose }: FormProps<Agent>) {
+function AgentForm({ f, name, stored, guard, onName, onClose, shell = drawer, keep }: FormProps<Agent>) {
   const clusters = useData((s) => s.clusters);
   const last = f.settings?.agents.at(-1);
   const [fallback, setFallback] = useState("");
@@ -415,7 +516,7 @@ function AgentForm({ f, name, stored, guard, onName, onClose }: FormProps<Agent>
     return t.missing ? `${t.label} is no longer connected: pick another target` : "";
   };
   const form = useItem<Agent>({
-    fleet: f.name, kind: "agent", name, stored, guard, onName, blocked: missing,
+    fleet: f.name, kind: "agent", name, stored, guard, onName, blocked: missing, keep,
     initial: { name: "", command: last?.command ?? "", systemPrompt: "", backend: "BACKEND_TYPE_DEVCONTAINER", kubeCluster: "" },
   });
   const { value: v, change, suggest } = form;
@@ -443,19 +544,24 @@ function AgentForm({ f, name, stored, guard, onName, onClose }: FormProps<Agent>
   const gone = missing(v);
   const options: DeployTargetOption[] = known || !targets ? listed : [{ target: { backend: v.backend, kubeCluster: v.kubeCluster }, available: false, reason: gone || `${targetLabel(v, clusters)} cannot create this fleet's instances: pick another target`, warnings: [] }, ...listed];
   const used = isNew ? undefined : agentRefs(f.settings, name);
-  return (
-    <form className="item-form" onSubmit={(e) => (e.preventDefault(), isNew ? void form.save() : form.flush())}>
-      <header>
-        <Bot size={16} />
-        <h2>{name || "New agent"}</h2>
-        <span className="spacer" />
-        <Saving {...form} isNew={isNew} />
-        {!isNew && <IconButton size="sm" variant="danger" tip="Delete…" icon={<Trash2 size={14} />} onClick={() => void deleteItem(f.name, "agent", name).then((ok) => ok && (form.discard(), onClose()))} />}
-        <Button size="sm" variant="ghost" onClick={() => (isNew && form.discard(), onClose())}>{isNew ? "Discard" : "Close"}</Button>
-      </header>
-      {form.gone && <Callout tone="warning">This agent was deleted elsewhere.</Callout>}
-      {(form.problem || gone) && <Callout tone="danger">{form.problem || gone}</Callout>}
-      <div className="item-body">
+  return shell({
+    icon: <Bot size={16} />,
+    title: name || "New agent",
+    isNew,
+    add: "Add agent",
+    busy: form.busy,
+    submit: () => (isNew ? void form.save() : form.flush()),
+    close: () => (isNew && form.discard(), onClose()),
+    status: <Saving {...form} isNew={isNew} />,
+    tools: !isNew && <IconButton size="sm" variant="danger" tip="Delete…" icon={<Trash2 size={14} />} onClick={() => void deleteItem(f.name, "agent", name).then((ok) => ok && (form.discard(), onClose()))} />,
+    notes: (
+      <>
+        {form.gone && <Callout tone="warning">This agent was deleted elsewhere.</Callout>}
+        {(form.problem || gone) && <Callout tone="danger">{form.problem || gone}</Callout>}
+      </>
+    ),
+    body: (
+      <>
         <Field label="Name" hint={isNew ? undefined : "Renaming follows in triggers and workflows"}>
           <Input autoFocus={isNew} placeholder="agent-name" maxLength={1024} value={v.name} onValue={(x) => change({ name: x })} onBlur={form.flush} />
         </Field>
@@ -497,10 +603,9 @@ function AgentForm({ f, name, stored, guard, onName, onClose }: FormProps<Agent>
           </div>
         </Field>
         {used && used.triggers.length + used.stages.length > 0 && <p className="faint">Used by {[...used.triggers.map((t) => `trigger "${t}"`), ...used.stages.map((s) => `workflow ${s}`)].join(", ")}</p>}
-        {isNew && <Button variant="primary" type="submit" busy={form.busy}>Add agent</Button>}
-      </div>
-    </form>
-  );
+      </>
+    ),
+  });
 }
 
 /** Every target there can be, while the daemon does not say which it offers. */
@@ -536,12 +641,21 @@ const CRONS = [
 /** A trigger with the type and filter it has when it names none. */
 const loadTrigger = (t: Trigger): Trigger => ({ ...t, type: t.type || "schedule", filterType: t.filterType || "regex" });
 
-function TriggerForm({ f, name, stored, guard, onName, onClose }: FormProps<Trigger>) {
+interface TriggerFormProps extends FormProps<Trigger> {
+  /** The workflow a new trigger starts, shown instead of the choice of what
+   * it starts: the workflow editor's, which may not be saved yet. */
+  only?: { name: string; label: string };
+  /** What a new trigger starts as, instead of an empty form. */
+  seed?: Trigger;
+  stage?: (t: Trigger) => Promise<void>;
+}
+
+function TriggerForm({ f, name, stored, guard, onName, onClose, shell = drawer, keep, only, seed, stage }: TriggerFormProps) {
   const agents = f.settings?.agents ?? [];
   const workflows = f.settings?.workflows ?? [];
   const form = useItem<Trigger>({
-    fleet: f.name, kind: "trigger", name, stored, guard, onName, load: loadTrigger,
-    initial: { name: "", type: "schedule", agentNames: agents.length === 1 ? [agents[0]!.name] : [], prompt: "", cron: "", webhookName: "", filterType: "regex", regex: "", jsonPath: "", jsonValue: "", disabled: false, script: "", workflow: "" },
+    fleet: f.name, kind: "trigger", name, stored, guard, onName, load: loadTrigger, keep, stage,
+    initial: seed ? loadTrigger(seed) : { name: "", type: "schedule", agentNames: !only && agents.length === 1 ? [agents[0]!.name] : [], prompt: "", cron: "", webhookName: "", filterType: "regex", regex: "", jsonPath: "", jsonValue: "", disabled: false, script: "", workflow: only?.name ?? "" },
   });
   const { value: v, change } = form;
   const isNew = !name;
@@ -554,20 +668,29 @@ function TriggerForm({ f, name, stored, guard, onName, onClose }: FormProps<Trig
   }, [v.cron, v.jsonPath, v.regex]);
   const fires = useMemo(() => (type === "webhook" ? undefined : nextFires(v.cron, 3)), [v.cron, type]);
   const toggleAgent = (name: string, on: boolean) => change({ agentNames: agents.map((a) => a.name).filter((n) => (n === name ? on : v.agentNames.includes(n))), workflow: "" }, "now");
-  return (
-    <form className="item-form" onSubmit={(e) => (e.preventDefault(), isNew ? void form.save() : form.flush())}>
-      <header>
-        {typeIcon(type, 16)}
-        <h2>{name || "New trigger"}</h2>
-        <span className="spacer" />
-        <Saving {...form} isNew={isNew} />
-        {!isNew && <IconButton size="sm" tip="Event logs" icon={<ScrollText size={14} />} onClick={() => openTriggerLogs(f.name, name)} />}
-        {!isNew && <IconButton size="sm" variant="danger" tip="Delete…" icon={<Trash2 size={14} />} onClick={() => void deleteItem(f.name, "trigger", name).then((ok) => ok && (form.discard(), onClose()))} />}
-        <Button size="sm" variant="ghost" onClick={() => (isNew && form.discard(), onClose())}>{isNew ? "Discard" : "Close"}</Button>
-      </header>
-      {form.gone && <Callout tone="warning">This trigger was deleted elsewhere.</Callout>}
-      {form.problem && <Callout tone="danger">{form.problem}</Callout>}
-      <div className="item-body">
+  return shell({
+    icon: typeIcon(type, 16),
+    title: name || (seed ? seed.name : "New trigger"),
+    isNew,
+    add: stage ? (seed ? "Keep changes" : "Add trigger") : "Add trigger",
+    busy: form.busy,
+    submit: () => (isNew ? void form.save() : form.flush()),
+    close: () => (isNew && form.discard(), onClose()),
+    status: <Saving {...form} isNew={isNew} />,
+    tools: !isNew && (
+      <>
+        <IconButton size="sm" tip="Event logs" icon={<ScrollText size={14} />} onClick={() => openTriggerLogs(f.name, name)} />
+        <IconButton size="sm" variant="danger" tip="Delete…" icon={<Trash2 size={14} />} onClick={() => void deleteItem(f.name, "trigger", name).then((ok) => ok && (form.discard(), onClose()))} />
+      </>
+    ),
+    notes: (
+      <>
+        {form.gone && <Callout tone="warning">This trigger was deleted elsewhere.</Callout>}
+        {form.problem && <Callout tone="danger">{form.problem}</Callout>}
+      </>
+    ),
+    body: (
+      <>
         <Field label="Name"><Input autoFocus={isNew} placeholder="trigger-name" maxLength={1024} value={v.name} onValue={(x) => change({ name: x })} onBlur={form.flush} /></Field>
         <Field label="Fires">
           <Segmented value={type} onChange={(x) => change({ type: x }, "quiet")} options={[{ value: "schedule", label: "Schedule" }, { value: "webhook", label: "Webhook" }, { value: "bash", label: "Script" }]} />
@@ -607,22 +730,49 @@ function TriggerForm({ f, name, stored, guard, onName, onClose }: FormProps<Trig
           </>
         )}
         <Field label="Prompt" hint="Fed to the agent as ${PROMPT}"><TextArea rows={5} value={v.prompt} onValue={(x) => change({ prompt: x })} onBlur={() => (latestTrim(v.prompt) !== v.prompt ? change({ prompt: latestTrim(v.prompt) }, "now") : form.flush())} /></Field>
-        <Field label="Starts" hint="Agents, or one workflow">
-          <div className="stack tight">
-            {agents.map((a) => <CheckBox key={a.name} checked={v.agentNames.includes(a.name)} onChange={(on) => toggleAgent(a.name, on)}><Bot size={13} /> {a.name}</CheckBox>)}
-            {agents.length === 0 && <p className="muted">(no agents — add an agent first)</p>}
-            {workflows.map((w) => (
-              <div key={w.name} className="row">
-                <CheckBox checked={v.workflow === w.name} onChange={(on) => change(on ? { workflow: w.name, agentNames: [] } : { workflow: "" }, "now")}><WorkflowIcon size={13} /> {w.name}</CheckBox>
-                <IconButton size="sm" tip="Open" icon={<ExternalLink size={12} />} onClick={() => openWorkflow(f.name, w.name)} />
-              </div>
-            ))}
-          </div>
-        </Field>
-        {isNew && <Button variant="primary" type="submit" busy={form.busy}>Add trigger</Button>}
-      </div>
-    </form>
-  );
+        {only ? (
+          <Field label="Starts" hint="A trigger starts one workflow, or agents">
+            <span className="row" data-starts><WorkflowIcon size={13} /> <b className="truncate">{only.label}</b></span>
+          </Field>
+        ) : (
+          <Field label="Starts" hint="Agents, or one workflow">
+            <div className="stack tight">
+              {agents.map((a) => <CheckBox key={a.name} checked={v.agentNames.includes(a.name)} onChange={(on) => toggleAgent(a.name, on)}><Bot size={13} /> {a.name}</CheckBox>)}
+              {agents.length === 0 && <p className="muted">(no agents — add an agent first)</p>}
+              {workflows.map((w) => (
+                <div key={w.name} className="row">
+                  <CheckBox checked={v.workflow === w.name} onChange={(on) => change(on ? { workflow: w.name, agentNames: [] } : { workflow: "" }, "now")}><WorkflowIcon size={13} /> {w.name}</CheckBox>
+                  <IconButton size="sm" tip="Open" icon={<ExternalLink size={12} />} onClick={() => openWorkflow(f.name, w.name)} />
+                </div>
+              ))}
+            </div>
+          </Field>
+        )}
+      </>
+    ),
+  });
+}
+
+/** The agent form in a dialog over another panel, such as the workflow
+ * editor, which stays as it is: Add agent adds it and calls onAdded. */
+export function AgentDialog({ fleet, subtitle, onAdded, onClose }: { fleet: string; subtitle?: ReactNode; onAdded: (name: string) => void; onClose: () => void }) {
+  const f = useFleet(fleet);
+  const guard = useRef<CloseGuard>(undefined);
+  if (!f) return <Dialog title="New agent" onClose={onClose}>Fleet {fleet} is not loaded.</Dialog>;
+  return <AgentForm f={f} name="" guard={guard} keep={false} shell={inDialog(subtitle)} onName={(n) => (onClose(), onAdded(n))} onClose={onClose} />;
+}
+
+/** A trigger's form in a dialog over the workflow editor. A stored trigger
+ * saves as it does in the automation panel. A new one starts the workflow
+ * `only` names and goes to stage, which keeps it until that is saved. */
+export function TriggerDialog({ fleet, name, subtitle, only, seed, stage, onClose }: { fleet: string; name: string; subtitle?: ReactNode; only?: TriggerFormProps["only"]; seed?: Trigger; stage?: TriggerFormProps["stage"]; onClose: () => void }) {
+  const f = useFleet(fleet);
+  const guard = useRef<CloseGuard>(undefined);
+  // A stored trigger renamed here is followed.
+  const [cur, setCur] = useState(name);
+  if (!f) return <Dialog title="Trigger" onClose={onClose}>Fleet {fleet} is not loaded.</Dialog>;
+  const stored = cur ? f.settings?.triggers.find((t) => t.name === cur) : undefined;
+  return <TriggerForm f={f} name={cur} stored={stored} guard={guard} keep={false} shell={inDialog(subtitle)} only={only} seed={seed} stage={stage} onName={(n) => (cur ? setCur(n) : onClose())} onClose={onClose} />;
 }
 
 function WebhookUrl({ name }: { name: string }) {
