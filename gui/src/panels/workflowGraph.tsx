@@ -3,11 +3,11 @@
 // back is an arc underneath.
 import {
   Background, BackgroundVariant, BaseEdge, Controls, EdgeLabelRenderer, getBezierPath, Handle, MarkerType, MiniMap, Position, ReactFlow, ReactFlowProvider,
-  useNodesInitialized, useNodesState, useReactFlow, type Connection, type Edge, type EdgeProps, type Node, type NodeProps,
+  useNodesInitialized, useNodesState, useReactFlow, useUpdateNodeInternals, type Connection, type Edge, type EdgeProps, type Node, type NodeProps,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { ArrowRight, Bot, CornerDownLeft, FileText, Flag, GitFork, Plus, Split, Zap } from "lucide-react";
-import { memo, useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent, type ReactNode } from "react";
+import { createContext, memo, useContext, useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
 import type { Workflow, WorkflowCase, WorkflowStage } from "../api/proto.gen";
 import * as wf from "../lib/workflow";
 import { cx, Spinner } from "../ui/basic";
@@ -20,6 +20,7 @@ export interface XY {
 
 const TRIGGER = "@trigger";
 const WIDTH = 220;
+const DECISION_WIDTH = 236;
 const FIT = { padding: { x: 36, top: 36, bottom: 72 }, maxZoom: 1 };
 
 export interface EdgeInfo {
@@ -47,11 +48,21 @@ export interface GraphProps {
    * a new one; `loop` from the decision's way-back port. */
   onCaseConnect?: (decision: string, value: string | undefined, to: string, loop: boolean) => void;
   canConnect?: (from: string, to: string, loop: boolean, handle?: string) => boolean;
-  /** A connection was dropped on the canvas. */
-  onGrow?: (from: string, at: XY, e: MouseEvent) => void;
+  /** A connection was dropped on the canvas, from the handle `handle`. */
+  onGrow?: (from: string, at: XY, e: MouseEvent, handle?: string) => void;
   /** The fleet whose agents can be dropped. */
   agentsOf?: string;
   onDropAgent?: (agent: string, at: XY) => void;
+  /** The palette's decision was dropped: on a stage, or on the canvas at `at`. */
+  onDropDecision?: (at: XY, stage?: string) => void;
+  /** A case being added to a decision: its value is typed in the node. */
+  newCase?: { decision: string; preset: Partial<WorkflowCase>; key: number };
+  /** A decision's "+ case" was clicked. */
+  onAddCase?: (decision: string) => void;
+  /** A case's value was typed in its node: the new case's, or a new value
+   * for the case `was`. Says why it was refused, or "". */
+  onCaseValue?: (decision: string, value: string, was?: string) => string;
+  onCaseCancel?: () => void;
   onNodeMenu?: (e: MouseEvent, stage: string) => void;
   onEdgeMenu?: (e: MouseEvent, edge: EdgeInfo) => void;
   onPaneMenu?: (e: MouseEvent, at: XY) => void;
@@ -78,9 +89,14 @@ interface DecisionData extends Record<string, unknown> {
   field: string;
   cases: [string, WorkflowCase][];
   chosen?: string;
+  /** The case being added here, before it has a value. */
+  adding?: { preset: Partial<WorkflowCase>; key: number };
   dim: boolean;
   editable: boolean;
 }
+
+/** What nodes edit in place, always the graph's latest props. */
+const Edit = createContext<RefObject<GraphProps> | undefined>(undefined);
 
 const heightOf = (cases: number) => 62 + (cases ? 22 + cases * 22 : 0);
 const sorted = <T,>(o: Record<string, T>) => Object.entries(o).sort(([a], [b]) => (a < b ? -1 : 1));
@@ -146,10 +162,68 @@ const StageNode = memo(function StageNode({ data, selected }: NodeProps<Node<Sta
 
 const caseKind = (c: WorkflowCase) => (c.to ? "is-to" : c.returnTo ? "is-loop" : `is-${c.finish}`);
 
-const DecisionNode = memo(function DecisionNode({ data, selected }: NodeProps<Node<DecisionData>>) {
+/** Where a case goes, as its row shows it. */
+const destination = (c: WorkflowCase) =>
+  c.to ? <><ArrowRight size={11} /> {c.to}</> : c.returnTo ? <><CornerDownLeft size={11} /> {c.returnTo} · max {c.maxReturns}</> : <><Flag size={11} /> {c.finish.replace("_", " ")}</>;
+
+/** A case's value, typed in its row: Enter keeps it, Escape or an empty value
+ * leaves it as it was, and leaving the field keeps it if it can. */
+function CaseValue({ value, onDone, onCancel }: { value: string; onDone: (value: string) => string; onCancel: () => void }) {
+  const [text, setText] = useState(value);
+  const [bad, setBad] = useState("");
+  const ref = useRef<HTMLInputElement>(null);
+  const over = useRef(false);
+  useEffect(() => {
+    ref.current?.focus();
+    ref.current?.select();
+  }, []);
+  const finish = (cancel: boolean) => {
+    if (over.current) return;
+    const v = text.trim();
+    if (cancel || !v || v === value) {
+      over.current = true;
+      return onCancel();
+    }
+    const why = onDone(v);
+    if (!why) over.current = true;
+    setBad(why);
+    return why;
+  };
+  return (
+    <input
+      ref={ref}
+      className={cx("wf-case-input nodrag nopan", bad && "is-bad")}
+      data-case-input
+      value={text}
+      placeholder="value, e.g. approve"
+      maxLength={64}
+      spellCheck={false}
+      data-tip={bad || "Enter keeps it, Esc leaves it"}
+      onChange={(e) => (setText(e.target.value), setBad(""))}
+      onKeyDown={(e) => {
+        if (e.key !== "Enter" && e.key !== "Escape") return;
+        e.preventDefault();
+        e.stopPropagation();
+        finish(e.key === "Escape");
+      }}
+      // Clicking away keeps a good value and drops one that was refused.
+      onBlur={() => finish(false) && finish(true)}
+    />
+  );
+}
+
+const DecisionNode = memo(function DecisionNode({ id, data, selected }: NodeProps<Node<DecisionData>>) {
+  const edit = useContext(Edit);
+  const [renaming, setRenaming] = useState<string>();
+  // Handles are measured when the node changes size: a case replacing "no
+  // cases yet", or another's value, would leave its port unknown, with no
+  // edge drawn from it and no drag starting there.
+  const update = useUpdateNodeInternals();
+  const ports = data.cases.map(([v, c]) => `${v}${c.to ? ">" : ""}`).join("\n");
+  useEffect(() => update(id), [ports, data.editable, !!data.adding, renaming]);
   return (
     <div className={cx("wf-node wf-decision", selected && "is-selected", data.dim && "is-dim", data.chosen !== undefined && "is-decided")}>
-      <Handle type="target" position={Position.Left} id="in" isConnectable={false} />
+      <Handle type="target" position={Position.Left} id="in" isConnectableStart={false} isConnectableEnd={data.editable} />
       <div className="wf-head">
         <span className="wf-mark"><Split size={14} /></span>
         <span className="grow">
@@ -159,18 +233,32 @@ const DecisionNode = memo(function DecisionNode({ data, selected }: NodeProps<No
       </div>
       <div className="wf-cases">
         {data.cases.map(([v, c]) => (
-          <div key={v} className={cx("wf-case", caseKind(c), data.chosen === v && "is-chosen")} data-tip={c.meaning || undefined}>
-            <span className="truncate">{v}</span>
-            <span className="truncate">
-              {c.to ? <><ArrowRight size={11} /> {c.to}</> : c.returnTo ? <><CornerDownLeft size={11} /> {c.returnTo} · max {c.maxReturns}</> : <><Flag size={11} /> {c.finish.replace("_", " ")}</>}
-            </span>
-            {c.to && <Handle type="source" position={Position.Right} id={`case:${v}`} isConnectable={data.editable} data-tip={data.editable ? "Drag to another stage to change where it goes" : undefined} />}
+          <div key={v} className={cx("wf-case", caseKind(c), data.chosen === v && "is-chosen")} data-tip={renaming === v ? undefined : c.meaning || undefined} data-case-row={v}>
+            {renaming === v ? (
+              <CaseValue value={v} onCancel={() => setRenaming(undefined)} onDone={(to) => {
+                const why = edit?.current.onCaseValue?.(data.id, to, v) ?? "";
+                if (!why) setRenaming(undefined);
+                return why;
+              }} />
+            ) : (
+              <span className="truncate" onDoubleClick={data.editable ? (e) => (e.stopPropagation(), setRenaming(v)) : undefined}>{v}</span>
+            )}
+            <span className="truncate">{destination(c)}</span>
+            {(c.to || data.editable) && <Handle type="source" position={Position.Right} id={`case:${v}`} isConnectable={data.editable} data-tip={data.editable ? (c.to ? "Drag to another stage to change what it runs" : "Drag to a stage to run it, or to an earlier one to go back") : undefined} />}
           </div>
         ))}
-        {data.cases.length === 0 && <div className="wf-case is-empty"><span className="faint">no cases yet</span></div>}
+        {data.cases.length === 0 && !data.adding && <div className="wf-case is-empty"><span className="faint">no cases yet</span></div>}
+        {data.adding && (
+          <div key={data.adding.key} className={cx("wf-case is-adding", caseKind(wf.caseOf(data.adding.preset)))}>
+            <CaseValue value="" onCancel={() => edit?.current.onCaseCancel?.()} onDone={(v) => edit?.current.onCaseValue?.(data.id, v) ?? ""} />
+            <span className="truncate">{destination(wf.caseOf(data.adding.preset))}</span>
+          </div>
+        )}
         {data.editable && (
           <div className="wf-case is-new">
-            <span><Plus size={11} /> case</span>
+            <button type="button" className="nodrag nopan" data-add-case-inline data-tip="Add a case here: type its value" onClick={(e) => (e.stopPropagation(), edit?.current.onAddCase?.(data.id))}>
+              <Plus size={11} /> case
+            </button>
             <span className="faint">drag to a stage</span>
             <Handle type="source" position={Position.Right} id="new" isConnectable data-tip="Drag to the stage this new case should run" />
           </div>
@@ -312,7 +400,9 @@ function Canvas(p: GraphProps) {
         selected: p.selected === id,
         draggable: !!p.onMove,
         deletable: false,
-        data: { id, from: d.from, field: d.field, cases: sorted(d.cases), chosen: p.decided?.[id], dim: !!p.pickable && !p.pickable.includes(id), editable } satisfies DecisionData,
+        data: {
+          id, from: d.from, field: d.field, cases: sorted(d.cases), chosen: p.decided?.[id], adding: p.newCase?.decision === id ? { preset: p.newCase.preset, key: p.newCase.key } : undefined, dim: !!p.pickable && !p.pickable.includes(id), editable,
+        } satisfies DecisionData,
       });
     }
     if (nodes.length) {
@@ -320,7 +410,7 @@ function Canvas(p: GraphProps) {
       nodes.push({ id: TRIGGER, type: "trigger", position: at, data: {}, draggable: !!p.onMove, deletable: false, selectable: false });
     }
     return nodes;
-  }, [p.workflow, p.positions, p.selected, p.states, p.decided, p.pickable, auto, editable]);
+  }, [p.workflow, p.positions, p.selected, p.states, p.decided, p.pickable, p.newCase, auto, editable]);
   const [nodes, setNodes, onNodesChange] = useNodesState(built);
   useEffect(() => setNodes((old) => built.map((n) => ({ ...n, measured: old.find((o) => o.id === n.id)?.measured }))), [built]);
   const edges = useMemo(() => buildEdges(p.workflow, p.decided), [p.workflow, p.decided]);
@@ -348,7 +438,16 @@ function Canvas(p: GraphProps) {
     };
   }, []);
 
+  const latest = useRef(p);
+  latest.current = p;
   const point = (e: { clientX: number; clientY: number }) => flow.screenToFlowPosition({ x: e.clientX, y: e.clientY });
+  /** What the palette may drop here. */
+  const droppable = (e: DragEvent) => {
+    const d = dragged(e);
+    if (d?.kind === "agent" && d.fleet === p.agentsOf) return p.onDropAgent && d;
+    if (d?.kind === "decision" && d.fleet === p.agentsOf) return p.onDropDecision && d;
+    return undefined;
+  };
   const valid = (c: Connection | Edge) => !p.canConnect || p.canConnect(c.source === TRIGGER ? "" : c.source, c.target, c.sourceHandle === "loop", c.sourceHandle ?? undefined);
   const decision = (id: string) => !!p.workflow.decisions[id];
   const connect = (from: string, to: string, handle: string | null | undefined) => {
@@ -360,21 +459,24 @@ function Canvas(p: GraphProps) {
       ref={wrap}
       className={cx("wf-canvas", over && "is-drop")}
       onDragOver={(e: DragEvent) => {
-        const d = dragged(e);
-        if (!p.onDropAgent || d?.kind !== "agent" || d.fleet !== p.agentsOf) return;
+        if (!droppable(e)) return;
         e.preventDefault();
         setOver(true);
       }}
       onDragLeave={() => setOver(false)}
       onDrop={(e: DragEvent) => {
         setOver(false);
-        const d = dragged(e);
-        if (d?.kind !== "agent" || d.fleet !== p.agentsOf) return;
+        const d = droppable(e);
+        if (!d) return;
         e.preventDefault();
         const at = point(e);
-        p.onDropAgent?.(d.name, { x: at.x - WIDTH / 2, y: at.y - 30 });
+        if (d.kind === "agent") return p.onDropAgent?.(d.name, { x: at.x - WIDTH / 2, y: at.y - 30 });
+        // On a stage, it decides on that stage's result.
+        const on = (e.target as HTMLElement).closest<HTMLElement>(".react-flow__node")?.dataset["id"];
+        p.onDropDecision?.({ x: at.x - DECISION_WIDTH / 2, y: at.y - 30 }, on && p.workflow.stages[on] ? on : undefined);
       }}
     >
+      <Edit.Provider value={latest}>
       <ReactFlow
         nodes={nodes}
         edges={edges}
@@ -399,7 +501,7 @@ function Canvas(p: GraphProps) {
           const from = s.fromNode.id === TRIGGER ? "" : s.fromNode.id;
           if (to === s.fromNode.id && !decision(from)) return;
           if (to && to !== TRIGGER) connect(from, to, s.fromHandle.id);
-          else if (!to && from && el?.closest(".react-flow__pane") && s.fromHandle.id !== "loop") p.onGrow?.(from, point(pt), e as unknown as MouseEvent);
+          else if (!to && from && el?.closest(".react-flow__pane") && s.fromHandle.id !== "loop") p.onGrow?.(from, point(pt), e as unknown as MouseEvent, s.fromHandle.id ?? undefined);
         }}
         connectionRadius={28}
         nodesConnectable={editable}
@@ -419,6 +521,7 @@ function Canvas(p: GraphProps) {
         {count > 8 && <MiniMap pannable zoomable />}
         {p.children}
       </ReactFlow>
+      </Edit.Provider>
     </div>
   );
 }

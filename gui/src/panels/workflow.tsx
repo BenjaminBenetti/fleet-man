@@ -50,6 +50,8 @@ export function WorkflowPanel({ params, api }: IDockviewPanelProps<{ fleet: stri
   const [busy, setBusy] = useState(false);
   const saving = useRef(false);
   const [pick, setPick] = useState<Picking>();
+  // A case being added on the canvas, until its value is typed.
+  const [typing, setTyping] = useState<{ decision: string; preset: Partial<WorkflowCase>; key: number }>();
   const root = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(api.isVisible);
   const posKey = `${params.fleet}/${params.name || "@new"}`;
@@ -150,27 +152,56 @@ export function WorkflowPanel({ params, api }: IDockviewPanelProps<{ fleet: stri
   };
   const move = (p: Record<string, XY>) => setPrefs({ workflowPositions: { ...ui().prefs.workflowPositions, [posKey]: { ...ui().prefs.workflowPositions[posKey], ...p } } });
 
-  const addStage = (agent: string, at?: XY, from?: string) => {
+  /** Adds a stage run by `agent`; from the handle `handle` of `from` when a
+   * connection was dropped on the canvas. */
+  const addStage = (agent: string, at?: XY, from?: string, handle?: string) => {
     const id = wf.suggestedStageId(live.current.draft, agent);
     const decision = from && live.current.draft.decisions[from] ? from : undefined;
+    // A case dragged onto the canvas runs the stage it made.
+    const value = decision && handle?.startsWith("case:") ? handle.slice(5) : undefined;
     const ok = apply((w) => {
       const n = wf.addStage(w, id, agent);
-      return from && !decision ? wf.connect(n, from, id).workflow : n;
-    }, from && !decision ? `${id} reads the result of ${from}` : `Added ${id}`);
+      if (!from) return n;
+      if (!decision) return wf.connect(n, from, id).workflow;
+      const c = value === undefined ? undefined : n.decisions[decision]?.cases[value];
+      return c ? wf.setCase(n, decision, value!, { meaning: c.meaning, to: id }, value) : n;
+    }, !from ? `Added ${id}` : !decision ? `${id} reads the result of ${from}` : value !== undefined ? `"${value}" now runs ${id}` : `Added ${id}`);
     if (!ok) return;
     if (at) move({ [id]: at });
-    setSelected(id);
-    // A case dragged onto the canvas runs the stage it made.
-    if (decision) askCase(decision, { to: id });
+    if (decision && value === undefined) return addCase(decision, { to: id });
+    setSelected(value !== undefined ? decision : id);
   };
   /** The agent form over the editor, which stays as it is; then, once the
    * agent is added, what it was asked for. */
   const newAgent = (then?: (agent: string) => void, why?: string) =>
     openDialog((close) => <AgentDialog fleet={params.fleet} subtitle={why} onClose={close} onAdded={(name) => (setHint({ text: `Added agent ${name}` }), then?.(name))} />);
-  const askStage = (e: MouseEvent | HTMLElement, at?: XY, from?: string) => {
-    const make = () => newAgent((a) => addStage(a, at, from), "It runs the stage you are adding. The workflow stays as it is.");
-    if (!agents.length) return make();
-    openMenu(e, [{ heading: "Stage run by" }, ...agents.map((a) => ({ label: a.name, icon: <Bot size={14} />, run: () => addStage(a.name, at, from) })), { separator: true }, { label: "New agent…", icon: <Plus size={14} />, run: make }]);
+  /** What to add where a connection from `from` was dropped, or where the
+   * canvas was right-clicked: a stage, or a decision. */
+  const askStage = (e: MouseEvent | HTMLElement, at?: XY, from?: string, handle?: string) => {
+    const draft = live.current.draft;
+    const make = () => newAgent((a) => addStage(a, at, from, handle), "It runs the stage you are adding. The workflow stays as it is.");
+    const decide = decisionItem(draft, at, from);
+    if (!agents.length && !decide) return make();
+    openMenu(e, [
+      { heading: "Stage run by" },
+      ...agents.map((a) => ({ label: a.name, icon: <Bot size={14} />, run: () => addStage(a.name, at, from, handle) })),
+      { separator: true },
+      { label: "New agent…", icon: <Plus size={14} />, run: make },
+      ...(decide ? [{ separator: true }, decide] : []),
+    ]);
+  };
+  /** The menu's decision: on the result of the stage a connection came from,
+   * or, from the canvas, on a stage to be clicked. */
+  const decisionItem = (draft: Workflow, at?: XY, from?: string): MenuItem | undefined => {
+    if (!from) return { label: "Decision…", icon: <Split size={14} />, run: () => placeDecision(at) };
+    if (!draft.stages[from]) return undefined;
+    const have = wf.decisionAfter(draft, from);
+    const legacy = Object.keys(draft.stages[from]!.routes).length > 0;
+    return {
+      label: "Decision on its result", icon: <Split size={14} />, disabled: !!have || legacy,
+      tip: have ? `${from}'s result is decided by ${have}` : legacy ? `${from} has routes of its own: convert them to a decision first` : undefined,
+      run: () => void addDecisionOn(from, at && { x: at.x, y: at.y - 31 }),
+    };
   };
   paletteAgent.current = () => newAgent(undefined, "It joins the palette: drag it onto the canvas, or choose it for a stage. The workflow stays as it is.");
   const onLinks = (edit: (l: wt.TriggerLink[]) => wt.TriggerLink[]) => {
@@ -223,20 +254,21 @@ export function WorkflowPanel({ params, api }: IDockviewPanelProps<{ fleet: stri
   /** A way back from a stage is a case of the decision on its result. */
   const askReturn = (from: string, to: string) => {
     const id = decisionFor(from);
-    if (id) askCase(id, { returnTo: to });
+    if (id) addCase(id, { returnTo: to });
   };
   /** Finishing the run on a value is a case too. */
   const askFinish = (stage: string) => {
     const id = decisionFor(stage);
-    if (id) askCase(id, { action: "finish" });
+    if (id) addCase(id, { finish: "succeeded" });
   };
   /** The approve / request changes pair, for a decision that reviews work. */
   const askReview = (stage: string) => {
     const id = decisionFor(stage);
     if (id) openDialog((close) => <ReviewDialog w={live.current.draft} decision={id} onApply={apply} onClose={close} />);
   };
-  /** Adds a decision on a stage's result and selects it. */
-  const addDecisionOn = (stage: string): string | undefined => {
+  /** Adds a decision on a stage's result and selects it: at `at`, or right of
+   * the stage. */
+  const addDecisionOn = (stage: string, at?: XY): string | undefined => {
     let id = "";
     const ok = apply((w) => {
       const r = wf.addDecision(w, stage);
@@ -244,41 +276,92 @@ export function WorkflowPanel({ params, api }: IDockviewPanelProps<{ fleet: stri
       return r.workflow;
     }, () => `Decision ${id} reads ${stage}'s result. Add a case for each value its agent may choose.`);
     if (!ok) return undefined;
-    const at = positions[stage];
-    if (at) move({ [id]: { x: at.x + 300, y: at.y } });
+    const next = positions[stage];
+    const place = at ?? (next && { x: next.x + 300, y: next.y });
+    if (place) move({ [id]: place });
     setSelected(id);
     return id;
   };
+  /** The stages a new decision may read. */
+  const undecided = (draft: Workflow) => wf.stageOrder(draft).filter((s) => !wf.decisionAfter(draft, s) && !Object.keys(draft.stages[s]!.routes).length);
+  const noUndecided = (draft: Workflow) => setHint({ text: Object.keys(draft.stages).length ? "Every stage's result is decided already" : "Add a stage first: a decision routes on a stage's result", bad: true });
+  /** A decision dropped on a stage decides on its result. Dropped elsewhere,
+   * it goes where it was dropped, on the stage clicked next. */
+  const placeDecision = (at?: XY, stage?: string) => {
+    const draft = live.current.draft;
+    if (stage) {
+      const have = wf.decisionAfter(draft, stage);
+      if (have) return setSelected(have), setHint({ text: `${stage}'s result is decided by ${have}: add a case to it` });
+      return void addDecisionOn(stage);
+    }
+    const free = undecided(draft);
+    if (!free.length) return noUndecided(draft);
+    if (free.length === 1) return void addDecisionOn(free[0]!, at);
+    setPick({ options: free, what: "Which stage's result does it decide on? Click it.", done: (s) => void addDecisionOn(s, at) });
+  };
   const addDecision = () => {
     const draft = live.current.draft;
-    const free = wf.stageOrder(draft).filter((s) => !wf.decisionAfter(draft, s) && !Object.keys(draft.stages[s]!.routes).length);
+    const free = undecided(draft);
     if (selected && draft.stages[selected]) {
       const have = wf.decisionAfter(draft, selected);
       if (have) return setSelected(have), setHint({ text: `${selected}'s result is decided by ${have}: add a case to it` });
       return void addDecisionOn(selected);
     }
-    if (!free.length) return setHint({ text: Object.keys(draft.stages).length ? "Every stage's result is decided already" : "Add a stage first: a decision routes on a stage's result", bad: true });
+    if (!free.length) return noUndecided(draft);
     setPick({ options: free, what: "Which stage's result decides? Click it.", done: (s) => void addDecisionOn(s) });
   };
   const askCase = (decision: string, preset: Partial<CaseForm>, was?: string) => {
     setSelected(decision);
     openDialog((close) => <CaseDialog w={live.current.draft} decision={decision} preset={preset} was={was} onApply={(edit, say) => apply(edit, say)} onClose={close} />);
   };
+  /** A case added on the canvas: a row of the decision where its value is
+   * typed, doing what `preset` says (by default, finishing the run). */
+  const addCase = (decision: string, preset: Partial<WorkflowCase> = {}) => {
+    const d = live.current.draft.decisions[decision];
+    if (!d) return;
+    setSelected(decision);
+    setTyping({ decision, preset, key: Date.now() });
+    setHint({ text: `Type the value ${d.from || "its stage"}'s agent writes in ${d.field} for it: Enter adds the case, Esc leaves it` });
+  };
+  /** A value typed in a decision: the new case's, or a new value for `was`. */
+  const caseValue = (decision: string, value: string, was?: string): string => {
+    const d = live.current.draft.decisions[decision];
+    if (!d) return "This decision no longer exists";
+    const c = was === undefined ? wf.caseOf(typing?.decision === decision ? typing.preset : {}) : d.cases[was];
+    if (!c) return `There is no case "${was}" any more`;
+    let why = "";
+    const ok = apply((w) => {
+      try {
+        // A way back gives the stage this result as feedback, as its dialog does.
+        return wf.setCase(w, decision, value, c, was, was === undefined && !!c.returnTo);
+      } catch (e) {
+        why = errorText(e);
+        throw e;
+      }
+    }, was !== undefined ? `"${was}" is now "${value}"` : `${decision}: "${value}" ${wf.caseText(d, c)}${c.to || c.returnTo ? "" : ". Drag its port to a stage to run that stage instead."}`);
+    if (ok && was === undefined) setTyping(undefined);
+    return why;
+  };
   const connectCase = (decision: string, value: string | undefined, to: string, loop: boolean) => {
     const draft = live.current.draft;
     const d = draft.decisions[decision];
     if (!d) return;
     if (!draft.stages[to]) return setHint({ text: "Drag a case to a stage", bad: true });
+    const back = wf.decisionReturnTargets(draft, decision).includes(to);
     if (loop) {
-      if (!wf.decisionReturnTargets(draft, decision).includes(to)) return setHint({ text: `A way back goes to ${d.from} or a stage before it`, bad: true });
-      return askCase(decision, { returnTo: to });
+      if (!back) return setHint({ text: `A way back goes to ${d.from} or a stage before it`, bad: true });
+      return addCase(decision, { returnTo: to });
     }
-    if (value !== undefined && d.cases[value]) {
-      apply((w) => wf.setCase(w, decision, value, { ...d.cases[value]!, to, finish: "", returnTo: "" }, value), `${value} now runs ${to}`);
-      return setSelected(decision);
-    }
-    if (!wf.forwardTargets(draft, decision).includes(to)) return setHint({ text: `${to} cannot follow this decision: choose a stage after ${d.from} that no other decision leads to`, bad: true });
-    askCase(decision, { to });
+    const forward = wf.forwardTargets(draft, decision).includes(to);
+    const was = value === undefined ? undefined : d.cases[value];
+    if (value !== undefined && was) {
+      setSelected(decision);
+      if (was.to === to || forward) return void apply((w) => wf.setCase(w, decision, value, { meaning: was.meaning, to }, value), `"${value}" now runs ${to}`);
+      // An earlier stage: the case goes back there, with this result as feedback.
+      const max = was.maxReturns || 2;
+      if (back) return void apply((w) => wf.setCase(w, decision, value, { meaning: was.meaning, returnTo: to, maxReturns: max, onLimit: was.onLimit || "needs_attention" }, value, true), `"${value}" now goes back to ${to}, at most ${max} times`);
+    } else if (forward || back) return addCase(decision, forward ? { to } : { returnTo: to });
+    setHint({ text: `${to} cannot follow this decision: choose a stage after ${d.from} that no other decision leads to, or ${d.from} or a stage before it to go back`, bad: true });
   };
 
   const save = async () => {
@@ -359,7 +442,7 @@ export function WorkflowPanel({ params, api }: IDockviewPanelProps<{ fleet: stri
   const decisionMenu = (e: MouseEvent, id: string) => {
     const d = draft.decisions[id]!;
     openMenu(e, [
-      { label: "Add a case…", icon: <Plus size={14} />, hint: "n", run: () => askCase(id, {}) },
+      { label: "Add a case", icon: <Plus size={14} />, hint: "n", run: () => addCase(id) },
       { label: "Approve or request changes…", disabled: !wf.decisionReturnTargets(draft, id).length, run: () => openDialog((close) => <ReviewDialog w={draft} decision={id} onApply={apply} onClose={close} />) },
       { label: "Decides on the result of", items: wf.stageOrder(draft).map((t) => ({ label: t, checked: t === d.from, run: () => apply((w) => wf.setDecisionFrom(w, id, t)) })) },
       { separator: true },
@@ -430,7 +513,7 @@ export function WorkflowPanel({ params, api }: IDockviewPanelProps<{ fleet: stri
       i: () => stage && connectTo("", stage, false),
       e: () => stage && apply((w) => wf.setEntry(w, stage)),
       D: addDecision,
-      n: () => selected && draft.decisions[selected] && askCase(selected, {}),
+      n: () => selected && draft.decisions[selected] && addCase(selected),
       d: () => selected && void (draft.decisions[selected] ? deleteDecision(selected) : deleteStage(selected)),
       Delete: () => selected && void (draft.decisions[selected] ? deleteDecision(selected) : deleteStage(selected)),
       r: () => stage && setPick({ options: [...wf.returnTargets(draft, stage)], what: `Send ${stage}'s run back to…`, done: (to) => askReturn(stage, to) }),
@@ -484,7 +567,7 @@ export function WorkflowPanel({ params, api }: IDockviewPanelProps<{ fleet: stri
           ))}
           <Button size="sm" variant="ghost" icon={<Plus size={13} />} data-new-agent tip="Add an agent without leaving the workflow" onClick={() => paletteAgent.current()}>New agent</Button>
           <p className="faint">Route on a result</p>
-          <button type="button" className="wf-palette-decision" onClick={addDecision}>
+          <button type="button" className="wf-palette-decision" draggable data-tip="Drag onto a stage to decide on its result" onDragStart={(e) => startDrag(e, { kind: "decision", fleet: f.name }, "Decision")} onDragEnd={endDrag} onClick={addDecision}>
             <Split size={13} /> <span className="truncate">Decision</span>
           </button>
         </aside>
@@ -509,18 +592,24 @@ export function WorkflowPanel({ params, api }: IDockviewPanelProps<{ fleet: stri
               const d = draft.decisions[from];
               if (d) {
                 if (!draft.stages[to]) return false;
-                if (loop) return wf.decisionReturnTargets(draft, from).includes(to);
+                const back = wf.decisionReturnTargets(draft, from).includes(to);
+                if (loop) return back;
                 const was = handle?.startsWith("case:") ? d.cases[handle.slice(5)] : undefined;
-                return was?.to === to || wf.forwardTargets(draft, from).includes(to);
+                return was?.to === to || wf.forwardTargets(draft, from).includes(to) || back;
               }
               if (draft.decisions[to]) return !loop;
               return loop ? wf.returnTargets(draft, from).includes(to) : wf.connectable(draft, from).includes(to) || wf.returnTargets(draft, from).includes(to);
             }}
             onConnect={connectTo}
             onCaseConnect={connectCase}
-            onGrow={(from, at, e) => askStage(e, at, from)}
+            onGrow={(from, at, e, handle) => askStage(e, at, from, handle)}
             agentsOf={f.name}
             onDropAgent={addStage}
+            onDropDecision={placeDecision}
+            newCase={typing && draft.decisions[typing.decision] ? typing : undefined}
+            onAddCase={(id) => addCase(id)}
+            onCaseValue={caseValue}
+            onCaseCancel={() => (setTyping(undefined), setHint(undefined))}
             onNodeMenu={stageMenu}
             onEdgeMenu={edgeMenu}
             onEdge={(info) => setSelected(info.stage)}
@@ -541,7 +630,7 @@ export function WorkflowPanel({ params, api }: IDockviewPanelProps<{ fleet: stri
                 <Input value={draft.name} disabled={!!base} placeholder="workflow-name" maxLength={1024} onValue={(v) => setDraft({ ...draft, name: v })} />
               </Field>
               <p className="muted">{nStages === 1 ? "1 stage" : `${nStages} stages`}{nDecisions ? `, ${nDecisions === 1 ? "1 decision" : `${nDecisions} decisions`}` : ""}{draft.entryStage && `, starting with ${wf.starts(draft).join(", ")}`}. Select one to edit it.</p>
-              <p className="faint">Drag from a stage's right edge to send its result on. Add a decision to run one of several stages depending on what the agent answers: drag each case to the stage it runs. Dropping on the empty canvas adds a stage.</p>
+              <p className="faint">Drag from a stage's right edge to send its result on. Add a decision to run one of several stages depending on what the agent answers: click its “+ case” to add one, and drag each case's port to the stage it runs. Dropping on the empty canvas adds a stage or a decision.</p>
             </div>
           )}
         </aside>
@@ -764,7 +853,7 @@ function DecisionPane({ w, id, apply, onRename, onCase, onReview, onSelect, onDe
       })}
       <div className="row wrap">
         <Button size="sm" icon={<Plus size={13} />} data-add-case onClick={() => onCase({})}>Add a case</Button>
-        <span className="faint">or drag “+ case” on the canvas to a stage</span>
+        <span className="faint">or click “+ case” on the canvas</span>
       </div>
       {w.stages[d.from] && <BriefPreview w={w} stage={d.from} title={`What ${w.stages[d.from]!.agent} is told at ${d.from}`} open />}
     </div>

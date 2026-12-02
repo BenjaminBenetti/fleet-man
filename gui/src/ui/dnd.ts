@@ -9,6 +9,7 @@ export type Payload =
   | { kind: "pane"; ref: Ref; key: string; session: string }
   | { kind: "order"; list: string; name: string }
   | { kind: "agent"; fleet: string; name: string }
+  | { kind: "decision"; fleet: string }
   | { kind: "color"; color: string };
 
 let current: Payload | undefined;
