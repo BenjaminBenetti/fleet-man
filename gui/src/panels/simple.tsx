@@ -13,16 +13,17 @@ import { BackendIcon } from "../dialogs/instance";
 import { ForwardForm, ForwardList } from "../dialogs/ports";
 import { leave, opened } from "../dock/dock";
 import { localDone, openAutomation, openFleet, openRuns } from "../dock/open";
-import { activity, ago, branchOf, colorVar, cpu, displayName, duration, isBusy, isRunning, memory, parseRef, prTag, refKey, shipTool, shortId, STATUS, statsOf, stepLabel, targetLabel, toolName, type Ref } from "../lib/instance";
+import { activity, ago, branchOf, colorVar, cpu, displayName, duration, isBusy, isRunning, memory, parseRef, prBadges, refKey, shipTool, shortId, STATUS, statsOf, stepLabel, targetLabel, toolName, type Ref } from "../lib/instance";
 import { kubeNotes } from "../lib/kube";
 import { groupLabel, sessionGroups } from "../lib/sessions";
 import { data, savedLayouts, useData, useFleets, useInstance, useLayouts, useRuntime } from "../store/data";
 import { clearJobs, useJobs, type Job } from "../store/jobs";
-import { attempt, notify, select, selectedRef, useActiveKey, useUI } from "../store/ui";
+import { notify, select, selectedRef, useActiveKey, useUI } from "../store/ui";
 import { FleetTerminal, type TermState } from "../term/terminal";
 import { Badge, Button, Callout, Card, cx, Dot, Empty, IconButton, KeyValue, Segmented, Select, Spinner, Toggle } from "../ui/basic";
 import { Loading, openMenu } from "../ui/overlay";
 import { PaneOverlay, TermHost } from "./group";
+import { PrBadges, ReviewIcon } from "./pr";
 import { AllRuns, useVisible } from "./runs";
 
 // ---- inspector -------------------------------------------------------------------
@@ -96,7 +97,7 @@ function InstanceInspector({ r }: { r: Ref }) {
   const act = activity(i, rt, unknown);
   const stats = statsOf(i, rt, unknown);
   const pr = rt?.prStatus;
-  const tag = prTag({ ...i, tag: "" }, pr);
+  const prs = prBadges({ ...i, tag: "" }, pr);
   const running = isRunning(i);
   const branch = branchOf(i, rt);
   return (
@@ -156,20 +157,27 @@ function InstanceInspector({ r }: { r: Ref }) {
           <div className="row"><Button size="sm" variant="ghost" onClick={() => plainShell(r)}>Plain shell</Button></div>
         </Card>
       )}
-      {tag && pr && (
+      {prs.length > 0 && pr && (
         <Card title={pr.prs.length > 1 ? "Pull requests" : "Pull request"} icon={<GitPullRequest size={14} />} actions={pr.openCount > 0 && fleet && shipTool(fleet) ? <Button size="sm" variant="soft" onClick={() => void shipPr(r)}>Ship</Button> : undefined}>
-          <div className="row wrap">
-            <Badge tone={tag.tone}>{tag.label}</Badge>
-            {tag.review && <Badge tone={tag.review.tone}>{tag.review.label}</Badge>}
-            {tag.checks && <Badge tone={tag.checks.tone}>{tag.checks.label}</Badge>}
-          </div>
+          {/* A daemon that tells only their sum: the sum, then the PRs. */}
+          {!prs[0]!.ref && pr.prs.length > 1 && (
+            <div className="row wrap">
+              <PrBadges r={r} badges={prs} prs={pr.prs} checks />
+            </div>
+          )}
           <div className="list">
-            {pr.prs.map((p) => (
-              <div key={p.url} className="list-row is-clickable" onClick={() => void attempt(() => bridge().call("url.open", { url: p.url }))}>
-                <span className="faint">#{p.number}</span>
-                <span className="truncate">{p.title}</span>
-              </div>
-            ))}
+            {pr.prs.map((p) => {
+              const b = prs.find((x) => x.ref?.url === p.url);
+              return (
+                <div key={p.url} className="list-row is-clickable pr-list-row" onClick={() => void openPr(r, p)}>
+                  {b && <Badge tone={b.tone}><GitPullRequest size={11} /> #{p.number}</Badge>}
+                  {!b && <span className="faint">#{p.number}</span>}
+                  <span className="truncate grow">{p.title}</span>
+                  {b?.review && <span className="pr-review-word" data-tip={b.review.word}><ReviewIcon review={b.review} /></span>}
+                  {b?.checks && <Badge tone={b.checks.tone} title="Checks that passed">{b.checks.label}</Badge>}
+                </div>
+              );
+            })}
             {pr.prs.length === 0 && <Button size="sm" onClick={() => void openPr(r)}>Open</Button>}
           </div>
         </Card>
@@ -293,7 +301,7 @@ function InstanceCard({ r, showFleet }: { r: Ref; showFleet?: boolean }) {
   const act = activity(i, rt, unknown);
   const stats = statsOf(i, rt, unknown);
   const st = STATUS[i.status];
-  const tag = prTag({ ...i, tag: "" }, rt?.prStatus);
+  const prs = prBadges({ ...i, tag: "" }, rt?.prStatus);
   const groups = isRunning(i) ? sessionGroups(i.name, rt, savedLayouts(state, r)).filter((g) => !g.dead) : [];
   const branch = branchOf(i, rt);
   return (
@@ -314,9 +322,7 @@ function InstanceCard({ r, showFleet }: { r: Ref; showFleet?: boolean }) {
       {job && isBusy(i) && <div className="muted">{stepLabel(job.currentStep)}…</div>}
       {(i.error || notes.length > 0) && <div className="note truncate" data-tip={i.error || notes.join("\n")}>{notes.join(" · ") || i.error}</div>}
       <div className="row wrap">
-        {tag && <Badge tone={tag.tone} onClick={() => void openPr(r)}><GitPullRequest size={11} /> {tag.label}</Badge>}
-        {tag?.review && <Badge tone={tag.review.tone}>{tag.review.label}</Badge>}
-        {tag?.checks && <Badge tone={tag.checks.tone}>{tag.checks.label}</Badge>}
+        <PrBadges r={r} badges={prs} prs={rt?.prStatus?.prs ?? []} checks />
         {groups.length > 0 && <Badge>{groups.length === 1 ? "1 session" : `${groups.length} sessions`}</Badge>}
         <span className="spacer" />
         {stats && <span className="faint">{cpu(stats.cpuMillicores)} · {memory(stats.memoryMb)}</span>}

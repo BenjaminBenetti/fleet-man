@@ -217,9 +217,87 @@ func classifyCheck(c ghCheck) checkResult {
 	}
 }
 
+// prVerdict is one open PR's own status: its colour, review and checks.
+type prVerdict struct {
+	signal          fleetgrpc.PrSignal
+	review          fleetgrpc.PrReviewState
+	passed, total   int
+	anyFail         bool
+	anyPending      bool
+	changesRequired bool
+	approved        bool
+	clean           bool
+}
+
+// judgePR reduces one open PR to its own status, by the same rules as the
+// aggregate: red on a failing check or changes requested, else green when
+// GitHub calls it mergeable (mergeStateStatus CLEAN), else yellow.
+func judgePR(pr ghPR) prVerdict {
+	var v prVerdict
+	for _, c := range pr.StatusCheckRollup {
+		v.total++
+		switch classifyCheck(c) {
+		case checkPass:
+			v.passed++
+		case checkFail:
+			v.anyFail = true
+		case checkPending:
+			v.anyPending = true
+		}
+	}
+	switch strings.ToUpper(pr.ReviewDecision) {
+	case "CHANGES_REQUESTED":
+		v.changesRequired = true
+	case "APPROVED":
+		v.approved = true
+	}
+	v.clean = strings.ToUpper(pr.MergeStateStatus) == "CLEAN"
+	v.signal = prSignalOf(v.anyFail || v.changesRequired, v.clean)
+	v.review = prReviewOf(v.changesRequired, v.approved)
+	return v
+}
+
+// prSignalOf is a PR indicator's colour: red on any failure or changes
+// requested, else green when mergeable, else yellow (open and in progress).
+func prSignalOf(failed, clean bool) fleetgrpc.PrSignal {
+	switch {
+	case failed:
+		return fleetgrpc.PrSignal_PR_SIGNAL_RED
+	case clean:
+		return fleetgrpc.PrSignal_PR_SIGNAL_GREEN
+	}
+	return fleetgrpc.PrSignal_PR_SIGNAL_YELLOW
+}
+
+// prReviewOf is the review element: changes requested ("Rejected", red) wins;
+// else "Accepted" (green) when approved; otherwise "Pending" (grey). An open PR
+// therefore always shows one of the three.
+func prReviewOf(changesRequested, approved bool) fleetgrpc.PrReviewState {
+	switch {
+	case changesRequested:
+		return fleetgrpc.PrReviewState_PR_REVIEW_STATE_CHANGES_REQUESTED
+	case approved:
+		return fleetgrpc.PrReviewState_PR_REVIEW_STATE_APPROVED
+	}
+	return fleetgrpc.PrReviewState_PR_REVIEW_STATE_PENDING
+}
+
+// checksSignalOf colours checks: red on any failure, else yellow while any are
+// pending, else green (all passed).
+func checksSignalOf(failed, pending bool) fleetgrpc.PrSignal {
+	switch {
+	case failed:
+		return fleetgrpc.PrSignal_PR_SIGNAL_RED
+	case pending:
+		return fleetgrpc.PrSignal_PR_SIGNAL_YELLOW
+	}
+	return fleetgrpc.PrSignal_PR_SIGNAL_GREEN
+}
+
 // aggregatePRStatus folds the open PRs across an instance's repos into the live
-// green/yellow/red PrStatus the TUI renders. Returns nil when there are no open
-// PRs — the caller then falls back to closedPRStatus for the purple closed tag.
+// green/yellow/red PrStatus the TUI renders, and gives each PR's ref its own
+// status. Returns nil when there are no open PRs — the caller then falls back
+// to closedPRStatus for the purple closed tag.
 func aggregatePRStatus(prs []ghPR) *fleetgrpc.PrStatus {
 	if len(prs) == 0 {
 		return nil
@@ -233,72 +311,31 @@ func aggregatePRStatus(prs []ghPR) *fleetgrpc.PrStatus {
 
 	refs := make([]*fleetgrpc.PrRef, 0, len(prs))
 	for _, pr := range prs {
-		refs = append(refs, prRef(pr))
-		for _, c := range pr.StatusCheckRollup {
-			total++
-			switch classifyCheck(c) {
-			case checkPass:
-				passed++
-			case checkFail:
-				anyFail = true
-			case checkPending:
-				anyPending = true
-			}
-		}
-		switch strings.ToUpper(pr.ReviewDecision) {
-		case "CHANGES_REQUESTED":
-			anyChangesRequested = true
-			allApproved = false
-		case "APPROVED":
-			// counts toward allApproved
-		default:
-			// REVIEW_REQUIRED, "", or anything else => not (yet) approved.
-			allApproved = false
-		}
-		if strings.ToUpper(pr.MergeStateStatus) != "CLEAN" {
-			allClean = false
-		}
-	}
+		v := judgePR(pr)
+		ref := prRef(pr)
+		ref.Signal = v.signal
+		ref.Review = v.review
+		ref.ChecksPassed = int32(v.passed)
+		ref.ChecksTotal = int32(v.total)
+		ref.ChecksSignal = checksSignalOf(v.anyFail, v.anyPending)
+		refs = append(refs, ref)
 
-	// PR indicator colour: red on any failure/changes-requested, else green
-	// when every PR is mergeable per GitHub (mergeStateStatus CLEAN), else yellow
-	// (open and in progress, no failures).
-	prSignal := fleetgrpc.PrSignal_PR_SIGNAL_YELLOW
-	switch {
-	case anyFail || anyChangesRequested:
-		prSignal = fleetgrpc.PrSignal_PR_SIGNAL_RED
-	case allClean:
-		prSignal = fleetgrpc.PrSignal_PR_SIGNAL_GREEN
-	}
-
-	// Review element: changes-requested ("Rejected", red) wins; else "Accepted"
-	// (green) only when every PR is approved; otherwise "Pending" (grey). An open
-	// PR therefore always shows one of the three.
-	review := fleetgrpc.PrReviewState_PR_REVIEW_STATE_PENDING
-	switch {
-	case anyChangesRequested:
-		review = fleetgrpc.PrReviewState_PR_REVIEW_STATE_CHANGES_REQUESTED
-	case allApproved:
-		review = fleetgrpc.PrReviewState_PR_REVIEW_STATE_APPROVED
-	}
-
-	// Checks colour: red on any failure, else yellow while any pending, else
-	// green (all passed).
-	checksSignal := fleetgrpc.PrSignal_PR_SIGNAL_GREEN
-	switch {
-	case anyFail:
-		checksSignal = fleetgrpc.PrSignal_PR_SIGNAL_RED
-	case anyPending:
-		checksSignal = fleetgrpc.PrSignal_PR_SIGNAL_YELLOW
+		passed += v.passed
+		total += v.total
+		anyFail = anyFail || v.anyFail
+		anyPending = anyPending || v.anyPending
+		anyChangesRequested = anyChangesRequested || v.changesRequired
+		allApproved = allApproved && v.approved
+		allClean = allClean && v.clean
 	}
 
 	return &fleetgrpc.PrStatus{
 		OpenCount:    int32(len(prs)),
-		PrSignal:     prSignal,
-		Review:       review,
+		PrSignal:     prSignalOf(anyFail || anyChangesRequested, allClean),
+		Review:       prReviewOf(anyChangesRequested, allApproved),
 		ChecksPassed: int32(passed),
 		ChecksTotal:  int32(total),
-		ChecksSignal: checksSignal,
+		ChecksSignal: checksSignalOf(anyFail, anyPending),
 		Prs:          refs,
 	}
 }
@@ -375,7 +412,9 @@ func closedPRStatus(closed []ghPR) *fleetgrpc.PrStatus {
 	}
 	refs := make([]*fleetgrpc.PrRef, 0, len(closed))
 	for _, pr := range closed {
-		refs = append(refs, prRef(pr))
+		ref := prRef(pr)
+		ref.Signal = fleetgrpc.PrSignal_PR_SIGNAL_PURPLE
+		refs = append(refs, ref)
 	}
 	return &fleetgrpc.PrStatus{
 		ClosedCount: int32(len(closed)),

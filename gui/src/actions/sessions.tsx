@@ -7,14 +7,22 @@ import { groupOf, inGroup, nextSessionName, paneSession, randomHex, restoreSessi
 import { currentInstance, data, savedLayouts } from "../store/data";
 import { attempt, groupKey, notify, ui, useUI } from "../store/ui";
 import { confirm, prompt } from "../ui/overlay";
+import { ensureTmux } from "../term/tmux";
 
 export function groupsOf(r: Ref): SessionGroup[] {
   return sessionGroups(r.instance, data().runtime[`${r.fleet}/${r.instance}`], savedLayouts(data().state, r));
 }
 
 export function savedLayout(r: Ref, gid: string): GroupLayout | undefined {
+  const mine = written.get(groupKey(r, gid));
+  if (mine && mine.until > Date.now()) return mine.layout;
   return savedLayouts(data().state, r).find((l) => l.groupId === gid);
 }
+
+/** Layouts this client just wrote. The daemon's copy comes back with its next
+ * push, which may be after the panel of a session made from a preset opened:
+ * that panel would lay its panes out without it. */
+const written = new Map<string, { layout: GroupLayout; until: number }>();
 
 /** Layouts this client just wrote: not pruned until the runtime shows them. */
 const fresh = new Map<string, number>();
@@ -28,12 +36,13 @@ const isFresh = (r: Ref, gid: string) => (fresh.get(groupKey(r, gid)) ?? 0) > Da
 
 export async function writeLayout(r: Ref, gid: string, sessions: string[], layout: string): Promise<void> {
   markFresh(r, gid);
-  await rpc("SetGroupLayout", {
-    layout: { groupId: gid, instanceName: r.instance, fleetName: r.fleet, sessions, layout, paneCount: sessions.length },
-  });
+  const saved: GroupLayout = { groupId: gid, instanceName: r.instance, fleetName: r.fleet, sessions, layout, paneCount: sessions.length };
+  written.set(groupKey(r, gid), { layout: saved, until: Date.now() + GRACE });
+  await rpc("SetGroupLayout", { layout: saved });
 }
 
 export function dropLayout(r: Ref, gid: string): Promise<unknown> {
+  written.delete(groupKey(r, gid));
   return rpc("DeleteGroupLayout", { instanceName: r.instance, groupId: gid, fleetName: r.fleet });
 }
 
@@ -99,10 +108,21 @@ export function sessionsFor(r: Ref, group: string, grouped: boolean): string[] {
 
 // ---- create ------------------------------------------------------------------------
 
+type Created = (r: Ref, gid: string, sessions: string[], layout: string) => void;
+const created = new Set<Created>();
+
+/** Tells of each group made here, with its sessions and layout: a panel still
+ * open on a group of that name, whose sessions ended, takes it on. */
+export function onCreated(fn: Created): () => void {
+  created.add(fn);
+  return () => void created.delete(fn);
+}
+
 /** Creates a session, from a layout preset when one is given. Returns its group. */
 export async function createSession(r: Ref, typed: string, preset?: LayoutPreset): Promise<string> {
   const inst = currentInstance(r);
   if (!isRunning(inst)) throw new Error("Instance must be running to create sessions");
+  await ensureTmux(r);
   const groups = groupsOf(r);
   if (!preset) {
     const name = typed.trim() || nextSessionName(groups);
@@ -110,6 +130,7 @@ export async function createSession(r: Ref, typed: string, preset?: LayoutPreset
     if (problem) throw new Error(problem);
     const gid = sanitize(name);
     await bridge().call("session.create", { ...r, session: rootSession(r.instance, gid) });
+    created.forEach((fn) => fn(r, gid, [rootSession(r.instance, gid)], ""));
     notify("success", "Session created");
     return gid;
   }
@@ -121,6 +142,7 @@ export async function createSession(r: Ref, typed: string, preset?: LayoutPreset
   const sessions = [rootSession(r.instance, gid), ...Array.from({ length: panes - 1 }, () => paneSession(r.instance, gid))];
   await bridge().call("session.preset", { ...r, sessions, commands: preset.paneCommands.length ? preset.paneCommands : [""] });
   await writeLayout(r, gid, sessions, preset.layout).catch((e: unknown) => notify("warning", `Could not save the layout: ${errorText(e)}`));
+  created.forEach((fn) => fn(r, gid, sessions, preset.layout));
   notify("success", `Session ${gid} created (${panes === 1 ? "1 pane" : `${panes} panes`})`);
   return gid;
 }

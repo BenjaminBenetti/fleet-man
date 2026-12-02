@@ -1,14 +1,14 @@
-import { Bot, ChevronRight, CircleDot, Filter, GitPullRequest, Network, Plus, Search, Settings2, TerminalSquare, Workflow, X, Zap } from "lucide-react";
+import { Bot, ChevronRight, CircleDot, Filter, Network, Plus, Search, Settings2, TerminalSquare, Workflow, X, Zap } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { DragEvent, KeyboardEvent, MouseEvent } from "react";
-import type { Fleet, Instance, InstanceRuntime, PrRef } from "../api/proto.gen";
+import type { Fleet, Instance, InstanceRuntime } from "../api/proto.gen";
 import { editItem, itemMenu } from "../actions/automation";
-import { copyIn, newInstance, newSession, openInstance, openPr, tagInstance } from "../actions/instances";
+import { copyIn, newInstance, newSession, openInstance, tagInstance } from "../actions/instances";
 import { pathOf } from "../api/host";
 import { fleetMenu, instanceMenu, sessionMenu, treeKey } from "../actions/menus";
 import { newFleet } from "../dialogs/newFleet";
 import { openAutomation, openFleet } from "../dock/open";
-import { activity, branchOf, clusterName, colorVar, displayName, isBusy, isRunning, prTag, refKey, shipped, STATUS, statsOf, stepLabel, targetLabel, toolName, type Ref } from "../lib/instance";
+import { activity, branchOf, clusterName, colorVar, displayName, isBusy, isRunning, prBadges, refKey, shipped, STATUS, statsOf, stepLabel, targetLabel, toolName, type Ref } from "../lib/instance";
 import { kubeNotes, usable } from "../lib/kube";
 import { sessionGroups, type SessionGroup } from "../lib/sessions";
 import { openSessionGroup } from "../actions/sessions";
@@ -19,6 +19,7 @@ import { Badge, Button, cx, Dot, Empty, IconButton, Input, Spinner } from "../ui
 import { dragged, endDrag, hasFiles, startDrag } from "../ui/dnd";
 import { openMenu } from "../ui/overlay";
 import { BackendIcon } from "../dialogs/instance";
+import { PrBadges } from "./pr";
 
 /** What a row is, for the arrow keys. */
 export interface Row {
@@ -259,7 +260,7 @@ function InstanceRows({ fleet, i, selection }: { fleet: Fleet; i: Instance; sele
   const { notes, unknown } = kubeNotes(i, rt, cluster, remote);
   const act = activity(i, rt, unknown);
   const groups = useMemo(() => (expanded ? sessionGroups(i.name, rt, savedLayouts({ groupLayouts: layouts ?? {} } as never, r)) : []), [expanded, rt, layouts, i.name, fleet.name]);
-  const tag = prTag(i, rt?.prStatus);
+  const prs = prBadges(i, rt?.prStatus);
   const kube = i.backend === "BACKEND_TYPE_KUBERNETES";
   const branch = branchOf(i, rt);
   const step = job && ["INSTANCE_STATUS_CREATING", "INSTANCE_STATUS_CLONING", "INSTANCE_STATUS_REBUILDING"].includes(i.status) ? stepLabel(job.currentStep) : "";
@@ -330,11 +331,9 @@ function InstanceRows({ fleet, i, selection }: { fleet: Fleet; i: Instance; sele
             {i.automated && <span className="automated" data-tip={i.workflowRun ? "Made by a workflow run" : "Made by automation"}><Zap size={11} /></span>}
             <span className="spacer" />
             {forwards?.length ? <Badge tone="info" title={forwards.map((f) => f.label).join(", ")}><Network size={10} /> {forwards.length}</Badge> : null}
-            {tag && (
+            {prs.length > 0 && (
               <span className="pr-tag">
-                <Badge tone={tag.tone} title="Open the pull request" tip={<PrTip tag={tag} prs={rt?.prStatus?.prs ?? []} />} onClick={() => void openPr(r)}>
-                  <GitPullRequest size={11} /> {tag.label}
-                </Badge>
+                <PrBadges r={r} badges={prs} prs={rt?.prStatus?.prs ?? []} max={2} />
               </span>
             )}
             <StatusText i={i} act={act} rt={rt} />
@@ -387,24 +386,6 @@ function StatusText({ i, act, rt }: { i: Instance; act: ReturnType<typeof activi
   if (act === "waiting") return <span className="status-text tone-warning">waiting</span>;
   if (act === "unknown") return <span className="status-text tone-neutral">agent ?</span>;
   return null;
-}
-
-function PrTip({ tag, prs }: { tag: NonNullable<ReturnType<typeof prTag>>; prs: PrRef[] }) {
-  return (
-    <>
-      <div className="row wrap">
-        <Badge tone={tag.tone}><GitPullRequest size={11} /> {tag.label}</Badge>
-        {tag.review && <Badge tone={tag.review.tone}>{tag.review.label}</Badge>}
-        {tag.checks && <Badge tone={tag.checks.tone}>{tag.checks.label}</Badge>}
-      </div>
-      {prs.map((p) => (
-        <div key={p.url}>
-          <span className="faint">#{p.number}</span> {p.title}
-          {p.state === "PR_STATE_MERGED" ? <span className="faint"> · merged</span> : p.state === "PR_STATE_CLOSED" ? <span className="faint"> · closed</span> : null}
-        </div>
-      ))}
-    </>
-  );
 }
 
 function SessionRow({ r, g, rt, selected }: { r: Ref; g: SessionGroup; rt: InstanceRuntime | undefined; selected: boolean }) {

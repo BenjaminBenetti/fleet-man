@@ -37,6 +37,8 @@ type fakeDaemon struct {
 	conflict func(*fleetgrpc.State) // runs once, before a settings write is compared
 	events   chan *fleetgrpc.Event
 	nudges   int
+	// exec answers Exec: what the command prints and its exit code.
+	exec func(argv []string) (string, int)
 }
 
 func (d *fakeDaemon) Hello(context.Context, *fleetgrpc.HelloRequest) (*fleetgrpc.HelloReply, error) {

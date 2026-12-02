@@ -39,6 +39,8 @@ export interface Prefs {
   /** What a click on an instance does. */
   clickOpens: boolean;
   layouts: SavedLayout[];
+  /** The saved layout last switched to or saved, by name; "" for none. */
+  layout: string;
   /** The arrangement last shown, and that of each daemon by its key. */
   dock?: unknown;
   docks: Record<string, unknown>;
@@ -57,6 +59,8 @@ export interface SavedLayout {
   dock: unknown;
   /** The daemon its instance panels belong to; "" is the local one. */
   endpoint?: string;
+  /** When it was saved, in ms since the epoch. */
+  saved?: number;
 }
 
 export const DEFAULT_PREFS: Prefs = {
@@ -79,6 +83,7 @@ export const DEFAULT_PREFS: Prefs = {
   nativeFrame: false,
   clickOpens: false,
   layouts: [],
+  layout: "",
   docks: {},
   expanded: {},
   collapsedFleets: {},
