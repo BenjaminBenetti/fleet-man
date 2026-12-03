@@ -155,3 +155,26 @@ describe("notify stages", () => {
     expect(wf.notificationId("r", { stage: "tell", round: 2 })).toBe("r/tell/2");
   });
 });
+
+describe("memory limit", () => {
+  it("is typed in GB, blank or 0 for none", () => {
+    expect(wf.parseMemoryLimit("")).toBe(0);
+    expect(wf.parseMemoryLimit(" 0 ")).toBe(0);
+    expect(wf.parseMemoryLimit("12.5")).toBe(12.5);
+    expect(wf.parseMemoryLimit("8 GB")).toBe(8);
+    for (const bad of ["-1", "lots", "65537", "Infinity"]) expect(wf.parseMemoryLimit(bad)).toMatch(/Enter a number/);
+    expect(wf.memoryLimitText(wf.emptyWorkflow("w"))).toBe("");
+    expect(wf.memoryLimitText({ ...wf.emptyWorkflow("w"), memoryLimitGb: 4 })).toBe("4");
+    expect(wf.normalize({ name: "w" } as never).memoryLimitGb).toBe(0);
+  });
+
+  it("is kept by a run's definition, and says when a run waits on it", () => {
+    const run: wf.Run = { id: "r", fleet: "f", workflow: "w", status: "running", started: "", round: 1, definition: { name: "w", entry_stage: "a", stages: { a: { agent: "x" } }, memory_limit_gb: 2 } };
+    expect(wf.runWorkflow(run).memoryLimitGb).toBe(2);
+    const why = "waiting for memory: this workflow's runs use 3 GB of its 2 GB limit";
+    const held = { ...run, visits: [{ stage: "a", agent: "x", round: 1, instance: "wf-r", status: "pending", started: "", waiting: why }] } as wf.Run;
+    expect(wf.memoryWait(held)).toBe(why);
+    expect(wf.memoryWait({ ...held, status: "failed" })).toBe("");
+    expect(wf.memoryWait({ ...held, visits: [{ ...held.visits![0]!, waiting: "waiting for the run's instance wf-r" }] })).toBe("");
+  });
+});

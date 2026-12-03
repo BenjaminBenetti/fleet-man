@@ -302,3 +302,37 @@ func TestWorkflowRunLinesShowNotifications(t *testing.T) {
 		t.Fatalf("%s\n%s", problem, text)
 	}
 }
+
+// L sets the workflow's memory limit; 0 takes it off, and nonsense is refused.
+func TestWorkflowMemoryLimitInTheEditor(t *testing.T) {
+	d := testWorkflowEditor(t, 118)
+	enter := func() { d.send(tea.KeyMsg{Type: tea.KeyEnter}) }
+	if view := ansi.Strip(d.m.View()); !strings.Contains(view, "Memory: no limit") || !strings.Contains(view, "L memory") {
+		t.Fatalf("no memory button in\n%s", view)
+	}
+	d.key("L")
+	d.e.input.SetValue("12.5 GB")
+	enter()
+	if d.e.draft.MemoryLimitGB != 12.5 || !d.e.dirty || d.e.op != "" {
+		t.Fatalf("limit %v, dirty %v, op %q, %s", d.e.draft.MemoryLimitGB, d.e.dirty, d.e.op, d.e.message)
+	}
+	if view := ansi.Strip(d.m.View()); !strings.Contains(view, "Memory: 12.5 GB") {
+		t.Fatalf("no limit shown in\n%s", view)
+	}
+	d.key("L")
+	if d.e.input.Value() != "12.5" {
+		t.Fatalf("the form starts from %q", d.e.input.Value())
+	}
+	d.e.input.SetValue("-3")
+	enter()
+	if d.e.draft.MemoryLimitGB != 12.5 || !strings.Contains(d.e.message, "from 0 (no limit)") {
+		t.Fatalf("a negative limit: %v, %s", d.e.draft.MemoryLimitGB, d.e.message)
+	}
+	d.send(tea.KeyMsg{Type: tea.KeyEsc})
+	d.key("L")
+	d.e.input.SetValue("0")
+	enter()
+	if view := ansi.Strip(d.m.View()); d.e.draft.MemoryLimitGB != 0 || !strings.Contains(view, "Memory: no limit") {
+		t.Fatalf("taken off: %v, %s\n%s", d.e.draft.MemoryLimitGB, d.e.message, view)
+	}
+}

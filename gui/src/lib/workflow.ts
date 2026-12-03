@@ -22,8 +22,23 @@ export function sourceStage(source: string): { kind: "payload" | "stage" | "prev
 
 export const clone = <T>(v: T): T => structuredClone(v);
 
+/** The largest memory limit a workflow takes, in GB (fleet.MaxWorkflowMemoryLimitGB). */
+export const MAX_MEMORY_GB = 65536;
+
+/** A memory limit as typed, in GB: blank or 0 is none. A string says what is wrong. */
+export function parseMemoryLimit(text: string): number | string {
+  const t = text.trim().replace(/\s*gb$/i, "");
+  if (!t) return 0;
+  const gb = Number(t);
+  if (!Number.isFinite(gb) || gb < 0 || gb > MAX_MEMORY_GB) return `Enter a number of GB from 0 (no limit) to ${MAX_MEMORY_GB}`;
+  return gb;
+}
+
+/** A workflow's memory limit as the editor shows it: "" for none. */
+export const memoryLimitText = (w: Workflow): string => (w.memoryLimitGb > 0 ? String(w.memoryLimitGb) : "");
+
 export function emptyWorkflow(name = ""): Workflow {
-  return { name, entryStage: "", stages: {}, decisions: {}, instancePerStage: false };
+  return { name, entryStage: "", stages: {}, decisions: {}, instancePerStage: false, memoryLimitGb: 0 };
 }
 
 export function newStage(agent: string): WorkflowStage {
@@ -526,6 +541,7 @@ export function normalize(w: Partial<Workflow>): Workflow {
       Object.entries(w.decisions ?? {}).map(([id, d]) => [id, { from: d.from ?? "", field: d.field ?? "", cases: Object.fromEntries(Object.entries(d.cases ?? {}).map(([v, c]) => [v, kase(c)])) }]),
     ),
     instancePerStage: w.instancePerStage ?? false,
+    memoryLimitGb: w.memoryLimitGb ?? 0,
   };
 }
 
@@ -575,7 +591,7 @@ export interface Run {
   finished?: string;
   round: number;
   trigger_payload?: unknown;
-  definition: { name: string; entry_stage: string; stages: Record<string, RawStage>; decisions?: Record<string, RawDecision>; instance_per_stage?: boolean };
+  definition: { name: string; entry_stage: string; stages: Record<string, RawStage>; decisions?: Record<string, RawDecision>; instance_per_stage?: boolean; memory_limit_gb?: number };
   current?: Record<string, number>;
   returns?: Record<string, number>;
   visits?: Visit[];
@@ -632,8 +648,15 @@ export function runWorkflow(r: Run): Workflow {
       ]),
     ),
     instancePerStage: !!r.definition.instance_per_stage,
+    memoryLimitGb: r.definition.memory_limit_gb ?? 0,
   });
 }
+
+/** The daemon's wait of a stage held back by its workflow's memory limit. */
+export const MEMORY_WAIT = "waiting for memory";
+
+/** Why a running run is held back by its workflow's memory limit, or "". */
+export const memoryWait = (r: Run): string => (r.status === "running" ? (r.visits ?? []).find((v) => !v.finished && v.waiting?.startsWith(MEMORY_WAIT))?.waiting ?? "" : "");
 
 /** The tmux session group a visit's agent runs in. */
 export const visitSession = (v: Visit): string => v.session || "agent";

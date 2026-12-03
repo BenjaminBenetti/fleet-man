@@ -693,6 +693,22 @@ export function WorkflowPanel({ params, api }: IDockviewPanelProps<{ fleet: stri
                 checked={single}
                 onChange={setSingle}
               />
+              <Field label="Memory limit (GB)" hint="While this workflow's own active runs use more memory than this, a new run waits to start, and so does a stage that needs a new instance; they go, oldest run first, once there is room. Blank is no limit.">
+                <CommitInput
+                  data-memory-limit
+                  inputMode="decimal"
+                  value={wf.memoryLimitText(draft)}
+                  placeholder="No limit"
+                  validate={(v) => {
+                    const gb = wf.parseMemoryLimit(v);
+                    return typeof gb === "string" ? gb : "";
+                  }}
+                  onCommit={(v) => {
+                    const gb = wf.parseMemoryLimit(v);
+                    if (typeof gb === "number") apply((w) => ({ ...w, memoryLimitGb: gb }), gb ? `Runs of ${draft.name || "this workflow"} wait while its runs use more than ${gb} GB` : "No memory limit");
+                  }}
+                />
+              </Field>
               <p className="muted">{nStages === 1 ? "1 stage" : `${nStages} stages`}{nDecisions ? `, ${nDecisions === 1 ? "1 decision" : `${nDecisions} decisions`}` : ""}{draft.entryStage && `, starting with ${wf.starts(draft).join(", ")}`}. Select one to edit it.</p>
               <p className="faint">Drag from a stage's right edge to send its result on. Add a decision to run one of several stages depending on what the agent answers: click its “+ case” to add one, and drag each case's port to the stage it runs. A Notify stage sends you a desktop notification, often on one case of a decision. Dropping on the empty canvas adds a stage, a notify stage or a decision.</p>
             </div>

@@ -112,7 +112,11 @@ func newWorkflowCmd() *cobra.Command {
 		t := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
 		fmt.Fprintln(t, "RUN ID\tWORKFLOW\tSTATUS\tSTARTED")
 		for _, r := range res.GetRuns() {
-			fmt.Fprintf(t, "%s\t%s\t%s\t%s\n", r.RunId, r.Workflow, r.Status, r.Started)
+			status := r.Status
+			if status == "running" && r.GetWaiting() != "" {
+				status = "waiting for memory"
+			}
+			fmt.Fprintf(t, "%s\t%s\t%s\t%s\n", r.RunId, r.Workflow, status, r.Started)
 		}
 		return t.Flush()
 	}})

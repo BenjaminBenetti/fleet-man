@@ -114,7 +114,11 @@ func (e *workflowEditor) drawEditor(p *workflowPanel) {
 	if e.draft.InstancePerStage {
 		single = "Single instance: off"
 	}
-	buttons = append(buttons, workflowButton{single, "I"}, workflowButton{"Save", "s"})
+	memory := "Memory: no limit"
+	if e.draft.MemoryLimitGB > 0 {
+		memory = "Memory: " + formatGB(e.draft.MemoryLimitGB) + " GB"
+	}
+	buttons = append(buttons, workflowButton{single, "I"}, workflowButton{memory, "L"}, workflowButton{"Save", "s"})
 	if e.original != "" {
 		buttons = append(buttons, workflowButton{"Runs", "H"})
 	}
@@ -213,9 +217,9 @@ func (e *workflowEditor) drawEditor(p *workflowPanel) {
 	if len(p.lines)+1 < p.height {
 		p.line("")
 		if st, ok := e.draft.Stages[e.selected]; ok && st.Notify != nil {
-			p.hint("↑↓ stage   a add   c connect   m message   M actions   I single instance   s save   esc close")
+			p.hint("↑↓ stage   a add   c connect   m message   M actions   I single instance   L memory   s save   esc close")
 		} else {
-			p.hint("↑↓ stage   a add   c connect   D decision   M actions   I single instance   s save   esc close")
+			p.hint("↑↓ stage   a add   c connect   D decision   M actions   I single instance   L memory   s save   esc close")
 		}
 	}
 }

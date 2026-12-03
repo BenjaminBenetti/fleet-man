@@ -144,6 +144,9 @@ type service struct {
 	// workflowNotes are the latest notifications of the runs' notify stages,
 	// pushed on Watch (workflow_notify.go).
 	workflowNotes workflowNotes
+	// workflowMemory holds back the stages of workflows over their memory
+	// limit (workflow_memory.go).
+	workflowMemory workflowMemory
 }
 
 // limiter is the service's automation limiter.

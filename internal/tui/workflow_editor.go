@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"image"
 	"maps"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -276,6 +277,8 @@ func (p *fleetPage) updateWorkflowEditor(m *model, msg tea.Msg) tea.Cmd {
 		if e.draft.InstancePerStage {
 			e.message = "Each stage runs in an instance of its own"
 		}
+	case "L":
+		return e.form("memory", typed("Memory limit in GB, 0 for none: while this workflow's runs use more, new runs and stages that need an instance wait", formatGB(e.draft.MemoryLimitGB)))
 	case "a":
 		return e.form("add", choose("Agent definition", append(agents, notifyChoice)), typed("New stage ID", ""))
 	case "n":
@@ -375,6 +378,13 @@ func (e *workflowEditor) applyEdit() error {
 	switch e.op {
 	case "name":
 		e.draft.Name = v[0]
+		return nil
+	case "memory":
+		gb, err := strconv.ParseFloat(strings.TrimSpace(strings.TrimSuffix(strings.ToUpper(strings.TrimSpace(v[0])), "GB")), 64)
+		if err != nil || math.IsNaN(gb) || gb < 0 || gb > fleet.MaxWorkflowMemoryLimitGB {
+			return fmt.Errorf("enter a number of GB from 0 (no limit) to %d", fleet.MaxWorkflowMemoryLimitGB)
+		}
+		e.draft.MemoryLimitGB = gb
 		return nil
 	case "add":
 		id = v[1]

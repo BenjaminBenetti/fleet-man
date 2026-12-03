@@ -75,6 +75,9 @@ type hub struct {
 	// runtimeWanted is true while at least one subscriber asked for runtime;
 	// the runtime pollers read it lock-free to gate their expensive work.
 	runtimeWanted atomic.Bool
+	// statsWantedUntil (unix nanoseconds) keeps the stats poller measuring
+	// until then with no runtime watcher: a workflow's memory limit reads it.
+	statsWantedUntil atomic.Int64
 	// hasSubs is true while at least one Watch subscriber (a TUI) is attached.
 	// The control-socket listeners are gated on it (control.go): with no client
 	// able to act on a browser.open, the server keeps no control sockets open, so

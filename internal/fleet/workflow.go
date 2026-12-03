@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"regexp"
 	"slices"
 	"strings"
@@ -30,7 +31,15 @@ type Workflow struct {
 	// of its own, so they share its workspace; agents that run somewhere else
 	// (another backend or cluster) share one instance there.
 	InstancePerStage bool `json:"instance_per_stage,omitempty" yaml:"instance_per_stage,omitempty"`
+	// MemoryLimitGB caps what this workflow's own runs use together: while
+	// the instances of its active runs use more memory than this, a stage
+	// that needs a new instance, a run's first one too, waits until they use
+	// less. Zero, the default, sets no limit.
+	MemoryLimitGB float64 `json:"memory_limit_gb,omitempty" yaml:"memory_limit_gb,omitempty"`
 }
+
+// MaxWorkflowMemoryLimitGB is the largest memory limit a workflow takes.
+const MaxWorkflowMemoryLimitGB = 1 << 16
 
 type WorkflowStage struct {
 	// Agent runs the stage; empty for a notify stage.
@@ -191,6 +200,9 @@ func (w Workflow) Validate(agents []Agent) error {
 	}
 	if _, ok := w.Stages[w.EntryStage]; !ok {
 		return fmt.Errorf("unknown entry_stage %q", w.EntryStage)
+	}
+	if l := w.MemoryLimitGB; math.IsNaN(l) || l < 0 || l > MaxWorkflowMemoryLimitGB {
+		return fmt.Errorf("memory_limit_gb must be from 0 (no limit) to %d", MaxWorkflowMemoryLimitGB)
 	}
 	// The decision edges count as dependencies below: check their ends first.
 	guards := map[string]string{}

@@ -108,11 +108,19 @@ func (d *fakeDaemon) ListWorkflowRuns(_ context.Context, req *fleetgrpc.ListWork
 		var r struct {
 			ID, Fleet, Workflow, Status, Started, Finished, Failure string
 			Notifications                                           []json.RawMessage
+			Visits                                                  []struct{ Waiting, Finished string }
 		}
 		if json.Unmarshal(b, &r) != nil || (req.GetFleet() != "" && r.Fleet != req.GetFleet()) || (req.GetWorkflow() != "" && r.Workflow != req.GetWorkflow()) {
 			continue
 		}
-		out.Runs = append(out.Runs, &fleetgrpc.WorkflowRunSummary{RunId: r.ID, Fleet: r.Fleet, Workflow: r.Workflow, Status: r.Status, Started: r.Started, Finished: r.Finished, Failure: r.Failure, Notifications: int32(len(r.Notifications))})
+		sum := &fleetgrpc.WorkflowRunSummary{RunId: r.ID, Fleet: r.Fleet, Workflow: r.Workflow, Status: r.Status, Started: r.Started, Finished: r.Finished, Failure: r.Failure, Notifications: int32(len(r.Notifications))}
+		for _, v := range r.Visits {
+			if v.Finished == "" && strings.HasPrefix(v.Waiting, "waiting for memory") {
+				sum.Waiting = v.Waiting
+				break
+			}
+		}
+		out.Runs = append(out.Runs, sum)
 	}
 	slices.SortFunc(out.Runs, func(a, b *fleetgrpc.WorkflowRunSummary) int { return strings.Compare(b.GetStarted(), a.GetStarted()) })
 	return out, nil
