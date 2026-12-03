@@ -149,9 +149,14 @@ func Record(event string, input io.Reader) {
 	owner := digest(pid, ticks, e.Session)
 	prompt := digest(e.Prompt)
 	done := filepath.Join(dir, "closed")
-	retired := filepath.Join(dir, "retired-turns")
+	turns := filepath.Join(dir, "turns")
 	turn := digest(owner, prompt)
-	if e.Prompt != "" && (e.Event == "UserPromptSubmit" || e.Event == "PreToolUse") && remembered(retired, turn) {
+	if e.Prompt != "" && e.Event == "UserPromptSubmit" && remembered(turns, "asked "+turn) {
+		// Submission precedes every tool use in its turn. Seeing it after
+		// that turn's question is a replay, even if the answer came early.
+		return
+	}
+	if e.Prompt != "" && (e.Event == "UserPromptSubmit" || e.Event == "PreToolUse") && remembered(turns, "ended "+turn) {
 		return
 	}
 	finish := func(id string) {
@@ -171,6 +176,9 @@ func Record(event string, input io.Reader) {
 		}
 		if remembered(done, id) {
 			return
+		}
+		if e.Prompt != "" {
+			rememberLine(turns, "asked "+turn)
 		}
 		reapDeadQuestions(dir)
 		startClaudeQuestion(dir, owner, prompt, id, pid, ticks)
@@ -197,7 +205,7 @@ func Record(event string, input io.Reader) {
 				}
 			}
 			if e.Prompt != "" && (e.Event == "UserPromptSubmit" || e.Event == "Stop" || e.Event == "StopFailure") {
-				rememberLine(retired, digest(owner, fields[6]))
+				rememberLine(turns, "ended "+digest(owner, fields[6]))
 			}
 			finish(strings.TrimPrefix(filepath.Base(file), "live-"))
 		}

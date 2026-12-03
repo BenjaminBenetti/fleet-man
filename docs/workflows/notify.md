@@ -97,6 +97,12 @@ ending the session clears the live indicator. The history entry remains,
 and clicking an expired desktop alert opens the run. A question in a
 standalone instance appears on its row.
 
+Some Claude Code versions give Fleet no immediate event for an Escape
+cancellation. In that case the indicator clears when Claude reports the
+end of the turn, receives another prompt, or exits. If the daemon was
+offline, each visit can replay its latest 128 question episodes. Entries
+already in the run journal remain in its history.
+
 Fleet installs the hooks in the instance user's Claude settings during
 provisioning. Existing supported instances receive the update through Fleet's
 normal hook repair. A running Claude session may need to be restarted to

@@ -133,9 +133,13 @@ try {
   await snap("03-answered");
   const result = await evaluate("({target:fixture.attaches[0], resolves:fixture.resolves, desktop:fixture.desktop.map(n => ({ title:n.title, ...n.options })), seen:fixture.prefs.seenNotifications})");
   assert.ok(result.seen?.includes(result.desktop[0].tag));
-  assert.deepEqual(await evaluate("fixture.problems"), []);
+  // Chromium can defer a ResizeObserver delivery for one frame as Dockview
+  // switches tabs. Keep those messages with the evidence. The assertions
+  // above wait for the visible run and its settled state after the switch.
+  const browserMessages = await evaluate("fixture.problems");
+  assert.deepEqual(browserMessages.filter(s => s.trim() !== "ResizeObserver loop completed with undelivered notifications."), []);
   assert.deepEqual(errors, []);
-  await writeFile(join(proof,"renderer-checks.json"), JSON.stringify({ chrome: (await send("Browser.getVersion")).product, color, checks: ["instance, run list and detail marked", "only asking graph stage marked", "one alert and unread entry", "graph and desktop open exact second-round session and pane", "answer clears live state, keeps history, expired click opens run"], ...result }, null, 2) + "\n");
+  await writeFile(join(proof,"renderer-checks.json"), JSON.stringify({ chrome: (await send("Browser.getVersion")).product, color, browserMessages, checks: ["instance, run list and detail marked", "only asking graph stage marked", "one alert and unread entry", "graph and desktop open exact second-round session and pane", "answer clears live state, keeps history, expired click opens run"], ...result }, null, 2) + "\n");
 } catch (e) {
   await mkdir(proof, { recursive: true });
   let dom;
