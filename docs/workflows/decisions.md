@@ -75,11 +75,51 @@ To change a case, drag its port to another stage (to an earlier one, or the
 deciding stage, it goes back there, with the result as feedback), double-click
 its value to rename it, edit it in the inspector, or right-click its edge. **Undo** (Ctrl+Z) covers every edit. The editor refuses
 what could not run, and says why: a value used twice, an empty or padded value,
-a case that would run a stage before the decision (use *Go back* for that), a
-stage that two decisions lead to, a return without a positive limit, or a stage
-that reads the results of two cases of one decision (only one case is taken,
-so it would never run: give each case its own stage). A case whose stage was
-removed is removed with it; renaming a stage renames it in every case.
+a case that would run a stage before the decision (use *Go back* for that), or
+a return without a positive limit. A case whose stage was removed is removed
+with it; renaming a stage renames it in every case.
+
+Branches can meet again. A stage that reads the results of several cases'
+stages runs after the one taken, with its result; and several decisions, or
+several cases of one, may lead to the same stage, which runs when one of them
+chooses it.
+
+## Going back every time
+
+Not every loop needs a decision. Draw a line from a stage back to an earlier
+stage, or to itself, and it goes back there **every time it is done**, with its
+result as feedback (the target gets a `previous.<id>.output` input). For
+example, QA's `issues` case runs a `fix` stage that always goes back to
+`plan`: the loop ends when QA chooses `pass`, since `fix` then does not run.
+
+A way back has a limit: after `max_returns` returns (3 when drawn), the run
+ends as `needs attention`, `failed` or `succeeded`, or **goes on past it** to
+the stages that read its result. Change both in the stage's inspector, under
+**After it**; right-click the line to remove it. In the TUI, **B** on a stage
+sets it, and **x** removes it.
+
+In YAML:
+
+```yaml
+stages:
+  plan:
+    agent: planner
+    inputs: {event: run.trigger_payload}
+    return_inputs: {fix: previous.fix.output}  # set when fix sent it back
+  # build and qa as before; qa's decision runs fix on issues
+  fix:
+    agent: coder
+    inputs: {issues: stages.qa.output}
+    back:
+      to: plan              # this stage or an earlier one
+      max_returns: 3
+      on_limit: needs_attention  # or succeeded, failed, continue
+```
+
+A stage that goes back every time cannot have a decision, since nothing would
+read it. To go back only on some results, decide on its result and make the
+way back one of the cases: a line drawn back from a stage that has a decision
+adds such a case.
 
 ## What happens in a run
 
@@ -88,8 +128,15 @@ removed is removed with it; renaming a stage renames it in every case.
   string equal to one case's value.
 - **Exactly one case is taken.** A case that runs a stage starts that stage
   (once its other inputs are there). The stages of the other cases are
-  **skipped**: nothing starts for them and nothing waits for them. A
-  stage that reads a skipped stage's result is skipped too.
+  **skipped**: nothing starts for them and nothing waits for them. A stage
+  that reads skipped stages' results goes without them, and is skipped too
+  only when every stage it reads was (the trigger payload does not count).
+- A stage several decisions lead to runs when any one of them chooses it, and
+  is skipped when none can any more.
+- A stage that goes back every time starts a new round from its target each
+  time it is done, with its result as that stage's feedback. After
+  `max_returns` returns the run ends with `on_limit`, or with `continue` goes
+  on to the stages that read its result.
 - A **finish** case ends the run with its outcome (`succeeded`,
   `needs_attention` or `failed`).
 - A **return** case starts a new round from its stage, which may be the
@@ -203,6 +250,7 @@ stages:
 decisions:
   next_step:              # its own id: not a stage's
     from: classify        # the stage whose result it reads; one decision per stage
+                          # (not one that goes back every time)
     field: next_step      # a name or a dotted path
     cases:
       book:

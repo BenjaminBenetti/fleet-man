@@ -12,8 +12,9 @@ import (
 // same.
 func TestWorkflowWireRoundTrip(t *testing.T) {
 	pinArity[fleet.Workflow](t, 6)
-	pinArity[fleet.WorkflowStage](t, 7)
+	pinArity[fleet.WorkflowStage](t, 8)
 	pinArity[fleet.WorkflowNotify](t, 1)
+	pinArity[fleet.WorkflowBack](t, 3)
 	pinArity[fleet.WorkflowRoute](t, 4)
 	pinArity[fleet.WorkflowDecision](t, 3)
 	pinArity[fleet.WorkflowCase](t, 6)
@@ -21,7 +22,7 @@ func TestWorkflowWireRoundTrip(t *testing.T) {
 		Name: "Visit requests", EntryStage: "classify",
 		Stages: map[string]fleet.WorkflowStage{
 			"classify": {Agent: "coordinator", Prompt: "Decide.\nSay \"why\".", Inputs: map[string]string{"request": "run.trigger_payload"}, ReturnInputs: map[string]string{"before": "previous.classify.output"}},
-			"book":     {Agent: "coordinator", Prompt: "Book it.", Inputs: map[string]string{"triage": "stages.classify.output"}},
+			"book":     {Agent: "coordinator", Prompt: "Book it.", Inputs: map[string]string{"triage": "stages.classify.output"}, Back: &fleet.WorkflowBack{To: "classify", MaxReturns: 3, OnLimit: "continue"}},
 			"legacy":   {Agent: "a", Inputs: map[string]string{"x": "stages.book.output"}, SwitchOn: "output.decision", Routes: map[string]fleet.WorkflowRoute{"r": {ReturnTo: "classify", MaxReturns: 2, OnLimit: "failed"}}},
 			"tell":     {Inputs: map[string]string{"triage": "stages.classify.output"}, Notify: &fleet.WorkflowNotify{Message: "Look at {{triage.why}}"}},
 			"ping":     {Inputs: map[string]string{"triage": "stages.classify.output"}, Notify: &fleet.WorkflowNotify{}},
@@ -39,7 +40,7 @@ func TestWorkflowWireRoundTrip(t *testing.T) {
 	if !reflect.DeepEqual(in, out) {
 		t.Fatalf("round trip:\n%+v\n%+v", in, out)
 	}
-	if p := WorkflowsToProto(in[1:])[0]; p.GetDecisions() != nil || p.GetStages()["a"].GetPrompt() != "" || p.GetInstancePerStage() || p.GetMemoryLimitGb() != 0 || p.GetStages()["a"].GetNotify() != nil {
+	if p := WorkflowsToProto(in[1:])[0]; p.GetDecisions() != nil || p.GetStages()["a"].GetPrompt() != "" || p.GetInstancePerStage() || p.GetMemoryLimitGb() != 0 || p.GetStages()["a"].GetNotify() != nil || p.GetStages()["a"].GetBack() != nil {
 		t.Fatalf("a plain workflow gained fields: %v", p)
 	}
 }

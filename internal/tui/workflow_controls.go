@@ -23,10 +23,35 @@ var workflowStageActions = []workflowButton{
 	{"Receive a previous round’s result", "b"},
 	{"Rename an input", "w"},
 	{"Receive the trigger payload", "i"},
-	{"Remove a connection or decision case", "x"},
+	{"Go back every time", "B"},
+	{"Remove a connection, route or way back", "x"},
 	{"Change agent", "g"},
 	{"Make entry stage", "e"},
 	{"Remove stage", "d"},
+}
+
+// backOutcomes is what a way back may do once it went back as often as it
+// may: end the run with an outcome, or go on past the stage.
+var backOutcomes = []string{"needs_attention", "failed", "succeeded", fleet.BackContinue}
+
+// backTargets are the stages a way back from the selected stage may go to:
+// itself, or a stage before it.
+func (e *workflowEditor) backTargets() []string {
+	ancestors := e.draft.Ancestors(e.selected)
+	return slices.DeleteFunc(workflowStageOrder(e.draft), func(id string) bool { return !ancestors[id] })
+}
+
+// backText says what a stage's way back does.
+func backText(id string, b fleet.WorkflowBack) string {
+	where := "↺ back to " + b.To
+	if b.To == id {
+		where = "↺ runs again"
+	}
+	then := "then ends " + b.OnLimit
+	if b.OnLimit == fleet.BackContinue {
+		then = "then goes on"
+	}
+	return fmt.Sprintf("%s every time it is done  ·  max %d, %s", where, b.MaxReturns, then)
 }
 
 func (e *workflowEditor) returnTargets() []string {

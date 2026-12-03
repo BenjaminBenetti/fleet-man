@@ -1784,6 +1784,12 @@ export interface Workflow {
   memoryLimitGb: number;
 }
 
+export interface WorkflowBack {
+  to: string;
+  maxReturns: number;
+  onLimit: string;
+}
+
 export interface WorkflowCase {
   meaning: string;
   to: string;
@@ -1846,6 +1852,7 @@ export interface WorkflowStage {
   routes: Record<string, WorkflowRoute>;
   prompt: string;
   notify?: WorkflowNotify;
+  back?: WorkflowBack;
 }
 
 export interface UnaryMethods {

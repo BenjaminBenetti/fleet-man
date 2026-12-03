@@ -11,6 +11,9 @@ func WorkflowsToProto(in []fleet.Workflow) []*fleetgrpc.Workflow {
 		p := &fleetgrpc.Workflow{Name: w.Name, EntryStage: w.EntryStage, Stages: map[string]*fleetgrpc.WorkflowStage{}, InstancePerStage: w.InstancePerStage, MemoryLimitGb: w.MemoryLimitGB}
 		for id, s := range w.Stages {
 			st := &fleetgrpc.WorkflowStage{Agent: s.Agent, Prompt: s.Prompt, Inputs: s.Inputs, ReturnInputs: s.ReturnInputs, SwitchOn: s.SwitchOn}
+			if b := s.Back; b != nil {
+				st.Back = &fleetgrpc.WorkflowBack{To: b.To, MaxReturns: int32(b.MaxReturns), OnLimit: b.OnLimit}
+			}
 			if s.Notify != nil {
 				st.Notify = &fleetgrpc.WorkflowNotify{Message: s.Notify.Message}
 			}
@@ -43,6 +46,9 @@ func WorkflowsFromProto(in []*fleetgrpc.Workflow) []fleet.Workflow {
 		w := fleet.Workflow{Name: p.GetName(), EntryStage: p.GetEntryStage(), Stages: map[string]fleet.WorkflowStage{}, InstancePerStage: p.GetInstancePerStage(), MemoryLimitGB: p.GetMemoryLimitGb()}
 		for id, st := range p.GetStages() {
 			s := fleet.WorkflowStage{Agent: st.GetAgent(), Prompt: st.GetPrompt(), Inputs: st.GetInputs(), ReturnInputs: st.GetReturnInputs(), SwitchOn: st.GetSwitchOn()}
+			if b := st.GetBack(); b != nil {
+				s.Back = &fleet.WorkflowBack{To: b.GetTo(), MaxReturns: fleet.ReturnLimit(b.GetMaxReturns()), OnLimit: b.GetOnLimit()}
+			}
 			if n := st.GetNotify(); n != nil {
 				s.Notify = &fleet.WorkflowNotify{Message: n.GetMessage()}
 			}

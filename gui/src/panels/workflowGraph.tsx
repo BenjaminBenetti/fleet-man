@@ -24,7 +24,7 @@ const DECISION_WIDTH = 236;
 const FIT = { padding: { x: 36, top: 36, bottom: 72 }, maxZoom: 1 };
 
 export interface EdgeInfo {
-  kind: "input" | "previous" | "route" | "case" | "decides";
+  kind: "input" | "previous" | "route" | "case" | "decides" | "back";
   /** What the edge belongs to: the stage that reads, the stage whose own
    * route it is, or the decision whose case or input it is. */
   stage: string;
@@ -112,7 +112,7 @@ export function layout(w: Workflow): Record<string, XY> {
   // A stage a decision leads to sits in the row of its case, so case edges
   // do not cross.
   const rank = (id: string) => {
-    const g = wf.guardOf(w, id);
+    const g = wf.guardsOf(w, id)[0];
     return g ? Object.keys(w.decisions[g.decision]!.cases).sort().indexOf(g.cases[0]!) : -1;
   };
   wf.graphLevels(w).forEach((column, level) => {
@@ -326,14 +326,20 @@ function buildEdges(w: Workflow, decided?: Record<string, string>): Edge[] {
     return [...by];
   };
   for (const [id, s] of Object.entries(w.stages)) {
-    const guard = wf.guardOf(w, id);
-    const decider = guard && w.decisions[guard.decision]!.from;
+    const deciders = new Set(wf.guardsOf(w, id).map((g) => w.decisions[g.decision]!.from));
     for (const [source, names] of group(Object.entries(s.inputs).sort())) {
       const from = wf.sourceStage(source);
       // The case edge stands for what the deciding stage gives the stage it runs.
-      if (from.kind === "stage" && from.stage === decider) continue;
+      if (from.kind === "stage" && deciders.has(from.stage)) continue;
       const src = from.kind === "payload" ? TRIGGER : from.stage;
       out.push({ id: `in|${src}|${id}`, source: src, sourceHandle: "out", target: id, targetHandle: "in", type: "forward", markerEnd: marker, data: { text: names.join(", "), info: { kind: "input", stage: id, names } satisfies EdgeInfo } });
+    }
+    if (s.back && w.stages[s.back.to]) {
+      const as = Object.entries(w.stages[s.back.to]!.returnInputs).filter(([, src]) => src === wf.previousRef(id)).map(([k]) => k);
+      out.push({
+        id: `back|${id}`, source: id, sourceHandle: "loop", target: s.back.to, targetHandle: "back", type: "back", className: "wf-edge-loop wf-edge-always", markerEnd: marker,
+        data: { text: `always · max ${s.back.maxReturns}${as.length ? ` · as ${as.join(", ")}` : ""}`, route: true, info: { kind: "back", stage: id, names: [] } satisfies EdgeInfo },
+      });
     }
     const routed = new Set<string>();
     for (const [v, r] of Object.entries(s.routes).sort()) {
@@ -365,6 +371,7 @@ function buildEdges(w: Workflow, decided?: Record<string, string>): Edge[] {
     for (const [source, names] of group(Object.entries(s.returnInputs).sort())) {
       const from = wf.sourceStage(source).stage;
       if (Object.values(w.stages[from]?.routes ?? {}).some((r) => r.returnTo === id)) continue;
+      if (w.stages[from]?.back?.to === id) continue;
       const d = wf.decisionAfter(w, from);
       if (d && Object.values(w.decisions[d]!.cases).some((c) => c.returnTo === id)) continue;
       out.push({ id: `prev|${from}|${id}`, source: from, sourceHandle: "loop", target: id, targetHandle: "back", type: "back", className: "wf-edge-previous", markerEnd: marker, data: { text: names.join(", "), info: { kind: "previous", stage: id, names } satisfies EdgeInfo } });
@@ -385,7 +392,7 @@ function Canvas(p: GraphProps) {
 
   const built = useMemo<Node[]>(() => {
     const nodes: Node[] = Object.entries(p.workflow.stages).map(([id, s]) => {
-      const g = wf.guardOf(p.workflow, id);
+      const g = wf.guardsOf(p.workflow, id);
       return {
         id,
         type: "stage",
@@ -394,7 +401,7 @@ function Canvas(p: GraphProps) {
         draggable: !!p.onMove,
         deletable: false,
         data: {
-          id, agent: s.agent, notify: s.notify?.message, entry: p.workflow.entryStage === id, prompt: !!s.prompt.trim(), guard: g && `${g.decision} is ${g.cases.join(" or ")}`, switchOn: s.switchOn, routes: s.routes, state: p.states?.[id], dim: !!p.pickable && !p.pickable.includes(id), editable,
+          id, agent: s.agent, notify: s.notify?.message, entry: p.workflow.entryStage === id, prompt: !!s.prompt.trim(), guard: g.length ? wf.guardText(g) : undefined, switchOn: s.switchOn, routes: s.routes, state: p.states?.[id], dim: !!p.pickable && !p.pickable.includes(id), editable,
         } satisfies StageData,
       };
     });

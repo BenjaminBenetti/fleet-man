@@ -125,8 +125,15 @@ func (e *workflowEditor) drawGraph(panel *workflowPanel, height int) {
 				grid.line(at.x, at.y-1, at.x, at.y)
 			}
 		}
+		var back []string
 		for _, route := range st.Routes {
-			if target, ok := nodes[route.ReturnTo]; ok && target.y < at.y {
+			back = append(back, route.ReturnTo)
+		}
+		if st.Back != nil {
+			back = append(back, st.Back.To)
+		}
+		for _, to := range back {
+			if target, ok := nodes[to]; ok && target.y < at.y {
 				right := span - 2
 				grid.line(at.x+nodeWidth/2, at.y+1, right, at.y+1)
 				grid.line(right, at.y+1, right, target.y+1)

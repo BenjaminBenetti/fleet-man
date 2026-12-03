@@ -185,12 +185,20 @@ func (s *service) GetWorkflowRun(req *fleetgrpc.GetWorkflowRunRequest, stream fl
 			continue
 		}
 		for k, ref := range stage.Inputs {
-			if _, ok := r.resolve(ref); !ok {
+			if _, ok := r.resolve(ref); ok {
+				continue
+			}
+			// A skipped stage's result is not waited for.
+			if src, ok := fleet.WorkflowSource(ref, "stages"); !ok || !slices.Contains(skipped, src) {
 				pending[id] = append(pending[id], k)
 			}
 		}
-		if d, _, ok := r.Definition.Guard(id); ok && !r.chosen(id) {
-			pending[id] = append(pending[id], "decision "+d)
+		if guards := r.Definition.Guards(id); len(guards) > 0 && !r.chosen(id) {
+			var ds []string
+			for _, g := range guards {
+				ds = append(ds, g.Decision)
+			}
+			pending[id] = append(pending[id], "decision "+strings.Join(ds, " or "))
 		}
 		slices.Sort(pending[id])
 	}
@@ -272,17 +280,22 @@ func (r *workflowRun) ready(target string, feedback map[string]json.RawMessage) 
 		if _, ok := r.Current[id]; ok {
 			continue
 		}
-		if r.skipped(id, nil) || !r.chosen(id) {
+		if r.skipped(id) || !r.chosen(id) {
 			continue
 		}
 		stage := r.Definition.Stages[id]
 		inputs := map[string]json.RawMessage{}
+		waiting := false
 		for k, ref := range stage.Inputs {
 			if value, ok := r.resolve(ref); ok {
 				inputs[k] = value
+			} else if src, ok := fleet.WorkflowSource(ref, "stages"); !ok || !r.skipped(src) {
+				waiting = true
 			}
+			// A skipped stage's result is left out: a stage that reads several
+			// branches runs with those that ran.
 		}
-		if len(inputs) != len(stage.Inputs) {
+		if waiting {
 			continue
 		}
 		if id == target {
@@ -369,47 +382,67 @@ func (r *workflowRun) decided(decision string) (string, bool) {
 
 // chosen reports whether the decision leading to a stage, if any, took one of
 // the cases that lead there this round.
+// chosen says whether a stage may run as far as decisions go: no decision
+// leads to it, or one of those that do chose it.
 func (r *workflowRun) chosen(id string) bool {
-	d, cases, ok := r.Definition.Guard(id)
-	if !ok {
-		return true
+	guards := r.Definition.Guards(id)
+	for _, g := range guards {
+		if value, ok := r.decided(g.Decision); ok && slices.Contains(g.Cases, value) {
+			return true
+		}
 	}
-	value, ok := r.decided(d)
-	return ok && slices.Contains(cases, value)
+	return len(guards) == 0
 }
 
-// skipped reports a stage that cannot run this round: a decision took another
-// case, or it needs the result of a stage that cannot run. It is neither
-// started nor waited for.
-func (r *workflowRun) skipped(id string, seen map[string]bool) bool {
-	if seen == nil {
-		seen = map[string]bool{}
+// skipped reports a stage that will not run this round. It is neither started
+// nor waited for, and a stage that reads it goes without its result.
+func (r *workflowRun) skipped(id string) bool {
+	return r.skippedIn(id, map[string]bool{})
+}
+
+// skippedIn says whether the stage will not run this round: the decisions
+// that lead to it all chose otherwise, or their stages were skipped; or it
+// reads the results of stages and every one of them was skipped. memo holds
+// the stages known, in progress false.
+func (r *workflowRun) skippedIn(id string, memo map[string]bool) bool {
+	if known, ok := memo[id]; ok {
+		return known
 	}
-	if seen[id] {
-		return false
-	}
-	seen[id] = true
-	if d, cases, ok := r.Definition.Guard(id); ok {
-		if value, ok := r.decided(d); ok && !slices.Contains(cases, value) {
-			return true
+	memo[id] = false
+	out := func() bool {
+		if guards := r.Definition.Guards(id); len(guards) > 0 {
+			open := false
+			for _, g := range guards {
+				value, decided := r.decided(g.Decision)
+				if decided && slices.Contains(g.Cases, value) || !decided && !r.skippedIn(r.Definition.Decisions[g.Decision].From, memo) {
+					open = true
+				}
+			}
+			if !open {
+				return true
+			}
 		}
-		if r.skipped(r.Definition.Decisions[d].From, seen) {
-			return true
+		// The trigger payload is always there: only the stages it reads count.
+		reads := false
+		for _, ref := range r.Definition.Stages[id].Inputs {
+			if src, ok := fleet.WorkflowSource(ref, "stages"); ok {
+				if !r.skippedIn(src, memo) {
+					return false
+				}
+				reads = true
+			}
 		}
-	}
-	for _, ref := range r.Definition.Stages[id].Inputs {
-		if src, ok := fleet.WorkflowSource(ref, "stages"); ok && r.skipped(src, seen) {
-			return true
-		}
-	}
-	return false
+		return reads
+	}()
+	memo[id] = out
+	return out
 }
 
 // skippedStages lists the stages that cannot run this round.
 func (r *workflowRun) skippedStages() []string {
 	var out []string
 	for _, id := range slices.Sorted(maps.Keys(r.Definition.Stages)) {
-		if _, ok := r.Current[id]; !ok && r.skipped(id, nil) {
+		if _, ok := r.Current[id]; !ok && r.skipped(id) {
 			out = append(out, id)
 		}
 	}
@@ -453,6 +486,15 @@ func (r *workflowRun) published(v *workflowVisit, data []byte) {
 	now := time.Now().UTC()
 	v.Finished = &now
 	stage := r.Definition.Stages[v.Stage]
+	if b := stage.Back; b != nil {
+		// It goes back every time; once it went back as often as it may, the
+		// run ends, or goes on past it.
+		key := v.Stage + ".back"
+		if b.OnLimit != fleet.BackContinue || r.Returns[key] < int32(b.MaxReturns) {
+			r.goBack(v, key, fleet.WorkflowRoute{ReturnTo: b.To, MaxReturns: b.MaxReturns, OnLimit: b.OnLimit})
+			return
+		}
+	}
 	if stage.SwitchOn != "" {
 		var value = json.RawMessage(data)
 		for _, field := range strings.Split(strings.TrimPrefix(stage.SwitchOn, "output."), ".") {
@@ -497,7 +539,7 @@ func (r *workflowRun) published(v *workflowVisit, data []byte) {
 	}
 	r.ready("", nil)
 	for id := range r.Definition.Stages {
-		if r.skipped(id, nil) {
+		if r.skipped(id) {
 			continue
 		}
 		i, ok := r.Current[id]

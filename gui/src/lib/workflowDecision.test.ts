@@ -47,8 +47,8 @@ describe("decisions in the editor", () => {
     expect(wf.same(w, example())).toBe(true);
     expect(w.stages.classify!.prompt).not.toBe(w.stages.schedule_visit!.prompt);
     expect(w.stages.classify!.agent).toBe(w.stages.schedule_visit!.agent);
-    expect(wf.guardOf(w, "schedule_visit")).toEqual({ decision: "next_step", cases: ["book"] });
-    expect(wf.guardOf(w, "classify")).toBeUndefined();
+    expect(wf.guardsOf(w, "schedule_visit")).toEqual([{ decision: "next_step", cases: ["book"] }]);
+    expect(wf.guardsOf(w, "classify")).toEqual([]);
     expect(wf.decisionAfter(w, "classify")).toBe("next_step");
     expect([...wf.ancestors(w, "ask_for_details")].sort()).toEqual(["ask_for_details", "classify"]);
     expect(wf.graphLevels(w)).toEqual([["classify"], ["next_step"], ["ask_for_details", "schedule_visit"]]);
@@ -82,7 +82,7 @@ describe("decisions in the editor", () => {
     expect(wf.setField(w, "next_step", "output.triage.next").decisions.next_step!.field).toBe("triage.next");
   });
 
-  it("goes forward only to a later stage no other decision leads to", () => {
+  it("goes forward to any later stage, one other decisions lead to too", () => {
     let w = authored();
     w = wf.addStage(w, "confirm", "coordinator");
     w = wf.connect(w, "schedule_visit", "confirm").workflow;
@@ -90,8 +90,13 @@ describe("decisions in the editor", () => {
     expect(() => wf.setCase(w, "next_step", "self", { to: "classify" })).toThrow(/cannot follow/);
     const second = wf.addDecision(w, "schedule_visit");
     w = wf.setCase(second.workflow, second.id, "ok", { to: "confirm" });
-    expect(wf.forwardTargets(w, "next_step")).not.toContain("confirm");
-    expect(() => wf.setCase(w, "next_step", "more", { to: "confirm" })).toThrow(/cannot follow/);
+    expect(wf.forwardTargets(w, "next_step")).toContain("confirm");
+    w = wf.setCase(w, "next_step", "more", { to: "confirm" });
+    expect(wf.guardsOf(w, "confirm")).toEqual([
+      { decision: "next_step", cases: ["more"] },
+      { decision: second.id, cases: ["ok"] },
+    ]);
+    expect(wf.guardText(wf.guardsOf(w, "confirm"))).toBe(`next_step is more, or ${second.id} is ok`);
     // A case may keep or change its own stage.
     w = wf.setCase(w, "next_step", "book", { meaning: "changed", to: "schedule_visit" }, "book");
     expect(w.decisions.next_step!.cases.book!.meaning).toBe("changed");
@@ -205,5 +210,74 @@ describe("feedback some returns set", () => {
       { stage: "plan", name: "qa" },
       { stage: "plan", name: "qa2" },
     ]);
+  });
+});
+
+describe("ways back", () => {
+  // Plan, build, QA; QA's issues go to a fixer.
+  const loop = (): Workflow => {
+    let w = wf.normalize({
+      name: "loop",
+      entryStage: "plan",
+      stages: {
+        plan: { agent: "w", inputs: { event: wf.PAYLOAD } },
+        build: { agent: "w", inputs: { plan: wf.stageRef("plan") } },
+        qa: { agent: "w", inputs: { build: wf.stageRef("build") } },
+        fix: { agent: "w", inputs: { qa: wf.stageRef("qa") } },
+      },
+      decisions: { verdict: { from: "qa", field: "next_step", cases: { issues: { to: "fix" }, pass: { finish: "succeeded" } } } },
+    } as never);
+    w = wf.setBack(w, "fix", "plan");
+    return w;
+  };
+
+  it("goes back from a stage with no decision, feedback bound", () => {
+    const w = loop();
+    expect(w.stages.fix!.back).toEqual({ to: "plan", maxReturns: wf.BACK_LIMIT, onLimit: "needs_attention" });
+    expect(w.stages.plan!.returnInputs).toEqual({ fix: wf.previousRef("fix") });
+    expect(wf.strayReturnInputs(w)).toEqual([]);
+    expect(wf.backText("fix", w.stages.fix!.back!)).toBe("goes back to plan every time it is done, at most 3×, then the run ends needs attention");
+    const again = wf.setBack(w, "fix", "fix", { maxReturns: 2, onLimit: "continue" });
+    expect(again.stages.fix!.back).toEqual({ to: "fix", maxReturns: 2, onLimit: "continue" });
+    // The plan's feedback from the fixer is no longer set; the fixer gets its own.
+    expect(again.stages.plan!.returnInputs).toEqual({});
+    expect(again.stages.fix!.returnInputs).toEqual({ fix: wf.previousRef("fix") });
+    expect(wf.backText("fix", again.stages.fix!.back!)).toBe("runs again every time it is done, at most 2×, then the run goes on");
+  });
+
+  it("goes only to the stage itself or one before it", () => {
+    const w = loop();
+    expect(wf.backTargets(w, "fix")).toEqual(["plan", "build", "qa", "fix"]);
+    expect(wf.backTargets(w, "build")).toEqual(["plan", "build"]);
+    expect(() => wf.setBack(w, "build", "qa")).toThrow(/runs after build/);
+    expect(() => wf.setBack(w, "fix", "plan", { maxReturns: 0 })).toThrow(/positive integer/);
+    expect(() => wf.setBack(w, "fix", "plan", { onLimit: "later" })).toThrow(/unknown outcome/);
+  });
+
+  it("is not for a stage whose result a decision reads", () => {
+    const w = loop();
+    expect(() => wf.setBack(w, "qa", "plan")).toThrow(/decided by verdict/);
+    expect(() => wf.addDecision(w, "fix")).toThrow(/goes back to plan every time/);
+  });
+
+  it("follows renames and removals", () => {
+    let w = wf.renameStage(loop(), "plan", "design");
+    expect(w.stages.fix!.back!.to).toBe("design");
+    expect(w.stages.design!.returnInputs).toEqual({ fix: wf.previousRef("fix") });
+    w = wf.removeStage(w, "design");
+    expect(w.stages.fix!.back).toBeUndefined();
+    w = wf.removeBack(wf.setBack(w, "fix", "build"), "fix");
+    expect(w.stages.fix!.back).toBeUndefined();
+    expect(wf.strayReturnInputs(w)).toEqual([{ stage: "build", name: "fix" }]);
+  });
+
+  it("carries through a definition and a run's", () => {
+    const w = loop();
+    expect(wf.same(wf.normalize(JSON.parse(JSON.stringify(w))), w)).toBe(true);
+    const run = wf.runWorkflow({
+      definition: { name: "loop", entry_stage: "plan", stages: { plan: { agent: "w" }, fix: { agent: "w", back: { to: "plan", max_returns: 2, on_limit: "continue" } } } },
+    } as never);
+    expect(run.stages.fix!.back).toEqual({ to: "plan", maxReturns: 2, onLimit: "continue" });
+    expect(run.stages.plan!.back).toBeUndefined();
   });
 });
