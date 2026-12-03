@@ -16,10 +16,12 @@ import (
 )
 
 // A stage's named inputs are its forward edges, and so is a decision's way to
-// the stage a case names. Returns are the only cycles. Stages start when their
-// inputs are there: the entry stage, and those that only read the trigger
-// payload, start with the run. A stage a decision leads to waits for that
-// decision, and runs only when it is chosen.
+// the stage a case names. Returns, a decision's or a stage's way back, are the
+// only cycles. Stages start when their inputs are there: the entry stage, and
+// those that only read the trigger payload, start with the run. A stage
+// decisions lead to waits for them, and runs when one of them chooses it. A
+// stage that reads the results of stages is skipped when all of them were;
+// one that reads several branches runs with the results of those that ran.
 type Workflow struct {
 	Name       string                      `json:"name" yaml:"name"`
 	EntryStage string                      `json:"entry_stage" yaml:"entry_stage"`
@@ -55,7 +57,25 @@ type WorkflowStage struct {
 	// Notify makes it a notify stage, which tells the user instead of running
 	// an agent (workflow_notify.go).
 	Notify *WorkflowNotify `json:"notify,omitempty" yaml:"notify,omitempty"`
+	// Back sends the run back every time the stage is done.
+	Back *WorkflowBack `json:"back,omitempty" yaml:"back,omitempty"`
 }
+
+// A WorkflowBack is a stage's way back: each time the stage is done, the run
+// goes back to To, an earlier stage or the stage itself, for another round,
+// with the stage's result as feedback. A stage a decision leads to goes back
+// only when it is chosen, so the loop ends when the decision chooses
+// otherwise. After MaxReturns returns, OnLimit: the run ends with that
+// outcome or, with "continue", goes on past the stage.
+type WorkflowBack struct {
+	To         string      `json:"to" yaml:"to"`
+	MaxReturns ReturnLimit `json:"max_returns" yaml:"max_returns"`
+	OnLimit    string      `json:"on_limit" yaml:"on_limit"`
+}
+
+// BackContinue is the on_limit of a way back that lets the run go on once it
+// went back as often as it may.
+const BackContinue = "continue"
 
 type WorkflowRoute struct {
 	Finish     string      `json:"finish,omitempty" yaml:"finish,omitempty"`
@@ -138,7 +158,7 @@ func WorkflowSource(ref, scope string) (string, bool) {
 }
 
 // Ancestors follows the current-submission edges, including the stage itself
-// and, for a stage a decision leads to, the stage that decides.
+// and, for a stage decisions lead to, the stages that decide.
 func (w Workflow) Ancestors(id string) map[string]bool {
 	seen := map[string]bool{}
 	var visit func(string)
@@ -152,8 +172,8 @@ func (w Workflow) Ancestors(id string) map[string]bool {
 				visit(src)
 			}
 		}
-		if d, _, ok := w.Guard(id); ok {
-			visit(w.Decisions[d].From)
+		for _, g := range w.Guards(id) {
+			visit(w.Decisions[g.Decision].From)
 		}
 	}
 	visit(id)
@@ -170,8 +190,16 @@ func (w Workflow) DecisionAfter(stage string) (string, WorkflowDecision, bool) {
 	return "", WorkflowDecision{}, false
 }
 
-// Guard is the decision whose cases lead to a stage, and those cases, sorted.
-func (w Workflow) Guard(stage string) (string, []string, bool) {
+// A WorkflowGuard is a decision whose cases lead to a stage, and those cases.
+type WorkflowGuard struct {
+	Decision string
+	Cases    []string
+}
+
+// Guards are the decisions whose cases lead to a stage, sorted, each with
+// those cases, sorted. The stage runs when one of them chooses it.
+func (w Workflow) Guards(stage string) []WorkflowGuard {
+	var out []WorkflowGuard
 	for _, id := range slices.Sorted(maps.Keys(w.Decisions)) {
 		var cases []string
 		for _, value := range slices.Sorted(maps.Keys(w.Decisions[id].Cases)) {
@@ -180,10 +208,10 @@ func (w Workflow) Guard(stage string) (string, []string, bool) {
 			}
 		}
 		if len(cases) > 0 {
-			return id, cases, true
+			out = append(out, WorkflowGuard{id, cases})
 		}
 	}
-	return "", nil, false
+	return out
 }
 
 var decisionField = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]*(\.[A-Za-z_][A-Za-z0-9_-]*)*$`)
@@ -205,7 +233,6 @@ func (w Workflow) Validate(agents []Agent) error {
 		return fmt.Errorf("memory_limit_gb must be from 0 (no limit) to %d", MaxWorkflowMemoryLimitGB)
 	}
 	// The decision edges count as dependencies below: check their ends first.
-	guards := map[string]string{}
 	for _, id := range slices.Sorted(maps.Keys(w.Decisions)) {
 		d := w.Decisions[id]
 		if !workflowID.MatchString(id) {
@@ -225,10 +252,6 @@ func (w Workflow) Validate(agents []Agent) error {
 			if _, ok := w.Stages[to]; !ok {
 				return fmt.Errorf("decision %s case %s: unknown stage %q", id, value, to)
 			}
-			if other, ok := guards[to]; ok && other != id {
-				return fmt.Errorf("stage %s is the destination of decisions %s and %s: only one decision may lead to a stage", to, other, id)
-			}
-			guards[to] = id
 		}
 	}
 	feeds := returnFeeds{}
@@ -247,8 +270,7 @@ func (w Workflow) Validate(agents []Agent) error {
 		if len(st.Prompt) > MaxStagePromptLen {
 			return fmt.Errorf("stage %s: instructions are %d bytes, more than %d", id, len(st.Prompt), MaxStagePromptLen)
 		}
-		_, guarded := guards[id]
-		connected := id == w.EntryStage || guarded
+		connected := id == w.EntryStage || len(w.Guards(id)) > 0
 		for k, ref := range st.Inputs {
 			connected = true
 			if strings.TrimSpace(k) == "" {
@@ -279,6 +301,18 @@ func (w Workflow) Validate(agents []Agent) error {
 			if _, exists := w.Stages[src]; !ok || !exists {
 				return fmt.Errorf("stage %s return input %s: invalid source %q", id, k, ref)
 			}
+		}
+		if b := st.Back; b != nil {
+			if _, ok := w.Stages[b.To]; !ok || !w.Ancestors(id)[b.To] {
+				return fmt.Errorf("stage %s goes back to %q, which is not %s or a stage before it", id, b.To, id)
+			}
+			if b.MaxReturns <= 0 || !workflowOutcome(b.OnLimit) && b.OnLimit != BackContinue {
+				return fmt.Errorf("stage %s: its way back to %s needs a positive max_returns, and an outcome or continue for on_limit", id, b.To)
+			}
+			if st.SwitchOn != "" || len(st.Routes) > 0 {
+				return fmt.Errorf("stage %s goes back to %s every time, so its routes would never be read", id, b.To)
+			}
+			feeds.add(b.To, w.Ancestors(id))
 		}
 		if st.SwitchOn == "" && len(st.Routes) == 0 {
 			continue
@@ -321,7 +355,7 @@ func (w Workflow) Validate(agents []Agent) error {
 			}
 		}
 	}
-	return w.validateBranches()
+	return nil
 }
 
 // returnFeeds maps each stage a return goes back to onto the stages whose
@@ -347,6 +381,9 @@ func (w Workflow) validateDecisions(feeds returnFeeds) error {
 		decided[d.From] = id
 		if w.Stages[d.From].Notify != nil {
 			return fmt.Errorf("decision %s decides on %s, a notify stage: its result is only what it said", id, d.From)
+		}
+		if b := w.Stages[d.From].Back; b != nil {
+			return fmt.Errorf("stage %s goes back to %s every time, so decision %s on its result would never be read: make the way back a case of %s", d.From, b.To, id, id)
 		}
 		if st := w.Stages[d.From]; st.SwitchOn != "" || len(st.Routes) > 0 {
 			return fmt.Errorf("stage %s has switch_on routes and decision %s: move its routes into the decision's cases", d.From, id)
@@ -416,49 +453,6 @@ func caseValueError(v string) string {
 	return ""
 }
 
-// validateBranches refuses a stage that needs the results of two branches of
-// one decision: only one of them runs, so it would never start.
-func (w Workflow) validateBranches() error {
-	type need = map[string][]string // decision -> the cases that keep the stage alive
-	memo := map[string]need{}
-	var needs func(string) need
-	needs = func(id string) need {
-		if n, ok := memo[id]; ok {
-			return n
-		}
-		memo[id] = need{}
-		out := need{}
-		add := func(n need) {
-			for d, cases := range n {
-				if have, ok := out[d]; ok {
-					cases = slices.DeleteFunc(slices.Clone(have), func(c string) bool { return !slices.Contains(cases, c) })
-				}
-				out[d] = cases
-			}
-		}
-		for _, ref := range w.Stages[id].Inputs {
-			if src, ok := WorkflowSource(ref, "stages"); ok {
-				add(needs(src))
-			}
-		}
-		if d, cases, ok := w.Guard(id); ok {
-			add(needs(w.Decisions[d].From))
-			add(need{d: cases})
-		}
-		memo[id] = out
-		return out
-	}
-	for _, id := range slices.Sorted(maps.Keys(w.Stages)) {
-		n := needs(id)
-		for _, d := range slices.Sorted(maps.Keys(n)) {
-			if len(n[d]) == 0 {
-				return fmt.Errorf("stage %s reads results of different cases of decision %s: only one case is taken, so it would never run; give each case its own stage", id, d)
-			}
-		}
-	}
-	return nil
-}
-
 func workflowOutcome(name string) bool {
 	return name == "succeeded" || name == "needs_attention" || name == "failed"
 }
@@ -509,6 +503,10 @@ func (w Workflow) Clone() Workflow {
 		s.Inputs = maps.Clone(s.Inputs)
 		s.ReturnInputs = maps.Clone(s.ReturnInputs)
 		s.Routes = maps.Clone(s.Routes)
+		if s.Back != nil {
+			b := *s.Back
+			s.Back = &b
+		}
 		if s.Notify != nil {
 			n := *s.Notify
 			s.Notify = &n
@@ -525,8 +523,31 @@ func (w Workflow) Clone() Workflow {
 	return w
 }
 
+// ReturnsTo says whether a route, a decision's case or a stage's way back
+// sends the run back to stage.
+func (w Workflow) ReturnsTo(stage string) bool {
+	for _, s := range w.Stages {
+		if s.Back != nil && s.Back.To == stage {
+			return true
+		}
+		for _, r := range s.Routes {
+			if r.ReturnTo == stage {
+				return true
+			}
+		}
+	}
+	for _, d := range w.Decisions {
+		for _, c := range d.Cases {
+			if c.ReturnTo == stage {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // WithoutStage removes a stage and every reference to it: inputs, returns,
-// the decision on it and the cases that lead to it.
+// ways back, the decision on it and the cases that lead to it.
 func (w Workflow) WithoutStage(id string) Workflow {
 	w = w.Clone()
 	delete(w.Stages, id)
@@ -548,6 +569,9 @@ func (w Workflow) WithoutStage(id string) Workflow {
 		}
 		if len(t.Routes) == 0 {
 			t.SwitchOn = ""
+		}
+		if t.Back != nil && t.Back.To == id {
+			t.Back = nil
 		}
 		w.Stages[other] = t
 	}

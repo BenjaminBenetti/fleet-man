@@ -81,14 +81,25 @@ func TestWorkflowDecisionsThroughTheBridge(t *testing.T) {
 		t.Fatalf("brief %s", brief.Text)
 	}
 
-	// A join of two branches is refused with a reason the editor shows.
+	// Two branches may meet again, and a stage may go back every time.
 	stages := draft["stages"].(map[string]any)
 	stages["reply"] = map[string]any{"agent": "coordinator", "inputs": map[string]string{"a": "stages.schedule_visit.output", "b": "stages.ask_for_details.output"}}
+	stages["ask_for_details"].(map[string]any)["back"] = map[string]any{"to": "classify", "maxReturns": 2, "onLimit": "continue"}
 	res, werr = c.call("workflow.validate", map[string]any{"fleet": "alpha", "item": draft})
-	if werr != nil || !strings.Contains(string(res), "different cases of decision next_step") {
-		t.Fatalf("join: %s %v", res, werr)
+	if werr != nil || string(res) != `{"error":""}` {
+		t.Fatalf("join and way back: %s %v", res, werr)
 	}
-	if _, werr := c.call("workflow.save", map[string]any{"fleet": "alpha", "item": draft, "base": visitRequests()}); werr == nil || !strings.Contains(werr.Message, "different cases") {
-		t.Fatalf("saved a join of two branches: %v", werr)
+	res, werr = c.call("workflow.yaml", map[string]any{"item": draft})
+	if werr != nil || !strings.Contains(string(res), `back:\n      to: classify\n      max_returns: 2\n      on_limit: continue`) {
+		t.Fatalf("way back as YAML: %s %v", res, werr)
+	}
+	// A way back to a later stage is refused with a reason the editor shows.
+	stages["schedule_visit"].(map[string]any)["back"] = map[string]any{"to": "reply", "maxReturns": 2, "onLimit": "failed"}
+	res, werr = c.call("workflow.validate", map[string]any{"fleet": "alpha", "item": draft})
+	if werr != nil || !strings.Contains(string(res), "not schedule_visit or a stage before it") {
+		t.Fatalf("way back to a later stage: %s %v", res, werr)
+	}
+	if _, werr := c.call("workflow.save", map[string]any{"fleet": "alpha", "item": draft, "base": visitRequests()}); werr == nil || !strings.Contains(werr.Message, "not schedule_visit or a stage before it") {
+		t.Fatalf("saved a way back to a later stage: %v", werr)
 	}
 }

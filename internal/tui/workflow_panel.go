@@ -201,8 +201,15 @@ func (e *workflowEditor) drawEditor(p *workflowPanel) {
 				}
 			}
 		}
-		if d, cases, ok := e.draft.Guard(e.selected); ok {
-			p.line(dimStyle.Render("Runs only when decision " + d + " is " + strings.Join(cases, " or ")))
+		if st.Back != nil {
+			p.line(backText(e.selected, *st.Back))
+		}
+		var when []string
+		for _, g := range e.draft.Guards(e.selected) {
+			when = append(when, "decision "+g.Decision+" is "+strings.Join(g.Cases, " or "))
+		}
+		if len(when) > 0 {
+			p.line(dimStyle.Render("Runs only when " + strings.Join(when, ", or ")))
 		}
 		if len(st.Inputs)+len(st.ReturnInputs) > 0 {
 			p.line(dimStyle.Render("Receives  ·  click a name to rename"))
@@ -217,9 +224,9 @@ func (e *workflowEditor) drawEditor(p *workflowPanel) {
 	if len(p.lines)+1 < p.height {
 		p.line("")
 		if st, ok := e.draft.Stages[e.selected]; ok && st.Notify != nil {
-			p.hint("↑↓ stage   a add   c connect   m message   M actions   I single instance   L memory   s save   esc close")
+			p.hint("↑↓ stage   a add   c connect   m message   B back   M actions   I single instance   L memory   s save   esc close")
 		} else {
-			p.hint("↑↓ stage   a add   c connect   D decision   M actions   I single instance   L memory   s save   esc close")
+			p.hint("↑↓ stage   a add   c connect   D decision   B back   M actions   I single instance   L memory   s save   esc close")
 		}
 	}
 }

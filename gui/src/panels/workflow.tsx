@@ -2,10 +2,10 @@
 // dragging, decisions route on a stage's result, and the side panel edits what
 // the selected stage reads and is told, or the selected decision's cases.
 import type { IDockviewPanelProps } from "dockview-react";
-import { Bell, Bot, Code2, Crosshair, FileText, GitFork, History, LayoutGrid, Play, Plus, Redo2, Save, Split, Trash2, Undo2, X, Zap } from "lucide-react";
+import { Bell, Bot, Code2, Crosshair, FileText, GitFork, History, LayoutGrid, Play, Plus, Redo2, RotateCcw, Save, Split, Trash2, Undo2, X, Zap } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { bridge, errorText } from "../api/client";
-import type { Agent, MutationReply, Workflow, WorkflowCase } from "../api/proto.gen";
+import type { Agent, MutationReply, Workflow, WorkflowBack, WorkflowCase } from "../api/proto.gen";
 import { agentDialogs, deleteItem } from "../actions/automation";
 import { closeGuards } from "../dock/dock";
 import { openRuns, openWorkflow } from "../dock/open";
@@ -27,6 +27,7 @@ import { WorkflowTriggers } from "./workflowTriggers";
 const OUTCOME: Record<wf.Outcome, string> = { succeeded: "Succeeded", needs_attention: "Needs attention", failed: "Failed" };
 const outcomes = wf.OUTCOMES.map((value) => ({ value, label: OUTCOME[value] }));
 const outcomesAfter = (["needs_attention", "failed", "succeeded"] as const).map((value) => ({ value, label: OUTCOME[value] }));
+const backOutcomes = [...outcomesAfter.map((o) => ({ ...o, label: `end it: ${o.label.toLowerCase()}` })), { value: "continue", label: "go on past it" }];
 
 /** Asking for a stage, answered by a click on the canvas. */
 interface Picking {
@@ -260,7 +261,7 @@ export function WorkflowPanel({ params, api }: IDockviewPanelProps<{ fleet: stri
       if (apply((w) => wf.bind(w, to, name, wf.PAYLOAD), `${to} receives the trigger payload as "${name}"`)) setSelected(to);
       return;
     }
-    if (wf.returnTargets(draft, from).includes(to)) return askReturn(from, to);
+    if (wf.backTargets(draft, from).includes(to) && (loop || to !== from)) return goBack(from, to);
     if (loop) return setHint({ text: "A way back goes to an earlier stage", bad: true });
     try {
       const r = wf.connect(draft, from, to);
@@ -288,6 +289,19 @@ export function WorkflowPanel({ params, api }: IDockviewPanelProps<{ fleet: stri
   const askReturn = (from: string, to: string) => {
     const id = decisionFor(from);
     if (id) addCase(id, { returnTo: to });
+  };
+  /** A line back from a stage: a case of the decision on its result when it
+   * has one; otherwise the stage goes back every time it is done. */
+  const goBack = (from: string, to: string) => {
+    const draft = live.current.draft;
+    if (wf.decisionAfter(draft, from) || Object.keys(draft.stages[from]?.routes ?? {}).length) return askReturn(from, to);
+    let back: WorkflowBack | undefined;
+    const set = (w: Workflow) => {
+      const n = wf.setBack(w, from, to);
+      back = n.stages[from]!.back;
+      return n;
+    };
+    if (apply(set, () => `${from} ${wf.backText(from, back!)}. Change that beside the graph.`)) setSelected(from);
   };
   /** Finishing the run on a value is a case too. */
   const askFinish = (stage: string) => {
@@ -474,7 +488,10 @@ export function WorkflowPanel({ params, api }: IDockviewPanelProps<{ fleet: stri
           ? { label: `Open decision ${decision}`, icon: <Split size={14} />, run: () => setSelected(decision) }
           : { label: "Decide on its result", icon: <Split size={14} />, hint: "D", run: () => void addDecisionOn(id) },
       { label: "Finish the run on a value…", hint: "f", disabled: legacy, run: () => askFinish(id) },
-      { label: "Approve or request changes…", disabled: legacy || !wf.returnTargets(draft, id).length, run: () => askReview(id) },
+      { label: "Approve or request changes…", disabled: legacy || !!s.back || !wf.returnTargets(draft, id).length, run: () => askReview(id) },
+      s.back
+        ? { label: `Stop going back to ${s.back.to}`, icon: <RotateCcw size={14} />, run: () => apply((w) => wf.removeBack(w, id), `${id} no longer goes back`) }
+        : { label: "Go back every time to", icon: <RotateCcw size={14} />, disabled: legacy || !!decision, items: wf.backTargets(draft, id).map((t) => ({ label: t === id ? `${t} (run it again)` : t, run: () => goBack(id, t) })) },
       { separator: true },
       { label: "Run by", icon: <Bot size={14} />, items: [...agents.map((a) => ({ label: a.name, checked: a.name === s.agent, run: () => apply((w) => wf.setAgent(w, id, a.name)) })), { separator: true }, { label: "New agent…", icon: <Plus size={14} />, run: () => newAgent((a) => runBy(id, a), `It runs ${id}. The workflow stays as it is.`) }] },
       { label: "Make entry stage", disabled: draft.entryStage === id, run: () => apply((w) => wf.setEntry(w, id)) },
@@ -510,6 +527,12 @@ export function WorkflowPanel({ params, api }: IDockviewPanelProps<{ fleet: stri
   const edgeMenu = (e: MouseEvent, info: EdgeInfo) => {
     setSelected(info.stage);
     if (info.kind === "decides") return decisionMenu(e, info.stage);
+    if (info.kind === "back") {
+      return openMenu(e, [
+        { label: "Edit the way back…", run: () => setSelected(info.stage) },
+        { label: "Remove the way back", icon: <X size={14} />, danger: true, run: () => apply((w) => wf.removeBack(w, info.stage), `${info.stage} no longer goes back`) },
+      ]);
+    }
     if (info.kind === "case") {
       const v = info.names[0]!;
       return openMenu(e, [
@@ -560,7 +583,7 @@ export function WorkflowPanel({ params, api }: IDockviewPanelProps<{ fleet: stri
       n: () => selected && draft.decisions[selected] && addCase(selected),
       d: () => selected && void (draft.decisions[selected] ? deleteDecision(selected) : deleteStage(selected)),
       Delete: () => selected && void (draft.decisions[selected] ? deleteDecision(selected) : deleteStage(selected)),
-      r: () => stage && setPick({ options: [...wf.returnTargets(draft, stage)], what: `Send ${stage}'s run back to…`, done: (to) => askReturn(stage, to) }),
+      r: () => stage && setPick({ options: wf.backTargets(draft, stage), what: `Send ${stage}'s run back to…`, done: (to) => goBack(stage, to) }),
       f: () => stage && askFinish(stage),
       Escape: () => (pick ? setPick(undefined) : setSelected(undefined)),
     };
@@ -740,7 +763,7 @@ function StagePane({ w, id, agents, apply, onRename, onPick, onSelect, onDelete,
   const sources = [{ value: wf.PAYLOAD, label: "Trigger payload" }, ...upstream.map((x) => ({ value: wf.stageRef(x), label: `Result of ${x}` }))];
   const known = agents.some((a) => a.name === s.agent);
   const decision = wf.decisionAfter(w, id);
-  const guard = wf.guardOf(w, id);
+  const guards = wf.guardsOf(w, id);
   const addInput = (source: string) => {
     let name = "";
     apply((n) => {
@@ -757,11 +780,7 @@ function StagePane({ w, id, agents, apply, onRename, onPick, onSelect, onDelete,
         {w.entryStage === id ? <Badge tone="accent">entry</Badge> : <Button size="sm" variant="ghost" onClick={() => apply((n) => wf.setEntry(n, id))}>Make entry</Button>}
         <IconButton size="sm" variant="danger" tip="Remove stage (d)" icon={<Trash2 size={14} />} onClick={onDelete} />
       </div>
-      {guard && (
-        <p className="wf-guard">
-          Runs only when <button type="button" className="link" onClick={() => onSelect(guard.decision)}>{guard.decision}</button> is {guard.cases.map((c) => <code key={c}>{c}</code>).reduce<ReactNode[]>((a, c, i) => (i ? [...a, " or ", c] : [c]), [])}
-        </p>
-      )}
+      <GuardNote verb="Runs" guards={guards} onSelect={onSelect} />
       <Field label="Stage ID"><CommitInput value={id} onCommit={(v) => onRename(v.trim())} /></Field>
       <Field label="Run by" error={known ? undefined : `unknown agent "${s.agent}"`}>
         <Select value={s.agent} options={[...(known ? [] : [{ value: s.agent, label: `${s.agent} (missing)` }]), ...agents.map((a) => ({ value: a.name, label: a.name })), { value: NEW_AGENT, label: "New agent…" }]} onValue={(a) => (a === NEW_AGENT ? onNewAgent() : apply((n) => wf.setAgent(n, id, a)))} />
@@ -776,14 +795,14 @@ function StagePane({ w, id, agents, apply, onRename, onPick, onSelect, onDelete,
 
       <h4>Receives</h4>
       {Object.keys(s.inputs).sort().map((k) => <InputRow key={k} name={k} from={s.inputs[k]!} onRename={(to) => apply((n) => wf.renameInput(n, id, k, to))} onRemove={() => apply((n) => wf.removeInput(n, id, k))} onSelect={onSelect} />)}
-      {Object.keys(s.inputs).length === 0 && <p className="muted">{guard ? "Nothing but the decision that runs it" : "Nothing yet"}</p>}
+      {Object.keys(s.inputs).length === 0 && <p className="muted">{guards.length ? "Nothing but the decision that runs it" : "Nothing yet"}</p>}
       <div className="row">
         <Select value="" options={[{ value: "", label: "Add an input…" }, ...sources]} onValue={(v) => v && addInput(v)} />
         <IconButton size="sm" tip="Pick on the canvas" icon={<Crosshair size={14} />} disabled={!upstream.length} onClick={() => onPick({ options: upstream, what: `${id} reads the result of…`, done: (x) => addInput(wf.stageRef(x)) })} />
       </div>
 
       <h4>From the previous round</h4>
-      <p className="faint">Only there when a decision sent the run back to this stage</p>
+      <p className="faint">Only there when the run came back to this stage</p>
       {Object.keys(s.returnInputs).sort().map((k) => <InputRow key={k} previous name={k} from={s.returnInputs[k]!} onRename={(to) => apply((n) => wf.renameInput(n, id, k, to))} onRemove={() => apply((n) => wf.removeInput(n, id, k))} onSelect={onSelect} />)}
       <Select value="" options={[{ value: "", label: "Add feedback…" }, ...order.map((x) => ({ value: wf.previousRef(x), label: `Previous result of ${x}` }))]} onValue={(v) => v && addInput(v)} />
 
@@ -793,10 +812,15 @@ function StagePane({ w, id, agents, apply, onRename, onPick, onSelect, onDelete,
           <div className="row"><Split size={13} /><span className="grow">Decision <button type="button" className="link" onClick={() => onSelect(decision)}>{decision}</button> reads <code>{w.decisions[decision]!.field}</code></span></div>
           {Object.entries(w.decisions[decision]!.cases).sort(([a], [b]) => (a < b ? -1 : 1)).map(([v, c]) => <div key={v} className="faint"><code>{v}</code> {wf.caseText(w.decisions[decision]!, c)}</div>)}
         </div>
+      ) : s.back ? (
+        <BackRule w={w} id={id} apply={apply} />
       ) : Object.keys(s.routes).length === 0 ? (
         <>
           <p className="muted">Every stage that reads its result runs; the run ends when every stage is done.</p>
-          <div className="row wrap"><Button size="sm" icon={<Split size={13} />} onClick={onDecide}>Decide on its result</Button></div>
+          <div className="row wrap">
+            <Button size="sm" icon={<Split size={13} />} onClick={onDecide}>Decide on its result</Button>
+            <Select value="" options={[{ value: "", label: "Go back every time to…" }, ...wf.backTargets(w, id).map((x) => ({ value: x, label: x === id ? `${x} (run it again)` : x }))]} onValue={(x) => x && apply((n) => wf.setBack(n, id, x), () => `${id} goes back to ${x} every time, at most ${wf.BACK_LIMIT}×`)} />
+          </div>
         </>
       ) : (
         <>
@@ -839,13 +863,57 @@ function StagePane({ w, id, agents, apply, onRename, onPick, onSelect, onDelete,
   );
 }
 
+/** When a stage that decisions lead to runs: when one of them chooses it. */
+function GuardNote({ verb, guards, onSelect }: { verb: string; guards: wf.Guard[]; onSelect: (id: string) => void }) {
+  if (!guards.length) return null;
+  const join = (parts: ReactNode[], sep: string) => parts.reduce<ReactNode[]>((a, c, i) => (i ? [...a, sep, c] : [c]), []);
+  return (
+    <p className="wf-guard">
+      {verb} only when{" "}
+      {join(
+        guards.map((g) => (
+          <span key={g.decision}>
+            <button type="button" className="link" onClick={() => onSelect(g.decision)}>{g.decision}</button> is {join(g.cases.map((c) => <code key={c}>{c}</code>), " or ")}
+          </span>
+        )),
+        ", or ",
+      )}
+    </p>
+  );
+}
+
+/** A stage's way back: where it goes, how often, and what then. */
+function BackRule({ w, id, apply }: { w: Workflow; id: string; apply: Apply }) {
+  const b = w.stages[id]!.back!;
+  const targets = wf.backTargets(w, id);
+  const set = (o: { to?: string; maxReturns?: number; onLimit?: string }) => apply((n) => wf.setBack(n, id, o.to ?? b.to, o));
+  return (
+    <div className="wf-rule is-loop" data-back>
+      <div className="row">
+        <RotateCcw size={13} />
+        <span className="grow">{b.to === id ? "Runs again" : "Goes back"} every time it is done</span>
+        <IconButton size="sm" tip="Remove the way back" icon={<X size={13} />} onClick={() => apply((n) => wf.removeBack(n, id), `${id} no longer goes back`)} />
+      </div>
+      <div className="row wrap">
+        <span className="faint">to</span>
+        <Select value={b.to} options={[...(targets.includes(b.to) ? [] : [{ value: b.to, label: b.to }]), ...targets.map((x) => ({ value: x, label: x === id ? `${x} (itself)` : x }))]} onValue={(x) => set({ to: x })} />
+        <span className="faint">at most</span>
+        <CommitInput value={String(b.maxReturns)} inputMode="numeric" className="narrow" onCommit={(x) => void set({ maxReturns: Number(x) })} />
+        <span className="faint">times, then</span>
+        <Select value={b.onLimit} options={backOutcomes} onValue={(x) => set({ onLimit: x })} />
+      </div>
+      <p className="faint">{b.to === id ? "It gets its own" : `${b.to} gets its`} result as feedback. A decision that leads here ends the loop by choosing another case. To go back only on some results, remove this and decide on its result.</p>
+    </div>
+  );
+}
+
 /** A notify stage: what it says, and what it reads to say it. */
 function NotifyPane({ w, id, apply, onRename, onPick, onSelect, onDelete }: { w: Workflow; id: string; apply: Apply; onRename: (to: string) => void; onPick: (p: Picking) => void; onSelect: (id: string) => void; onDelete: () => void }) {
   const s = w.stages[id]!;
   const order = wf.stageOrder(w);
   const upstream = order.filter((x) => x !== id && id !== w.entryStage && !wf.ancestors(w, x).has(id));
   const sources = [{ value: wf.PAYLOAD, label: "Trigger payload" }, ...upstream.map((x) => ({ value: wf.stageRef(x), label: `Result of ${x}` }))];
-  const guard = wf.guardOf(w, id);
+  const guards = wf.guardsOf(w, id);
   const names = Object.keys(s.inputs).sort();
   const addInput = (source: string) => {
     let name = "";
@@ -865,11 +933,7 @@ function NotifyPane({ w, id, apply, onRename, onPick, onSelect, onDelete }: { w:
         {w.entryStage === id ? <Badge tone="accent">entry</Badge> : <Button size="sm" variant="ghost" onClick={() => apply((n) => wf.setEntry(n, id))}>Make entry</Button>}
         <IconButton size="sm" variant="danger" tip="Remove stage (d)" icon={<Trash2 size={14} />} onClick={onDelete} />
       </div>
-      {guard && (
-        <p className="wf-guard">
-          Notifies only when <button type="button" className="link" onClick={() => onSelect(guard.decision)}>{guard.decision}</button> is {guard.cases.map((c) => <code key={c}>{c}</code>).reduce<ReactNode[]>((a, c, i) => (i ? [...a, " or ", c] : [c]), [])}
-        </p>
-      )}
+      <GuardNote verb="Notifies" guards={guards} onSelect={onSelect} />
       <Field label="Stage ID"><CommitInput value={id} onCommit={(v) => onRename(v.trim())} /></Field>
       <Field
         label={<><Bell size={13} /> Message</>}
@@ -887,12 +951,18 @@ function NotifyPane({ w, id, apply, onRename, onPick, onSelect, onDelete }: { w:
 
       <h4>Receives</h4>
       {names.map((k) => <InputRow key={k} name={k} from={s.inputs[k]!} onRename={(to) => apply((n) => wf.renameInput(n, id, k, to))} onRemove={() => apply((n) => wf.removeInput(n, id, k))} onSelect={onSelect} />)}
-      {names.length === 0 && <p className="muted">{guard ? "Nothing but the decision that runs it" : "Nothing yet"}</p>}
+      {names.length === 0 && <p className="muted">{guards.length ? "Nothing but the decision that runs it" : "Nothing yet"}</p>}
       <div className="row">
         <Select value="" options={[{ value: "", label: "Add an input…" }, ...sources]} onValue={(v) => v && addInput(v)} />
         <IconButton size="sm" tip="Pick on the canvas" icon={<Crosshair size={14} />} disabled={!upstream.length} onClick={() => onPick({ options: upstream, what: `${id} reads the result of…`, done: (x) => addInput(wf.stageRef(x)) })} />
       </div>
       <p className="faint">It needs no agent or instance: it is done as soon as it runs. What it said is its result, {"{\"message\": \"…\"}"}, for the stages that read it.</p>
+      {s.back && (
+        <>
+          <h4>After it</h4>
+          <BackRule w={w} id={id} apply={apply} />
+        </>
+      )}
     </div>
   );
 }

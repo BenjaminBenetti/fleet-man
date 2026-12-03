@@ -336,3 +336,60 @@ func TestWorkflowMemoryLimitInTheEditor(t *testing.T) {
 		t.Fatalf("taken off: %v, %s\n%s", d.e.draft.MemoryLimitGB, d.e.message, view)
 	}
 }
+
+func TestWorkflowWayBackInTheEditor(t *testing.T) {
+	d := testWorkflowEditor(t, 118)
+	enter := func() { d.send(tea.KeyMsg{Type: tea.KeyEnter}) }
+	pick := func(value string) {
+		t.Helper()
+		for i, c := range d.e.fields[len(d.e.values)].choices {
+			if c == value {
+				d.e.choice = i
+				enter()
+				return
+			}
+		}
+		t.Fatalf("no choice %q in %v", value, d.e.fields[len(d.e.values)].choices)
+	}
+	d.e.draft.Stages["review"] = fleet.WorkflowStage{Agent: "reviewer", Inputs: map[string]string{"draft": "stages.write.output"}}
+	d.e.selected = "review"
+	d.key("B")
+	if d.e.op != "back" || !reflect.DeepEqual(d.e.fields[0].choices, []string{"write", "review"}) {
+		t.Fatalf("op %q, targets %v", d.e.op, d.e.fields[0].choices)
+	}
+	pick("write")
+	enter() // the default of 3 returns
+	pick(fleet.BackContinue)
+	if got := d.e.draft.Stages["review"].Back; got == nil || *got != (fleet.WorkflowBack{To: "write", MaxReturns: 3, OnLimit: fleet.BackContinue}) {
+		t.Fatalf("back %+v, %s", got, d.e.message)
+	}
+	if got := d.e.draft.Stages["write"].ReturnInputs; !reflect.DeepEqual(got, map[string]string{"review": "previous.review.output"}) {
+		t.Fatalf("write's feedback %v", got)
+	}
+	if err := d.e.draft.Validate([]fleet.Agent{{Name: "writer"}, {Name: "reviewer"}}); err != nil {
+		t.Fatal(err)
+	}
+	if view := ansi.Strip(d.m.View()); !strings.Contains(view, "↺ back to write every time it is done  ·  max 3, then goes on") {
+		t.Fatalf("no way back in\n%s", view)
+	}
+	d.key("D")
+	if d.e.op != "" || !strings.Contains(d.e.message, "goes back to write every time") {
+		t.Fatalf("decision on a stage that goes back: op %q, %s", d.e.op, d.e.message)
+	}
+	// Run it again instead: the feedback moves with it.
+	d.key("B")
+	if d.e.fields[2].choices[0] != fleet.BackContinue {
+		t.Fatalf("the current outcome is not first: %v", d.e.fields[2].choices)
+	}
+	pick("review")
+	enter()
+	enter()
+	if got := d.e.draft.Stages["review"]; got.Back.To != "review" || len(d.e.draft.Stages["write"].ReturnInputs) != 0 || got.ReturnInputs["review"] != "previous.review.output" {
+		t.Fatalf("moved: review %+v, write %+v", got, d.e.draft.Stages["write"])
+	}
+	d.key("x")
+	pick("back to review")
+	if d.e.draft.Stages["review"].Back != nil {
+		t.Fatal("the way back is still there")
+	}
+}

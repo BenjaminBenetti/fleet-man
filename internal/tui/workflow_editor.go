@@ -140,7 +140,7 @@ func (p *fleetPage) updateWorkflowEditor(m *model, msg tea.Msg) tea.Cmd {
 				e.message = "Enter a value for " + field.label
 				return nil
 			}
-			if (e.op == "return" && len(e.values) == 3) || (e.op == "review" && len(e.values) == 1) {
+			if (e.op == "return" && len(e.values) == 3) || (e.op == "review" && len(e.values) == 1) || (e.op == "back" && len(e.values) == 1) {
 				if n, err := strconv.ParseInt(value, 10, 32); err != nil || n <= 0 {
 					e.message = "Maximum returns must be a positive integer"
 					return nil
@@ -327,7 +327,30 @@ func (p *fleetPage) updateWorkflowEditor(m *model, msg tea.Msg) tea.Cmd {
 				options = append(options, action.label)
 			}
 			return e.form("actions", choose("Actions for "+e.selected, options))
+		case "B":
+			if d, _, ok := e.draft.DecisionAfter(e.selected); ok {
+				e.message = "Decision " + d + " reads " + e.selected + "’s result: make the way back one of its cases, in fleet gui or with fleet workflow apply"
+				return nil
+			}
+			if len(stage.Routes) > 0 {
+				e.message = e.selected + " has routes of its own: add a loop back to them (r), or remove them (x) first"
+				return nil
+			}
+			limit, outcomes := "3", backOutcomes
+			if b := stage.Back; b != nil {
+				limit = strconv.Itoa(int(b.MaxReturns))
+				outcomes = append([]string{b.OnLimit}, slices.DeleteFunc(slices.Clone(backOutcomes), func(o string) bool { return o == b.OnLimit })...)
+			}
+			return e.form("back",
+				workflowField{label: "Every time " + e.selected + " is done, go back to", choices: e.backTargets(),
+					hint: "Its result goes back as feedback. A decision that leads to " + e.selected + " ends the loop by choosing another case."},
+				typed("Maximum returns", limit),
+				workflowField{label: "After the limit", choices: outcomes, hint: "continue goes on to the stages that read its result."})
 		case "D", "r", "f":
+			if stage.Back != nil {
+				e.message = e.selected + " goes back to " + stage.Back.To + " every time, so nothing would read a decision: remove that way back (x) first"
+				return nil
+			}
 			// A decision node is edited in the GUI or as YAML; keep it whole.
 			if d, _, ok := e.draft.DecisionAfter(e.selected); ok {
 				e.message = "Decision " + d + " routes on " + e.selected + ": edit it in fleet gui or with fleet workflow apply"
@@ -355,6 +378,9 @@ func (p *fleetPage) updateWorkflowEditor(m *model, msg tea.Msg) tea.Cmd {
 			}
 			for _, k := range slices.Sorted(maps.Keys(stage.Routes)) {
 				links = append(links, "route "+k)
+			}
+			if stage.Back != nil {
+				links = append(links, "back to "+stage.Back.To)
 			}
 			return e.form("unlink", choose("Remove binding or route", links))
 		case "d":
@@ -479,6 +505,41 @@ func (e *workflowEditor) applyEdit() error {
 			"approve": {Finish: "succeeded"},
 			"reject":  {ReturnTo: v[0], MaxReturns: fleet.ReturnLimit(limit), OnLimit: "needs_attention"},
 		}
+	case "back":
+		n, err := strconv.ParseInt(v[1], 10, 32)
+		if err != nil || n <= 0 {
+			return fmt.Errorf("maximum returns must be a positive integer")
+		}
+		if !slices.Contains(e.backTargets(), v[0]) {
+			return fmt.Errorf("choose %s or a stage before it", id)
+		}
+		was := ""
+		if s.Back != nil {
+			was = s.Back.To
+		}
+		s.Back = &fleet.WorkflowBack{To: v[0], MaxReturns: fleet.ReturnLimit(n), OnLimit: v[2]}
+		e.draft.Stages[id] = s
+		ref := "previous." + id + ".output"
+		// Moved elsewhere: the feedback it gave where it went before, unless
+		// another return still goes there.
+		if t, ok := e.draft.Stages[was]; ok && was != v[0] && !e.draft.ReturnsTo(was) {
+			for k, r := range t.ReturnInputs {
+				if r == ref {
+					delete(t.ReturnInputs, k)
+				}
+			}
+			e.draft.Stages[was] = t
+		}
+		target := e.draft.Stages[v[0]]
+		// A notify stage reads no feedback: it says what it says each time.
+		if target.Notify == nil && !slices.Contains(slices.Collect(maps.Values(target.ReturnInputs)), ref) {
+			if target.ReturnInputs == nil {
+				target.ReturnInputs = map[string]string{}
+			}
+			target.ReturnInputs[availableInputName(target, id)] = ref
+		}
+		e.draft.Stages[v[0]] = target
+		return nil
 	case "return", "finish":
 		route := fleet.WorkflowRoute{}
 		if e.op == "return" {
@@ -509,6 +570,8 @@ func (e *workflowEditor) applyEdit() error {
 			if len(s.Routes) == 0 {
 				s.SwitchOn = ""
 			}
+		case "back":
+			s.Back = nil
 		}
 	case "delete":
 		e.draft = e.draft.WithoutStage(id)

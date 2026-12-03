@@ -286,6 +286,18 @@ message WorkflowStage {
   // user, as a desktop notification of the apps that watch the daemon, and
   // its result is what it said. Unset for a stage run by an agent.
   WorkflowNotify notify = 7;
+  // back sends the run back each time the stage is done (WorkflowBack).
+  // Unset for a stage with no way back of its own.
+  WorkflowBack back = 8;
+}
+// WorkflowBack is a stage's way back: each time it is done, the run goes back
+// to the stage named to, an earlier one or itself, with its result as
+// feedback; after max_returns returns, on_limit: an outcome that ends the
+// run, or "continue" to go on past the stage.
+message WorkflowBack {
+  string to = 1;
+  int32 max_returns = 2;
+  string on_limit = 3;
 }
 // WorkflowNotify is what a notify stage says. {{name}} and {{name.a.b}} in
 // message stand for one of the stage's inputs, or a field in it.

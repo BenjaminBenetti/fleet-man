@@ -2,7 +2,7 @@
 // (internal/tui/workflow_controls.go, workflow_graph.go). The daemon checks
 // the whole definition; these rules keep the editor from offering what it
 // would refuse.
-import type { Workflow, WorkflowCase, WorkflowDecision, WorkflowRoute, WorkflowStage } from "../api/proto.gen";
+import type { Workflow, WorkflowBack, WorkflowCase, WorkflowDecision, WorkflowRoute, WorkflowStage } from "../api/proto.gen";
 
 export const PAYLOAD = "run.trigger_payload";
 export const STAGE_ID = /^[a-zA-Z_][a-zA-Z0-9_-]*$/;
@@ -91,16 +91,26 @@ export const actionOf = (c: WorkflowCase): CaseAction => (c.to ? "to" : c.return
 /** The decision on a stage's result. */
 export const decisionAfter = (w: Workflow, stage: string): string | undefined => Object.keys(w.decisions).sort().find((d) => w.decisions[d]!.from === stage);
 
-/** The decision whose cases lead to a stage, and those cases. */
-export function guardOf(w: Workflow, stage: string): { decision: string; cases: string[] } | undefined {
-  for (const d of Object.keys(w.decisions).sort()) {
-    const cases = Object.keys(w.decisions[d]!.cases).sort().filter((v) => w.decisions[d]!.cases[v]!.to === stage);
-    if (cases.length) return { decision: d, cases };
-  }
-  return undefined;
+export interface Guard {
+  decision: string;
+  cases: string[];
 }
 
-/** A stage and everything it waits for, the stage that decides whether it runs
+/** The decisions whose cases lead to a stage, each with those cases: it runs
+ * when one of them chooses it (fleet.Workflow.Guards). */
+export function guardsOf(w: Workflow, stage: string): Guard[] {
+  const out: Guard[] = [];
+  for (const d of Object.keys(w.decisions).sort()) {
+    const cases = Object.keys(w.decisions[d]!.cases).sort().filter((v) => w.decisions[d]!.cases[v]!.to === stage);
+    if (cases.length) out.push({ decision: d, cases });
+  }
+  return out;
+}
+
+/** When a stage decisions lead to runs, in words. */
+export const guardText = (guards: Guard[]): string => guards.map((g) => `${g.decision} is ${g.cases.join(" or ")}`).join(", or ");
+
+/** A stage and everything it waits for, the stages that decide whether it runs
  * included. */
 export function ancestors(w: Workflow, id: string): Set<string> {
   const out = new Set<string>();
@@ -111,8 +121,7 @@ export function ancestors(w: Workflow, id: string): Set<string> {
       const { kind, stage } = sourceStage(src);
       if (kind === "stage") visit(stage);
     }
-    const g = guardOf(w, s);
-    if (g) visit(w.decisions[g.decision]!.from);
+    for (const g of guardsOf(w, s)) visit(w.decisions[g.decision]!.from);
   };
   visit(id);
   return out;
@@ -138,8 +147,7 @@ export function graphLevels(w: Workflow): string[][] {
         const { kind, stage } = sourceStage(src);
         if (kind === "stage" && w.stages[stage]) d = Math.max(d, of(stage) + 1);
       }
-      const g = guardOf(w, s);
-      if (g) d = Math.max(d, of(g.decision) + 1);
+      for (const g of guardsOf(w, s)) d = Math.max(d, of(g.decision) + 1);
     }
     busy.delete(s);
     depth.set(s, d);
@@ -176,13 +184,20 @@ export function returnTargets(w: Workflow, from: string): string[] {
   return stageOrder(w).filter((s) => s !== from && up.has(s));
 }
 
-/** The stages a case of a decision may run: after its stage, and not
- * already led to by another decision. */
+/** The stages a case of a decision may run: those after its stage. Other
+ * decisions may lead to them too: they run when one of them chooses them. */
 export function forwardTargets(w: Workflow, decision: string): string[] {
   const d = w.decisions[decision];
   if (!d) return [];
   const up = ancestors(w, d.from);
-  return stageOrder(w).filter((s) => s !== w.entryStage && !up.has(s) && (guardOf(w, s)?.decision ?? decision) === decision);
+  return stageOrder(w).filter((s) => s !== w.entryStage && !up.has(s));
+}
+
+/** The stages a stage's way back may go to: itself or one before it. */
+export function backTargets(w: Workflow, from: string): string[] {
+  if (!w.stages[from]) return [];
+  const up = ancestors(w, from);
+  return stageOrder(w).filter((s) => up.has(s));
 }
 
 /** The stages a case of a decision may go back to: its stage or one before. */
@@ -309,6 +324,50 @@ export function removeRoute(w: Workflow, stage: string, value: string): Workflow
   });
 }
 
+// ---- ways back ---------------------------------------------------------------------
+
+/** How many times a new way back goes back, and what then. */
+export const BACK_LIMIT = 3;
+export const BACK_ON_LIMIT = ["needs_attention", "failed", "succeeded", "continue"] as const;
+
+/** Why a stage that goes back every time cannot have a decision. */
+export const backDecides = (stage: string, b: WorkflowBack) => `${stage} goes back to ${b.to} every time, so nothing would read a decision on its result: remove that way back first`;
+
+/** What a way back does, in words. */
+export function backText(from: string, b: WorkflowBack): string {
+  const where = b.to === from ? "runs again" : `goes back to ${b.to}`;
+  const then = b.onLimit === "continue" ? "then the run goes on" : `then the run ends ${b.onLimit.replace("_", " ")}`;
+  return `${where} every time it is done, at most ${b.maxReturns}×, ${then}`;
+}
+
+/** Sends the run back from a stage to an earlier one, or itself, every time
+ * it is done, with its result as feedback (fleet.WorkflowBack). A loop whose
+ * stage a decision leads to ends when the decision chooses otherwise. */
+export function setBack(w: Workflow, from: string, to: string, opts: { maxReturns?: number; onLimit?: string } = {}): Workflow {
+  const s = stageOf(w, from);
+  if (!w.stages[to]) throw new EditError(`stage ${to} no longer exists`);
+  if (!backTargets(w, from).includes(to)) throw new EditError(`${to} runs after ${from}: a way back goes to ${from} or a stage before it`);
+  const decided = decisionAfter(w, from);
+  if (decided) throw new EditError(`${from}'s result is decided by ${decided}: add a case that goes back instead`);
+  if (Object.keys(s.routes).length) throw new EditError(`${from} has routes of its own: convert them to a decision`);
+  const maxReturns = opts.maxReturns ?? s.back?.maxReturns ?? BACK_LIMIT;
+  if (!(Number.isInteger(maxReturns) && maxReturns > 0 && maxReturns <= 2147483647)) throw new EditError("Maximum returns must be a positive integer");
+  const onLimit = opts.onLimit ?? s.back?.onLimit ?? "needs_attention";
+  if (!(BACK_ON_LIMIT as readonly string[]).includes(onLimit)) throw new EditError(`unknown outcome ${onLimit}`);
+  const was = s.back?.to;
+  let n = edit(w, (x) => void (x.stages[from]!.back = { to, maxReturns, onLimit }));
+  // Moved elsewhere: the feedback it gave where it went before is no longer set.
+  if (was && was !== to) for (const x of strayReturnInputs(n)) if (x.stage === was && n.stages[was]!.returnInputs[x.name] === previousRef(from)) n = removeInput(n, was, x.name);
+  const target = n.stages[to]!;
+  // A notify stage reads no feedback: it says what it says each time.
+  if (!isNotify(target) && !Object.values(target.returnInputs).includes(previousRef(from))) n = bind(n, to, inputNameFor(target, from), previousRef(from));
+  return n;
+}
+
+/** Takes a stage's way back away. The feedback it gave stays, to remove with
+ * the unused feedback (strayReturnInputs). */
+export const removeBack = (w: Workflow, from: string): Workflow => edit(w, (n) => void delete stageOf(n, from).back);
+
 /** Removes a stage and everything that reads or returns to it, the decision
  * on its result and the cases that lead to it. */
 export function removeStage(w: Workflow, id: string): Workflow {
@@ -319,6 +378,7 @@ export function removeStage(w: Workflow, id: string): Workflow {
       for (const [k, src] of Object.entries(s.returnInputs)) if (src === previousRef(id)) delete s.returnInputs[k];
       for (const [v, r] of Object.entries(s.routes)) if (r.returnTo === id) delete s.routes[v];
       if (!Object.keys(s.routes).length) s.switchOn = "";
+      if (s.back?.to === id) delete s.back;
     }
     for (const [d, dec] of Object.entries(n.decisions)) {
       if (dec.from === id) delete n.decisions[d];
@@ -338,6 +398,7 @@ export function renameStage(w: Workflow, from: string, to: string): Workflow {
       for (const [k, src] of Object.entries(s.inputs)) if (src === stageRef(from)) s.inputs[k] = stageRef(to);
       for (const [k, src] of Object.entries(s.returnInputs)) if (src === previousRef(from)) s.returnInputs[k] = previousRef(to);
       for (const r of Object.values(s.routes)) if (r.returnTo === from) r.returnTo = to;
+      if (s.back?.to === from) s.back.to = to;
       stages[id === from ? to : id] = s;
     }
     n.stages = stages;
@@ -378,6 +439,7 @@ export function addDecision(w: Workflow, from: string): { workflow: Workflow; id
   const have = decisionAfter(w, from);
   if (have) throw new EditError(`${from}'s result is already decided by ${have}: add a case to it`);
   if (Object.keys(w.stages[from]!.routes).length) throw new EditError(`${from} has routes of its own: convert them to a decision`);
+  if (w.stages[from]!.back) throw new EditError(backDecides(from, w.stages[from]!.back!));
   const id = unique("next_step", taken(w));
   return { workflow: edit(w, (n) => void (n.decisions[id] = { from, field: "next_step", cases: {} })), id };
 }
@@ -399,6 +461,7 @@ export function setDecisionFrom(w: Workflow, id: string, from: string): Workflow
   const other = decisionAfter(w, from);
   if (other && other !== id) throw new EditError(`${from}'s result is already decided by ${other}`);
   if (Object.keys(w.stages[from]!.routes).length) throw new EditError(`${from} has routes of its own: convert them to a decision`);
+  if (w.stages[from]!.back) throw new EditError(backDecides(from, w.stages[from]!.back!));
   return edit(w, (n) => void (decisionOf(n, id).from = from));
 }
 
@@ -507,7 +570,10 @@ export function strayReturnInputs(w: Workflow): { stage: string; name: string }[
     for (const id of ancestors(w, from)) set.add(id);
     before.set(to, set);
   };
-  for (const [id, s] of Object.entries(w.stages)) for (const r of Object.values(s.routes)) if (r.returnTo) add(r.returnTo, id);
+  for (const [id, s] of Object.entries(w.stages)) {
+    for (const r of Object.values(s.routes)) if (r.returnTo) add(r.returnTo, id);
+    if (s.back) add(s.back.to, id);
+  }
   for (const d of Object.values(w.decisions)) for (const c of Object.values(d.cases)) if (c.returnTo) add(c.returnTo, d.from);
   return Object.entries(w.stages).flatMap(([stage, s]) =>
     Object.entries(s.returnInputs)
@@ -544,6 +610,7 @@ export function normalize(w: Partial<Workflow>): Workflow {
           switchOn: s.switchOn ?? "",
           routes: Object.fromEntries(Object.entries(s.routes ?? {}).map(([v, r]) => [v, route(r)])),
           ...(s.notify ? { notify: { message: s.notify.message ?? "" } } : {}),
+          ...(s.back ? { back: { to: s.back.to ?? "", maxReturns: s.back.maxReturns ?? 0, onLimit: s.back.onLimit ?? "" } } : {}),
         },
       ]),
     ),
@@ -565,6 +632,7 @@ interface RawStage {
   switch_on?: string;
   routes?: Record<string, { finish?: string; return_to?: string; max_returns?: number; on_limit?: string }>;
   notify?: { message?: string };
+  back?: { to?: string; max_returns?: number; on_limit?: string };
 }
 
 export interface Visit {
@@ -644,6 +712,7 @@ export function runWorkflow(r: Run): Workflow {
           agent: s.agent ?? "",
           prompt: s.prompt ?? "",
           notify: s.notify && { message: s.notify.message ?? "" },
+          back: s.back && { to: s.back.to ?? "", maxReturns: s.back.max_returns ?? 0, onLimit: s.back.on_limit ?? "" },
           inputs: s.inputs ?? {},
           returnInputs: s.return_inputs ?? {},
           switchOn: s.switch_on ?? "",

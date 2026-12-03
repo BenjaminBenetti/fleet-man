@@ -87,7 +87,13 @@ func TestWorkflowDecisionValidation(t *testing.T) {
 	setCase := func(value string, c WorkflowCase) change {
 		return func(w *Workflow) { w.Decisions["next_step"].Cases[value] = c }
 	}
-	stage := func(id string, s WorkflowStage) change { return func(w *Workflow) { w.Stages[id] = s } }
+	back := func(id string, b WorkflowBack) change {
+		return func(w *Workflow) {
+			s := w.Stages[id]
+			s.Back = &b
+			w.Stages[id] = s
+		}
+	}
 	for _, tc := range []struct {
 		name, want string
 		change     change
@@ -120,16 +126,22 @@ func TestWorkflowDecisionValidation(t *testing.T) {
 		{"two decisions on one stage", "both decide on classify", func(w *Workflow) {
 			w.Decisions["again"] = WorkflowDecision{From: "classify", Field: "other", Cases: map[string]WorkflowCase{"x": {Finish: "failed"}}}
 		}},
-		{"two decisions to one stage", "only one decision may lead to a stage", func(w *Workflow) {
-			w.Stages["follow_up"] = WorkflowStage{Agent: "coordinator", Inputs: map[string]string{"visit": "stages.schedule_visit.output"}}
-			w.Decisions["then"] = WorkflowDecision{From: "schedule_visit", Field: "next", Cases: map[string]WorkflowCase{"more": {To: "ask_for_details"}}}
-		}},
 		{"routes and a decision", "move its routes", func(w *Workflow) {
 			s := w.Stages["classify"]
 			s.SwitchOn, s.Routes = "output.x", map[string]WorkflowRoute{"y": {Finish: "failed"}}
 			w.Stages["classify"] = s
 		}},
-		{"join of two branches", "different cases of decision next_step", stage("reply", WorkflowStage{Agent: "coordinator", Inputs: map[string]string{"visit": "stages.schedule_visit.output", "details": "stages.ask_for_details.output"}})},
+		{"way back to a later stage", `stage ask_for_details goes back to "schedule_visit", which is not ask_for_details or a stage before it`, back("ask_for_details", WorkflowBack{To: "schedule_visit", MaxReturns: 1, OnLimit: "failed"})},
+		{"way back to no stage", `goes back to "gone"`, back("ask_for_details", WorkflowBack{To: "gone", MaxReturns: 1, OnLimit: "failed"})},
+		{"way back without a limit", "needs a positive max_returns", back("ask_for_details", WorkflowBack{To: "classify", OnLimit: "failed"})},
+		{"way back with no outcome", "an outcome or continue for on_limit", back("ask_for_details", WorkflowBack{To: "classify", MaxReturns: 2, OnLimit: "later"})},
+		{"way back from a decided stage", "so decision next_step on its result would never be read", back("classify", WorkflowBack{To: "classify", MaxReturns: 2, OnLimit: "failed"})},
+		{"way back and routes", "so its routes would never be read", func(w *Workflow) {
+			s := w.Stages["ask_for_details"]
+			s.SwitchOn, s.Routes = "output.x", map[string]WorkflowRoute{"y": {Finish: "failed"}}
+			s.Back = &WorkflowBack{To: "classify", MaxReturns: 1, OnLimit: "failed"}
+			w.Stages["ask_for_details"] = s
+		}},
 		{"cycle through a decision", "cycle between stages", func(w *Workflow) {
 			s := w.Stages["classify"]
 			w.EntryStage = "intake"
@@ -328,5 +340,73 @@ func TestWorkflowReturnInputsSetBySomeReturns(t *testing.T) {
 	w.Decisions["next_step"] = d
 	if err := w.Validate(agents); err == nil || !strings.Contains(err.Error(), "declares return_inputs without a return route") {
 		t.Fatalf("return inputs with no return: %v", err)
+	}
+}
+
+// What used to be refused because it looked like it could not run: a stage
+// after several branches runs with the one taken, several decisions may lead
+// to one stage, and a stage may go back every time it is done.
+func TestWorkflowMergesAndWaysBack(t *testing.T) {
+	agents := []Agent{{Name: "coordinator"}}
+	for _, tc := range []struct {
+		name   string
+		change func(w *Workflow)
+	}{
+		{"a stage after both branches", func(w *Workflow) {
+			w.Stages["reply"] = WorkflowStage{Agent: "coordinator", Inputs: map[string]string{"visit": "stages.schedule_visit.output", "details": "stages.ask_for_details.output"}}
+		}},
+		{"two decisions to one stage", func(w *Workflow) {
+			w.Stages["follow_up"] = WorkflowStage{Agent: "coordinator", Inputs: map[string]string{"visit": "stages.schedule_visit.output"}}
+			w.Decisions["then"] = WorkflowDecision{From: "schedule_visit", Field: "next", Cases: map[string]WorkflowCase{"more": {To: "ask_for_details"}}}
+		}},
+		{"a branch that always goes back", func(w *Workflow) {
+			s := w.Stages["ask_for_details"]
+			s.Back = &WorkflowBack{To: "classify", MaxReturns: 3, OnLimit: "needs_attention"}
+			w.Stages["ask_for_details"] = s
+			c := w.Stages["classify"]
+			c.ReturnInputs = map[string]string{"details": "previous.ask_for_details.output"}
+			w.Stages["classify"] = c
+		}},
+		{"a stage that goes back to itself, then on", func(w *Workflow) {
+			s := w.Stages["schedule_visit"]
+			s.Back = &WorkflowBack{To: "schedule_visit", MaxReturns: 2, OnLimit: BackContinue}
+			w.Stages["schedule_visit"] = s
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := visitRequests(t).Clone()
+			tc.change(&w)
+			if err := w.Validate(agents); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+	w := visitRequests(t).Clone()
+	w.Decisions["then"] = WorkflowDecision{From: "schedule_visit", Field: "next", Cases: map[string]WorkflowCase{"more": {To: "ask_for_details"}}}
+	if got := w.Guards("ask_for_details"); len(got) != 2 || got[0].Decision != "next_step" || got[1].Decision != "then" || got[1].Cases[0] != "more" {
+		t.Fatalf("guards %+v", got)
+	}
+	if !w.Ancestors("ask_for_details")["schedule_visit"] {
+		t.Fatal("a stage's ancestors miss the stage of its second decision")
+	}
+	if err := w.Validate(agents); err != nil {
+		t.Fatal(err)
+	}
+	looped := visitRequests(t).Clone()
+	s := looped.Stages["ask_for_details"]
+	s.Back = &WorkflowBack{To: "classify", MaxReturns: 3, OnLimit: BackContinue}
+	looped.Stages["ask_for_details"] = s
+	if !looped.ReturnsTo("classify") || looped.ReturnsTo("schedule_visit") {
+		t.Fatal("ReturnsTo misses the way back, or sees one that is not there")
+	}
+	if c := looped.Clone(); c.Stages["ask_for_details"].Back == s.Back {
+		t.Fatal("a clone shares the way back")
+	}
+	if got := looped.WithoutStage("classify").Stages["ask_for_details"].Back; got != nil {
+		t.Fatalf("the way back outlived its stage: %+v", got)
+	}
+	b, err := yaml.Marshal(WorkflowStage{Agent: "a", Inputs: map[string]string{}, Back: &WorkflowBack{To: "plan", MaxReturns: 3, OnLimit: BackContinue}})
+	if err != nil || !strings.Contains(string(b), "back:\n    to: plan\n    max_returns: 3\n    on_limit: continue") {
+		t.Fatalf("yaml %s, %v", b, err)
 	}
 }
