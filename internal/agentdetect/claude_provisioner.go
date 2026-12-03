@@ -80,7 +80,13 @@ func (p *ClaudeProvisioner) Provision() error {
 	if err := p.injectSettings(home, scriptPath); err != nil {
 		return fmt.Errorf("edit settings.json: %w", err)
 	}
-	return nil
+	// Publish the migration marker only once both the script and settings
+	// are in place. An interrupted upgrade is retried by the capture poll.
+	// Check the actual in-instance command: create's binary staging is
+	// best-effort, and an older binary cannot consume question events.
+	// No stdin transport is needed for this empty marker.
+	_, err = p.exec.Run([]string{"sh", "-c", markClaudeQuestionHooks}, nil)
+	return err
 }
 
 // ===========================================
@@ -162,3 +168,12 @@ func (p *ClaudeProvisioner) readSettings(settingsPath string) ([]byte, error) {
 func (p *ClaudeProvisioner) writeSettings(settingsPath string, content []byte) error {
 	return p.exec.CopyFile(bytes.NewReader(content), settingsPath, 0o644)
 }
+
+// Keep this marker in the instance, including when a home directory is shared.
+// Remove a previous marker on failed staging so the next capture repairs it.
+const markClaudeQuestionHooks = `dir="${FLEET_MAN_STATE_DIR:-/tmp/fleet-man}"
+if /usr/bin/fleet claude-question-hook verify </dev/null >/dev/null 2>&1; then
+  mkdir -p "$dir" && touch "$dir/claude-questions-v1"
+else
+  rm -f "$dir/claude-questions-v1"
+fi`

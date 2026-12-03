@@ -50,6 +50,9 @@ func (t *agentTracker) State(containerID string) agentdetect.State {
 // Tool returns the detected agent tool for a container, or "" when none has been
 // observed.
 func (t *agentTracker) Tool(containerID string) state.AgentTool {
+	if t.State(containerID) == agentdetect.StateWaitingForUser {
+		return state.AgentToolClaude
+	}
 	return t.tools[containerID]
 }
 
@@ -90,15 +93,18 @@ func (t *agentTracker) Update(
 			continue
 		}
 
-		probeConfirmedEmpty := t.applyProbe(id, probes, newTools)
-		if probeConfirmedEmpty {
+		if t.applyProbe(id, probes, newTools) {
 			newStates[id] = agentdetect.StateNotRunning
-			continue
+		} else {
+			detector := t.detectorFor(id, newTools[id])
+			newDetectors[id] = detector
+			newStates[id] = detector.Detect(capture, now)
 		}
-
-		detector := t.detectorFor(id, newTools[id])
-		newDetectors[id] = detector
-		newStates[id] = detector.Detect(capture, now)
+		// Preserve the regular detector's history while a concurrent Claude
+		// terminal needs an answer, even when the probe picked another tool.
+		if agentdetect.ClaudeWaitingForUser(capture) {
+			newStates[id] = agentdetect.StateWaitingForUser
+		}
 	}
 
 	t.states = newStates

@@ -6,7 +6,7 @@ import {
   useNodesInitialized, useNodesState, useReactFlow, useUpdateNodeInternals, type Connection, type Edge, type EdgeProps, type Node, type NodeProps,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { ArrowRight, Bell, Bot, CornerDownLeft, FileText, Flag, GitFork, Plus, Split, Zap } from "lucide-react";
+import { ArrowRight, Bell, Bot, CornerDownLeft, FileText, Flag, GitFork, Hand, Plus, Split, SquareTerminal, Zap } from "lucide-react";
 import { createContext, memo, useContext, useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
 import type { Workflow, WorkflowCase, WorkflowStage } from "../api/proto.gen";
 import * as wf from "../lib/workflow";
@@ -35,7 +35,8 @@ export interface GraphProps {
   workflow: Workflow;
   positions?: Record<string, XY>;
   selected?: string;
-  states?: Record<string, { state: string; rounds: number }>;
+  states?: Record<string, StageState>;
+  onAnswer?: (stage: string, round: number, question: string) => void;
   /** The case each decision took (a run's view). */
   decided?: Record<string, string>;
   /** The stages that may be picked now; the others are dimmed. */
@@ -73,6 +74,12 @@ export interface GraphProps {
   children?: ReactNode;
 }
 
+export interface StageState {
+  state: string;
+  rounds: number;
+  asking?: Pick<wf.Visit, "round" | "questions">;
+}
+
 interface StageData extends Record<string, unknown> {
   id: string;
   agent: string;
@@ -83,7 +90,7 @@ interface StageData extends Record<string, unknown> {
   guard?: string;
   switchOn: string;
   routes: Workflow["stages"][string]["routes"];
-  state?: { state: string; rounds: number };
+  state?: StageState;
   dim: boolean;
   editable: boolean;
 }
@@ -128,14 +135,16 @@ export function layout(w: Workflow): Record<string, XY> {
 }
 
 const StageNode = memo(function StageNode({ data, selected }: NodeProps<Node<StageData>>) {
+  const props = useContext(Edit);
   const cases = Object.entries(data.routes).sort(([a], [b]) => (a < b ? -1 : 1));
   const st = data.state?.state ?? "";
+  const asking = data.state?.asking;
   const notify = data.notify !== undefined;
   return (
     <div className={cx("wf-node", notify && "is-notify", selected && "is-selected", data.dim && "is-dim", st && `is-${st}`)}>
       <Handle type="target" position={Position.Left} id="in" isConnectable={data.editable} />
       <div className="wf-head">
-        <span className="wf-mark">{st === "running" || st === "creating" || st === "recovering" ? <Spinner size={13} /> : notify ? <Bell size={14} /> : <Bot size={14} />}</span>
+        <span className="wf-mark">{asking ? <Hand size={14} className="question-mark" aria-label="Waiting for user" role="img" data-tip="Waiting for user" /> : st === "running" || st === "creating" || st === "recovering" ? <Spinner size={13} /> : notify ? <Bell size={14} /> : <Bot size={14} />}</span>
         <span className="grow">
           <b className="truncate">{data.id}</b>
           <small className="truncate" data-tip={notify && data.notify ? data.notify : undefined}>{notify ? data.notify || "notifies you" : data.agent}</small>
@@ -144,7 +153,16 @@ const StageNode = memo(function StageNode({ data, selected }: NodeProps<Node<Sta
         {data.entry && <span className="wf-tag" data-tip="Entry stage"><Zap size={11} /></span>}
         {!!data.state && data.state.rounds > 1 && <span className="wf-tag" data-tip={`${data.state.rounds} visits`}>×{data.state.rounds}</span>}
       </div>
-      {st && <div className="wf-state">{notify && st === "succeeded" ? "notified" : st}</div>}
+      {asking ? (
+        <div className="wf-state wf-question">
+          Waiting for user
+          {asking.questions?.map((q) => (
+            <button type="button" className="link nodrag nopan" key={q.id} onClick={(e) => { e.stopPropagation(); props?.current.onAnswer?.(data.id, asking.round, q.id); }}>
+              <SquareTerminal size={12} /> Answer in terminal
+            </button>
+          ))}
+        </div>
+      ) : st && <div className="wf-state">{notify && st === "succeeded" ? "notified" : st}</div>}
       {!st && data.guard && <div className="wf-state">when {data.guard}</div>}
       {cases.length > 0 && (
         <div className="wf-cases">

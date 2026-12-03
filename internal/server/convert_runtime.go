@@ -53,6 +53,8 @@ func agentActivityToProto(s agentdetect.State) fleetgrpc.AgentActivity {
 		return fleetgrpc.AgentActivity_AGENT_ACTIVITY_WORKING
 	case agentdetect.StateWaiting:
 		return fleetgrpc.AgentActivity_AGENT_ACTIVITY_WAITING
+	case agentdetect.StateWaitingForUser:
+		return fleetgrpc.AgentActivity_AGENT_ACTIVITY_WAITING_FOR_USER
 	case agentdetect.StateNotRunning:
 		return fleetgrpc.AgentActivity_AGENT_ACTIVITY_NOT_RUNNING
 	case agentdetect.StateUnknown:

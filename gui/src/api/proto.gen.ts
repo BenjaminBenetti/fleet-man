@@ -7,6 +7,7 @@ export type AgentActivity =
   | "AGENT_ACTIVITY_WORKING"
   | "AGENT_ACTIVITY_WAITING"
   | "AGENT_ACTIVITY_UNKNOWN"
+  | "AGENT_ACTIVITY_WAITING_FOR_USER"
   ;
 
 export type AgentTool =
@@ -1485,6 +1486,21 @@ export interface ResolveLogsCommandRequest {
   instance: string;
 }
 
+export interface ResolveWorkflowQuestionReply {
+  instance: string;
+  containerId: string;
+  session: string;
+  pane: string;
+}
+
+export interface ResolveWorkflowQuestionRequest {
+  fleet: string;
+  runId: string;
+  stage: string;
+  round: number;
+  questionId: string;
+}
+
 export interface RuntimeChanged {
   runtime: InstanceRuntime[];
 }
@@ -1814,6 +1830,7 @@ export interface WorkflowNotification {
   round: number;
   message: string;
   at: string;
+  questionId: string;
 }
 
 export interface WorkflowNotifications {
@@ -1842,6 +1859,7 @@ export interface WorkflowRunSummary {
   failure: string;
   notifications: number;
   waiting: string;
+  waitingForUser: boolean;
 }
 
 export interface WorkflowStage {
@@ -1886,6 +1904,7 @@ export interface UnaryMethods {
   TriggerLogs: { req: TriggerLogsRequest; res: TriggerLogsReply };
   StartWorkflow: { req: StartWorkflowRequest; res: StartWorkflowReply };
   ListWorkflowRuns: { req: ListWorkflowRunsRequest; res: ListWorkflowRunsReply };
+  ResolveWorkflowQuestion: { req: ResolveWorkflowQuestionRequest; res: ResolveWorkflowQuestionReply };
   GetAutomationStatus: { req: GetAutomationStatusRequest; res: GetAutomationStatusReply };
   ListMicSources: { req: ListMicSourcesRequest; res: ListMicSourcesReply };
   ListOutputTargets: { req: ListOutputTargetsRequest; res: ListOutputTargetsReply };

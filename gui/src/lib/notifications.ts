@@ -26,3 +26,12 @@ export function arrived(next: WorkflowNotification[] | undefined, prev: Workflow
   const known = new Set(prev.map((n) => n.id));
   return next.filter((n) => !known.has(n.id));
 }
+
+/** Shows newly arrived workflow notifications oldest first. */
+export function announce(next: WorkflowNotification[] | undefined, prev: WorkflowNotification[] | undefined, enabled: boolean, open: (w: WorkflowNotification) => void): void {
+  if (!enabled) return;
+  for (const w of arrived(next, prev).reverse()) {
+    const n = new Notification(w.workflow, { body: w.message, tag: w.id });
+    n.onclick = () => open(w);
+  }
+}

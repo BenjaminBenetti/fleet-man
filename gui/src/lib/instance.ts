@@ -91,7 +91,7 @@ export function statsOf(i: Instance, rt: InstanceRuntime | undefined, unknown = 
   return isRunning(i) && !unknown ? rt?.stats : undefined;
 }
 
-export type Activity = "working" | "waiting" | "idle" | "unknown";
+export type Activity = "working" | "waiting" | "question" | "idle" | "unknown";
 
 export function activity(i: Instance, rt: InstanceRuntime | undefined, unknown: boolean): Activity {
   if (!isRunning(i)) return "idle";
@@ -101,6 +101,8 @@ export function activity(i: Instance, rt: InstanceRuntime | undefined, unknown: 
       return "working";
     case "AGENT_ACTIVITY_WAITING":
       return "waiting";
+    case "AGENT_ACTIVITY_WAITING_FOR_USER":
+      return "question";
   }
   return "idle";
 }

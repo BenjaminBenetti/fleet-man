@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"testing"
 	"time"
+
+	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
 )
 
 func TestAnnouncedProcess(t *testing.T) {
@@ -54,5 +56,23 @@ func TestPidScannerGivesUp(t *testing.T) {
 		if s.found() != "" {
 			t.Errorf("took %q for a process id", bad)
 		}
+	}
+}
+
+func TestQuestionTerminalGeneration(t *testing.T) {
+	old, fresh := "c1", "c2"
+	instance := &fleetgrpc.Instance{Name: "shared", ContainerId: &old, WorkflowRun: "r", Status: fleetgrpc.InstanceStatus_INSTANCE_STATUS_RUNNING}
+	b := &Bridge{link: &link{state: &fleetgrpc.State{Fleets: map[string]*fleetgrpc.Fleet{"f": {Instances: []*fleetgrpc.Instance{instance}}}}}}
+	p := ptyParams{instanceRef: instanceRef{Fleet: "f", Instance: "shared"}, ContainerID: "c1", RunID: "r"}
+	if !b.questionContainer(p) {
+		t.Fatal("live question owner was refused")
+	}
+	instance.ContainerId = &fresh
+	if b.questionContainer(p) {
+		t.Fatal("reused instance name opened a replacement container")
+	}
+	instance.ContainerId, instance.WorkflowRun = &old, "new-run"
+	if b.questionContainer(p) {
+		t.Fatal("reassigned instance opened another run")
 	}
 }

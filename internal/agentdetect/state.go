@@ -23,4 +23,6 @@ const (
 	// (it, or the cluster it runs on, does not answer), so whether an agent
 	// runs is not known.
 	StateUnknown
+	// StateWaitingForUser means Claude has an unanswered AskUserQuestion.
+	StateWaitingForUser
 )

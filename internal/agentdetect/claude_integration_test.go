@@ -33,8 +33,13 @@ func (l *localExecutor) Run(args []string, stdin []byte) ([]byte, error) {
 	if len(args) == 0 {
 		return nil, fmt.Errorf("localExecutor: empty args")
 	}
+	if len(args) == 3 && args[2] == markClaudeQuestionHooks {
+		// Provisioning tests have a synthetic staged binary and private
+		// instance state. Never probe a host installation.
+		args = []string{"sh", "-c", strings.Replace(markClaudeQuestionHooks, "/usr/bin/fleet claude-question-hook verify", "true", 1)}
+	}
 	cmd := exec.Command(args[0], args[1:]...)
-	cmd.Env = append(os.Environ(), "HOME="+l.home)
+	cmd.Env = append(os.Environ(), "HOME="+l.home, "FLEET_MAN_STATE_DIR="+filepath.Join(l.home, "state"))
 	if stdin != nil {
 		cmd.Stdin = bytes.NewReader(stdin)
 	}

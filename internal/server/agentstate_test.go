@@ -6,6 +6,7 @@ import (
 
 	"github.com/BenjaminBenetti/fleet-man/internal/agentdetect"
 	"github.com/BenjaminBenetti/fleet-man/internal/backend"
+	"github.com/BenjaminBenetti/fleet-man/internal/claudequestion"
 	"github.com/BenjaminBenetti/fleet-man/internal/state"
 )
 
@@ -134,5 +135,23 @@ func TestAgentTrackerForgetsFailuresAcrossAGap(t *testing.T) {
 	tr.Update(failed, nil, []string{"c"}, time.Unix(5_000, 0))
 	if got := tr.State("c"); got == agentdetect.StateUnknown {
 		t.Fatal("failed captures from before the gap made the first one after it unknown")
+	}
+}
+
+func TestAgentTrackerPrioritizesLiveQuestionFromConcurrentClaude(t *testing.T) {
+	tr := newAgentTracker()
+	c := backend.AllSessions{OK: true, Sessions: map[string]backend.ScreenCapture{"peer": {OK: true, Content: "unchanged"}},
+		ExtraFiles: map[string]string{claudequestion.Snapshot: "active"}}
+	update := func(probe map[string]string) {
+		tr.Update(map[string]backend.AllSessions{"id": c}, probe, []string{"id"}, time.Now())
+	}
+	update(map[string]string{"id": string(state.AgentToolGemini)})
+	if tr.State("id") != agentdetect.StateWaitingForUser || tr.Tool("id") != state.AgentToolClaude {
+		t.Fatal("a concurrent tool hid the asking terminal")
+	}
+	delete(c.ExtraFiles, claudequestion.Snapshot)
+	update(nil)
+	if tr.State("id") == agentdetect.StateWaitingForUser || tr.Tool("id") != state.AgentToolGemini {
+		t.Fatal("clearing a question lost the concurrent tool's state")
 	}
 }

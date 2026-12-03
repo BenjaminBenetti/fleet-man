@@ -656,6 +656,8 @@ export interface Visit {
   /** The visit's session group in the instance it shares with the run's
    * other visits; without one the instance is its own and it runs in "agent". */
   session?: string;
+  /** Unanswered Claude tool calls in this visit. The text stays in its terminal. */
+  questions?: { id: string; pane: string }[];
 }
 
 export interface Run {
@@ -680,7 +682,7 @@ export interface Run {
   skipped?: string[];
   /** Its stages share one instance per deploy target. */
   shared_instance?: boolean;
-  /** What its notify stages said, in order. */
+  /** Workflow notifications, in order. */
   notifications?: RunNotification[];
 }
 
@@ -689,10 +691,21 @@ export interface RunNotification {
   round: number;
   message: string;
   at: string;
+  question_id?: string;
 }
 
 /** The id the daemon gives a run's notification on Watch. */
-export const notificationId = (run: string, n: Pick<RunNotification, "stage" | "round">) => `${run}/${n.stage}/${n.round}`;
+export function notificationId(run: string, n: Pick<RunNotification, "stage" | "round" | "question_id">): string {
+  const visit = `${run}/${n.stage}/${n.round}`;
+  return n.question_id ? `${visit}/question/${n.question_id}` : visit;
+}
+
+/** The current visit of this stage that is waiting for an answer. */
+export function askingVisit(r: Run, stage: string): Visit | undefined {
+  const at = r.current?.[stage];
+  const v = at === undefined ? undefined : r.visits?.[at];
+  return r.status === "running" && v?.stage === stage && v.status === "running" && !v.finished && v.questions?.length ? v : undefined;
+}
 
 interface RawDecision {
   from: string;

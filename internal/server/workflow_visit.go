@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/BenjaminBenetti/fleet-man/internal/backend"
+	"github.com/BenjaminBenetti/fleet-man/internal/claudequestion"
 	"github.com/BenjaminBenetti/fleet-man/internal/dotfiles"
 	"github.com/BenjaminBenetti/fleet-man/internal/fleet"
 	"github.com/BenjaminBenetti/fleet-man/internal/flog"
@@ -25,9 +27,10 @@ var workflowStageTimeout = envDurationDefault("FLEET_WORKFLOW_STAGE_TIMEOUT", 30
 var workflowIO = make(chan struct{}, maxAutomationProbeConcurrency)
 
 type workflowObservation struct {
-	index int
-	visit workflowVisit
-	err   error
+	index     int
+	visit     workflowVisit
+	err       error
+	questions []claudequestion.Question
 }
 
 // visitShare is what a visit in a shared instance knows of the run's other
@@ -106,7 +109,7 @@ func (s *service) advanceWorkflow(r *workflowRun) (bool, error) {
 					item.err = reapAutomationInstance(s, r.Fleet, item.visit.Instance)
 				}
 			} else {
-				item.err = s.advanceVisit(r, &item.visit, inst, share)
+				item.err = s.advanceVisit(r, &item, inst, share)
 			}
 			observations <- item
 		}()
@@ -131,6 +134,10 @@ func (s *service) advanceWorkflow(r *workflowRun) (bool, error) {
 	for range count {
 		obs := <-observations
 		v := r.Visits[obs.index]
+		var said []workflowNotification
+		if v.Finished == nil && r.Status == "running" && len(obs.questions) > 0 {
+			said = r.recordQuestions(v, obs.questions)
+		}
 		if v.Finished != nil {
 			if obs.err != nil {
 				flog.Warn("workflow instance cleanup failed", "instance", v.Instance, "err", obs.err)
@@ -144,7 +151,8 @@ func (s *service) advanceWorkflow(r *workflowRun) (bool, error) {
 		} else if obs.visit.Status == "published" {
 			r.published(v, obs.visit.Output)
 		} else {
-			if v.Status == obs.visit.Status && v.Waiting == obs.visit.Waiting {
+			if len(said) == 0 && v.Status == obs.visit.Status && v.Waiting == obs.visit.Waiting &&
+				v.QuestionContainerID == obs.visit.QuestionContainerID && slices.Equal(v.Questions, obs.visit.Questions) {
 				continue
 			}
 			if heldForMemory(v) && !heldForMemory(&obs.visit) {
@@ -157,11 +165,16 @@ func (s *service) advanceWorkflow(r *workflowRun) (bool, error) {
 		if err := r.save(); err != nil {
 			return false, err
 		}
+		if len(said) > 0 {
+			s.addWorkflowNotes(r.notes(said))
+		}
 	}
 	return r.Status != "running" && count == 0 && reaping == 0, nil
 }
 
-func (s *service) advanceVisit(r *workflowRun, v *workflowVisit, inst *fleet.Instance, share visitShare) error {
+func (s *service) advanceVisit(r *workflowRun, obs *workflowObservation, inst *fleet.Instance, share visitShare) error {
+	v := &obs.visit
+	v.Questions = nil // only a successful probe below can confirm a live question
 	// A stage held back by its workflow's memory limit has not started.
 	elapsed := time.Since(v.Started)
 	if workflowStageTimeout > 0 && elapsed >= workflowStageTimeout && !heldForMemory(v) {
@@ -244,20 +257,42 @@ func (s *service) advanceVisit(r *workflowRun, v *workflowVisit, inst *fleet.Ins
 		now := time.Now().UTC()
 		v.Launched = &now
 		v.Status = "running"
+		v.QuestionContainerID = inst.ContainerID
 		return nil
 	}
 	dir := workflowVisitDir(v)
 	session := workflowVisitSession(v)
+	if v.QuestionContainerID == "" {
+		v.QuestionContainerID = inst.ContainerID
+	}
 	// Check the result after observing process exit to close the race between
 	// the initial file check and publication immediately before exit.
 	probe := fmt.Sprintf(`if [ -f %[1]s/output.json ]; then printf 'RESULT '; head -c 1048577 %[1]s/output.json
 elif tmux has-session -t =%[2]s 2>/dev/null; then printf 'WAIT'
 elif [ -f %[1]s/output.json ]; then printf 'RESULT '; head -c 1048577 %[1]s/output.json
 else printf 'EXIT '; cat %[1]s/exit 2>/dev/null || true; fi`, dir, session)
+	// Observe even a question answered immediately before publication. Only
+	// metadata precedes the record separator; the result stays opaque here.
+	withQuestions := inst.ContainerID != "" && v.QuestionContainerID == inst.ContainerID
+	if withQuestions {
+		probe = "(\n" + claudequestion.VisitScript(dir, session) + "\n) 2>/dev/null || :\nprintf '\\036'\n" + probe
+	}
 	out, err := s.hub.backendFor(inst).RunScript(inst.ContainerID, probe)
 	if err != nil {
 		v.Waiting = "result probe: " + err.Error()
 		return nil
+	}
+	if withQuestions {
+		if reports, result, ok := strings.Cut(out, "\x1e"); ok {
+			out = result
+			obs.questions = claudequestion.Parse(reports)
+			for _, q := range obs.questions {
+				if q.Active {
+					v.Questions = append(v.Questions, workflowQuestion{ID: q.ID, Pane: q.Pane})
+				}
+			}
+			slices.SortFunc(v.Questions, func(a, b workflowQuestion) int { return strings.Compare(a.ID, b.ID) })
+		}
 	}
 	if out == "WAIT" {
 		return nil

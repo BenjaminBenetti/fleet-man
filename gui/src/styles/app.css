@@ -27,6 +27,7 @@
 .tone-text-warning { color: var(--warning); }
 .tone-text-success { color: var(--success); }
 .status-text { color: var(--tone); font-size: 12px; white-space: nowrap; }
+.question-mark { color: var(--c-blue); flex: none; }
 
 /* Dock */
 .dockview-theme-fleet {

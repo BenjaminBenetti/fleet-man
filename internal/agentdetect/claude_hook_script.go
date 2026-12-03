@@ -14,8 +14,8 @@ import _ "embed"
 //
 // The script is embedded into the fleet-man binary at build time so
 // there is exactly one source of truth and shipping fleet-man drops
-// nothing else on the user's host. Phase 3 / 4 of this feature will
-// copy these bytes into the container and chmod them executable.
+// nothing else on the user's host. The provisioner installs the script
+// alongside settings entries. Exact questions use the staged Fleet helper.
 
 // ClaudeHookScript is the embedded shell script that runs as the
 // command for every fleet-man-managed Claude Code hook entry.

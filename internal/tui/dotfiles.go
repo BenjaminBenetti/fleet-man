@@ -87,11 +87,20 @@ func ShellCommandForGUISession(config *configutil.Config, session string, cols, 
 	return sessionCommand(config, session, cols, rows, true, guiAttach(images))
 }
 
+// ShellCommandForGUIPane attaches to an existing pane once the caller's
+// identity check succeeds. A disappeared question must never create a session.
+func ShellCommandForGUIPane(config *configutil.Config, session, pane, guard string, cols, rows int, images bool) []string {
+	extras := guiAttach(images)
+	extras.pane, extras.guard = pane, guard
+	return sessionCommand(config, session, cols, rows, true, extras)
+}
+
 // attachExtras are what one kind of client adds to a session's attach: a
 // script run before it, flags of the tmux client, and tmux commands run after
 // the rest.
 type attachExtras struct {
 	pre, clientFlags, tail string
+	pane, guard            string
 }
 
 // tmuxClass sorts the instance's tmux for the GUI's attach: all (3.4 and
@@ -106,7 +115,7 @@ func guiAttach(images bool) attachExtras {
 		passthrough = `set -- \; set -w allow-passthrough "$__fleet_tc" \; set-hook after-new-window "set -w allow-passthrough $__fleet_tc"`
 	}
 	return attachExtras{
-		pre: tmuxClass + `__fleet_tf=; set --; case "$__fleet_tc" in all|on) __fleet_tf='-T RGB'; ` + passthrough + ` ;; rgb) __fleet_tf='-T RGB' ;; esac; `,
+		pre:         tmuxClass + `__fleet_tf=; set --; case "$__fleet_tc" in all|on) __fleet_tf='-T RGB'; ` + passthrough + ` ;; rgb) __fleet_tf='-T RGB' ;; esac; `,
 		clientFlags: ` $__fleet_tf`,
 		tail:        ` "$@"`,
 	}
@@ -235,8 +244,16 @@ func sessionCommand(config *configutil.Config, session string, cols, rows int, n
 		` \; bind -T copy-mode-vi MouseDragEnd1Pane send-keys -X copy-selection` +
 		` \; unbind -n MouseDown2Pane`
 	clipboardFeatures := ` \; set -as terminal-features ',*:clipboard'`
-	inner := setup + tmuxEnsureInstalled + sizefix + sshAgentFix + hookClear + extras.pre +
-		`exec tmux -u` + extras.clientFlags + ` new-session -A -s ` + shQuote(session) + tmuxSize + ` \; set -g mouse on` + clipboardConf + mouseBindings + detachKeys + tabBarConf + statusConf + modeConf + sessionKeys + resizeHook + clipboardFeatures + extras.tail
+	install := tmuxEnsureInstalled
+	attach := ` new-session -A -s ` + shQuote(session) + tmuxSize
+	guard := ""
+	if extras.pane != "" {
+		install = ""
+		attach = ` attach-session -t ` + shQuote(extras.pane)
+		guard = "(" + extras.guard + ") || exit 74; "
+	}
+	inner := setup + install + sizefix + sshAgentFix + hookClear + extras.pre + guard +
+		`exec tmux -u` + extras.clientFlags + attach + ` \; set -g mouse on` + clipboardConf + mouseBindings + detachKeys + tabBarConf + statusConf + modeConf + sessionKeys + resizeHook + clipboardFeatures + extras.tail
 	return []string{"sh", "-c", inner}
 }
 

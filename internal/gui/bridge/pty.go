@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
+	"github.com/BenjaminBenetti/fleet-man/internal/claudequestion"
 	"github.com/BenjaminBenetti/fleet-man/internal/configutil"
 	"github.com/BenjaminBenetti/fleet-man/internal/execstream"
 	"github.com/BenjaminBenetti/fleet-man/internal/fleetclient"
@@ -70,6 +71,11 @@ type ptyParams struct {
 	// Session is the tmux session to attach; empty is a plain shell, which
 	// ends with its terminal.
 	Session string `json:"session"`
+	// A workflow question attaches only to its original container and pane.
+	Pane        string `json:"pane"`
+	ContainerID string `json:"containerId"`
+	QuestionID  string `json:"questionId"`
+	RunID       string `json:"runId"`
 	// Command runs in place of a shell.
 	Command []string `json:"command"`
 	Size    ptySize  `json:"size"`
@@ -89,6 +95,9 @@ func (b *Bridge) ptyAttach(c *Call, raw json.RawMessage) error {
 	hangUps := b.hangUps(p.instanceRef)
 	remote, isRemote := fleetclient.CurrentRemote()
 	for {
+		if p.QuestionID != "" && !b.questionContainer(p) {
+			return c.Emit(map[string]any{"exit": ptyExit{Code: 74}})
+		}
 		argv, err := b.shellArgv(c.ctx, p, size)
 		if err != nil {
 			return err
@@ -115,6 +124,17 @@ func (b *Bridge) ptyAttach(c *Call, raw json.RawMessage) error {
 	}
 }
 
+func (b *Bridge) questionContainer(p ptyParams) bool {
+	for _, inst := range fleetNamed(b.link.lastState(), p.Fleet).GetInstances() {
+		if inst.GetName() == p.Instance {
+			return inst.GetStatus() == fleetgrpc.InstanceStatus_INSTANCE_STATUS_RUNNING &&
+				p.ContainerID != "" && inst.GetContainerId() == p.ContainerID &&
+				p.RunID != "" && inst.GetWorkflowRun() == p.RunID
+		}
+	}
+	return false
+}
+
 func (b *Bridge) shellArgv(ctx context.Context, p ptyParams, size ptySize) ([]string, error) {
 	if len(p.Command) > 0 {
 		return announced(p.Command), nil
@@ -124,6 +144,13 @@ func (b *Bridge) shellArgv(ctx context.Context, p ptyParams, size ptySize) ([]st
 		return nil, err
 	}
 	conf := protoconv.ConfigFromProto(cfg, configutil.DefaultConfig())
+	if p.QuestionID != "" {
+		if p.Pane == "" || p.Session == "" {
+			return nil, errors.New("question terminal is missing its session or pane")
+		}
+		guard := claudequestion.TargetScript(p.Session, p.Pane, p.QuestionID)
+		return announced(tui.ShellCommandForGUIPane(conf, p.Session, p.Pane, guard, int(size.Cols), int(size.Rows), p.Images)), nil
+	}
 	if p.Session == "" {
 		return announced(tui.FreshShellCommand(conf)), nil
 	}
