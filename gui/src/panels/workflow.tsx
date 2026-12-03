@@ -274,7 +274,7 @@ export function WorkflowPanel({ params, api }: IDockviewPanelProps<{ fleet: stri
   const decisionFor = (stage: string): string | undefined => {
     const draft = live.current.draft;
     if (wf.isNotify(draft.stages[stage])) {
-      setHint({ text: notifyDecides(stage), bad: true });
+      setHint({ text: wf.notifyDecides(stage), bad: true });
       return undefined;
     }
     if (Object.keys(draft.stages[stage]!.routes).length) {
@@ -323,7 +323,7 @@ export function WorkflowPanel({ params, api }: IDockviewPanelProps<{ fleet: stri
   const placeDecision = (at?: XY, stage?: string) => {
     const draft = live.current.draft;
     if (stage) {
-      if (wf.isNotify(draft.stages[stage])) return setHint({ text: notifyDecides(stage), bad: true });
+      if (wf.isNotify(draft.stages[stage])) return setHint({ text: wf.notifyDecides(stage), bad: true });
       const have = wf.decisionAfter(draft, stage);
       if (have) return setSelected(have), setHint({ text: `${stage}'s result is decided by ${have}: add a case to it` });
       return void addDecisionOn(stage);
@@ -336,7 +336,7 @@ export function WorkflowPanel({ params, api }: IDockviewPanelProps<{ fleet: stri
   const addDecision = () => {
     const draft = live.current.draft;
     const free = undecided(draft);
-    if (selected && wf.isNotify(draft.stages[selected])) return setHint({ text: notifyDecides(selected), bad: true });
+    if (selected && wf.isNotify(draft.stages[selected])) return setHint({ text: wf.notifyDecides(selected), bad: true });
     if (selected && draft.stages[selected]) {
       const have = wf.decisionAfter(draft, selected);
       if (have) return setSelected(have), setHint({ text: `${selected}'s result is decided by ${have}: add a case to it` });
@@ -652,7 +652,7 @@ export function WorkflowPanel({ params, api }: IDockviewPanelProps<{ fleet: stri
                 const was = handle?.startsWith("case:") ? d.cases[handle.slice(5)] : undefined;
                 return was?.to === to || wf.forwardTargets(draft, from).includes(to) || back;
               }
-              if (draft.decisions[to]) return !loop;
+              if (draft.decisions[to]) return !loop && !wf.isNotify(draft.stages[from]);
               return loop ? wf.returnTargets(draft, from).includes(to) : wf.connectable(draft, from).includes(to) || wf.returnTargets(draft, from).includes(to);
             }}
             onConnect={connectTo}
@@ -710,7 +710,6 @@ export function WorkflowPanel({ params, api }: IDockviewPanelProps<{ fleet: stri
 
 const NONE: Record<string, XY> = {};
 
-const notifyDecides = (stage: string) => `${stage} notifies you: its result is only what it said, so nothing decides on it`;
 
 type Apply = (edit: (w: Workflow) => Workflow, done?: string | (() => string)) => boolean;
 
