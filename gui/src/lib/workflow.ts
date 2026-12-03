@@ -35,6 +35,8 @@ export function newStage(agent: string): WorkflowStage {
 /** A notify stage tells the user instead of running an agent
  * (internal/fleet/workflow_notify.go). */
 export const isNotify = (s: WorkflowStage | undefined): boolean => !!s?.notify;
+/** Why nothing decides on a notify stage's result. */
+export const notifyDecides = (stage: string) => `${stage} notifies you: its result is only what it said, so nothing decides on it`;
 export const MAX_MESSAGE = 1024;
 const PLACEHOLDER = /\{\{\s*([^{}\s.]+)((?:\.[^{}\s.]+)*)\s*\}\}/g;
 
@@ -357,7 +359,7 @@ export function decisionOf(w: Workflow, id: string): WorkflowDecision {
 
 /** Adds a decision on a stage's result, with no cases yet. */
 export function addDecision(w: Workflow, from: string): { workflow: Workflow; id: string } {
-  stageOf(w, from);
+  if (isNotify(stageOf(w, from))) throw new EditError(notifyDecides(from));
   const have = decisionAfter(w, from);
   if (have) throw new EditError(`${from}'s result is already decided by ${have}: add a case to it`);
   if (Object.keys(w.stages[from]!.routes).length) throw new EditError(`${from} has routes of its own: convert them to a decision`);
@@ -378,7 +380,7 @@ export function renameDecision(w: Workflow, from: string, to: string): Workflow 
 /** Moves a decision to another stage's result: cases that would run a stage
  * before it are kept but flagged by the daemon until they are changed. */
 export function setDecisionFrom(w: Workflow, id: string, from: string): Workflow {
-  stageOf(w, from);
+  if (isNotify(stageOf(w, from))) throw new EditError(notifyDecides(from));
   const other = decisionAfter(w, from);
   if (other && other !== id) throw new EditError(`${from}'s result is already decided by ${other}`);
   if (Object.keys(w.stages[from]!.routes).length) throw new EditError(`${from} has routes of its own: convert them to a decision`);

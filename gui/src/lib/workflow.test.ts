@@ -136,6 +136,14 @@ describe("notify stages", () => {
     expect(wf.messageProblem({ ...w.stages.tell!, notify: { message: "x".repeat(wf.MAX_MESSAGE + 1) } })).toMatch(/bytes/);
   });
 
+  it("is never decided on, however the decision is made", () => {
+    const w = wf.addNotify(review(), "tell");
+    expect(() => wf.addDecision(w, "tell")).toThrow(/nothing decides on it/);
+    const { workflow, id } = wf.addDecision(w, "combine");
+    expect(() => wf.setDecisionFrom(workflow, id, "tell")).toThrow(/tell notifies you/);
+    expect(wf.setDecisionFrom(workflow, id, "combine").decisions[id]!.from).toBe("combine");
+  });
+
   it("is kept by normalize and a run's definition, and nothing loops back from it", () => {
     const w = wf.addNotify(review(), "tell");
     expect(wf.normalize(w).stages.tell!.notify).toEqual({ message: "" });
