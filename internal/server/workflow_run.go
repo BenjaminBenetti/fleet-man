@@ -516,15 +516,14 @@ func (r *workflowRun) goBack(v *workflowVisit, key string, route fleet.WorkflowR
 		return
 	}
 	r.Returns[key]++
+	// What ran this round goes back. A stage that did not, one after the
+	// stage that decided, say, has nothing to hand over: its input is left out.
 	feedback := map[string]json.RawMessage{}
 	for k, ref := range r.Definition.Stages[route.ReturnTo].ReturnInputs {
 		src, _ := fleet.WorkflowSource(ref, "previous")
-		i, ok := r.Current[src]
-		if !ok || r.Visits[i].Status != "succeeded" {
-			r.fail(v, fmt.Errorf("return input %s unavailable", ref))
-			return
+		if i, ok := r.Current[src]; ok && r.Visits[i].Status == "succeeded" {
+			feedback[k] = r.Visits[i].Output
 		}
-		feedback[k] = r.Visits[i].Output
 	}
 	now := time.Now().UTC()
 	for id, i := range r.Current {

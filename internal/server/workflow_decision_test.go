@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -296,4 +297,71 @@ type snapshotStream struct {
 func (s *snapshotStream) Send(r *fleetgrpc.GetWorkflowRunReply) error {
 	s.buf = append(s.buf, r.GetRunJson()...)
 	return nil
+}
+
+// A return hands back what ran in its round: the first review's return
+// gives the plan that review only; the second's gives it both.
+func TestWorkflowReturnHandsBackWhatRan(t *testing.T) {
+	w, err := fleet.ParseWorkflow([]byte(`
+name: review
+entry_stage: plan
+stages:
+  plan:
+    agent: worker
+    inputs: {event: run.trigger_payload}
+    return_inputs: {qa: previous.qa.output, qa2: previous.qa2.output}
+  build:
+    agent: worker
+    inputs: {plan: stages.plan.output}
+  qa:
+    agent: worker
+    inputs: {build: stages.build.output}
+  qa2:
+    agent: worker
+    inputs: {qa: stages.qa.output}
+decisions:
+  next_step:
+    from: qa
+    field: next_step
+    cases:
+      issues: {return_to: plan, max_returns: 2, on_limit: needs_attention}
+      pass: {to: qa2}
+  next_step_2:
+    from: qa2
+    field: next_step
+    cases:
+      fail: {return_to: plan, max_returns: 2, on_limit: needs_attention}
+      pass: {finish: succeeded}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Validate([]fleet.Agent{sharedWorker}); err != nil {
+		t.Fatal(err)
+	}
+	r := &workflowRun{ID: "aabbccddeeff00112233aabb", Fleet: "alpha", Workflow: w.Name, Status: "running", Started: time.Now().UTC(), Round: 1, Payload: json.RawMessage(`{}`), Definition: w, Agents: map[string]fleet.Agent{"worker": sharedWorker}, Current: map[string]int{}, Returns: map[string]int32{}}
+	r.ready("", nil)
+	feedback := func(round int, want ...string) {
+		t.Helper()
+		v := current(t, r, "plan")
+		got := slices.Sorted(maps.Keys(v.Inputs))
+		if r.Status != "running" || v.Round != round || !reflect.DeepEqual(got, want) {
+			t.Fatalf("round %d plan: run %s %s, round %d, inputs %v, want %v", round, r.Status, r.Failure, v.Round, got, want)
+		}
+	}
+	r.published(current(t, r, "plan"), []byte(`{}`))
+	r.published(current(t, r, "build"), []byte(`{}`))
+	r.published(current(t, r, "qa"), []byte(`{"next_step":"issues","why":"tests fail"}`))
+	feedback(2, "event", "qa")
+	if got := string(current(t, r, "plan").Inputs["qa"]); got != `{"next_step":"issues","why":"tests fail"}` {
+		t.Fatalf("qa's feedback %s", got)
+	}
+	r.published(current(t, r, "plan"), []byte(`{}`))
+	r.published(current(t, r, "build"), []byte(`{}`))
+	r.published(current(t, r, "qa"), []byte(`{"next_step":"pass"}`))
+	r.published(current(t, r, "qa2"), []byte(`{"next_step":"fail","why":"slow"}`))
+	feedback(3, "event", "qa", "qa2")
+	if got := string(current(t, r, "plan").Inputs["qa2"]); got != `{"next_step":"fail","why":"slow"}` {
+		t.Fatalf("qa2's feedback %s", got)
+	}
 }

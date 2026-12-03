@@ -231,7 +231,7 @@ func (w Workflow) Validate(agents []Agent) error {
 			guards[to] = id
 		}
 	}
-	targets := map[string]bool{}
+	feeds := returnFeeds{}
 	for _, id := range slices.Sorted(maps.Keys(w.Stages)) {
 		st := w.Stages[id]
 		if !workflowID.MatchString(id) {
@@ -300,27 +300,44 @@ func (w Workflow) Validate(agents []Agent) error {
 			if !anc[r.ReturnTo] || id == r.ReturnTo || r.MaxReturns <= 0 || !workflowOutcome(r.OnLimit) {
 				return fmt.Errorf("stage %s: invalid bounded return route %s", id, key)
 			}
-			targets[r.ReturnTo] = true
-			for k, ref := range w.Stages[r.ReturnTo].ReturnInputs {
-				src, _ := WorkflowSource(ref, "previous")
-				if !anc[src] {
-					return fmt.Errorf("stage %s route %s: previous output for %s is unavailable", id, key, k)
-				}
-			}
+			feeds.add(r.ReturnTo, anc)
 		}
 	}
-	if err := w.validateDecisions(targets); err != nil {
+	if err := w.validateDecisions(feeds); err != nil {
 		return err
 	}
-	for id, st := range w.Stages {
-		if len(st.ReturnInputs) > 0 && !targets[id] {
+	for _, id := range slices.Sorted(maps.Keys(w.Stages)) {
+		st := w.Stages[id]
+		if len(st.ReturnInputs) == 0 {
+			continue
+		}
+		before, returned := feeds[id]
+		if !returned {
 			return fmt.Errorf("stage %s declares return_inputs without a return route", id)
+		}
+		for _, k := range slices.Sorted(maps.Keys(st.ReturnInputs)) {
+			if src, _ := WorkflowSource(st.ReturnInputs[k], "previous"); !before[src] {
+				return fmt.Errorf("stage %s return input %s: no return to %s comes after %s, so it would never be set", id, k, id, src)
+			}
 		}
 	}
 	return w.validateBranches()
 }
 
-func (w Workflow) validateDecisions(targets map[string]bool) error {
+// returnFeeds maps each stage a return goes back to onto the stages whose
+// results one of those returns can hand it: those that run before the stage
+// that decides it. A return hands over what ran in its round; a return input
+// whose stage did not is left out of that return.
+type returnFeeds map[string]map[string]bool
+
+func (f returnFeeds) add(target string, before map[string]bool) {
+	if f[target] == nil {
+		f[target] = map[string]bool{}
+	}
+	maps.Copy(f[target], before)
+}
+
+func (w Workflow) validateDecisions(feeds returnFeeds) error {
 	decided := map[string]string{}
 	for _, id := range slices.Sorted(maps.Keys(w.Decisions)) {
 		d := w.Decisions[id]
@@ -380,13 +397,7 @@ func (w Workflow) validateDecisions(targets map[string]bool) error {
 				if c.MaxReturns <= 0 || !workflowOutcome(c.OnLimit) {
 					return fmt.Errorf("decision %s case %s: a return needs a positive max_returns and an on_limit outcome", id, value)
 				}
-				targets[c.ReturnTo] = true
-				for k, ref := range w.Stages[c.ReturnTo].ReturnInputs {
-					src, _ := WorkflowSource(ref, "previous")
-					if !anc[src] {
-						return fmt.Errorf("decision %s case %s: previous output for %s is unavailable", id, value, k)
-					}
-				}
+				feeds.add(c.ReturnTo, anc)
 			}
 		}
 	}
