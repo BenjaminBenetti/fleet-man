@@ -96,7 +96,11 @@ func (e *workflowEditor) nextField() tea.Cmd {
 		e.input.Placeholder = availableInputName(e.draft.Stages[target], source)
 	}
 	if e.op == "add" && len(e.values) == 1 {
-		e.input.Placeholder = suggestedStageID(e.draft, e.values[0])
+		agent := e.values[0]
+		if agent == notifyChoice {
+			agent = "notify"
+		}
+		e.input.Placeholder = suggestedStageID(e.draft, agent)
 	}
 	if e.op == "rename" && len(e.values) == 1 {
 		f.initial = e.values[0]
@@ -130,7 +134,8 @@ func (p *fleetPage) updateWorkflowEditor(m *model, msg tea.Msg) tea.Cmd {
 			if value == "" && e.input.Placeholder != "" && field.choices == nil {
 				value = e.input.Placeholder
 			}
-			if value == "" {
+			// An empty message is the default one.
+			if value == "" && e.op != "message" {
 				e.message = "Enter a value for " + field.label
 				return nil
 			}
@@ -264,8 +269,15 @@ func (p *fleetPage) updateWorkflowEditor(m *model, msg tea.Msg) tea.Cmd {
 		if e.original != "" {
 			return p.openWorkflowHistory()
 		}
+	case "I":
+		e.draft.InstancePerStage = !e.draft.InstancePerStage
+		e.dirty = true
+		e.message = "A run creates one instance and runs every stage there, each in a session of its own"
+		if e.draft.InstancePerStage {
+			e.message = "Each stage runs in an instance of its own"
+		}
 	case "a":
-		return e.form("add", choose("Agent definition", agents), typed("New stage ID", ""))
+		return e.form("add", choose("Agent definition", append(agents, notifyChoice)), typed("New stage ID", ""))
 	case "n":
 		if e.original == "" {
 			return e.form("name", typed("Workflow name", e.draft.Name))
@@ -281,6 +293,16 @@ func (p *fleetPage) updateWorkflowEditor(m *model, msg tea.Msg) tea.Cmd {
 	default:
 		if pos < 0 {
 			return nil
+		}
+		if stage.Notify != nil {
+			switch key.String() {
+			case "m":
+				message := typed("Message: {{input}} or {{input.field}} quotes an input; empty says the run reached it", stage.Notify.Message)
+				return e.form("message", message)
+			case "g", "D", "r", "f":
+				e.message = e.selected + " notifies: it has no agent, and nothing decides on its result. m edits its message"
+				return nil
+			}
 		}
 		switch key.String() {
 		case "g":
@@ -360,6 +382,9 @@ func (e *workflowEditor) applyEdit() error {
 			return fmt.Errorf("stage %s already exists", id)
 		}
 		s = fleet.WorkflowStage{Agent: v[0], Inputs: map[string]string{}}
+		if v[0] == notifyChoice {
+			s = fleet.WorkflowStage{Inputs: map[string]string{}, Notify: &fleet.WorkflowNotify{}}
+		}
 		if len(e.draft.Stages) == 0 {
 			e.draft.EntryStage = id
 			s.Inputs["event"] = "run.trigger_payload"
@@ -367,6 +392,8 @@ func (e *workflowEditor) applyEdit() error {
 		e.selected = id
 	case "agent":
 		s.Agent = v[0]
+	case "message":
+		s.Notify = &fleet.WorkflowNotify{Message: v[0]}
 	case "connect", "payload", "previous":
 		var ref, k string
 		switch e.op {

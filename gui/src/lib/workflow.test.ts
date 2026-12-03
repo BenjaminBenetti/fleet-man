@@ -96,3 +96,54 @@ describe("workflow edits", () => {
     expect(wf.same(w, wf.setAgent(w, "code", "z"))).toBe(false);
   });
 });
+
+describe("where a workflow's stages run", () => {
+  it("shares one instance unless the definition says otherwise", () => {
+    expect(wf.emptyWorkflow("w").instancePerStage).toBe(false);
+    expect(wf.normalize({ name: "w" }).instancePerStage).toBe(false);
+    expect(wf.normalize({ name: "w", instancePerStage: true }).instancePerStage).toBe(true);
+    expect(wf.same(review(), { ...review(), instancePerStage: true })).toBe(false);
+  });
+
+  it("reads a run's frozen setting and each visit's session", () => {
+    const run: wf.Run = { id: "r", fleet: "f", workflow: "w", status: "running", started: "", round: 1, definition: { name: "w", entry_stage: "a", stages: { a: { agent: "x" } }, instance_per_stage: true } };
+    expect(wf.runWorkflow(run).instancePerStage).toBe(true);
+    expect(wf.runWorkflow({ ...run, definition: { ...run.definition, instance_per_stage: undefined } }).instancePerStage).toBe(false);
+    const visit: wf.Visit = { stage: "a", agent: "x", round: 2, instance: "wf-r", status: "running" };
+    expect(wf.visitSession(visit)).toBe("agent");
+    expect(wf.visitSession({ ...visit, session: "a-2" })).toBe("a-2");
+  });
+});
+
+describe("notify stages", () => {
+  it("adds one that reads the payload when it starts the workflow", () => {
+    const w = wf.addNotify(wf.emptyWorkflow("w"), wf.suggestedNotifyId(wf.emptyWorkflow("w")), "PR {{event.number}}");
+    expect(w.entryStage).toBe("notify");
+    expect(w.stages.notify).toMatchObject({ agent: "", inputs: { event: wf.PAYLOAD }, notify: { message: "PR {{event.number}}" } });
+    expect(wf.isNotify(w.stages.notify)).toBe(true);
+    expect(wf.suggestedNotifyId(w)).toBe("notify_2");
+  });
+
+  it("knows the inputs its message names, and those it lacks", () => {
+    expect(wf.placeholders("{{b.x}} and {{ a }} and {{b}} {{ broken")).toEqual(["a", "b"]);
+    let w = wf.addNotify(review(), "tell", "{{combine.summary}}");
+    expect(wf.messageProblem(w.stages.tell!)).toBe("{{combine}} names no input of this stage");
+    w = wf.connect(w, "combine", "tell").workflow;
+    expect(wf.messageProblem(w.stages.tell!)).toBe("");
+    // Renaming the input renames it in the message.
+    w = wf.renameInput(w, "tell", "combine", "result");
+    expect(w.stages.tell!.notify!.message).toBe("{{result.summary}}");
+    expect(wf.messageProblem({ ...w.stages.tell!, notify: { message: "x".repeat(wf.MAX_MESSAGE + 1) } })).toMatch(/bytes/);
+  });
+
+  it("is kept by normalize and a run's definition, and nothing loops back from it", () => {
+    const w = wf.addNotify(review(), "tell");
+    expect(wf.normalize(w).stages.tell!.notify).toEqual({ message: "" });
+    expect(wf.normalize(review()).stages.combine!.notify).toBeUndefined();
+    expect(wf.same(w, wf.setMessage(w, "tell", "hi"))).toBe(false);
+    expect(wf.returnTargets(wf.connect(w, "combine", "tell").workflow, "tell")).toEqual([]);
+    const run: wf.Run = { id: "r", fleet: "f", workflow: "w", status: "running", started: "", round: 1, definition: { name: "w", entry_stage: "tell", stages: { tell: { notify: { message: "hi" }, inputs: { e: wf.PAYLOAD } } } } };
+    expect(wf.runWorkflow(run).stages.tell).toMatchObject({ agent: "", notify: { message: "hi" } });
+    expect(wf.notificationId("r", { stage: "tell", round: 2 })).toBe("r/tell/2");
+  });
+});

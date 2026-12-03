@@ -311,3 +311,8 @@ body.popout .dv-groupview { border-radius: 0; border: 0; }
 .job-log { margin: 2px 8px 10px 28px; padding: 9px 12px; background: var(--sunken); border-radius: 9px; max-height: 260px; overflow: auto; }
 .log { flex: 1; overflow: auto; padding: 8px 14px 14px; background: var(--term-bg); }
 .status-url { min-width: 0; max-width: 320px; }
+
+/* The title bar's bell, with the workflow notifications not read yet. */
+.bell { position: relative; display: inline-grid; }
+.bell-count { position: absolute; top: -3px; right: -4px; min-width: 15px; height: 15px; padding: 0 4px; border-radius: 8px; background: var(--warning); color: var(--bg); font-size: 10px; font-weight: 600; line-height: 15px; text-align: center; pointer-events: none; }
+.tab-count { display: inline-block; min-width: 16px; margin-left: 6px; padding: 0 5px; border-radius: 8px; background: var(--warning); color: var(--bg); font-size: 10px; font-weight: 600; line-height: 16px; text-align: center; }

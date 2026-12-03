@@ -1,13 +1,14 @@
 // Opens each kind of panel with its title.
 import type { Ref } from "../lib/instance";
-import { openPanel, panelId, type OpenOptions } from "./dock";
+import { openPanel, panelId, type ActivityTab, type OpenOptions } from "./dock";
 
 let n = Date.now() % 100000;
 
 export const openExplorer = (o?: OpenOptions) => openPanel("explorer", {}, "Explorer", o);
 export const openDashboard = (o?: OpenOptions) => openPanel("dashboard", {}, "Dashboard", o);
 export const openInspector = (o?: OpenOptions) => openPanel("inspector", {}, "Inspector", o);
-export const openActivity = (o?: OpenOptions) => openPanel("activity", {}, "Activity", o);
+/** Opens the Activity panel; on its tab `tab`, when given. */
+export const openActivity = (o?: OpenOptions, tab?: ActivityTab) => openPanel("activity", tab ? { tab, at: ++n } : {}, "Activity", o);
 export const openPorts = (o?: OpenOptions) => openPanel("ports", {}, "Port forwards", o);
 export const openArmada = (o?: OpenOptions) => openPanel("armada", {}, "Armada", o);
 export const openSettings = (section?: string, o?: OpenOptions) => openPanel("settings", { section }, "Settings", o);

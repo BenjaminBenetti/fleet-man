@@ -23,12 +23,48 @@ export function sourceStage(source: string): { kind: "payload" | "stage" | "prev
 export const clone = <T>(v: T): T => structuredClone(v);
 
 export function emptyWorkflow(name = ""): Workflow {
-  return { name, entryStage: "", stages: {}, decisions: {} };
+  return { name, entryStage: "", stages: {}, decisions: {}, instancePerStage: false };
 }
 
 export function newStage(agent: string): WorkflowStage {
   return { agent, prompt: "", inputs: {}, returnInputs: {}, switchOn: "", routes: {} };
 }
+
+// ---- notify stages -----------------------------------------------------------------
+
+/** A notify stage tells the user instead of running an agent
+ * (internal/fleet/workflow_notify.go). */
+export const isNotify = (s: WorkflowStage | undefined): boolean => !!s?.notify;
+export const MAX_MESSAGE = 1024;
+const PLACEHOLDER = /\{\{\s*([^{}\s.]+)((?:\.[^{}\s.]+)*)\s*\}\}/g;
+
+/** The input names a message refers to, sorted, once each. */
+export function placeholders(message: string): string[] {
+  return [...new Set([...message.matchAll(PLACEHOLDER)].map((m) => m[1]!))].sort();
+}
+
+/** Why a notify stage's message would be refused, or "". */
+export function messageProblem(s: WorkflowStage): string {
+  const message = s.notify?.message ?? "";
+  const bytes = new TextEncoder().encode(message).length;
+  if (bytes > MAX_MESSAGE) return `${bytes} bytes: keep it to ${MAX_MESSAGE}`;
+  const stray = placeholders(message).filter((n) => !(n in s.inputs));
+  return stray.length ? `${stray.map((n) => `{{${n}}}`).join(", ")} ${stray.length === 1 ? "names no input" : "name no inputs"} of this stage` : "";
+}
+
+export function suggestedNotifyId(w: Workflow): string {
+  return unique("notify", taken(w));
+}
+
+/** Adds a notify stage; the first stage of a workflow reads the trigger
+ * payload, as an agent's does. */
+export function addNotify(w: Workflow, id: string, message = ""): Workflow {
+  const next = addStage(w, id, "");
+  next.stages[id]!.notify = { message };
+  return next;
+}
+
+export const setMessage = (w: Workflow, id: string, message: string) => edit(w, (n) => void (stageOf(n, id).notify = { message: message.trim() ? message : "" }));
 
 /** What a case does: run a stage, finish the run, or go back a bounded number
  * of times. */
@@ -115,8 +151,10 @@ export function connectable(w: Workflow, from: string): string[] {
   return stageOrder(w).filter((s) => s !== w.entryStage && !up.has(s));
 }
 
-/** The stages a decision of `from` may loop back to. */
+/** The stages a decision of `from` may loop back to; none from a notify
+ * stage, as nothing decides on its result. */
 export function returnTargets(w: Workflow, from: string): string[] {
+  if (isNotify(w.stages[from])) return [];
   const up = ancestors(w, from);
   return stageOrder(w).filter((s) => s !== from && up.has(s));
 }
@@ -220,6 +258,8 @@ export function renameInput(w: Workflow, stage: string, from: string, to: string
     const side = from in t.inputs ? t.inputs : t.returnInputs;
     side[key] = side[from]!;
     delete side[from];
+    // A notify stage's message says the input by its name.
+    if (t.notify) t.notify.message = t.notify.message.replace(PLACEHOLDER, (m, name: string, path: string) => (name === from ? `{{${key}${path}}}` : m));
   });
 }
 
@@ -476,30 +516,35 @@ export function normalize(w: Partial<Workflow>): Workflow {
           returnInputs: s.returnInputs ?? {},
           switchOn: s.switchOn ?? "",
           routes: Object.fromEntries(Object.entries(s.routes ?? {}).map(([v, r]) => [v, route(r)])),
+          ...(s.notify ? { notify: { message: s.notify.message ?? "" } } : {}),
         },
       ]),
     ),
     decisions: Object.fromEntries(
       Object.entries(w.decisions ?? {}).map(([id, d]) => [id, { from: d.from ?? "", field: d.field ?? "", cases: Object.fromEntries(Object.entries(d.cases ?? {}).map(([v, c]) => [v, kase(c)])) }]),
     ),
+    instancePerStage: w.instancePerStage ?? false,
   };
 }
 
 // ---- runs --------------------------------------------------------------------------
 
 interface RawStage {
-  agent: string;
+  agent?: string;
   prompt?: string;
   inputs?: Record<string, string>;
   return_inputs?: Record<string, string>;
   switch_on?: string;
   routes?: Record<string, { finish?: string; return_to?: string; max_returns?: number; on_limit?: string }>;
+  notify?: { message?: string };
 }
 
 export interface Visit {
   stage: string;
+  /** Empty for a notify stage's. */
   agent: string;
   round: number;
+  /** Empty for a notify stage's: it runs nowhere. */
   instance: string;
   status: "pending" | "creating" | "recovering" | "running" | "succeeded" | "failed" | "cancelled";
   started?: string;
@@ -512,6 +557,9 @@ export interface Visit {
   error?: string;
   waiting?: string;
   released?: boolean;
+  /** The visit's session group in the instance it shares with the run's
+   * other visits; without one the instance is its own and it runs in "agent". */
+  session?: string;
 }
 
 export interface Run {
@@ -525,7 +573,7 @@ export interface Run {
   finished?: string;
   round: number;
   trigger_payload?: unknown;
-  definition: { name: string; entry_stage: string; stages: Record<string, RawStage>; decisions?: Record<string, RawDecision> };
+  definition: { name: string; entry_stage: string; stages: Record<string, RawStage>; decisions?: Record<string, RawDecision>; instance_per_stage?: boolean };
   current?: Record<string, number>;
   returns?: Record<string, number>;
   visits?: Visit[];
@@ -534,7 +582,21 @@ export interface Run {
   pending_inputs?: Record<string, string[]>;
   /** Stages a decision ruled out this round. */
   skipped?: string[];
+  /** Its stages share one instance per deploy target. */
+  shared_instance?: boolean;
+  /** What its notify stages said, in order. */
+  notifications?: RunNotification[];
 }
+
+export interface RunNotification {
+  stage: string;
+  round: number;
+  message: string;
+  at: string;
+}
+
+/** The id the daemon gives a run's notification on Watch. */
+export const notificationId = (run: string, n: Pick<RunNotification, "stage" | "round">) => `${run}/${n.stage}/${n.round}`;
 
 interface RawDecision {
   from: string;
@@ -551,8 +613,9 @@ export function runWorkflow(r: Run): Workflow {
       Object.entries(r.definition.stages ?? {}).map(([id, s]) => [
         id,
         {
-          agent: s.agent,
+          agent: s.agent ?? "",
           prompt: s.prompt ?? "",
+          notify: s.notify && { message: s.notify.message ?? "" },
           inputs: s.inputs ?? {},
           returnInputs: s.return_inputs ?? {},
           switchOn: s.switch_on ?? "",
@@ -566,8 +629,12 @@ export function runWorkflow(r: Run): Workflow {
         { from: d.from, field: d.field, cases: Object.fromEntries(Object.entries(d.cases ?? {}).map(([v, c]) => [v, kase({ meaning: c.meaning, to: c.to, finish: c.finish, returnTo: c.return_to, maxReturns: c.max_returns, onLimit: c.on_limit })])) },
       ]),
     ),
+    instancePerStage: !!r.definition.instance_per_stage,
   });
 }
+
+/** The tmux session group a visit's agent runs in. */
+export const visitSession = (v: Visit): string => v.session || "agent";
 
 /** The case each decision took in a run's current round. */
 export function decided(r: Run): Record<string, string> {

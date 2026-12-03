@@ -1,6 +1,6 @@
 // The runs of a workflow: what each stage got, published and decided.
 import type { IDockviewPanelProps } from "dockview-react";
-import { Play, RefreshCw, RotateCcw, SquareTerminal, Workflow } from "lucide-react";
+import { Bell, Play, RefreshCw, RotateCcw, SquareTerminal, Workflow } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { bridge, errorText, rpc } from "../api/client";
 import type { Workflow as Definition, WorkflowRunSummary } from "../api/proto.gen";
@@ -12,6 +12,7 @@ import * as wf from "../lib/workflow";
 import { data, useData } from "../store/data";
 import { notify, openDialog } from "../store/ui";
 import { openRuns } from "../dock/open";
+import { markRunRead, useUnread } from "../store/notifications";
 import { Badge, Button, Callout, cx, Dot, Empty, Field, IconButton, Spinner, TextArea } from "../ui/basic";
 import { confirm, Dialog, Loading } from "../ui/overlay";
 import { WorkflowGraph } from "./workflowGraph";
@@ -69,6 +70,7 @@ export function AllRuns({ visible }: { visible: boolean }) {
   // Agents that start and stop are a run's that went on.
   const { runs, problem } = useRuns("", "", visible, useData((s) => s.automation));
   const listed = fleets && runs?.filter((r) => fleets[r.fleet]).slice(0, 200);
+  const unread = useUnreadByRun();
   return (
     <>
       {problem && <Callout tone="danger">{problem}</Callout>}
@@ -77,9 +79,10 @@ export function AllRuns({ visible }: { visible: boolean }) {
         const running = r.status === "running";
         const tone = TONE[r.status] ?? "neutral";
         return (
-          <div key={r.runId} className="activity-row is-clickable" onClick={() => openRuns(r.fleet, r.workflow, r.runId)}>
+          <div key={r.runId} className={cx("activity-row is-clickable", !!unread[r.runId] && "has-unread")} onClick={() => openRuns(r.fleet, r.workflow, r.runId)}>
             {running ? <Spinner size={12} /> : <Dot tone={tone} />}
             <span className="grow truncate">{r.workflow} <span className="faint">{r.fleet}</span></span>
+            <NotifiedBadge run={r} unread={unread[r.runId] ?? 0} />
             <span className={cx("truncate", tone === "danger" ? "tone-text-danger" : tone === "warning" ? "tone-text-warning" : "muted")} data-tip={r.failure || undefined}>{running ? r.stages?.join(", ") || "running" : r.failure || r.status.replace("_", " ")}</span>
             {(running || r.finished) && <span className="faint when-wide">{duration(r.started, r.finished || undefined)}</span>}
             <span className="faint" data-tip={new Date(r.started).toLocaleString()}>{ago(r.started)}</span>
@@ -88,6 +91,27 @@ export function AllRuns({ visible }: { visible: boolean }) {
       })}
       {listed?.length === 0 && <Empty icon={<Workflow size={20} />} title="No workflow runs yet">A run starts when a trigger fires, or by hand.</Empty>}
     </>
+  );
+}
+
+/** The notifications not read yet, by run. */
+function useUnreadByRun(): Record<string, number> {
+  const unread = useUnread();
+  return useMemo(() => {
+    const out: Record<string, number> = {};
+    for (const n of unread) out[n.runId] = (out[n.runId] ?? 0) + 1;
+    return out;
+  }, [unread]);
+}
+
+/** A bell on a run that notified: lit while one is not read yet. */
+function NotifiedBadge({ run, unread }: { run: WorkflowRunSummary; unread: number }) {
+  const n = Math.max(run.notifications ?? 0, unread);
+  if (!n) return null;
+  return (
+    <Badge tone={unread ? "warning" : "neutral"} className={cx("notified", unread > 0 && "is-unread")} title={unread ? `${unread} of its ${n === 1 ? "notification is" : `${n} notifications are`} not read` : `It notified ${n === 1 ? "once" : `${n} times`}`}>
+      <Bell size={11} /> {n}
+    </Badge>
   );
 }
 
@@ -137,6 +161,7 @@ export function RunsPanel({ params, api }: IDockviewPanelProps<{ fleet: string; 
     if (!picked && runs?.[0]) setPicked(runs[0].runId);
   }, [runs]);
   const id = picked ?? runs?.[0]?.runId;
+  const unread = useUnreadByRun();
   return (
     <div className="runs">
       <aside className="runs-list">
@@ -150,9 +175,10 @@ export function RunsPanel({ params, api }: IDockviewPanelProps<{ fleet: string; 
         {runs?.length === 0 && <p className="muted">No runs yet.</p>}
         {!runs && !problem && <Loading what="Loading…" />}
         {runs?.map((r) => (
-          <button key={r.runId} type="button" className={cx("run-row", id === r.runId && "is-on")} onClick={() => setPicked(r.runId)}>
+          <button key={r.runId} type="button" className={cx("run-row", id === r.runId && "is-on", !!unread[r.runId] && "has-unread")} onClick={() => setPicked(r.runId)}>
             <span className="row">
               <Badge tone={TONE[r.status] ?? "neutral"}>{r.status.replace("_", " ")}</Badge>
+              <NotifiedBadge run={r} unread={unread[r.runId] ?? 0} />
               <span className="spacer" />
               <span className="faint">{ago(r.started)}</span>
             </span>
@@ -196,6 +222,12 @@ function RunView({ fleet, id, visible, onStatus }: { fleet: string; id: string; 
     return out;
   }, [run, definition]);
   const decided = useMemo(() => (run ? wf.decided(run) : {}), [run]);
+  // What is on screen is read.
+  const said = run?.notifications?.length ?? 0;
+  const unread = useUnread().some((n) => n.runId === id);
+  useEffect(() => {
+    if (visible && unread) markRunRead(id);
+  }, [visible, unread, id]);
   if (problem && !run) return <Callout tone="danger">{problem}</Callout>;
   if (!run || !definition) return <Loading what="Loading…" />;
   const visits = (run.visits ?? []).filter((v) => !stage || v.stage === stage);
@@ -224,6 +256,7 @@ function RunView({ fleet, id, visible, onStatus }: { fleet: string; id: string; 
       {run.failure && <Callout tone="danger">{run.failure}</Callout>}
       <div className="run-graph"><WorkflowGraph workflow={definition} states={states} decided={decided} selected={stage} onSelect={setStage} /></div>
       <div className="run-detail selectable">
+        {said > 0 && <Notifications run={run} stage={stage} onStage={setStage} />}
         {running && Object.entries(run.pending_inputs ?? {}).map(([s, names]) => <p key={s} className="muted">{s} waiting for {[...names].sort().join(", ")}</p>)}
         {!stage && (run.skipped?.length ?? 0) > 0 && <p className="muted" data-skipped>Not taken this round: {[...run.skipped!].sort().join(", ")}</p>}
         {run.result !== undefined && !stage && <Json title="Result" value={run.result} open />}
@@ -239,6 +272,26 @@ function RunView({ fleet, id, visible, onStatus }: { fleet: string; id: string; 
 
 const runWorkflowOf = wf.runWorkflow;
 
+/** What the run's notify stages said, newest first; of one stage when it is
+ * picked. */
+function Notifications({ run, stage, onStage }: { run: wf.Run; stage?: string; onStage: (s: string) => void }) {
+  const list = (run.notifications ?? []).filter((n) => !stage || n.stage === stage).reverse();
+  if (!list.length) return null;
+  return (
+    <section className="run-notes" data-notifications>
+      <h4><Bell size={13} /> {list.length === 1 ? "Notification" : `${list.length} notifications`}</h4>
+      {list.map((n) => (
+        <div key={wf.notificationId(run.id, n)} className="run-note">
+          <span className="faint" data-tip={new Date(n.at).toLocaleString()}>{new Date(n.at).toLocaleTimeString()}</span>
+          <button type="button" className="link mono" onClick={() => onStage(n.stage)}>{n.stage}</button>
+          {n.round > 1 && <span className="faint">round {n.round}</span>}
+          <span className="grow wrap-text">{n.message}</span>
+        </div>
+      ))}
+    </section>
+  );
+}
+
 /** What a visit's choice led to, by the run's frozen definition. */
 function ledTo(w: Definition, v: wf.Visit): string {
   const id = wf.decisionAfter(w, v.stage);
@@ -247,6 +300,27 @@ function ledTo(w: Definition, v: wf.Visit): string {
 }
 
 function VisitCard({ fleet, v, w }: { fleet: string; v: wf.Visit; w: Definition }) {
+  if (!v.instance) return <NotifyVisit v={v} />;
+  return <AgentVisit fleet={fleet} v={v} w={w} />;
+}
+
+/** A notify stage's visit: what it said is its result. */
+function NotifyVisit({ v }: { v: wf.Visit }) {
+  const said = (v.output as { message?: string } | undefined)?.message;
+  return (
+    <section className="visit">
+      <div className="row">
+        <Badge tone={TONE[v.status] ?? "neutral"}>{v.status === "succeeded" ? "notified" : v.status}</Badge>
+        <b className="truncate">{v.stage}</b>
+        <span className="faint">round {v.round} · <Bell size={11} /> notify</span>
+      </div>
+      {said !== undefined && <p className="wrap-text">{said}</p>}
+      {v.inputs && Object.keys(v.inputs).length > 0 && <Json title="Inputs" value={v.inputs} />}
+    </section>
+  );
+}
+
+function AgentVisit({ fleet, v, w }: { fleet: string; v: wf.Visit; w: Definition }) {
   const there = data().state?.fleets[fleet]?.instances.some((i) => i.name === v.instance);
   const active = useActiveKey() === refKey({ fleet, instance: v.instance });
   const go = () => there && select({ kind: "instance", fleet, instance: v.instance });
@@ -258,10 +332,11 @@ function VisitCard({ fleet, v, w }: { fleet: string; v: wf.Visit; w: Definition 
         <span className="faint">round {v.round} · {v.agent}</span>
         <span className="spacer" />
         <span className="faint">{duration(v.started, v.finished)}</span>
-        {v.status === "running" && <Button size="sm" icon={<SquareTerminal size={13} />} onClick={() => openGroup({ fleet, instance: v.instance }, "agent", true)}>Terminal</Button>}
+        {v.status === "running" && <Button size="sm" icon={<SquareTerminal size={13} />} onClick={() => openGroup({ fleet, instance: v.instance }, wf.visitSession(v), true)}>Terminal</Button>}
       </div>
       <p className="faint row">
         {there ? <button type="button" className="link mono truncate" onClick={go}>{v.instance}</button> : <span className="mono truncate">{v.instance}{v.released && " (gone)"}</span>}
+        {v.session && <span className="mono faint truncate" data-tip="Its session in the instance the run's stages share">· {v.session}</span>}
         {v.decision && <Badge tone="accent">decided {v.decision}{ledTo(w, v)}</Badge>}
       </p>
       {v.error && <Callout tone="danger">{v.error}</Callout>}

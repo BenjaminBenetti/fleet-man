@@ -37,6 +37,10 @@ export interface Prefs {
   copyOnSelect: boolean;
   confirmClose: boolean;
   notifyAgents: boolean;
+  /** A desktop notification when a workflow's notify stage says something. */
+  notifyWorkflows: boolean;
+  /** The workflow notifications read, by id. */
+  seenNotifications: string[];
   nativeFrame: boolean;
   /** What a click on an instance does. */
   clickOpens: boolean;
@@ -83,6 +87,8 @@ export const DEFAULT_PREFS: Prefs = {
   copyOnSelect: false,
   confirmClose: false,
   notifyAgents: true,
+  notifyWorkflows: true,
+  seenNotifications: [],
   nativeFrame: false,
   clickOpens: false,
   layouts: [],

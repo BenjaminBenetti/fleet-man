@@ -11,13 +11,14 @@ import { armadaMenu } from "./actions/armada";
 import { commands } from "./commands";
 import { closePanels, switchDock, switchLayout } from "./dock/dock";
 import { currentLayout, saveLayoutAs, updateLayout } from "./actions/layouts";
-import { openActivity, openLocal, openSettings } from "./dock/open";
+import { openActivity, openLocal, openRuns, openSettings } from "./dock/open";
 import { Dock } from "./dock/Shell";
 import { pickTheme } from "./dialogs/themes";
 import { Overlays } from "./dialogs/overlays";
 import { data, onSwitch, useData, useFleets, type Conn } from "./store/data";
 import { notify, ui, usePref, useUI } from "./store/ui";
 import { useJobs } from "./store/jobs";
+import { arrived, markRead, useUnread } from "./store/notifications";
 import { Badge, Button, cx, Dot, IconButton, Spinner } from "./ui/basic";
 import { DialogHost, MenuHost, openMenu, Toaster } from "./ui/overlay";
 import { openPalette, Palette } from "./ui/Palette";
@@ -66,6 +67,7 @@ function startWatchers(): () => void {
       void chooseMachine();
     }
     if (s.runtime !== prev.runtime) announceAgents(s.runtime, prev.runtime);
+    if (s.notifications !== prev.notifications) announceNotifications(s.notifications, prev.notifications);
   });
   const off = onSwitch(() => {
     pruned = Date.now() + 5000;
@@ -116,6 +118,21 @@ function announceAgents(next: ReturnType<typeof data>["runtime"], prev: ReturnTy
       void host.window("focus");
       const at = key.indexOf("/");
       openInstance({ fleet: key.slice(0, at), instance: key.slice(at + 1) });
+    };
+  }
+}
+
+/** Tells the desktop what a workflow's notify stage said; a click shows its
+ * run. */
+function announceNotifications(next: ReturnType<typeof data>["notifications"], prev: ReturnType<typeof data>["notifications"]): void {
+  if (!ui().prefs.notifyWorkflows) return;
+  // Oldest first, as they happened.
+  for (const w of arrived(next, prev).reverse()) {
+    const n = new Notification(w.workflow, { body: w.message, tag: w.id });
+    n.onclick = () => {
+      void host.window("focus");
+      markRead([w.id]);
+      openRuns(w.fleet, w.workflow, w.runId);
     };
   }
 }
@@ -233,9 +250,18 @@ function MicBadge() {
   );
 }
 
+/** The bell: the workflow notifications not read yet, by count, then
+ * warnings and errors. It opens the Activity tab that shows them. */
 function Messages() {
   const n = useUI((s) => s.messages.filter((m) => m.level === "error" || m.level === "warning").length);
-  return <IconButton tip={n ? `${n} warnings and errors` : "Messages"} icon={<Bell size={15} />} active={n > 0} onClick={() => openActivity()} />;
+  const unread = useUnread().length;
+  const tip = [unread && `${unread} workflow ${unread === 1 ? "notification" : "notifications"}`, n && `${n} warnings and errors`].filter(Boolean).join(", ") || "Messages";
+  return (
+    <span className="bell">
+      <IconButton tip={tip} icon={<Bell size={15} />} active={unread + n > 0} onClick={() => openActivity(undefined, unread ? "runs" : n ? "messages" : undefined)} />
+      {unread > 0 && <span className="bell-count" data-notifications>{unread > 99 ? "99+" : unread}</span>}
+    </span>
+  );
 }
 
 // ---- banners ---------------------------------------------------------------------

@@ -10,6 +10,7 @@ export type Payload =
   | { kind: "order"; list: string; name: string }
   | { kind: "agent"; fleet: string; name: string }
   | { kind: "decision"; fleet: string }
+  | { kind: "notify"; fleet: string }
   | { kind: "color"; color: string };
 
 let current: Payload | undefined;

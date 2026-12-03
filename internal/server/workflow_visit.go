@@ -30,17 +30,51 @@ type workflowObservation struct {
 	err   error
 }
 
+// visitShare is what a visit in a shared instance knows of the run's other
+// visits there, read before the visits advance concurrently.
+type visitShare struct {
+	// creator creates the instance, or recovers it, for every visit there:
+	// the first unfinished one. The others wait for it.
+	creator bool
+	// launched: a visit ran there, so the instance is not created again.
+	launched bool
+}
+
 func (s *service) advanceWorkflow(r *workflowRun) (bool, error) {
+	if err := s.notifyStages(r); err != nil {
+		return false, err
+	}
 	st, err := state.Load()
 	if err != nil {
 		return false, err
 	}
+	launched := map[string]bool{}
+	for _, v := range r.Visits {
+		if v.Session != "" && v.Launched != nil {
+			launched[v.Instance] = true
+		}
+	}
 	observations := make(chan workflowObservation, len(r.Visits))
 	count := 0
+	creators := map[string]bool{}
 	for i, v := range r.Visits {
-		inst := findInstance(st, r.Fleet, v.Instance)
-		if v.Released && (inst == nil || inst.WorkflowRun != r.ID) {
+		if v.Instance == "" {
+			// A notify stage's, done above.
 			continue
+		}
+		inst := findInstance(st, r.Fleet, v.Instance)
+		owned := inst != nil && inst.WorkflowRun == r.ID
+		if v.Released && !owned {
+			continue
+		}
+		// A finished visit's session ends while the run goes on; the instance
+		// goes with the run, below.
+		if v.Session != "" && v.Finished != nil && owned && (v.Released || r.Status != "running") {
+			continue
+		}
+		share := visitShare{launched: launched[v.Instance], creator: v.Session != "" && v.Finished == nil && !creators[v.Instance]}
+		if share.creator {
+			creators[v.Instance] = true
 		}
 		item := workflowObservation{index: i, visit: *v}
 		count++
@@ -54,17 +88,38 @@ func (s *service) advanceWorkflow(r *workflowRun) (bool, error) {
 			}
 			if item.visit.Finished != nil {
 				switch {
-				case inst == nil || inst.WorkflowRun != r.ID:
+				case !owned:
 					s.limiter().release(r.Fleet + "/" + item.visit.Instance)
 					item.visit.Released = true
+				case item.visit.Session != "":
+					if item.err = s.stopVisitSession(inst, &item.visit); item.err == nil {
+						item.visit.Released = true
+					}
 				case inst.Status != fleet.StatusDeleting || !s.jobs.destroyingInstance(r.Fleet, inst.Name):
 					item.err = reapAutomationInstance(s, r.Fleet, item.visit.Instance)
 				}
 			} else {
-				item.err = s.advanceVisit(r, &item.visit, inst)
+				item.err = s.advanceVisit(r, &item.visit, inst, share)
 			}
 			observations <- item
 		}()
+	}
+	// Once the run is over, its shared instances go; their visits are released
+	// above when the instance is.
+	reaping := 0
+	if r.Status != "running" {
+		for _, name := range r.sharedInstances() {
+			inst := findInstance(st, r.Fleet, name)
+			if inst == nil || inst.WorkflowRun != r.ID {
+				continue
+			}
+			reaping++
+			if inst.Status != fleet.StatusDeleting || !s.jobs.destroyingInstance(r.Fleet, name) {
+				if err := reapAutomationInstance(s, r.Fleet, name); err != nil {
+					flog.Warn("workflow instance cleanup failed", "instance", name, "err", err)
+				}
+			}
+		}
 	}
 	for range count {
 		obs := <-observations
@@ -91,18 +146,29 @@ func (s *service) advanceWorkflow(r *workflowRun) (bool, error) {
 			return false, err
 		}
 	}
-	return r.Status != "running" && count == 0, nil
+	return r.Status != "running" && count == 0 && reaping == 0, nil
 }
 
-func (s *service) advanceVisit(r *workflowRun, v *workflowVisit, inst *fleet.Instance) error {
+func (s *service) advanceVisit(r *workflowRun, v *workflowVisit, inst *fleet.Instance, share visitShare) error {
 	elapsed := time.Since(v.Started)
 	if workflowStageTimeout > 0 && elapsed >= workflowStageTimeout {
 		return fmt.Errorf("stage deadline exceeded after %s", workflowStageTimeout)
 	}
+	if v.Session != "" {
+		// Work done in a shared instance is not redone in another one.
+		if inst == nil && share.launched {
+			return fmt.Errorf("the run's instance %s is gone", v.Instance)
+		}
+		owned := inst != nil && inst.WorkflowRun == r.ID
+		if !share.creator && (inst == nil || owned && (inst.Status == fleet.StatusDeleting || inst.Status == fleet.StatusFailed && interruptedCreate(inst))) {
+			v.Waiting = "waiting for the run's instance " + v.Instance
+			return nil
+		}
+	}
 	// The daemon marks unfinished provisioning jobs failed on startup. No stage
 	// command could have run while the instance was creating. Journal the retry
 	// before clearing its partial resources; restart will resume the same visit.
-	if inst != nil && inst.WorkflowRun == r.ID && inst.Status == fleet.StatusFailed && interruptedCreate(inst) && v.Launched == nil {
+	if inst != nil && inst.WorkflowRun == r.ID && inst.Status == fleet.StatusFailed && interruptedCreate(inst) && v.Launched == nil && !share.launched {
 		if v.Status != "recovering" {
 			v.Status = "recovering"
 			v.Waiting = "recovering interrupted provisioning"
@@ -165,7 +231,7 @@ func (s *service) advanceVisit(r *workflowRun, v *workflowVisit, inst *fleet.Ins
 		return nil
 	}
 	dir := workflowVisitDir(v)
-	session := tui.ResolveSessionName(inst.Name, "agent")
+	session := workflowVisitSession(v)
 	// Check the result after observing process exit to close the race between
 	// the initial file check and publication immediately before exit.
 	probe := fmt.Sprintf(`if [ -f %[1]s/output.json ]; then printf 'RESULT '; head -c 1048577 %[1]s/output.json
@@ -237,12 +303,41 @@ func (s *service) createWorkflowInstance(r *workflowRun, v *workflowVisit) (stri
 	return "", err
 }
 
-func workflowVisitDir(v *workflowVisit) string { return "/tmp/fleet-workflow-" + v.Instance }
+// workflowVisitDir holds a visit's inputs, context and result in its instance.
+func workflowVisitDir(v *workflowVisit) string {
+	if v.Session == "" {
+		return "/tmp/fleet-workflow-" + v.Instance
+	}
+	return "/tmp/fleet-workflow-" + v.Instance + "-" + v.Session
+}
+
+// workflowVisitSession is the tmux session a visit's agent runs in.
+func workflowVisitSession(v *workflowVisit) string {
+	if v.Session == "" {
+		return tui.ResolveSessionName(v.Instance, "agent")
+	}
+	return tui.ResolveSessionName(v.Instance, v.Session)
+}
+
+// stopVisitSession ends a finished visit's session in the instance it shares
+// with the rest of the run, and with it its agent: one that published waits
+// for input there, and one the run went back past may still be at work.
+func (s *service) stopVisitSession(inst *fleet.Instance, v *workflowVisit) error {
+	if inst.Status != fleet.StatusRunning || inst.ContainerID == "" {
+		// No session runs in an instance that is not running.
+		return nil
+	}
+	script := fmt.Sprintf("tmux kill-session -t =%s 2>/dev/null; true", dotfiles.ShQuote(workflowVisitSession(v)))
+	if out, err := s.hub.backendFor(inst).RunScript(inst.ContainerID, script); err != nil {
+		return fmt.Errorf("end session %s: %w: %s", v.Session, err, strings.TrimSpace(out))
+	}
+	return nil
+}
 
 func (s *service) launchWorkflowVisit(r *workflowRun, v *workflowVisit, inst *fleet.Instance) error {
 	b := s.hub.backendFor(inst)
 	dir := workflowVisitDir(v)
-	session := tui.ResolveSessionName(inst.Name, "agent")
+	session := workflowVisitSession(v)
 	prepare := fmt.Sprintf("umask 077; mkdir -p %s && if [ -d %s/claimed ] || tmux has-session -t =%s 2>/dev/null; then printf 'claimed'; fi", dir, dir, session)
 	out, err := b.RunScript(inst.ContainerID, prepare)
 	if err != nil {

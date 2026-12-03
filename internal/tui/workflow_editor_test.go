@@ -230,3 +230,75 @@ func TestWorkflowStageNameSuggestions(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// The button and I switch between one instance for the run and one per stage.
+func TestWorkflowSingleInstanceToggle(t *testing.T) {
+	d := testWorkflowEditor(t, 118)
+	if d.e.draft.InstancePerStage {
+		t.Fatal("a workflow starts with an instance per stage")
+	}
+	d.click(d.at("[Single instance: on]", ""))
+	if !d.e.draft.InstancePerStage || !d.e.dirty || !strings.Contains(ansi.Strip(d.m.View()), "[Single instance: off]") {
+		t.Fatalf("after the click: per stage %v, dirty %v", d.e.draft.InstancePerStage, d.e.dirty)
+	}
+	if d.e.base.InstancePerStage {
+		t.Fatal("the saved definition changed before a save")
+	}
+	d.key("I")
+	if d.e.draft.InstancePerStage || !strings.Contains(ansi.Strip(d.m.View()), "[Single instance: on]") {
+		t.Fatal("I did not switch it back")
+	}
+}
+
+// A notify stage is added beside the agents, says what its message is, and
+// takes a message, empty or quoting an input; the agent and decision keys
+// leave it as it is.
+func TestWorkflowNotifyStageInTheEditor(t *testing.T) {
+	d := testWorkflowEditor(t, 118)
+	enter := func() { d.send(tea.KeyMsg{Type: tea.KeyEnter}) }
+	d.key("a")
+	for d.e.fields[0].choices[d.e.choice] != notifyChoice {
+		d.key("j")
+	}
+	enter()
+	if d.e.input.Placeholder != "notify" {
+		t.Fatalf("suggested ID %q", d.e.input.Placeholder)
+	}
+	enter()
+	s, ok := d.e.draft.Stages["notify"]
+	if !ok || s.Notify == nil || s.Agent != "" || d.e.selected != "notify" {
+		t.Fatalf("added %+v, selected %s", s, d.e.selected)
+	}
+	view := ansi.Strip(d.m.View())
+	for _, want := range []string{"✉ notify", "notify  ·  ✉ notify", "Message: (empty: says the run reached notify)", "m message"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("missing %q in\n%s", want, view)
+		}
+	}
+	d.key("m")
+	d.e.input.SetValue("Done: {{event.title}}")
+	enter()
+	if got := d.e.draft.Stages["notify"].Notify.Message; got != "Done: {{event.title}}" {
+		t.Fatalf("message %q", got)
+	}
+	d.key("m")
+	d.e.input.SetValue("")
+	enter()
+	if got := d.e.draft.Stages["notify"].Notify; got == nil || got.Message != "" || d.e.op != "" {
+		t.Fatalf("emptied: %+v, op %q, %s", got, d.e.op, d.e.message)
+	}
+	for _, k := range []string{"g", "D"} {
+		d.key(k)
+		if d.e.op != "" || d.e.draft.Stages["notify"].Agent != "" || len(d.e.draft.Decisions) != 0 || !strings.Contains(d.e.message, "notifies") {
+			t.Fatalf("%s on a notify stage: op %q, %s", k, d.e.op, d.e.message)
+		}
+	}
+}
+
+func TestWorkflowRunLinesShowNotifications(t *testing.T) {
+	lines, problem := workflowRunLines([]byte(`{"status":"succeeded","round":1,"notifications":[{"stage":"tell","round":1,"message":"PR 7 needs you"}],"visits":[{"stage":"tell","instance":"","status":"succeeded","round":1}]}`))
+	text := strings.Join(lines, "\n")
+	if problem != "" || !strings.Contains(text, "Notifications\n  ✉ tell (round 1): PR 7 needs you") || !strings.Contains(text, "  notify stage") {
+		t.Fatalf("%s\n%s", problem, text)
+	}
+}

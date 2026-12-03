@@ -15,8 +15,10 @@ import (
 // The persisted snapshots come from the state poller (disk re-Load) and job
 // writes, the runtime sidecar from the runtime pollers, the in-flight jobs
 // (ActiveJobs) from the job manager, the Kubernetes connections
-// (KubeClusters) from the kube manager, and the automation agents'
-// status (AutomationStatus) from the scheduler. The per-job Job* events and
+// (KubeClusters) from the kube manager, the automation agents' status
+// (AutomationStatus) from the scheduler, and the latest notifications of the
+// workflows' notify stages (WorkflowNotifications) from the runs. The per-job
+// Job* events and
 // reattach_job_ids are not used: a job's own stream carries its events.
 func (s *service) Watch(req *fleetgrpc.WatchRequest, stream grpc.ServerStreamingServer[fleetgrpc.Event]) error {
 	ctx := stream.Context()
@@ -65,6 +67,11 @@ func (s *service) Watch(req *fleetgrpc.WatchRequest, stream grpc.ServerStreaming
 			// automation view's agent rows say so from the start.
 			if h.automationStatus != nil {
 				sub.enqueueAutomationStatus(h.automationStatus)
+			}
+			// The latest workflow notifications: what a client has not told
+			// its user of yet, it learns of here.
+			if h.workflowNotes != nil {
+				sub.enqueueWorkflowNotifications(h.workflowNotes)
 			}
 		}
 		close(registered)
@@ -145,6 +152,11 @@ func (s *service) Watch(req *fleetgrpc.WatchRequest, stream grpc.ServerStreaming
 			}
 			if auto := sub.takeAutomationStatus(); auto != nil {
 				if err := stream.Send(&fleetgrpc.Event{Kind: &fleetgrpc.Event_AutomationStatus{AutomationStatus: auto}}); err != nil {
+					return err
+				}
+			}
+			if notes := sub.takeWorkflowNotifications(); notes != nil {
+				if err := stream.Send(&fleetgrpc.Event{Kind: &fleetgrpc.Event_WorkflowNotifications{WorkflowNotifications: notes}}); err != nil {
 					return err
 				}
 			}

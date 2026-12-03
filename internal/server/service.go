@@ -141,6 +141,9 @@ type service struct {
 	schedulerWake   chan struct{}
 	workflowMu      sync.Mutex
 	workflowWorkers map[string]bool
+	// workflowNotes are the latest notifications of the runs' notify stages,
+	// pushed on Watch (workflow_notify.go).
+	workflowNotes workflowNotes
 }
 
 // limiter is the service's automation limiter.

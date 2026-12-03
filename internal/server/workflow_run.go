@@ -44,6 +44,12 @@ type workflowRun struct {
 	Visits     []*workflowVisit       `json:"visits"`
 	Failure    string                 `json:"failure,omitempty"`
 	Result     json.RawMessage        `json:"result,omitempty"`
+	// SharedInstance runs every visit in one instance per deploy target, each
+	// in a session of its own (workflowVisit.Session). A run started before
+	// workflows shared instances has none: each visit has an instance.
+	SharedInstance bool `json:"shared_instance,omitempty"`
+	// Notifications are what its notify stages said, in order.
+	Notifications []workflowNotification `json:"notifications,omitempty"`
 }
 
 type workflowVisit struct {
@@ -62,6 +68,10 @@ type workflowVisit struct {
 	Error    string                     `json:"error,omitempty"`
 	Waiting  string                     `json:"waiting,omitempty"`
 	Released bool                       `json:"released,omitempty"`
+	// Session is the visit's tmux session group in the instance it shares with
+	// the run's other visits. Empty: the instance is the visit's own, and its
+	// agent runs in "agent". Released means its session was ended.
+	Session string `json:"session,omitempty"`
 }
 
 func workflowDir() string { return filepath.Join(state.FleetDir(), "automation", "workflows") }
@@ -139,8 +149,11 @@ func (s *service) startWorkflow(fleetName, name, trigger, prompt string, input [
 	if _, err := rand.Read(nonce[:]); err != nil {
 		return "", err
 	}
-	r := &workflowRun{ID: hex.EncodeToString(nonce[:]), Fleet: fleetName, Workflow: name, Trigger: trigger, Prompt: prompt, Status: "running", Started: time.Now().UTC(), Round: 1, Payload: input, Definition: w, Agents: map[string]fleet.Agent{}, Current: map[string]int{}, Returns: map[string]int32{}}
+	r := &workflowRun{ID: hex.EncodeToString(nonce[:]), Fleet: fleetName, Workflow: name, Trigger: trigger, Prompt: prompt, Status: "running", Started: time.Now().UTC(), Round: 1, Payload: input, Definition: w, Agents: map[string]fleet.Agent{}, Current: map[string]int{}, Returns: map[string]int32{}, SharedInstance: !w.InstancePerStage}
 	for _, stage := range w.Stages {
+		if stage.Notify != nil {
+			continue
+		}
 		a, _ := fleet.FindAgent(f.Settings.Agents, stage.Agent)
 		r.Agents[a.Name] = a
 	}
@@ -221,7 +234,7 @@ func (s *service) ListWorkflowRuns(_ context.Context, req *fleetgrpc.ListWorkflo
 }
 
 func (r *workflowRun) summary() *fleetgrpc.WorkflowRunSummary {
-	s := &fleetgrpc.WorkflowRunSummary{RunId: r.ID, Fleet: r.Fleet, Workflow: r.Workflow, Status: r.Status, Started: r.Started.Format(time.RFC3339Nano), Failure: r.Failure}
+	s := &fleetgrpc.WorkflowRunSummary{RunId: r.ID, Fleet: r.Fleet, Workflow: r.Workflow, Status: r.Status, Started: r.Started.Format(time.RFC3339Nano), Failure: r.Failure, Notifications: int32(len(r.Notifications))}
 	if r.Finished != nil {
 		s.Finished = r.Finished.Format(time.RFC3339Nano)
 		return s
@@ -272,9 +285,73 @@ func (r *workflowRun) ready(target string, feedback map[string]json.RawMessage) 
 			maps.Copy(inputs, feedback)
 		}
 		n := len(r.Visits)
-		r.Visits = append(r.Visits, &workflowVisit{Stage: id, Agent: stage.Agent, Round: r.Round, Instance: fmt.Sprintf("wf-%s-%d", r.ID, n+1), Status: "pending", Inputs: inputs, Started: time.Now().UTC()})
+		v := &workflowVisit{Stage: id, Agent: stage.Agent, Round: r.Round, Instance: fmt.Sprintf("wf-%s-%d", r.ID, n+1), Status: "pending", Inputs: inputs, Started: time.Now().UTC()}
+		if stage.Notify != nil {
+			// It runs nowhere: the run's actor does what it says (notifyStages).
+			v.Instance = ""
+		} else if r.SharedInstance {
+			// A stage runs once a round, so its session is the stage's that round.
+			v.Instance, v.Session = r.sharedInstance(stage.Agent), fmt.Sprintf("%s-%d", id, r.Round)
+		}
+		r.Visits = append(r.Visits, v)
 		r.Current[id] = n
 	}
+}
+
+// sharedInstance is the instance the run's visits by agent share: the one
+// already used on that agent's deploy target, else a new one, wf-<run> for the
+// first target and wf-<run>-t<k> for the k-th.
+func (r *workflowRun) sharedInstance(agent string) string {
+	target := r.Agents[agent].DeployTarget()
+	var names []string
+	for _, v := range r.Visits {
+		if v.Session == "" {
+			continue
+		}
+		if r.Agents[v.Agent].DeployTarget() == target {
+			return v.Instance
+		}
+		if !slices.Contains(names, v.Instance) {
+			names = append(names, v.Instance)
+		}
+	}
+	if len(names) == 0 {
+		return "wf-" + r.ID
+	}
+	return fmt.Sprintf("wf-%s-t%d", r.ID, len(names)+1)
+}
+
+// sharedInstances are the instances the run's visits share, in the order
+// they were first needed.
+func (r *workflowRun) sharedInstances() []string {
+	var names []string
+	for _, v := range r.Visits {
+		if v.Session != "" && !slices.Contains(names, v.Instance) {
+			names = append(names, v.Instance)
+		}
+	}
+	return names
+}
+
+// admitter is the visit whose create made a shared instance, and so holds its
+// slot on a cluster: the last one that created it, else its first visit.
+func (r *workflowRun) admitter(instance string) *workflowVisit {
+	var first, made *workflowVisit
+	for _, v := range r.Visits {
+		if v.Instance != instance {
+			continue
+		}
+		if first == nil {
+			first = v
+		}
+		if v.Created != nil {
+			made = v
+		}
+	}
+	if made != nil {
+		return made
+	}
+	return first
 }
 
 // decided is the case a decision took this round, if its stage published.
@@ -509,18 +586,28 @@ func (s *service) restoreWorkflows() {
 		return
 	}
 	var active []string
+	var notes []*fleetgrpc.WorkflowNotification
 	for _, id := range ids {
 		r, err := readWorkflowRun(id)
 		if err != nil {
 			flog.Warn("workflow journal unreadable", "run", id, "err", err)
 			continue
 		}
+		notes = append(notes, r.notes(r.Notifications)...)
 		needed := r.Status == "running"
 		for _, v := range r.Visits {
+			if v.Instance == "" {
+				// A notify stage's: it holds nothing.
+				continue
+			}
 			inst := findInstance(st, r.Fleet, v.Instance)
 			held := inst != nil && inst.WorkflowRun == r.ID
 			if !v.Released || held {
 				needed = true
+			}
+			// A shared instance holds one slot, its creator's.
+			if v.Session != "" && r.admitter(v.Instance) != v {
+				continue
 			}
 			if ag := r.Agents[v.Agent]; ag.Backend == fleet.BackendKubernetes {
 				created := v.Created
@@ -536,6 +623,7 @@ func (s *service) restoreWorkflows() {
 			active = append(active, id)
 		}
 	}
+	s.setWorkflowNotes(notes)
 	for _, id := range active {
 		s.trackWorkflow(id)
 	}

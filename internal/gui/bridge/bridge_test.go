@@ -355,6 +355,21 @@ func TestRuntimeSnapshotMergesDeltas(t *testing.T) {
 	}
 }
 
+// The workflow notifications reach every renderer, a later one too.
+func TestWorkflowNotificationsReachRenderers(t *testing.T) {
+	d := startDaemon(t)
+	b, url := startBridge(t)
+	c := dial(t, b, url)
+	d.events <- &fleetgrpc.Event{Kind: &fleetgrpc.Event_WorkflowNotifications{WorkflowNotifications: &fleetgrpc.WorkflowNotifications{
+		Notifications: []*fleetgrpc.WorkflowNotification{{Id: "r1/tell/1", Fleet: "alpha", Workflow: "triage", RunId: "r1", Stage: "tell", Round: 1, Message: "PR 7 needs you"}},
+	}}}
+	for _, got := range [][]byte{c.push("workflowNotifications", nil), dial(t, b, url).push("workflowNotifications", nil)} {
+		if !strings.Contains(string(got), `"runId":"r1"`) || !strings.Contains(string(got), "PR 7 needs you") {
+			t.Fatalf("pushed %s", got)
+		}
+	}
+}
+
 func TestRPCRelay(t *testing.T) {
 	startDaemon(t)
 	b, url := startBridge(t)
