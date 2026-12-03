@@ -43,7 +43,7 @@ func pollProjectSettings(ctx context.Context) {
 				const prefix = "Project settings sync: "
 				line := ""
 				if err != nil {
-					line = prefix + err.Error()
+					line = prefix + err.Error() + ". Back up local edits before removing this checkout."
 				}
 				state.ReplaceWarnLine(t.f.Name, t.i.Name, prefix, line)
 			})

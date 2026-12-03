@@ -66,12 +66,15 @@ type peer func(context.Context, ps.Request) (ps.Reply, error)
 func reconcile(ctx context.Context, dir, project string, checkpoint bool, call peer) error {
 	req := ps.Request{Project: project}
 	reply, err := call(ctx, req)
-	if err != nil {
-		return err
-	}
 	s := reply.Snapshot
-	if s == nil || !ps.ValidHash(s.Scope) {
-		return errTransport
+	if err == nil && (s == nil || !ps.ValidHash(s.Scope)) {
+		err = errTransport
+	}
+	if err != nil {
+		if checkpoint {
+			return fmt.Errorf("could not inspect checkout; no recovery copy made by this pass: %w", err)
+		}
+		return err
 	}
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err

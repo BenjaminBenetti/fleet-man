@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -14,6 +15,19 @@ import (
 	"github.com/BenjaminBenetti/fleet-man/internal/fleet"
 	ps "github.com/BenjaminBenetti/fleet-man/internal/projectsettings"
 )
+
+func TestBeforeRemovalReportsFailedInspection(t *testing.T) {
+	dir := t.TempDir()
+	call := func(context.Context, ps.Request) (ps.Reply, error) { return ps.Reply{}, ps.ErrScope }
+	err := reconcile(t.Context(), dir, "fixture", true, call)
+	if !errors.Is(err, ps.ErrScope) || !strings.Contains(err.Error(), "no recovery copy made") {
+		t.Fatalf("unexpected final sync warning: %v", err)
+	}
+	files, err := os.ReadDir(dir)
+	if err != nil || len(files) != 0 {
+		t.Fatal("failed inspection produced settings state", err)
+	}
+}
 
 func TestUnsupportedAndDisabledDoNoWork(t *testing.T) {
 	for _, typ := range []fleet.BackendType{fleet.BackendDevcontainer, fleet.BackendKubernetes, fleet.BackendCoder, fleet.BackendCodespaces} {

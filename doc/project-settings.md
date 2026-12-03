@@ -77,15 +77,58 @@ a new project when the legacy backing is empty or the original `{}` seed.
 A differing established revision holds the local file for reconciliation.
 
 A populated legacy backing predates project and declaration fingerprints.
-Fleet preserves its values in checkouts that used the link. Before importing
-them into a new scope, review one checkout's local document and its current
-declarations, including denials and unknown fields. Save any corrections
+When a fresh checkout has no local file, Fleet installs the current project
+revision, or `{}` for a new project. Its receipt lets subsequent edits reach
+new instances of that project. An existing link or regular file can already
+contain historical choices. Fleet preserves those bytes locally. Before
+importing them into a new scope, review one checkout's local document and
+its current declarations, including denials and unknown fields. Save any corrections
 and allow a pass. In that checkout's Git directory, rename the matching
 `fleet-project-settings-<root hash>.json.pending` file to the same name
 ending in `.json.reviewed`. The token selects those exact local bytes,
 legacy backing and scope.
 One selection seeds that project. Fresh siblings can then pull normally.
 Keep the old backing for recovery and any older clients.
+
+### When a change appears to be missing
+
+Before deleting the writer, check whether another running **new** instance
+of the same project receives the edit. In the GUI, Settings → Fleet daemon
+shows the connected daemon's version. Inside each checkout,
+`/usr/bin/fleet version` identifies the staged helper. Starting a stopped
+instance attempts to refresh it.
+
+From the configured workspace, `git rev-parse --show-prefix` gives its
+position within the checkout. At the Git root, compare `id -u` with
+`stat -c '%F %u' . .git .claude .claude/settings.local.json`. Check
+`git ls-files -- .claude/settings.local.json` for tracking and
+`git check-ignore -- .claude/settings.local.json` for exclusion.
+Report only entry types, ownership matches, and whether the root receipt
+and its review token exist. Keep settings, token contents and logs private.
+
+On v4.5.0, a populated backing can hold even a new checkout with a missing
+leaf. That checkout has no pending token until it has a regular local file.
+To start sharing on that version, choose one eligible checkout, save the
+reviewed settings there and follow the pending-token procedure above.
+
+Fleet reports ongoing holds as `Project settings sync:` warnings in the
+daemon's `~/.fleet/fleet.log`. Keep a private backup before deleting a
+checkout with a hold. A completed deletion removes the workspace and record
+even when the final settings pass fails. The delete result and the daemon log
+carry the warning. For an already deleted writer, look privately for
+`final project settings sync FLEET/INSTANCE:` with its actual names.
+
+* If the warning names a `.recovery` file, it contains the local document
+  from that pass. Keep a private copy and review it against the current
+  declarations and project revision, including any newer denials or reset.
+  In a fresh checkout that has acknowledged the revision, save the choices
+  you still intend at the Git root. For a checkout held on first contact,
+  use the review procedure above. Verify the result on a new sibling.
+* If inspection failed, for example because the helper was unreachable or
+  the declaration changed, that pass had no snapshot to save. Look for a
+  sibling that already received the edit or a private backup. The old backing
+  holds only historical choices. If the deleted checkout had the only copy,
+  Fleet cannot reconstruct those bytes.
 
 ### Nested workspaces
 
