@@ -23,7 +23,7 @@ export function sourceStage(source: string): { kind: "payload" | "stage" | "prev
 export const clone = <T>(v: T): T => structuredClone(v);
 
 export function emptyWorkflow(name = ""): Workflow {
-  return { name, entryStage: "", stages: {}, decisions: {} };
+  return { name, entryStage: "", stages: {}, decisions: {}, instancePerStage: false };
 }
 
 export function newStage(agent: string): WorkflowStage {
@@ -482,6 +482,7 @@ export function normalize(w: Partial<Workflow>): Workflow {
     decisions: Object.fromEntries(
       Object.entries(w.decisions ?? {}).map(([id, d]) => [id, { from: d.from ?? "", field: d.field ?? "", cases: Object.fromEntries(Object.entries(d.cases ?? {}).map(([v, c]) => [v, kase(c)])) }]),
     ),
+    instancePerStage: w.instancePerStage ?? false,
   };
 }
 
@@ -512,6 +513,9 @@ export interface Visit {
   error?: string;
   waiting?: string;
   released?: boolean;
+  /** The visit's session group in the instance it shares with the run's
+   * other visits; without one the instance is its own and it runs in "agent". */
+  session?: string;
 }
 
 export interface Run {
@@ -525,7 +529,7 @@ export interface Run {
   finished?: string;
   round: number;
   trigger_payload?: unknown;
-  definition: { name: string; entry_stage: string; stages: Record<string, RawStage>; decisions?: Record<string, RawDecision> };
+  definition: { name: string; entry_stage: string; stages: Record<string, RawStage>; decisions?: Record<string, RawDecision>; instance_per_stage?: boolean };
   current?: Record<string, number>;
   returns?: Record<string, number>;
   visits?: Visit[];
@@ -534,6 +538,8 @@ export interface Run {
   pending_inputs?: Record<string, string[]>;
   /** Stages a decision ruled out this round. */
   skipped?: string[];
+  /** Its stages share one instance per deploy target. */
+  shared_instance?: boolean;
 }
 
 interface RawDecision {
@@ -566,8 +572,12 @@ export function runWorkflow(r: Run): Workflow {
         { from: d.from, field: d.field, cases: Object.fromEntries(Object.entries(d.cases ?? {}).map(([v, c]) => [v, kase({ meaning: c.meaning, to: c.to, finish: c.finish, returnTo: c.return_to, maxReturns: c.max_returns, onLimit: c.on_limit })])) },
       ]),
     ),
+    instancePerStage: !!r.definition.instance_per_stage,
   });
 }
+
+/** The tmux session group a visit's agent runs in. */
+export const visitSession = (v: Visit): string => v.session || "agent";
 
 /** The case each decision took in a run's current round. */
 export function decided(r: Run): Record<string, string> {

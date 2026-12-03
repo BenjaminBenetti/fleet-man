@@ -32,7 +32,6 @@ export interface Row {
 }
 
 const toggleFleet = (name: string) => setPrefs({ collapsedFleets: { ...ui().prefs.collapsedFleets, [name]: !ui().prefs.collapsedFleets[name] } });
-export const toggleAutomation = (name: string) => setPrefs({ automationMode: { ...ui().prefs.automationMode, [name]: !ui().prefs.automationMode[name] } });
 
 export function toggleInstanceRow(r: Ref): void {
   const key = refKey(r);
@@ -225,7 +224,7 @@ function FleetRows({ fleet: f, open, selection }: { fleet: Fleet; open: boolean;
         {!auto && <span className="faint fleet-count">{running ? `${running}/${f.instances.length}` : f.instances.length}</span>}
         <span className="spacer" />
         <span className="row-actions" onClick={(e) => e.stopPropagation()}>
-          <IconButton size="sm" tip={auto ? "Show instances (m)" : "Show automations (m)"} active={auto} icon={<Zap size={13} />} onClick={() => toggleAutomation(f.name)} />
+          <IconButton size="sm" tip="Automation panel" icon={<Zap size={13} />} onClick={() => openAutomation(f.name)} />
           <IconButton size="sm" tip="Fleet settings (e)" icon={<Settings2 size={13} />} onClick={() => openFleet(f.name)} />
           <IconButton size="sm" tip={auto ? "Open the automation panel" : "New instance (a)"} icon={<Plus size={14} />} onClick={() => (auto ? openAutomation(f.name) : void newInstance(f.name))} />
         </span>

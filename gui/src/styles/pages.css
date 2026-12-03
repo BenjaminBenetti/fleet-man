@@ -155,6 +155,7 @@
 .workflow { display: flex; flex-direction: column; height: 100%; outline: none; container-type: inline-size; }
 .wf-tools { display: flex; align-items: center; gap: 4px; padding: 7px 10px; border-bottom: 1px solid var(--border-soft); }
 .wf-tools .badge { margin-right: 4px; }
+.wf-toggle { display: inline-flex; align-items: center; gap: 6px; margin-left: 8px; color: var(--muted); font-size: 12px; white-space: nowrap; cursor: pointer; }
 .workflow > .callout { margin: 8px 10px; }
 .wf-body { flex: 1; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / auto minmax(0, 1fr) auto; }
 .wf-palette { width: 158px; flex: none; padding: 10px; display: flex; flex-direction: column; gap: 5px; overflow: auto; border-right: 1px solid var(--border-soft); }

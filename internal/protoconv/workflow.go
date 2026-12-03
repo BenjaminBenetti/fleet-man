@@ -8,7 +8,7 @@ import (
 func WorkflowsToProto(in []fleet.Workflow) []*fleetgrpc.Workflow {
 	var out []*fleetgrpc.Workflow
 	for _, w := range in {
-		p := &fleetgrpc.Workflow{Name: w.Name, EntryStage: w.EntryStage, Stages: map[string]*fleetgrpc.WorkflowStage{}}
+		p := &fleetgrpc.Workflow{Name: w.Name, EntryStage: w.EntryStage, Stages: map[string]*fleetgrpc.WorkflowStage{}, InstancePerStage: w.InstancePerStage}
 		for id, s := range w.Stages {
 			st := &fleetgrpc.WorkflowStage{Agent: s.Agent, Prompt: s.Prompt, Inputs: s.Inputs, ReturnInputs: s.ReturnInputs, SwitchOn: s.SwitchOn}
 			for k, r := range s.Routes {
@@ -37,7 +37,7 @@ func WorkflowsToProto(in []fleet.Workflow) []*fleetgrpc.Workflow {
 func WorkflowsFromProto(in []*fleetgrpc.Workflow) []fleet.Workflow {
 	var out []fleet.Workflow
 	for _, p := range in {
-		w := fleet.Workflow{Name: p.GetName(), EntryStage: p.GetEntryStage(), Stages: map[string]fleet.WorkflowStage{}}
+		w := fleet.Workflow{Name: p.GetName(), EntryStage: p.GetEntryStage(), Stages: map[string]fleet.WorkflowStage{}, InstancePerStage: p.GetInstancePerStage()}
 		for id, st := range p.GetStages() {
 			s := fleet.WorkflowStage{Agent: st.GetAgent(), Prompt: st.GetPrompt(), Inputs: st.GetInputs(), ReturnInputs: st.GetReturnInputs(), SwitchOn: st.GetSwitchOn()}
 			for k, r := range st.GetRoutes() {

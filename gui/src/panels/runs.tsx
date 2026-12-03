@@ -258,10 +258,11 @@ function VisitCard({ fleet, v, w }: { fleet: string; v: wf.Visit; w: Definition 
         <span className="faint">round {v.round} · {v.agent}</span>
         <span className="spacer" />
         <span className="faint">{duration(v.started, v.finished)}</span>
-        {v.status === "running" && <Button size="sm" icon={<SquareTerminal size={13} />} onClick={() => openGroup({ fleet, instance: v.instance }, "agent", true)}>Terminal</Button>}
+        {v.status === "running" && <Button size="sm" icon={<SquareTerminal size={13} />} onClick={() => openGroup({ fleet, instance: v.instance }, wf.visitSession(v), true)}>Terminal</Button>}
       </div>
       <p className="faint row">
         {there ? <button type="button" className="link mono truncate" onClick={go}>{v.instance}</button> : <span className="mono truncate">{v.instance}{v.released && " (gone)"}</span>}
+        {v.session && <span className="mono faint truncate" data-tip="Its session in the instance the run's stages share">· {v.session}</span>}
         {v.decision && <Badge tone="accent">decided {v.decision}{ledTo(w, v)}</Badge>}
       </p>
       {v.error && <Callout tone="danger">{v.error}</Callout>}

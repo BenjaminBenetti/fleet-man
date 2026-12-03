@@ -7,10 +7,11 @@ import (
 	"github.com/BenjaminBenetti/fleet-man/internal/fleet"
 )
 
-// Every field of a workflow, its stages' instructions and its decisions'
-// cases crosses the wire and comes back the same.
+// Every field of a workflow, its stages' instructions, its decisions' cases
+// and whether its stages share an instance crosses the wire and comes back the
+// same.
 func TestWorkflowWireRoundTrip(t *testing.T) {
-	pinArity[fleet.Workflow](t, 4)
+	pinArity[fleet.Workflow](t, 5)
 	pinArity[fleet.WorkflowStage](t, 6)
 	pinArity[fleet.WorkflowRoute](t, 4)
 	pinArity[fleet.WorkflowDecision](t, 3)
@@ -27,12 +28,14 @@ func TestWorkflowWireRoundTrip(t *testing.T) {
 			"stop":  {Finish: "needs_attention"},
 			"again": {Meaning: "unsure", ReturnTo: "classify", MaxReturns: 3, OnLimit: "failed"},
 		}}},
-	}, {Name: "plain", EntryStage: "a", Stages: map[string]fleet.WorkflowStage{"a": {Agent: "x", Inputs: map[string]string{"e": "run.trigger_payload"}}}}}
+	}, {Name: "plain", EntryStage: "a", Stages: map[string]fleet.WorkflowStage{"a": {Agent: "x", Inputs: map[string]string{"e": "run.trigger_payload"}}}}, {
+		Name: "apart", EntryStage: "a", InstancePerStage: true, Stages: map[string]fleet.WorkflowStage{"a": {Agent: "x", Inputs: map[string]string{"e": "run.trigger_payload"}}},
+	}}
 	out := WorkflowsFromProto(WorkflowsToProto(in))
 	if !reflect.DeepEqual(in, out) {
 		t.Fatalf("round trip:\n%+v\n%+v", in, out)
 	}
-	if p := WorkflowsToProto(in[1:])[0]; p.GetDecisions() != nil || p.GetStages()["a"].GetPrompt() != "" {
+	if p := WorkflowsToProto(in[1:])[0]; p.GetDecisions() != nil || p.GetStages()["a"].GetPrompt() != "" || p.GetInstancePerStage() {
 		t.Fatalf("a plain workflow gained fields: %v", p)
 	}
 }

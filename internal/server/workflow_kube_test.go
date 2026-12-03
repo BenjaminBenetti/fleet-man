@@ -129,7 +129,7 @@ func TestWorkflowCreateDeadlineStartsAfterAdmission(t *testing.T) {
 	v.Started = time.Now().Add(-automationCreateTimeout - time.Second)
 	now := time.Now()
 	inst := &fleet.Instance{Name: v.Instance, CreatedAt: now, Status: fleet.StatusCreating, WorkflowRun: r.ID, Backend: fleet.BackendKubernetes}
-	if err := svc.advanceVisit(r, v, inst); err != nil {
+	if err := svc.advanceVisit(r, v, inst, visitShare{}); err != nil {
 		t.Fatalf("freshly admitted instance after queue wait: %v", err)
 	}
 }

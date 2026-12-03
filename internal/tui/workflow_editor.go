@@ -264,6 +264,13 @@ func (p *fleetPage) updateWorkflowEditor(m *model, msg tea.Msg) tea.Cmd {
 		if e.original != "" {
 			return p.openWorkflowHistory()
 		}
+	case "I":
+		e.draft.InstancePerStage = !e.draft.InstancePerStage
+		e.dirty = true
+		e.message = "A run creates one instance and runs every stage there, each in a session of its own"
+		if e.draft.InstancePerStage {
+			e.message = "Each stage runs in an instance of its own"
+		}
 	case "a":
 		return e.form("add", choose("Agent definition", agents), typed("New stage ID", ""))
 	case "n":

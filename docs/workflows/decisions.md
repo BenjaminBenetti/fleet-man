@@ -88,7 +88,7 @@ removed is removed with it; renaming a stage renames it in every case.
   string equal to one case's value.
 - **Exactly one case is taken.** A case that runs a stage starts that stage
   (once its other inputs are there). The stages of the other cases are
-  **skipped**: no instance is created for them and nothing waits for them. A
+  **skipped**: nothing starts for them and nothing waits for them. A
   stage that reads a skipped stage's result is skipped too.
 - A **finish** case ends the run with its outcome (`succeeded`,
   `needs_attention` or `failed`).

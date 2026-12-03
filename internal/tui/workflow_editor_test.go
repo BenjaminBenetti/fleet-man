@@ -230,3 +230,22 @@ func TestWorkflowStageNameSuggestions(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// The button and I switch between one instance for the run and one per stage.
+func TestWorkflowSingleInstanceToggle(t *testing.T) {
+	d := testWorkflowEditor(t, 118)
+	if d.e.draft.InstancePerStage {
+		t.Fatal("a workflow starts with an instance per stage")
+	}
+	d.click(d.at("[Single instance: on]", ""))
+	if !d.e.draft.InstancePerStage || !d.e.dirty || !strings.Contains(ansi.Strip(d.m.View()), "[Single instance: off]") {
+		t.Fatalf("after the click: per stage %v, dirty %v", d.e.draft.InstancePerStage, d.e.dirty)
+	}
+	if d.e.base.InstancePerStage {
+		t.Fatal("the saved definition changed before a save")
+	}
+	d.key("I")
+	if d.e.draft.InstancePerStage || !strings.Contains(ansi.Strip(d.m.View()), "[Single instance: on]") {
+		t.Fatal("I did not switch it back")
+	}
+}

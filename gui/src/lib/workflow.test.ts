@@ -96,3 +96,21 @@ describe("workflow edits", () => {
     expect(wf.same(w, wf.setAgent(w, "code", "z"))).toBe(false);
   });
 });
+
+describe("where a workflow's stages run", () => {
+  it("shares one instance unless the definition says otherwise", () => {
+    expect(wf.emptyWorkflow("w").instancePerStage).toBe(false);
+    expect(wf.normalize({ name: "w" }).instancePerStage).toBe(false);
+    expect(wf.normalize({ name: "w", instancePerStage: true }).instancePerStage).toBe(true);
+    expect(wf.same(review(), { ...review(), instancePerStage: true })).toBe(false);
+  });
+
+  it("reads a run's frozen setting and each visit's session", () => {
+    const run: wf.Run = { id: "r", fleet: "f", workflow: "w", status: "running", started: "", round: 1, definition: { name: "w", entry_stage: "a", stages: { a: { agent: "x" } }, instance_per_stage: true } };
+    expect(wf.runWorkflow(run).instancePerStage).toBe(true);
+    expect(wf.runWorkflow({ ...run, definition: { ...run.definition, instance_per_stage: undefined } }).instancePerStage).toBe(false);
+    const visit: wf.Visit = { stage: "a", agent: "x", round: 2, instance: "wf-r", status: "running" };
+    expect(wf.visitSession(visit)).toBe("agent");
+    expect(wf.visitSession({ ...visit, session: "a-2" })).toBe("a-2");
+  });
+});

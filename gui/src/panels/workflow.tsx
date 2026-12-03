@@ -14,11 +14,12 @@ import * as wf from "../lib/workflow";
 import * as wt from "../lib/workflowTriggers";
 import { useFleet } from "../store/data";
 import { hasDialog, notify, setPrefs, ui, usePref } from "../store/ui";
-import { Badge, Button, Callout, CommitInput, cx, Empty, Field, IconButton, Input, Select, TextArea } from "../ui/basic";
+import { Badge, Button, Callout, CommitInput, cx, Empty, Field, IconButton, Input, Select, TextArea, Toggle } from "../ui/basic";
 import { endDrag, startDrag } from "../ui/dnd";
 import { confirm, Dialog, openMenu, prompt, type MenuItem } from "../ui/overlay";
 import { openDialog } from "../store/ui";
 import { AgentDialog } from "./automation";
+import { SwitchRow } from "./fleet";
 import { startRun } from "./runs";
 import { WorkflowGraph, type EdgeInfo, type XY } from "./workflowGraph";
 import { WorkflowTriggers } from "./workflowTriggers";
@@ -532,6 +533,8 @@ export function WorkflowPanel({ params, api }: IDockviewPanelProps<{ fleet: stri
   const stray = wf.strayReturnInputs(draft);
   const nStages = Object.keys(draft.stages).length;
   const nDecisions = Object.keys(draft.decisions).length;
+  const single = !draft.instancePerStage;
+  const setSingle = (on: boolean) => apply((w) => ({ ...w, instancePerStage: !on }), on ? "Its stages share one instance" : "Each stage gets an instance of its own");
   return (
     <div ref={root} className="workflow" style={visible ? undefined : { display: "none" }} tabIndex={-1} onKeyDown={keys} inert={frozen}>
       <div className="wf-tools">
@@ -541,6 +544,10 @@ export function WorkflowPanel({ params, api }: IDockviewPanelProps<{ fleet: stri
         <IconButton size="sm" tip="Redo (Ctrl+Shift+Z)" icon={<Redo2 size={14} />} disabled={!future.length} onClick={redo} />
         <IconButton size="sm" tip="Arrange automatically" icon={<LayoutGrid size={14} />} onClick={() => setPrefs({ workflowPositions: { ...ui().prefs.workflowPositions, [posKey]: {} } })} />
         <IconButton size="sm" tip="Edit as YAML" icon={<Code2 size={14} />} onClick={() => openDialog((close) => <YamlDialog w={draft} fixedName={base?.name} onApply={(next) => (apply(() => next), setSelected(next.entryStage))} onClose={close} />)} />
+        <label className="wf-toggle" data-tip={single ? "A run creates one instance and runs every stage there, each in a session of its own" : "Each stage runs in an instance of its own"}>
+          <Toggle label="Single instance" checked={single} onChange={setSingle} />
+          Single instance
+        </label>
         <span className="spacer" />
         {dirty && <Badge tone="warning">unsaved</Badge>}
         {base && <Button size="sm" variant="ghost" icon={<History size={14} />} onClick={() => openRuns(f.name, base.name)}>Runs</Button>}
@@ -629,6 +636,12 @@ export function WorkflowPanel({ params, api }: IDockviewPanelProps<{ fleet: stri
               <Field label="Workflow name" hint={base ? "Triggers name it, so it stays" : undefined}>
                 <Input value={draft.name} disabled={!!base} placeholder="workflow-name" maxLength={1024} onValue={(v) => setDraft({ ...draft, name: v })} />
               </Field>
+              <SwitchRow
+                label="Single instance"
+                hint={single ? "A run creates one instance and every stage runs there, each in a session of its own: stages start without waiting for an instance and share its workspace, even those that run at the same time. Agents that run elsewhere, on another backend or cluster, share one there." : "Each stage gets an instance of its own, created when it starts and destroyed once it is done."}
+                checked={single}
+                onChange={setSingle}
+              />
               <p className="muted">{nStages === 1 ? "1 stage" : `${nStages} stages`}{nDecisions ? `, ${nDecisions === 1 ? "1 decision" : `${nDecisions} decisions`}` : ""}{draft.entryStage && `, starting with ${wf.starts(draft).join(", ")}`}. Select one to edit it.</p>
               <p className="faint">Drag from a stage's right edge to send its result on. Add a decision to run one of several stages depending on what the agent answers: click its “+ case” to add one, and drag each case's port to the stage it runs. Dropping on the empty canvas adds a stage or a decision.</p>
             </div>

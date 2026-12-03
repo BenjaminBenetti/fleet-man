@@ -110,9 +110,9 @@ func workflowRunLines(data []byte) ([]string, string) {
 		Result          json.RawMessage
 		Pending         map[string][]string `json:"pending_inputs"`
 		Visits          []struct {
-			Stage, Instance, Status, Error, Decision, Waiting string
-			Round                                             int
-			Output                                            json.RawMessage
+			Stage, Instance, Session, Status, Error, Decision, Waiting string
+			Round                                                      int
+			Output                                                     json.RawMessage
 		}
 	}
 	if err := json.Unmarshal(data, &r); err != nil {
@@ -129,7 +129,11 @@ func workflowRunLines(data []byte) ([]string, string) {
 		lines = append(lines, "Result", string(r.Result))
 	}
 	for _, v := range r.Visits {
-		lines = append(lines, fmt.Sprintf("Round %d   %s   %s", v.Round, v.Stage, v.Status), "  "+v.Instance)
+		where := "  " + v.Instance
+		if v.Session != "" {
+			where += "   session " + v.Session
+		}
+		lines = append(lines, fmt.Sprintf("Round %d   %s   %s", v.Round, v.Stage, v.Status), where)
 		for _, s := range []string{v.Error, v.Waiting, v.Decision, string(v.Output)} {
 			if s != "" {
 				lines = append(lines, "  "+s)

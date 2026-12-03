@@ -24,6 +24,12 @@ type Workflow struct {
 	EntryStage string                      `json:"entry_stage" yaml:"entry_stage"`
 	Stages     map[string]WorkflowStage    `json:"stages" yaml:"stages"`
 	Decisions  map[string]WorkflowDecision `json:"decisions,omitempty" yaml:"decisions,omitempty"`
+	// InstancePerStage gives each visit of a stage an instance of its own,
+	// created for it and destroyed once it is over. Unset, the default, a run
+	// creates one instance and runs every stage there, each in a tmux session
+	// of its own, so they share its workspace; agents that run somewhere else
+	// (another backend or cluster) share one instance there.
+	InstancePerStage bool `json:"instance_per_stage,omitempty" yaml:"instance_per_stage,omitempty"`
 }
 
 type WorkflowStage struct {

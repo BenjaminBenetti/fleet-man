@@ -264,6 +264,10 @@ message Workflow {
   map<string, WorkflowStage> stages = 3;
   // decisions route a run on a stage's result, keyed by an id no stage has.
   map<string, WorkflowDecision> decisions = 4;
+  // instance_per_stage gives each stage visit an instance of its own. Unset,
+  // a run's stages share one instance (one per deploy target), each in a
+  // tmux session of its own.
+  bool instance_per_stage = 5;
 }
 message WorkflowStage {
   string agent = 1;

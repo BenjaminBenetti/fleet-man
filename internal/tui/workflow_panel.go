@@ -110,7 +110,11 @@ func (e *workflowEditor) drawEditor(p *workflowPanel) {
 	if e.selected != "" {
 		buttons = append(buttons, workflowButton{"Decision", "D"}, workflowButton{"Stage actions", "M"})
 	}
-	buttons = append(buttons, workflowButton{"Save", "s"})
+	single := "Single instance: on"
+	if e.draft.InstancePerStage {
+		single = "Single instance: off"
+	}
+	buttons = append(buttons, workflowButton{single, "I"}, workflowButton{"Save", "s"})
 	if e.original != "" {
 		buttons = append(buttons, workflowButton{"Runs", "H"})
 	}
@@ -198,7 +202,7 @@ func (e *workflowEditor) drawEditor(p *workflowPanel) {
 	}
 	if len(p.lines)+1 < p.height {
 		p.line("")
-		p.hint("↑↓ stage   a add   c connect   D decision   M actions   s save   esc close")
+		p.hint("↑↓ stage   a add   c connect   D decision   M actions   I single instance   s save   esc close")
 	}
 }
 

@@ -1779,6 +1779,7 @@ export interface Workflow {
   entryStage: string;
   stages: Record<string, WorkflowStage>;
   decisions: Record<string, WorkflowDecision>;
+  instancePerStage: boolean;
 }
 
 export interface WorkflowCase {
