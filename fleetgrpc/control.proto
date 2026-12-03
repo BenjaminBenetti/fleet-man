@@ -270,6 +270,8 @@ message WorkflowRunSummary {
   // The stages at work, by name.
   repeated string stages = 7;
   string failure = 8;
+  // How many notifications its notify stages gave.
+  int32 notifications = 9;
 }
 message ListWorkflowRunsReply {
   repeated WorkflowRunSummary runs = 1;

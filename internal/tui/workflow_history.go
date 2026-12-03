@@ -109,7 +109,11 @@ func workflowRunLines(data []byte) ([]string, string) {
 		Round           int
 		Result          json.RawMessage
 		Pending         map[string][]string `json:"pending_inputs"`
-		Visits          []struct {
+		Notifications   []struct {
+			Stage, Message string
+			Round          int
+		}
+		Visits []struct {
 			Stage, Instance, Session, Status, Error, Decision, Waiting string
 			Round                                                      int
 			Output                                                     json.RawMessage
@@ -128,8 +132,17 @@ func workflowRunLines(data []byte) ([]string, string) {
 	if len(r.Result) > 0 {
 		lines = append(lines, "Result", string(r.Result))
 	}
+	if len(r.Notifications) > 0 {
+		lines = append(lines, "Notifications")
+		for _, n := range r.Notifications {
+			lines = append(lines, fmt.Sprintf("  ✉ %s (round %d): %s", n.Stage, n.Round, n.Message))
+		}
+	}
 	for _, v := range r.Visits {
 		where := "  " + v.Instance
+		if v.Instance == "" {
+			where = "  notify stage"
+		}
 		if v.Session != "" {
 			where += "   session " + v.Session
 		}
@@ -166,6 +179,9 @@ func (h workflowHistory) draw(p *workflowPanel) {
 		for i := start; i < len(h.runs) && len(p.lines) < p.height; i++ {
 			r := h.runs[i]
 			text := r.RunId + "  " + r.Status
+			if n := r.GetNotifications(); n > 0 {
+				text += fmt.Sprintf("  ✉ %d", n)
+			}
 			if i == h.selection {
 				text = selectedStyle.Render("› " + text)
 			}

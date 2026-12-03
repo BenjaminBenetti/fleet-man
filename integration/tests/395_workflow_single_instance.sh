@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# itest: k8s
 # Description: where workflow stages run — a run of a three-stage pipeline
 # creates one instance (wf-<run>) and runs every stage there in a tmux session
 # of its own (plan-1, build-1, check-1), so each stage finds the files the ones
@@ -45,7 +46,11 @@ EOF
 # first, so the test can look at the instance while the run is still going.
 GO_FILE=/tmp/fleet-itest-395-go
 agent_cmd='d=$(basename "$(dirname "$FLEET_WORKFLOW_OUTPUT")"); case "$d" in *-check-*) while [ ! -e '"${GO_FILE}"' ]; do sleep 1; done;; esac; echo "$d" >> stages.log; printf "{\"seen\":%s,\"host\":\"%s\"}" "$(wc -l < stages.log)" "$(hostname)" > "$FLEET_WORKFLOW_OUTPUT.tmp" && mv "$FLEET_WORKFLOW_OUTPUT.tmp" "$FLEET_WORKFLOW_OUTPUT"; exec sleep 600'
-out=$("${FLEET_BIN}" agent create "${FLEET}" worker --backend devcontainer --command "${agent_cmd}" 2>&1) \
+target=(--backend devcontainer)
+if itest_backend_is kubernetes; then
+  target=(--cluster "$(_be_cluster_id)")
+fi
+out=$("${FLEET_BIN}" agent create "${FLEET}" worker "${target[@]}" --command "${agent_cmd}" 2>&1) \
   || fail "agent create failed: ${out}"
 
 pipeline() { # <name> [extra yaml line]

@@ -68,6 +68,9 @@ type hub struct {
 	// (owned by the loop), pushed as Watch Event.automation_status and part
 	// of the initial snapshot.
 	automationStatus *fleetgrpc.AutomationStatus
+	// workflowNotes are the latest notifications of the workflows' notify
+	// stages, conflatable like the automation status.
+	workflowNotes *fleetgrpc.WorkflowNotifications
 
 	// runtimeWanted is true while at least one subscriber asked for runtime;
 	// the runtime pollers read it lock-free to gate their expensive work.
@@ -124,6 +127,7 @@ func newHub() *hub {
 		activeJobs:       &fleetgrpc.ActiveJobs{},
 		kubeClusters:     &fleetgrpc.KubeClusters{},
 		automationStatus: &fleetgrpc.AutomationStatus{},
+		workflowNotes:    &fleetgrpc.WorkflowNotifications{},
 	}
 	h.branches = newBranchResolver(h.readBranch)
 	return h
@@ -345,6 +349,19 @@ func (h *hub) broadcastAutomationStatus(st *fleetgrpc.AutomationStatus) {
 	}
 }
 
+// broadcastWorkflowNotifications caches the latest notifications of the
+// workflows' notify stages and fans them out to every subscriber, conflated
+// like the automation status. Runs on the hub loop.
+func (h *hub) broadcastWorkflowNotifications(notes *fleetgrpc.WorkflowNotifications) {
+	if notes == nil || proto.Equal(h.workflowNotes, notes) {
+		return
+	}
+	h.workflowNotes = notes
+	for sub := range h.subs {
+		sub.enqueueWorkflowNotifications(notes)
+	}
+}
+
 // subscriber is one Watch stream's conflating buffer. pendingState keeps the
 // newest State (older ones are dropped — a full snapshot supersedes them);
 // pendingRuntime merges by key so a stats-only update and a live-status-only
@@ -374,6 +391,7 @@ type subscriber struct {
 	pendingActiveJobs    *fleetgrpc.ActiveJobs
 	pendingKubeClusters  *fleetgrpc.KubeClusters
 	pendingAutomation    *fleetgrpc.AutomationStatus
+	pendingNotes         *fleetgrpc.WorkflowNotifications
 
 	notify chan struct{}
 }
@@ -511,6 +529,23 @@ func (s *subscriber) takeAutomationStatus() *fleetgrpc.AutomationStatus {
 	st := s.pendingAutomation
 	s.pendingAutomation = nil
 	return st
+}
+
+func (s *subscriber) enqueueWorkflowNotifications(notes *fleetgrpc.WorkflowNotifications) {
+	s.mu.Lock()
+	s.pendingNotes = notes
+	s.mu.Unlock()
+	s.signal()
+}
+
+// takeWorkflowNotifications takes the pending notifications, if any, out of
+// the buffer for sending.
+func (s *subscriber) takeWorkflowNotifications() *fleetgrpc.WorkflowNotifications {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	notes := s.pendingNotes
+	s.pendingNotes = nil
+	return notes
 }
 
 // drain takes the pending state + runtime + browser-opens + file-copies +

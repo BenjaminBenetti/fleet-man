@@ -4,7 +4,8 @@ import { create } from "zustand";
 import { bridge } from "../api/client";
 import type {
   ActiveJobs, AutomationAgentStatus, AutomationStatus, Config, Fleet, GroupLayout, Instance, InstanceRuntime, JobSummary, KubeClusters,
-  KubeClusterStatus, MicSources, OutputTargets, RemoteMcpStatus, RuntimeChanged, State, StateChanged, UnknownSSHHostKey,
+  KubeClusterStatus, MicSources, OutputTargets, RemoteMcpStatus, RuntimeChanged, State, StateChanged, UnknownSSHHostKey, WorkflowNotification,
+  WorkflowNotifications,
 } from "../api/proto.gen";
 import { parseRef, refKey, type Ref } from "../lib/instance";
 
@@ -100,6 +101,9 @@ interface Data {
   clusters?: KubeClusterStatus[];
   jobs: Record<string, JobSummary>;
   automation: AutomationAgentStatus[];
+  /** The latest notifications of the workflows' notify stages, newest first;
+   * unset until the daemon told them. */
+  notifications?: WorkflowNotification[];
   armada: { entries: ArmadaEntry[]; loaded: boolean; error: string };
   forwards: Record<string, ForwardView[]>;
   copyRequests: CopyRequest[];
@@ -175,7 +179,7 @@ export function connectData(): void {
     if (prev && !same) {
       set({
         conn: next, state: undefined, runtime: {}, config: undefined, remoteMcp: undefined, micSources: undefined, outputTargets: undefined,
-        clusters: undefined, jobs: {}, automation: [], optimistic: {}, hiddenFleets: {},
+        clusters: undefined, jobs: {}, automation: [], notifications: undefined, optimistic: {}, hiddenFleets: {},
       });
       for (const fn of switchListeners) fn();
     } else set({ conn: next });
@@ -193,6 +197,7 @@ export function connectData(): void {
   b.on<KubeClusters>("kubeClusters", (e) => set({ clusters: e.clusters }));
   b.on<ActiveJobs>("activeJobs", (e) => set({ jobs: Object.fromEntries(e.jobs.map((j) => [`${j.fleet}/${j.instance}`, j])) }));
   b.on<AutomationStatus>("automationStatus", (e) => set({ automation: e.agents }));
+  b.on<WorkflowNotifications>("workflowNotifications", (e) => set({ notifications: e.notifications ?? [] }));
   b.on<Config>("config", (config) => set({ config }));
   b.on<Data["armada"]>("armada", (armada) => set({ armada: { ...armada, entries: armada.entries ?? [] } }));
   b.on<Data["forwards"]>("forwards", (forwards) => set({ forwards }));

@@ -223,7 +223,7 @@ func (l *link) noteState(st *fleetgrpc.State, since uint64) {
 // daemonPushes are the retained pushes that belong to one daemon.
 var daemonPushes = []string{
 	"stateChanged", "runtimeSnapshot", "remoteMcpStatus", "micSources", "outputTargets",
-	"kubeClusters", "activeJobs", "automationStatus",
+	"kubeClusters", "activeJobs", "automationStatus", "workflowNotifications",
 }
 
 // connStatus is the renderer's view of the link.
@@ -395,6 +395,8 @@ func (l *link) deliver(gen int, ev *fleetgrpc.Event, runtime map[string]*fleetgr
 		b.Retain("activeJobs", k.ActiveJobs)
 	case *fleetgrpc.Event_AutomationStatus:
 		b.Retain("automationStatus", k.AutomationStatus)
+	case *fleetgrpc.Event_WorkflowNotifications:
+		b.Retain("workflowNotifications", k.WorkflowNotifications)
 	case *fleetgrpc.Event_BrowserOpen:
 		b.svc.browserOpen(k.BrowserOpen)
 	case *fleetgrpc.Event_FileCopy:

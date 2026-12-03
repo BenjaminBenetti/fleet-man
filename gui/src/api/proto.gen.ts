@@ -454,6 +454,7 @@ export interface Event {
   kubeClusters?: KubeClusters;
   activeJobs?: ActiveJobs;
   automationStatus?: AutomationStatus;
+  workflowNotifications?: WorkflowNotifications;
 }
 
 export interface ExecExit {
@@ -1797,6 +1798,25 @@ export interface WorkflowDecision {
   cases: Record<string, WorkflowCase>;
 }
 
+export interface WorkflowNotification {
+  id: string;
+  fleet: string;
+  workflow: string;
+  runId: string;
+  stage: string;
+  round: number;
+  message: string;
+  at: string;
+}
+
+export interface WorkflowNotifications {
+  notifications: WorkflowNotification[];
+}
+
+export interface WorkflowNotify {
+  message: string;
+}
+
 export interface WorkflowRoute {
   finish: string;
   returnTo: string;
@@ -1813,6 +1833,7 @@ export interface WorkflowRunSummary {
   finished: string;
   stages: string[];
   failure: string;
+  notifications: number;
 }
 
 export interface WorkflowStage {
@@ -1822,6 +1843,7 @@ export interface WorkflowStage {
   switchOn: string;
   routes: Record<string, WorkflowRoute>;
   prompt: string;
+  notify?: WorkflowNotify;
 }
 
 export interface UnaryMethods {

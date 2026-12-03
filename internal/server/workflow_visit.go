@@ -41,6 +41,9 @@ type visitShare struct {
 }
 
 func (s *service) advanceWorkflow(r *workflowRun) (bool, error) {
+	if err := s.notifyStages(r); err != nil {
+		return false, err
+	}
 	st, err := state.Load()
 	if err != nil {
 		return false, err
@@ -55,6 +58,10 @@ func (s *service) advanceWorkflow(r *workflowRun) (bool, error) {
 	count := 0
 	creators := map[string]bool{}
 	for i, v := range r.Visits {
+		if v.Instance == "" {
+			// A notify stage's, done above.
+			continue
+		}
 		inst := findInstance(st, r.Fleet, v.Instance)
 		owned := inst != nil && inst.WorkflowRun == r.ID
 		if v.Released && !owned {

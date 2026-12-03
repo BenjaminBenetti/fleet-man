@@ -9,7 +9,8 @@ export interface PanelParams {
   explorer: Record<string, never>;
   dashboard: Record<string, never>;
   inspector: Record<string, never>;
-  activity: Record<string, never>;
+  /** `tab` is the tab to show, again each time `at` changes. */
+  activity: { tab?: ActivityTab; at?: number };
   ports: Record<string, never>;
   armada: Record<string, never>;
   settings: { section?: string };
@@ -28,6 +29,7 @@ export interface PanelParams {
 }
 
 export type Side = "left" | "right" | "below";
+export type ActivityTab = "jobs" | "runs" | "messages";
 
 export type PanelKind = keyof PanelParams;
 
@@ -118,6 +120,7 @@ export function panelId<K extends PanelKind>(kind: K, p: PanelParams[K]): string
   const x = p as Record<string, unknown>;
   switch (kind) {
     case "settings":
+    case "activity":
       return kind;
     case "fleet":
     case "automation":

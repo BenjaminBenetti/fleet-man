@@ -176,6 +176,9 @@ func (e *workflowEditor) drawGraph(panel *workflowPanel, height int) {
 			if w.Stages[id].SwitchOn != "" {
 				label = "◇ " + label
 			}
+			if w.Stages[id].Notify != nil {
+				label = "✉ " + label
+			}
 			if id == selected || id == e.wireFrom || id == e.wireHover {
 				style = selectedStyle
 				label = "› " + label

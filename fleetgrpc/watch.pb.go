@@ -190,6 +190,10 @@ func (x *WatchRequest) GetReattachJobIds() []string {
 // AutomationStatus is the automation scheduler's view of the agents that are
 // refused, queued or running, conflatable and part of the initial snapshot
 // the same way.
+//
+// WorkflowNotifications are the latest notifications of the workflows' notify
+// stages, conflatable and part of the initial snapshot the same way: a client
+// tells its user of those that are new to it.
 type Event struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Kind:
@@ -208,6 +212,7 @@ type Event struct {
 	//	*Event_KubeClusters
 	//	*Event_ActiveJobs
 	//	*Event_AutomationStatus
+	//	*Event_WorkflowNotifications
 	Kind          isEvent_Kind `protobuf_oneof:"kind"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -376,6 +381,15 @@ func (x *Event) GetAutomationStatus() *AutomationStatus {
 	return nil
 }
 
+func (x *Event) GetWorkflowNotifications() *WorkflowNotifications {
+	if x != nil {
+		if x, ok := x.Kind.(*Event_WorkflowNotifications); ok {
+			return x.WorkflowNotifications
+		}
+	}
+	return nil
+}
+
 type isEvent_Kind interface {
 	isEvent_Kind()
 }
@@ -436,6 +450,10 @@ type Event_AutomationStatus struct {
 	AutomationStatus *AutomationStatus `protobuf:"bytes,14,opt,name=automation_status,json=automationStatus,proto3,oneof"`
 }
 
+type Event_WorkflowNotifications struct {
+	WorkflowNotifications *WorkflowNotifications `protobuf:"bytes,15,opt,name=workflow_notifications,json=workflowNotifications,proto3,oneof"`
+}
+
 func (*Event_StateChanged) isEvent_Kind() {}
 
 func (*Event_JobStarted) isEvent_Kind() {}
@@ -464,6 +482,157 @@ func (*Event_ActiveJobs) isEvent_Kind() {}
 
 func (*Event_AutomationStatus) isEvent_Kind() {}
 
+func (*Event_WorkflowNotifications) isEvent_Kind() {}
+
+// WorkflowNotifications are the latest notifications of every fleet's
+// workflow runs, newest first: each push replaces the last one whole.
+type WorkflowNotifications struct {
+	state         protoimpl.MessageState  `protogen:"open.v1"`
+	Notifications []*WorkflowNotification `protobuf:"bytes,1,rep,name=notifications,proto3" json:"notifications,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WorkflowNotifications) Reset() {
+	*x = WorkflowNotifications{}
+	mi := &file_watch_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WorkflowNotifications) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WorkflowNotifications) ProtoMessage() {}
+
+func (x *WorkflowNotifications) ProtoReflect() protoreflect.Message {
+	mi := &file_watch_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WorkflowNotifications.ProtoReflect.Descriptor instead.
+func (*WorkflowNotifications) Descriptor() ([]byte, []int) {
+	return file_watch_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *WorkflowNotifications) GetNotifications() []*WorkflowNotification {
+	if x != nil {
+		return x.Notifications
+	}
+	return nil
+}
+
+// WorkflowNotification is what a run's notify stage said, once. id is
+// <run_id>/<stage>/<round>, unique as a stage is visited once a round.
+type WorkflowNotification struct {
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Id       string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Fleet    string                 `protobuf:"bytes,2,opt,name=fleet,proto3" json:"fleet,omitempty"`
+	Workflow string                 `protobuf:"bytes,3,opt,name=workflow,proto3" json:"workflow,omitempty"`
+	RunId    string                 `protobuf:"bytes,4,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	Stage    string                 `protobuf:"bytes,5,opt,name=stage,proto3" json:"stage,omitempty"`
+	Round    int32                  `protobuf:"varint,6,opt,name=round,proto3" json:"round,omitempty"`
+	Message  string                 `protobuf:"bytes,7,opt,name=message,proto3" json:"message,omitempty"`
+	// RFC 3339.
+	At            string `protobuf:"bytes,8,opt,name=at,proto3" json:"at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WorkflowNotification) Reset() {
+	*x = WorkflowNotification{}
+	mi := &file_watch_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WorkflowNotification) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WorkflowNotification) ProtoMessage() {}
+
+func (x *WorkflowNotification) ProtoReflect() protoreflect.Message {
+	mi := &file_watch_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WorkflowNotification.ProtoReflect.Descriptor instead.
+func (*WorkflowNotification) Descriptor() ([]byte, []int) {
+	return file_watch_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *WorkflowNotification) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *WorkflowNotification) GetFleet() string {
+	if x != nil {
+		return x.Fleet
+	}
+	return ""
+}
+
+func (x *WorkflowNotification) GetWorkflow() string {
+	if x != nil {
+		return x.Workflow
+	}
+	return ""
+}
+
+func (x *WorkflowNotification) GetRunId() string {
+	if x != nil {
+		return x.RunId
+	}
+	return ""
+}
+
+func (x *WorkflowNotification) GetStage() string {
+	if x != nil {
+		return x.Stage
+	}
+	return ""
+}
+
+func (x *WorkflowNotification) GetRound() int32 {
+	if x != nil {
+		return x.Round
+	}
+	return 0
+}
+
+func (x *WorkflowNotification) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+func (x *WorkflowNotification) GetAt() string {
+	if x != nil {
+		return x.At
+	}
+	return ""
+}
+
 // AutomationStatus is every automation agent the scheduler has something to
 // say about: one whose firings the login check refuses, or with runs queued or
 // running. Pushed whenever it changes; server-owned and conflatable like
@@ -478,7 +647,7 @@ type AutomationStatus struct {
 
 func (x *AutomationStatus) Reset() {
 	*x = AutomationStatus{}
-	mi := &file_watch_proto_msgTypes[2]
+	mi := &file_watch_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -490,7 +659,7 @@ func (x *AutomationStatus) String() string {
 func (*AutomationStatus) ProtoMessage() {}
 
 func (x *AutomationStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_watch_proto_msgTypes[2]
+	mi := &file_watch_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -503,7 +672,7 @@ func (x *AutomationStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AutomationStatus.ProtoReflect.Descriptor instead.
 func (*AutomationStatus) Descriptor() ([]byte, []int) {
-	return file_watch_proto_rawDescGZIP(), []int{2}
+	return file_watch_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *AutomationStatus) GetAgents() []*AutomationAgentStatus {
@@ -524,7 +693,7 @@ type GetAutomationStatusRequest struct {
 
 func (x *GetAutomationStatusRequest) Reset() {
 	*x = GetAutomationStatusRequest{}
-	mi := &file_watch_proto_msgTypes[3]
+	mi := &file_watch_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -536,7 +705,7 @@ func (x *GetAutomationStatusRequest) String() string {
 func (*GetAutomationStatusRequest) ProtoMessage() {}
 
 func (x *GetAutomationStatusRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_watch_proto_msgTypes[3]
+	mi := &file_watch_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -549,7 +718,7 @@ func (x *GetAutomationStatusRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetAutomationStatusRequest.ProtoReflect.Descriptor instead.
 func (*GetAutomationStatusRequest) Descriptor() ([]byte, []int) {
-	return file_watch_proto_rawDescGZIP(), []int{3}
+	return file_watch_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *GetAutomationStatusRequest) GetFleet() string {
@@ -569,7 +738,7 @@ type GetAutomationStatusReply struct {
 
 func (x *GetAutomationStatusReply) Reset() {
 	*x = GetAutomationStatusReply{}
-	mi := &file_watch_proto_msgTypes[4]
+	mi := &file_watch_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -581,7 +750,7 @@ func (x *GetAutomationStatusReply) String() string {
 func (*GetAutomationStatusReply) ProtoMessage() {}
 
 func (x *GetAutomationStatusReply) ProtoReflect() protoreflect.Message {
-	mi := &file_watch_proto_msgTypes[4]
+	mi := &file_watch_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -594,7 +763,7 @@ func (x *GetAutomationStatusReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetAutomationStatusReply.ProtoReflect.Descriptor instead.
 func (*GetAutomationStatusReply) Descriptor() ([]byte, []int) {
-	return file_watch_proto_rawDescGZIP(), []int{4}
+	return file_watch_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *GetAutomationStatusReply) GetStatus() *AutomationStatus {
@@ -627,7 +796,7 @@ type AutomationAgentStatus struct {
 
 func (x *AutomationAgentStatus) Reset() {
 	*x = AutomationAgentStatus{}
-	mi := &file_watch_proto_msgTypes[5]
+	mi := &file_watch_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -639,7 +808,7 @@ func (x *AutomationAgentStatus) String() string {
 func (*AutomationAgentStatus) ProtoMessage() {}
 
 func (x *AutomationAgentStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_watch_proto_msgTypes[5]
+	mi := &file_watch_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -652,7 +821,7 @@ func (x *AutomationAgentStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AutomationAgentStatus.ProtoReflect.Descriptor instead.
 func (*AutomationAgentStatus) Descriptor() ([]byte, []int) {
-	return file_watch_proto_rawDescGZIP(), []int{5}
+	return file_watch_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *AutomationAgentStatus) GetFleet() string {
@@ -711,7 +880,7 @@ type ActiveJobs struct {
 
 func (x *ActiveJobs) Reset() {
 	*x = ActiveJobs{}
-	mi := &file_watch_proto_msgTypes[6]
+	mi := &file_watch_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -723,7 +892,7 @@ func (x *ActiveJobs) String() string {
 func (*ActiveJobs) ProtoMessage() {}
 
 func (x *ActiveJobs) ProtoReflect() protoreflect.Message {
-	mi := &file_watch_proto_msgTypes[6]
+	mi := &file_watch_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -736,7 +905,7 @@ func (x *ActiveJobs) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ActiveJobs.ProtoReflect.Descriptor instead.
 func (*ActiveJobs) Descriptor() ([]byte, []int) {
-	return file_watch_proto_rawDescGZIP(), []int{6}
+	return file_watch_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *ActiveJobs) GetJobs() []*JobSummary {
@@ -798,7 +967,7 @@ type RemoteMcpStatus struct {
 
 func (x *RemoteMcpStatus) Reset() {
 	*x = RemoteMcpStatus{}
-	mi := &file_watch_proto_msgTypes[7]
+	mi := &file_watch_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -810,7 +979,7 @@ func (x *RemoteMcpStatus) String() string {
 func (*RemoteMcpStatus) ProtoMessage() {}
 
 func (x *RemoteMcpStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_watch_proto_msgTypes[7]
+	mi := &file_watch_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -823,7 +992,7 @@ func (x *RemoteMcpStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoteMcpStatus.ProtoReflect.Descriptor instead.
 func (*RemoteMcpStatus) Descriptor() ([]byte, []int) {
-	return file_watch_proto_rawDescGZIP(), []int{7}
+	return file_watch_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *RemoteMcpStatus) GetState() RemoteMcpConn {
@@ -908,7 +1077,7 @@ type StateChanged struct {
 
 func (x *StateChanged) Reset() {
 	*x = StateChanged{}
-	mi := &file_watch_proto_msgTypes[8]
+	mi := &file_watch_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -920,7 +1089,7 @@ func (x *StateChanged) String() string {
 func (*StateChanged) ProtoMessage() {}
 
 func (x *StateChanged) ProtoReflect() protoreflect.Message {
-	mi := &file_watch_proto_msgTypes[8]
+	mi := &file_watch_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -933,7 +1102,7 @@ func (x *StateChanged) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StateChanged.ProtoReflect.Descriptor instead.
 func (*StateChanged) Descriptor() ([]byte, []int) {
-	return file_watch_proto_rawDescGZIP(), []int{8}
+	return file_watch_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *StateChanged) GetState() *State {
@@ -956,7 +1125,7 @@ type RuntimeChanged struct {
 
 func (x *RuntimeChanged) Reset() {
 	*x = RuntimeChanged{}
-	mi := &file_watch_proto_msgTypes[9]
+	mi := &file_watch_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -968,7 +1137,7 @@ func (x *RuntimeChanged) String() string {
 func (*RuntimeChanged) ProtoMessage() {}
 
 func (x *RuntimeChanged) ProtoReflect() protoreflect.Message {
-	mi := &file_watch_proto_msgTypes[9]
+	mi := &file_watch_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -981,7 +1150,7 @@ func (x *RuntimeChanged) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RuntimeChanged.ProtoReflect.Descriptor instead.
 func (*RuntimeChanged) Descriptor() ([]byte, []int) {
-	return file_watch_proto_rawDescGZIP(), []int{9}
+	return file_watch_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *RuntimeChanged) GetRuntime() []*InstanceRuntime {
@@ -1007,7 +1176,7 @@ type BrowserOpen struct {
 
 func (x *BrowserOpen) Reset() {
 	*x = BrowserOpen{}
-	mi := &file_watch_proto_msgTypes[10]
+	mi := &file_watch_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1019,7 +1188,7 @@ func (x *BrowserOpen) String() string {
 func (*BrowserOpen) ProtoMessage() {}
 
 func (x *BrowserOpen) ProtoReflect() protoreflect.Message {
-	mi := &file_watch_proto_msgTypes[10]
+	mi := &file_watch_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1032,7 +1201,7 @@ func (x *BrowserOpen) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BrowserOpen.ProtoReflect.Descriptor instead.
 func (*BrowserOpen) Descriptor() ([]byte, []int) {
-	return file_watch_proto_rawDescGZIP(), []int{10}
+	return file_watch_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *BrowserOpen) GetUrl() string {
@@ -1098,7 +1267,7 @@ type FileCopy struct {
 
 func (x *FileCopy) Reset() {
 	*x = FileCopy{}
-	mi := &file_watch_proto_msgTypes[11]
+	mi := &file_watch_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1110,7 +1279,7 @@ func (x *FileCopy) String() string {
 func (*FileCopy) ProtoMessage() {}
 
 func (x *FileCopy) ProtoReflect() protoreflect.Message {
-	mi := &file_watch_proto_msgTypes[11]
+	mi := &file_watch_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1123,7 +1292,7 @@ func (x *FileCopy) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FileCopy.ProtoReflect.Descriptor instead.
 func (*FileCopy) Descriptor() ([]byte, []int) {
-	return file_watch_proto_rawDescGZIP(), []int{11}
+	return file_watch_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *FileCopy) GetFleet() string {
@@ -1172,7 +1341,7 @@ const file_watch_proto_rawDesc = "" +
 	"\fWatchRequest\x122\n" +
 	"\x15include_initial_state\x18\x01 \x01(\bR\x13includeInitialState\x12+\n" +
 	"\x11subscribe_runtime\x18\x02 \x01(\bR\x10subscribeRuntime\x12(\n" +
-	"\x10reattach_job_ids\x18\x03 \x03(\tR\x0ereattachJobIds\"\xe9\x06\n" +
+	"\x10reattach_job_ids\x18\x03 \x03(\tR\x0ereattachJobIds\"\xc4\a\n" +
 	"\x05Event\x12>\n" +
 	"\rstate_changed\x18\x01 \x01(\v2\x17.fleetgrpc.StateChangedH\x00R\fstateChanged\x128\n" +
 	"\vjob_started\x18\x02 \x01(\v2\x15.fleetgrpc.JobStartedH\x00R\n" +
@@ -1191,8 +1360,20 @@ const file_watch_proto_rawDesc = "" +
 	"\rkube_clusters\x18\f \x01(\v2\x17.fleetgrpc.KubeClustersH\x00R\fkubeClusters\x128\n" +
 	"\vactive_jobs\x18\r \x01(\v2\x15.fleetgrpc.ActiveJobsH\x00R\n" +
 	"activeJobs\x12J\n" +
-	"\x11automation_status\x18\x0e \x01(\v2\x1b.fleetgrpc.AutomationStatusH\x00R\x10automationStatusB\x06\n" +
-	"\x04kind\"L\n" +
+	"\x11automation_status\x18\x0e \x01(\v2\x1b.fleetgrpc.AutomationStatusH\x00R\x10automationStatus\x12Y\n" +
+	"\x16workflow_notifications\x18\x0f \x01(\v2 .fleetgrpc.WorkflowNotificationsH\x00R\x15workflowNotificationsB\x06\n" +
+	"\x04kind\"^\n" +
+	"\x15WorkflowNotifications\x12E\n" +
+	"\rnotifications\x18\x01 \x03(\v2\x1f.fleetgrpc.WorkflowNotificationR\rnotifications\"\xc5\x01\n" +
+	"\x14WorkflowNotification\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
+	"\x05fleet\x18\x02 \x01(\tR\x05fleet\x12\x1a\n" +
+	"\bworkflow\x18\x03 \x01(\tR\bworkflow\x12\x15\n" +
+	"\x06run_id\x18\x04 \x01(\tR\x05runId\x12\x14\n" +
+	"\x05stage\x18\x05 \x01(\tR\x05stage\x12\x14\n" +
+	"\x05round\x18\x06 \x01(\x05R\x05round\x12\x18\n" +
+	"\amessage\x18\a \x01(\tR\amessage\x12\x0e\n" +
+	"\x02at\x18\b \x01(\tR\x02at\"L\n" +
 	"\x10AutomationStatus\x128\n" +
 	"\x06agents\x18\x01 \x03(\v2 .fleetgrpc.AutomationAgentStatusR\x06agents\"2\n" +
 	"\x1aGetAutomationStatusRequest\x12\x14\n" +
@@ -1258,58 +1439,62 @@ func file_watch_proto_rawDescGZIP() []byte {
 }
 
 var file_watch_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_watch_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
+var file_watch_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
 var file_watch_proto_goTypes = []any{
 	(RemoteMcpConn)(0),                 // 0: fleetgrpc.RemoteMcpConn
 	(*WatchRequest)(nil),               // 1: fleetgrpc.WatchRequest
 	(*Event)(nil),                      // 2: fleetgrpc.Event
-	(*AutomationStatus)(nil),           // 3: fleetgrpc.AutomationStatus
-	(*GetAutomationStatusRequest)(nil), // 4: fleetgrpc.GetAutomationStatusRequest
-	(*GetAutomationStatusReply)(nil),   // 5: fleetgrpc.GetAutomationStatusReply
-	(*AutomationAgentStatus)(nil),      // 6: fleetgrpc.AutomationAgentStatus
-	(*ActiveJobs)(nil),                 // 7: fleetgrpc.ActiveJobs
-	(*RemoteMcpStatus)(nil),            // 8: fleetgrpc.RemoteMcpStatus
-	(*StateChanged)(nil),               // 9: fleetgrpc.StateChanged
-	(*RuntimeChanged)(nil),             // 10: fleetgrpc.RuntimeChanged
-	(*BrowserOpen)(nil),                // 11: fleetgrpc.BrowserOpen
-	(*FileCopy)(nil),                   // 12: fleetgrpc.FileCopy
-	(*JobStarted)(nil),                 // 13: fleetgrpc.JobStarted
-	(*JobProgress)(nil),                // 14: fleetgrpc.JobProgress
-	(*JobLog)(nil),                     // 15: fleetgrpc.JobLog
-	(*JobDone)(nil),                    // 16: fleetgrpc.JobDone
-	(*MicSources)(nil),                 // 17: fleetgrpc.MicSources
-	(*OutputTargets)(nil),              // 18: fleetgrpc.OutputTargets
-	(*KubeClusters)(nil),               // 19: fleetgrpc.KubeClusters
-	(*JobSummary)(nil),                 // 20: fleetgrpc.JobSummary
-	(*State)(nil),                      // 21: fleetgrpc.State
-	(*InstanceRuntime)(nil),            // 22: fleetgrpc.InstanceRuntime
+	(*WorkflowNotifications)(nil),      // 3: fleetgrpc.WorkflowNotifications
+	(*WorkflowNotification)(nil),       // 4: fleetgrpc.WorkflowNotification
+	(*AutomationStatus)(nil),           // 5: fleetgrpc.AutomationStatus
+	(*GetAutomationStatusRequest)(nil), // 6: fleetgrpc.GetAutomationStatusRequest
+	(*GetAutomationStatusReply)(nil),   // 7: fleetgrpc.GetAutomationStatusReply
+	(*AutomationAgentStatus)(nil),      // 8: fleetgrpc.AutomationAgentStatus
+	(*ActiveJobs)(nil),                 // 9: fleetgrpc.ActiveJobs
+	(*RemoteMcpStatus)(nil),            // 10: fleetgrpc.RemoteMcpStatus
+	(*StateChanged)(nil),               // 11: fleetgrpc.StateChanged
+	(*RuntimeChanged)(nil),             // 12: fleetgrpc.RuntimeChanged
+	(*BrowserOpen)(nil),                // 13: fleetgrpc.BrowserOpen
+	(*FileCopy)(nil),                   // 14: fleetgrpc.FileCopy
+	(*JobStarted)(nil),                 // 15: fleetgrpc.JobStarted
+	(*JobProgress)(nil),                // 16: fleetgrpc.JobProgress
+	(*JobLog)(nil),                     // 17: fleetgrpc.JobLog
+	(*JobDone)(nil),                    // 18: fleetgrpc.JobDone
+	(*MicSources)(nil),                 // 19: fleetgrpc.MicSources
+	(*OutputTargets)(nil),              // 20: fleetgrpc.OutputTargets
+	(*KubeClusters)(nil),               // 21: fleetgrpc.KubeClusters
+	(*JobSummary)(nil),                 // 22: fleetgrpc.JobSummary
+	(*State)(nil),                      // 23: fleetgrpc.State
+	(*InstanceRuntime)(nil),            // 24: fleetgrpc.InstanceRuntime
 }
 var file_watch_proto_depIdxs = []int32{
-	9,  // 0: fleetgrpc.Event.state_changed:type_name -> fleetgrpc.StateChanged
-	13, // 1: fleetgrpc.Event.job_started:type_name -> fleetgrpc.JobStarted
-	14, // 2: fleetgrpc.Event.job_progress:type_name -> fleetgrpc.JobProgress
-	15, // 3: fleetgrpc.Event.job_log:type_name -> fleetgrpc.JobLog
-	16, // 4: fleetgrpc.Event.job_done:type_name -> fleetgrpc.JobDone
-	11, // 5: fleetgrpc.Event.browser_open:type_name -> fleetgrpc.BrowserOpen
-	10, // 6: fleetgrpc.Event.runtime_changed:type_name -> fleetgrpc.RuntimeChanged
-	8,  // 7: fleetgrpc.Event.remote_mcp_status:type_name -> fleetgrpc.RemoteMcpStatus
-	12, // 8: fleetgrpc.Event.file_copy:type_name -> fleetgrpc.FileCopy
-	17, // 9: fleetgrpc.Event.mic_sources:type_name -> fleetgrpc.MicSources
-	18, // 10: fleetgrpc.Event.output_targets:type_name -> fleetgrpc.OutputTargets
-	19, // 11: fleetgrpc.Event.kube_clusters:type_name -> fleetgrpc.KubeClusters
-	7,  // 12: fleetgrpc.Event.active_jobs:type_name -> fleetgrpc.ActiveJobs
-	3,  // 13: fleetgrpc.Event.automation_status:type_name -> fleetgrpc.AutomationStatus
-	6,  // 14: fleetgrpc.AutomationStatus.agents:type_name -> fleetgrpc.AutomationAgentStatus
-	3,  // 15: fleetgrpc.GetAutomationStatusReply.status:type_name -> fleetgrpc.AutomationStatus
-	20, // 16: fleetgrpc.ActiveJobs.jobs:type_name -> fleetgrpc.JobSummary
-	0,  // 17: fleetgrpc.RemoteMcpStatus.state:type_name -> fleetgrpc.RemoteMcpConn
-	21, // 18: fleetgrpc.StateChanged.state:type_name -> fleetgrpc.State
-	22, // 19: fleetgrpc.RuntimeChanged.runtime:type_name -> fleetgrpc.InstanceRuntime
-	20, // [20:20] is the sub-list for method output_type
-	20, // [20:20] is the sub-list for method input_type
-	20, // [20:20] is the sub-list for extension type_name
-	20, // [20:20] is the sub-list for extension extendee
-	0,  // [0:20] is the sub-list for field type_name
+	11, // 0: fleetgrpc.Event.state_changed:type_name -> fleetgrpc.StateChanged
+	15, // 1: fleetgrpc.Event.job_started:type_name -> fleetgrpc.JobStarted
+	16, // 2: fleetgrpc.Event.job_progress:type_name -> fleetgrpc.JobProgress
+	17, // 3: fleetgrpc.Event.job_log:type_name -> fleetgrpc.JobLog
+	18, // 4: fleetgrpc.Event.job_done:type_name -> fleetgrpc.JobDone
+	13, // 5: fleetgrpc.Event.browser_open:type_name -> fleetgrpc.BrowserOpen
+	12, // 6: fleetgrpc.Event.runtime_changed:type_name -> fleetgrpc.RuntimeChanged
+	10, // 7: fleetgrpc.Event.remote_mcp_status:type_name -> fleetgrpc.RemoteMcpStatus
+	14, // 8: fleetgrpc.Event.file_copy:type_name -> fleetgrpc.FileCopy
+	19, // 9: fleetgrpc.Event.mic_sources:type_name -> fleetgrpc.MicSources
+	20, // 10: fleetgrpc.Event.output_targets:type_name -> fleetgrpc.OutputTargets
+	21, // 11: fleetgrpc.Event.kube_clusters:type_name -> fleetgrpc.KubeClusters
+	9,  // 12: fleetgrpc.Event.active_jobs:type_name -> fleetgrpc.ActiveJobs
+	5,  // 13: fleetgrpc.Event.automation_status:type_name -> fleetgrpc.AutomationStatus
+	3,  // 14: fleetgrpc.Event.workflow_notifications:type_name -> fleetgrpc.WorkflowNotifications
+	4,  // 15: fleetgrpc.WorkflowNotifications.notifications:type_name -> fleetgrpc.WorkflowNotification
+	8,  // 16: fleetgrpc.AutomationStatus.agents:type_name -> fleetgrpc.AutomationAgentStatus
+	5,  // 17: fleetgrpc.GetAutomationStatusReply.status:type_name -> fleetgrpc.AutomationStatus
+	22, // 18: fleetgrpc.ActiveJobs.jobs:type_name -> fleetgrpc.JobSummary
+	0,  // 19: fleetgrpc.RemoteMcpStatus.state:type_name -> fleetgrpc.RemoteMcpConn
+	23, // 20: fleetgrpc.StateChanged.state:type_name -> fleetgrpc.State
+	24, // 21: fleetgrpc.RuntimeChanged.runtime:type_name -> fleetgrpc.InstanceRuntime
+	22, // [22:22] is the sub-list for method output_type
+	22, // [22:22] is the sub-list for method input_type
+	22, // [22:22] is the sub-list for extension type_name
+	22, // [22:22] is the sub-list for extension extendee
+	0,  // [0:22] is the sub-list for field type_name
 }
 
 func init() { file_watch_proto_init() }
@@ -1338,15 +1523,16 @@ func file_watch_proto_init() {
 		(*Event_KubeClusters)(nil),
 		(*Event_ActiveJobs)(nil),
 		(*Event_AutomationStatus)(nil),
+		(*Event_WorkflowNotifications)(nil),
 	}
-	file_watch_proto_msgTypes[10].OneofWrappers = []any{}
+	file_watch_proto_msgTypes[12].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_watch_proto_rawDesc), len(file_watch_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   12,
+			NumMessages:   14,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

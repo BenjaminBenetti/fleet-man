@@ -67,6 +67,10 @@ func (e *workflowEditor) decisionFields(rule string) tea.Cmd {
 }
 
 // Agent display names may contain characters that a stage ID cannot use.
+// notifyChoice is the add form's choice of a notify stage, beside the agents:
+// it tells the user instead of running one (fleet.WorkflowNotify).
+const notifyChoice = "✉ notify: a desktop notification"
+
 func suggestedStageID(w fleet.Workflow, agent string) string {
 	base := strings.Map(func(r rune) rune {
 		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' {

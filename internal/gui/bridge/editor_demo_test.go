@@ -31,11 +31,15 @@ import (
 //
 //	FLEET_GUI_DEMO       a folder to talk through: the page's address is
 //	                     written to url, and the demo ends when done appears;
+//	                     a notify.json written there (a protojson
+//	                     WorkflowNotification) is pushed as a new one, as a
+//	                     run's notify stage would, and removed;
 //	                     then saved.json holds the fleet's saved workflows,
 //	                     settings.json all its settings, as they started and
 //	                     as they ended, and how many writes changed them
 //	FLEET_GUI_DEMO_APP   the built renderer (gui/dist/renderer)
-//	FLEET_GUI_DEMO_RUNS  optional: run snapshots (GetWorkflowRun JSON) to serve
+//	FLEET_GUI_DEMO_RUNS  optional: run snapshots (GetWorkflowRun JSON) to serve;
+//	                     their notifications are the latest ones at the start
 //	FLEET_GUI_DEMO_WORKFLOWS optional: workflows the fleet starts with, as
 //	                     saved.json has them
 //	FLEET_GUI_DEMO_TRIGGERS optional: triggers the fleet starts with, a JSON
@@ -103,14 +107,67 @@ func (d *fakeDaemon) ListWorkflowRuns(_ context.Context, req *fleetgrpc.ListWork
 	for _, b := range demoRuns {
 		var r struct {
 			ID, Fleet, Workflow, Status, Started, Finished, Failure string
+			Notifications                                           []json.RawMessage
 		}
 		if json.Unmarshal(b, &r) != nil || (req.GetFleet() != "" && r.Fleet != req.GetFleet()) || (req.GetWorkflow() != "" && r.Workflow != req.GetWorkflow()) {
 			continue
 		}
-		out.Runs = append(out.Runs, &fleetgrpc.WorkflowRunSummary{RunId: r.ID, Fleet: r.Fleet, Workflow: r.Workflow, Status: r.Status, Started: r.Started, Finished: r.Finished, Failure: r.Failure})
+		out.Runs = append(out.Runs, &fleetgrpc.WorkflowRunSummary{RunId: r.ID, Fleet: r.Fleet, Workflow: r.Workflow, Status: r.Status, Started: r.Started, Finished: r.Finished, Failure: r.Failure, Notifications: int32(len(r.Notifications))})
 	}
 	slices.SortFunc(out.Runs, func(a, b *fleetgrpc.WorkflowRunSummary) int { return strings.Compare(b.GetStarted(), a.GetStarted()) })
 	return out, nil
+}
+
+// demoNotes are the notifications in the demo runs, newest first, as the
+// daemon tells of them.
+func demoNotes() []*fleetgrpc.WorkflowNotification {
+	var out []*fleetgrpc.WorkflowNotification
+	for _, b := range demoRuns {
+		var r struct {
+			ID, Fleet, Workflow string
+			Notifications       []struct {
+				Stage, Message, At string
+				Round              int32
+			}
+		}
+		if json.Unmarshal(b, &r) != nil {
+			continue
+		}
+		for _, n := range r.Notifications {
+			out = append(out, &fleetgrpc.WorkflowNotification{Id: fmt.Sprintf("%s/%s/%d", r.ID, n.Stage, n.Round), Fleet: r.Fleet, Workflow: r.Workflow, RunId: r.ID, Stage: n.Stage, Round: n.Round, Message: n.Message, At: n.At})
+		}
+	}
+	slices.SortFunc(out, func(a, b *fleetgrpc.WorkflowNotification) int { return strings.Compare(b.GetAt(), a.GetAt()) })
+	return out
+}
+
+// pushDemoNotes tells the renderers of the demo's notifications, then of each
+// notify.json written to dir, until ctx ends.
+func (d *fakeDaemon) pushDemoNotes(ctx context.Context, dir string) {
+	notes := demoNotes()
+	push := func() {
+		ev := &fleetgrpc.Event{Kind: &fleetgrpc.Event_WorkflowNotifications{WorkflowNotifications: &fleetgrpc.WorkflowNotifications{Notifications: slices.Clone(notes)}}}
+		select {
+		case d.events <- ev:
+		case <-ctx.Done():
+		}
+	}
+	push()
+	next := filepath.Join(dir, "notify.json")
+	for ctx.Err() == nil {
+		time.Sleep(200 * time.Millisecond)
+		b, err := os.ReadFile(next)
+		if err != nil {
+			continue
+		}
+		_ = os.Remove(next)
+		n := &fleetgrpc.WorkflowNotification{}
+		if protojson.Unmarshal(b, n) != nil {
+			continue
+		}
+		notes = append([]*fleetgrpc.WorkflowNotification{n}, notes...)
+		push()
+	}
 }
 
 // hostShim stands in for the Electron preload: the bridge's address and
@@ -162,6 +219,9 @@ func TestEditorDemo(t *testing.T) {
 	started := proto.CloneOf(d.state.Fleets["alpha"].GetSettings())
 	d.mu.Unlock()
 	b, bridgeURL := startBridge(t)
+	notesCtx, stopNotes := context.WithCancel(context.Background())
+	t.Cleanup(stopNotes)
+	go d.pushDemoNotes(notesCtx, dir)
 
 	page := strings.Replace(string(index), "<script", fmt.Sprintf(hostShim, "ws"+strings.TrimPrefix(bridgeURL, "http")+"/ws?token="+url.QueryEscape(b.Token()))+"\n<script", 1)
 	files := http.FileServer(http.Dir(app))

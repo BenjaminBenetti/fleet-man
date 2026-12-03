@@ -1,7 +1,7 @@
 // Panels around the main ones: the inspector, the dashboard, activity, ports,
 // logs and local commands.
 import type { IDockviewPanelProps } from "dockview-react";
-import { Activity, AppWindow, Code2, Copy, FileText, GitBranch, GitPullRequest, Globe, Hammer, History, ListX, Network, Play, Plus, RotateCw, Server, Square, SquareTerminal, Tag, Trash2 } from "lucide-react";
+import { Activity, AppWindow, CheckCheck, Code2, Copy, FileText, GitBranch, GitPullRequest, Globe, Hammer, History, ListX, Network, Play, Plus, RotateCw, Server, Square, SquareTerminal, Tag, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { bridge, errorText, rpcStream, type Stream } from "../api/client";
 import { copyText, host } from "../api/host";
@@ -11,13 +11,14 @@ import { fleetMenu, instanceMenu, sessionMenu } from "../actions/menus";
 import { newFleet } from "../dialogs/newFleet";
 import { BackendIcon } from "../dialogs/instance";
 import { ForwardForm, ForwardList } from "../dialogs/ports";
-import { leave, opened } from "../dock/dock";
+import { leave, opened, type ActivityTab } from "../dock/dock";
 import { localDone, openAutomation, openFleet, openRuns } from "../dock/open";
 import { activity, ago, branchOf, colorVar, cpu, displayName, duration, isBusy, isRunning, memory, parseRef, prBadges, refKey, shipTool, shortId, STATUS, statsOf, stepLabel, targetLabel, toolName, type Ref } from "../lib/instance";
 import { kubeNotes } from "../lib/kube";
 import { groupLabel, sessionGroups } from "../lib/sessions";
 import { data, savedLayouts, useData, useFleets, useInstance, useLayouts, useRuntime } from "../store/data";
 import { clearJobs, useJobs, type Job } from "../store/jobs";
+import { markAllRead, useUnread } from "../store/notifications";
 import { notify, select, selectedRef, useActiveKey, useUI } from "../store/ui";
 import { FleetTerminal, type TermState } from "../term/terminal";
 import { Badge, Button, Callout, Card, cx, Dot, Empty, IconButton, KeyValue, Segmented, Select, Spinner, Toggle } from "../ui/basic";
@@ -341,11 +342,16 @@ function InstanceCard({ r, showFleet }: { r: Ref; showFleet?: boolean }) {
 
 // ---- activity ----------------------------------------------------------------------
 
-export function ActivityPanel({ api }: IDockviewPanelProps) {
+export function ActivityPanel({ api, params }: IDockviewPanelProps<{ tab?: ActivityTab; at?: number }>) {
   const jobs = useJobs((s) => s.jobs);
   const active = useData((s) => s.jobs);
   const messages = useUI((s) => s.messages);
-  const [tab, setTab] = useState<"jobs" | "runs" | "messages">("jobs");
+  const [tab, setTab] = useState<ActivityTab>(params.tab ?? "jobs");
+  // The bell asks for a tab each time it is clicked.
+  useEffect(() => {
+    if (params.tab) setTab(params.tab);
+  }, [params.tab, params.at]);
+  const unread = useUnread().length;
   const [open, setOpen] = useState<number>();
   const at = useActiveKey();
   const visible = useVisible(api);
@@ -354,8 +360,14 @@ export function ActivityPanel({ api }: IDockviewPanelProps) {
   return (
     <div className="activity">
       <div className="row activity-tools">
-        <Segmented value={tab} onChange={setTab} options={[{ value: "jobs", label: `Jobs${jobs.length ? ` ${jobs.length}` : ""}` }, { value: "runs", label: "Workflow Runs" }, { value: "messages", label: "Messages" }]} />
+        <Segmented value={tab} onChange={setTab} options={[{ value: "jobs", label: `Jobs${jobs.length ? ` ${jobs.length}` : ""}` }, { value: "runs", label: <>Workflow Runs{unread > 0 && <span className="tab-count" data-unread>{unread}</span>}</>, tip: unread ? `${unread} ${unread === 1 ? "notification" : "notifications"} not read` : undefined }, { value: "messages", label: "Messages" }]} />
         <span className="spacer" />
+        {tab === "runs" && unread > 0 && (
+          <>
+            <Button size="sm" variant="ghost" className="when-wide" icon={<CheckCheck size={14} />} onClick={markAllRead}>Mark all read</Button>
+            <IconButton size="sm" tip="Mark all read" className="when-narrow" icon={<CheckCheck size={15} />} onClick={markAllRead} />
+          </>
+        )}
         {tab !== "runs" && (
           <>
             <Button size="sm" variant="ghost" className="when-wide" onClick={clear}>Clear</Button>

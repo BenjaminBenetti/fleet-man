@@ -270,7 +270,7 @@ Actions ask what they have to and report by themselves, as the app's menus do:
 `deleteInstance`, `editInstance`, `tagInstance`, `newInstance(fleet)`, `newSession(ref)`, `plainShell`, `openEditor`,
 `openBrowser`, `openTerminal`, `openPr(ref, pr?)`, `shipPr(ref, pr?)` (which ask for one of several), `showLogs`, `portForward`, `copyIn(ref, paths)`; sessions by
 `groupsOf(ref)`, `openSessionGroup(ref, group)`, `createSession`, `killSession`; panels by `openDashboard`,
-`openExplorer`, `openInspector`, `openActivity`, `openPorts`, `openSettings`, `openFleet`, `openAutomation`,
+`openExplorer`, `openInspector`, `openActivity(o?, tab?)` (`tab` is `"jobs"`, `"runs"` or `"messages"`), `openPorts`, `openSettings`, `openFleet`, `openAutomation`,
 `openWorkflow`, `openRuns`. `instanceMenu(ref)`, `fleetMenu(fleet)` and `sessionMenu(ref, group)`
 are the app's context menus, for `onContextMenu={(e) => openMenu(e, instanceMenu(ref))}`.
 

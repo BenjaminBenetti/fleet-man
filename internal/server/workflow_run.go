@@ -48,6 +48,8 @@ type workflowRun struct {
 	// in a session of its own (workflowVisit.Session). A run started before
 	// workflows shared instances has none: each visit has an instance.
 	SharedInstance bool `json:"shared_instance,omitempty"`
+	// Notifications are what its notify stages said, in order.
+	Notifications []workflowNotification `json:"notifications,omitempty"`
 }
 
 type workflowVisit struct {
@@ -149,6 +151,9 @@ func (s *service) startWorkflow(fleetName, name, trigger, prompt string, input [
 	}
 	r := &workflowRun{ID: hex.EncodeToString(nonce[:]), Fleet: fleetName, Workflow: name, Trigger: trigger, Prompt: prompt, Status: "running", Started: time.Now().UTC(), Round: 1, Payload: input, Definition: w, Agents: map[string]fleet.Agent{}, Current: map[string]int{}, Returns: map[string]int32{}, SharedInstance: !w.InstancePerStage}
 	for _, stage := range w.Stages {
+		if stage.Notify != nil {
+			continue
+		}
 		a, _ := fleet.FindAgent(f.Settings.Agents, stage.Agent)
 		r.Agents[a.Name] = a
 	}
@@ -229,7 +234,7 @@ func (s *service) ListWorkflowRuns(_ context.Context, req *fleetgrpc.ListWorkflo
 }
 
 func (r *workflowRun) summary() *fleetgrpc.WorkflowRunSummary {
-	s := &fleetgrpc.WorkflowRunSummary{RunId: r.ID, Fleet: r.Fleet, Workflow: r.Workflow, Status: r.Status, Started: r.Started.Format(time.RFC3339Nano), Failure: r.Failure}
+	s := &fleetgrpc.WorkflowRunSummary{RunId: r.ID, Fleet: r.Fleet, Workflow: r.Workflow, Status: r.Status, Started: r.Started.Format(time.RFC3339Nano), Failure: r.Failure, Notifications: int32(len(r.Notifications))}
 	if r.Finished != nil {
 		s.Finished = r.Finished.Format(time.RFC3339Nano)
 		return s
@@ -281,7 +286,10 @@ func (r *workflowRun) ready(target string, feedback map[string]json.RawMessage) 
 		}
 		n := len(r.Visits)
 		v := &workflowVisit{Stage: id, Agent: stage.Agent, Round: r.Round, Instance: fmt.Sprintf("wf-%s-%d", r.ID, n+1), Status: "pending", Inputs: inputs, Started: time.Now().UTC()}
-		if r.SharedInstance {
+		if stage.Notify != nil {
+			// It runs nowhere: the run's actor does what it says (notifyStages).
+			v.Instance = ""
+		} else if r.SharedInstance {
 			// A stage runs once a round, so its session is the stage's that round.
 			v.Instance, v.Session = r.sharedInstance(stage.Agent), fmt.Sprintf("%s-%d", id, r.Round)
 		}
@@ -578,14 +586,20 @@ func (s *service) restoreWorkflows() {
 		return
 	}
 	var active []string
+	var notes []*fleetgrpc.WorkflowNotification
 	for _, id := range ids {
 		r, err := readWorkflowRun(id)
 		if err != nil {
 			flog.Warn("workflow journal unreadable", "run", id, "err", err)
 			continue
 		}
+		notes = append(notes, r.notes(r.Notifications)...)
 		needed := r.Status == "running"
 		for _, v := range r.Visits {
+			if v.Instance == "" {
+				// A notify stage's: it holds nothing.
+				continue
+			}
 			inst := findInstance(st, r.Fleet, v.Instance)
 			held := inst != nil && inst.WorkflowRun == r.ID
 			if !v.Released || held {
@@ -609,6 +623,7 @@ func (s *service) restoreWorkflows() {
 			active = append(active, id)
 		}
 	}
+	s.setWorkflowNotes(notes)
 	for _, id := range active {
 		s.trackWorkflow(id)
 	}

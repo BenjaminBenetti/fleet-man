@@ -4,7 +4,8 @@ For decision nodes that run one of several stages, and instructions per stage,
 in the desktop GUI, see [Decisions and stage instructions](decisions.md); for
 adding agents and triggers without leaving the GUI editor, see
 [Agents and triggers from the workflow editor](editor-agents-triggers.md); for
-the instance a run's stages share, see [Where stages run](instances.md).
+the instance a run's stages share, see [Where stages run](instances.md); for
+stages that send you a desktop notification, see [Notify stages](notify.md).
 
 The run walkthrough and its keyboard screenshots were captured from Fleet v3.5.0 in tmux. The walkthrough uses an isolated demo fleet with eight named agents. Review brief was created with the visual editor. Canonical digest and Invoice settlement were loaded from their YAML definitions. Each workflow ran deterministic Python agents in real devcontainers. To set up the agents or repeat the runs, follow the example commands. [Runnable examples](../../plan/examples/README.md)
 

@@ -151,6 +151,9 @@ func (e *workflowEditor) drawEditor(p *workflowPanel) {
 	}
 	if st, ok := e.draft.Stages[e.selected]; ok {
 		title := e.selected + "  ·  " + st.Agent
+		if st.Notify != nil {
+			title = e.selected + "  ·  ✉ notify"
+		}
 		if e.selected == e.draft.EntryStage {
 			title += "  ·  entry stage"
 		}
@@ -165,6 +168,13 @@ func (e *workflowEditor) drawEditor(p *workflowPanel) {
 					p.line(value + " → " + r.Finish)
 				}
 			}
+		}
+		if st.Notify != nil {
+			message := strings.TrimSpace(st.Notify.Message)
+			if message == "" {
+				message = dimStyle.Render("(empty: says the run reached " + e.selected + ")")
+			}
+			p.line(dimStyle.Render("Message: ") + message)
 		}
 		if prompt := strings.TrimSpace(st.Prompt); prompt != "" {
 			first, _, more := strings.Cut(prompt, "\n")
@@ -202,7 +212,11 @@ func (e *workflowEditor) drawEditor(p *workflowPanel) {
 	}
 	if len(p.lines)+1 < p.height {
 		p.line("")
-		p.hint("↑↓ stage   a add   c connect   D decision   M actions   I single instance   s save   esc close")
+		if st, ok := e.draft.Stages[e.selected]; ok && st.Notify != nil {
+			p.hint("↑↓ stage   a add   c connect   m message   M actions   I single instance   s save   esc close")
+		} else {
+			p.hint("↑↓ stage   a add   c connect   D decision   M actions   I single instance   s save   esc close")
+		}
 	}
 }
 

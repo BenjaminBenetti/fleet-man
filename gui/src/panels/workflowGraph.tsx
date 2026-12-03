@@ -6,7 +6,7 @@ import {
   useNodesInitialized, useNodesState, useReactFlow, useUpdateNodeInternals, type Connection, type Edge, type EdgeProps, type Node, type NodeProps,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { ArrowRight, Bot, CornerDownLeft, FileText, Flag, GitFork, Plus, Split, Zap } from "lucide-react";
+import { ArrowRight, Bell, Bot, CornerDownLeft, FileText, Flag, GitFork, Plus, Split, Zap } from "lucide-react";
 import { createContext, memo, useContext, useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
 import type { Workflow, WorkflowCase, WorkflowStage } from "../api/proto.gen";
 import * as wf from "../lib/workflow";
@@ -55,6 +55,9 @@ export interface GraphProps {
   onDropAgent?: (agent: string, at: XY) => void;
   /** The palette's decision was dropped: on a stage, or on the canvas at `at`. */
   onDropDecision?: (at: XY, stage?: string) => void;
+  /** The palette's notify stage was dropped at `at`: on a stage or a
+   * decision (`on`), or on the canvas. */
+  onDropNotify?: (at: XY, on?: string) => void;
   /** A case being added to a decision: its value is typed in the node. */
   newCase?: { decision: string; preset: Partial<WorkflowCase>; key: number };
   /** A decision's "+ case" was clicked. */
@@ -73,6 +76,8 @@ export interface GraphProps {
 interface StageData extends Record<string, unknown> {
   id: string;
   agent: string;
+  /** A notify stage's message; unset for an agent's stage. */
+  notify?: string;
   entry: boolean;
   prompt: boolean;
   guard?: string;
@@ -125,20 +130,21 @@ export function layout(w: Workflow): Record<string, XY> {
 const StageNode = memo(function StageNode({ data, selected }: NodeProps<Node<StageData>>) {
   const cases = Object.entries(data.routes).sort(([a], [b]) => (a < b ? -1 : 1));
   const st = data.state?.state ?? "";
+  const notify = data.notify !== undefined;
   return (
-    <div className={cx("wf-node", selected && "is-selected", data.dim && "is-dim", st && `is-${st}`)}>
+    <div className={cx("wf-node", notify && "is-notify", selected && "is-selected", data.dim && "is-dim", st && `is-${st}`)}>
       <Handle type="target" position={Position.Left} id="in" isConnectable={data.editable} />
       <div className="wf-head">
-        <span className="wf-mark">{st === "running" || st === "creating" || st === "recovering" ? <Spinner size={13} /> : <Bot size={14} />}</span>
+        <span className="wf-mark">{st === "running" || st === "creating" || st === "recovering" ? <Spinner size={13} /> : notify ? <Bell size={14} /> : <Bot size={14} />}</span>
         <span className="grow">
           <b className="truncate">{data.id}</b>
-          <small className="truncate">{data.agent}</small>
+          <small className="truncate" data-tip={notify && data.notify ? data.notify : undefined}>{notify ? data.notify || "notifies you" : data.agent}</small>
         </span>
         {data.prompt && <span className="wf-tag" data-tip="Has instructions of its own"><FileText size={11} /></span>}
         {data.entry && <span className="wf-tag" data-tip="Entry stage"><Zap size={11} /></span>}
         {!!data.state && data.state.rounds > 1 && <span className="wf-tag" data-tip={`${data.state.rounds} visits`}>×{data.state.rounds}</span>}
       </div>
-      {st && <div className="wf-state">{st}</div>}
+      {st && <div className="wf-state">{notify && st === "succeeded" ? "notified" : st}</div>}
       {!st && data.guard && <div className="wf-state">when {data.guard}</div>}
       {cases.length > 0 && (
         <div className="wf-cases">
@@ -154,7 +160,7 @@ const StageNode = memo(function StageNode({ data, selected }: NodeProps<Node<Sta
         </div>
       )}
       <Handle type="source" position={Position.Right} id="out" isConnectable={data.editable} data-tip={data.editable ? "Drag to a stage that should get this result" : undefined} />
-      <Handle type="source" position={Position.Bottom} id="loop" isConnectable={data.editable} className="wf-loop" style={{ left: "68%" }} data-tip={data.editable ? "Drag to an earlier stage to loop back" : undefined} />
+      {!notify && <Handle type="source" position={Position.Bottom} id="loop" isConnectable={data.editable} className="wf-loop" style={{ left: "68%" }} data-tip={data.editable ? "Drag to an earlier stage to loop back" : undefined} />}
       <Handle type="target" position={Position.Bottom} id="back" isConnectable={data.editable} className="wf-back" style={{ left: "32%" }} />
     </div>
   );
@@ -388,7 +394,7 @@ function Canvas(p: GraphProps) {
         draggable: !!p.onMove,
         deletable: false,
         data: {
-          id, agent: s.agent, entry: p.workflow.entryStage === id, prompt: !!s.prompt.trim(), guard: g && `${g.decision} is ${g.cases.join(" or ")}`, switchOn: s.switchOn, routes: s.routes, state: p.states?.[id], dim: !!p.pickable && !p.pickable.includes(id), editable,
+          id, agent: s.agent, notify: s.notify?.message, entry: p.workflow.entryStage === id, prompt: !!s.prompt.trim(), guard: g && `${g.decision} is ${g.cases.join(" or ")}`, switchOn: s.switchOn, routes: s.routes, state: p.states?.[id], dim: !!p.pickable && !p.pickable.includes(id), editable,
         } satisfies StageData,
       };
     });
@@ -441,11 +447,27 @@ function Canvas(p: GraphProps) {
   const latest = useRef(p);
   latest.current = p;
   const point = (e: { clientX: number; clientY: number }) => flow.screenToFlowPosition({ x: e.clientX, y: e.clientY });
+  /** A free place right of node `id`, for what was dropped on it: not on
+   * top of it, nor of what already follows it. */
+  const beside = (id: string, width: number): XY | undefined => {
+    const all = flow.getNodes();
+    const n = all.find((o) => o.id === id);
+    if (!n) return undefined;
+    const tall = 90;
+    const gap = 24;
+    const x = n.position.x + (n.measured?.width ?? WIDTH) + 110;
+    const hit = (y: number) =>
+      all.some((o) => o.position.x < x + width + gap && o.position.x + (o.measured?.width ?? WIDTH) + gap > x && o.position.y < y + tall + gap && o.position.y + (o.measured?.height ?? tall) + gap > y);
+    let y = n.position.y;
+    for (let i = 0; i < 60 && hit(y); i++) y += 40;
+    return { x, y };
+  };
   /** What the palette may drop here. */
   const droppable = (e: DragEvent) => {
     const d = dragged(e);
     if (d?.kind === "agent" && d.fleet === p.agentsOf) return p.onDropAgent && d;
     if (d?.kind === "decision" && d.fleet === p.agentsOf) return p.onDropDecision && d;
+    if (d?.kind === "notify" && d.fleet === p.agentsOf) return p.onDropNotify && d;
     return undefined;
   };
   const valid = (c: Connection | Edge) => !p.canConnect || p.canConnect(c.source === TRIGGER ? "" : c.source, c.target, c.sourceHandle === "loop", c.sourceHandle ?? undefined);
@@ -470,10 +492,18 @@ function Canvas(p: GraphProps) {
         if (!d) return;
         e.preventDefault();
         const at = point(e);
+        // What is laid out for it stays where it is: the drop places one node.
+        const loose = flow.getNodes().filter((n) => !p.positions?.[n.id]);
+        if (loose.length) p.onMove?.(Object.fromEntries(loose.map((n) => [n.id, n.position])));
         if (d.kind === "agent") return p.onDropAgent?.(d.name, { x: at.x - WIDTH / 2, y: at.y - 30 });
         // On a stage, it decides on that stage's result.
         const on = (e.target as HTMLElement).closest<HTMLElement>(".react-flow__node")?.dataset["id"];
-        p.onDropDecision?.({ x: at.x - DECISION_WIDTH / 2, y: at.y - 30 }, on && p.workflow.stages[on] ? on : undefined);
+        if (d.kind === "notify") {
+          const target = on && on !== TRIGGER ? on : undefined;
+          return p.onDropNotify?.((target && beside(target, WIDTH)) || { x: at.x - WIDTH / 2, y: at.y - 30 }, target);
+        }
+        const stage = on && p.workflow.stages[on] ? on : undefined;
+        p.onDropDecision?.((stage && beside(stage, DECISION_WIDTH)) || { x: at.x - DECISION_WIDTH / 2, y: at.y - 30 }, stage);
       }}
     >
       <Edit.Provider value={latest}>

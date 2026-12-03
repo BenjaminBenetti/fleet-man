@@ -278,6 +278,15 @@ message WorkflowStage {
   // prompt is this stage's own instructions, added to each visit's task. It
   // belongs to the workflow, not the agent: the agent's system_prompt stays.
   string prompt = 6;
+  // notify makes it a notify stage: no agent and no instance, it tells the
+  // user, as a desktop notification of the apps that watch the daemon, and
+  // its result is what it said. Unset for a stage run by an agent.
+  WorkflowNotify notify = 7;
+}
+// WorkflowNotify is what a notify stage says. {{name}} and {{name.a.b}} in
+// message stand for one of the stage's inputs, or a field in it.
+message WorkflowNotify {
+  string message = 1;
 }
 message WorkflowRoute {
   string finish = 1;

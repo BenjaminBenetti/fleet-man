@@ -33,7 +33,8 @@ type Workflow struct {
 }
 
 type WorkflowStage struct {
-	Agent string `json:"agent" yaml:"agent"`
+	// Agent runs the stage; empty for a notify stage.
+	Agent string `json:"agent,omitempty" yaml:"agent,omitempty"`
 	// Prompt is this stage's own instructions, added to the task of each of its
 	// visits. It is the workflow's, not the agent's: two stages run by one agent
 	// may say different things, and the agent's system prompt stays as it is.
@@ -42,6 +43,9 @@ type WorkflowStage struct {
 	ReturnInputs map[string]string        `json:"return_inputs,omitempty" yaml:"return_inputs,omitempty"`
 	SwitchOn     string                   `json:"switch_on,omitempty" yaml:"switch_on,omitempty"`
 	Routes       map[string]WorkflowRoute `json:"routes,omitempty" yaml:"routes,omitempty"`
+	// Notify makes it a notify stage, which tells the user instead of running
+	// an agent (workflow_notify.go).
+	Notify *WorkflowNotify `json:"notify,omitempty" yaml:"notify,omitempty"`
 }
 
 type WorkflowRoute struct {
@@ -221,7 +225,11 @@ func (w Workflow) Validate(agents []Agent) error {
 		if !workflowID.MatchString(id) {
 			return fmt.Errorf("invalid stage id %q", id)
 		}
-		if _, ok := FindAgent(agents, st.Agent); !ok {
+		if st.Notify != nil {
+			if err := validateNotify(id, st); err != nil {
+				return err
+			}
+		} else if _, ok := FindAgent(agents, st.Agent); !ok {
 			return fmt.Errorf("stage %s: unknown agent %q", id, st.Agent)
 		}
 		if len(st.Prompt) > MaxStagePromptLen {
@@ -308,6 +316,9 @@ func (w Workflow) validateDecisions(targets map[string]bool) error {
 			return fmt.Errorf("decisions %s and %s both decide on %s: give it one decision with more cases", other, id, d.From)
 		}
 		decided[d.From] = id
+		if w.Stages[d.From].Notify != nil {
+			return fmt.Errorf("decision %s decides on %s, a notify stage: its result is only what it said", id, d.From)
+		}
 		if st := w.Stages[d.From]; st.SwitchOn != "" || len(st.Routes) > 0 {
 			return fmt.Errorf("stage %s has switch_on routes and decision %s: move its routes into the decision's cases", d.From, id)
 		}
@@ -475,6 +486,10 @@ func (w Workflow) Clone() Workflow {
 		s.Inputs = maps.Clone(s.Inputs)
 		s.ReturnInputs = maps.Clone(s.ReturnInputs)
 		s.Routes = maps.Clone(s.Routes)
+		if s.Notify != nil {
+			n := *s.Notify
+			s.Notify = &n
+		}
 		w.Stages[id] = s
 	}
 	if w.Decisions != nil {
