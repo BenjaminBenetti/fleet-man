@@ -126,6 +126,11 @@ func Next(s Snapshot, head Revision) (Revision, error) {
 		return head, ErrScope
 	}
 	if s.Common.Scope == "" && head.Number == 0 && s.LegacyDigest != "" {
+		// A fresh checkout has no historical choices to import. Install the
+		// project seed and its receipt so subsequent edits have a known base.
+		if s.Kind == "missing" {
+			return head, nil
+		}
 		if s.Kind != "regular" || !s.Reviewed {
 			return head, ErrLegacy
 		}

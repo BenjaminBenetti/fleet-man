@@ -8,6 +8,10 @@ itest_begin
 
 setup_agent_test
 seed_fleet_settings "${FIXTURE_REPO_NAME}" true false /home/node
+legacy='{"disabledMcpjsonServers":["historical-fixture"]}'
+legacy_dir=$(itest_share_dir "${FIXTURE_REPO_NAME}" files)
+mkdir -p "${legacy_dir}"
+printf '%s' "${legacy}" > "${legacy_dir}/claude-settings.local.json"
 
 info "fleet up alpha (claude mount enabled)"
 fleet_up alpha
@@ -70,8 +74,12 @@ updated='{"enabledMcpjsonServers":["fixture-yes"],"disabledMcpjsonServers":["fix
 wait_settings alpha "${updated}"
 "${FLEET_BIN}" rebuild "${FIXTURE_REPO_NAME}/alpha"
 assert_equals "${updated}" "$(read_settings alpha)" "approval and rejections survived rebuild"
+final='{"disabledMcpjsonServers":["fixture-no","fixture-two"],"futureSetting":{"n":23}}'
+"${FLEET_BIN}" exec "${FIXTURE_REPO_NAME}/alpha" -- sh -ec 'printf "%s" "$1" > .claude/settings.local.json' writer "${final}"
 "${FLEET_BIN}" down "${FIXTURE_REPO_NAME}/alpha"
 fleet_up alpha
-assert_equals "${updated}" "$(read_settings alpha)" "new checkout restored both choices"
+assert_equals "${final}" "$(read_settings alpha)" "new checkout restored the edit immediately before down"
+wait_settings beta "${final}"
+assert_equals "${legacy}" "$(cat "${legacy_dir}/claude-settings.local.json")" "the old backing retains its historical choices"
 
 pass "shared home login and regular, synchronized checkout settings"

@@ -66,6 +66,26 @@ func (f fixture) inspect(t *testing.T) Snapshot {
 	return *reply.Snapshot
 }
 
+func TestMissingLeafWithPopulatedLegacy(t *testing.T) {
+	f := makeFixture(t)
+	historical := []byte(`{"enabledMcpjsonServers":["old"]}`)
+	must(t, os.WriteFile(f.backing, historical, 0600))
+	first := f.inspect(t)
+	head := Revision{Data: []byte("{}")}
+	next, err := Next(first, head)
+	must(t, err)
+	if next.Number != 0 || !bytes.Equal(next.Data, head.Data) {
+		t.Fatal("a fresh checkout must leave the project unseeded for a reviewed import")
+	}
+	if reply := f.call(t, Request{Expect: first.Fingerprint(), Data: next.Data, Revision: next.Number}); reply.Problem != "" {
+		t.Fatal(reply.Problem)
+	}
+	managed := f.inspect(t)
+	if managed.Kind != "regular" || !bytes.Equal(managed.Data, head.Data) || managed.Common != (Common{Scope: first.Scope, Digest: Hash(head.Data)}) {
+		t.Fatal("fresh checkout did not acknowledge the empty project seed")
+	}
+}
+
 func TestMigrateAndPreserve(t *testing.T) {
 	f := makeFixture(t)
 	data := []byte(`{"disabledMcpjsonServers":["fixture-no"],"nested":{"extra":true}}`)
@@ -111,6 +131,9 @@ func TestMigrateAndPreserve(t *testing.T) {
 	must(t, err)
 	if next.Number != 1 || !bytes.Equal(next.Data, data) {
 		t.Fatal(next)
+	}
+	if _, err := Next(reviewed, Revision{Number: 1, Data: []byte("{}")}); err != ErrConflict {
+		t.Fatal("a reviewed historical file replaced an established project reset", err)
 	}
 	if reply := f.call(t, Request{Expect: reviewed.Fingerprint(), Data: data, Revision: 1}); reply.Problem != "" {
 		t.Fatal(reply.Problem)
