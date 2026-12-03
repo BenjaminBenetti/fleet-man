@@ -234,7 +234,7 @@ func statsActivityPoller(ctx context.Context, h *hub) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if h.runtimeWanted.Load() {
+			if h.runtimeWanted.Load() || time.Now().UnixNano() < h.statsWantedUntil.Load() {
 				statsActivityPass(h)
 			}
 		}

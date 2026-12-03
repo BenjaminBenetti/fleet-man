@@ -1,6 +1,6 @@
 // The runs of a workflow: what each stage got, published and decided.
 import type { IDockviewPanelProps } from "dockview-react";
-import { Bell, Play, RefreshCw, RotateCcw, SquareTerminal, Workflow } from "lucide-react";
+import { Bell, MemoryStick, Play, RefreshCw, RotateCcw, SquareTerminal, Workflow } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { bridge, errorText, rpc } from "../api/client";
 import type { Workflow as Definition, WorkflowRunSummary } from "../api/proto.gen";
@@ -77,13 +77,14 @@ export function AllRuns({ visible }: { visible: boolean }) {
       {!listed && !problem && <Loading what="Loading…" />}
       {listed?.map((r) => {
         const running = r.status === "running";
-        const tone = TONE[r.status] ?? "neutral";
+        const held = running && !!r.waiting;
+        const tone = held ? "warning" : (TONE[r.status] ?? "neutral");
         return (
           <div key={r.runId} className={cx("activity-row is-clickable", !!unread[r.runId] && "has-unread")} onClick={() => openRuns(r.fleet, r.workflow, r.runId)}>
-            {running ? <Spinner size={12} /> : <Dot tone={tone} />}
+            {running && !held ? <Spinner size={12} /> : <Dot tone={tone} />}
             <span className="grow truncate">{r.workflow} <span className="faint">{r.fleet}</span></span>
             <NotifiedBadge run={r} unread={unread[r.runId] ?? 0} />
-            <span className={cx("truncate", tone === "danger" ? "tone-text-danger" : tone === "warning" ? "tone-text-warning" : "muted")} data-tip={r.failure || undefined}>{running ? r.stages?.join(", ") || "running" : r.failure || r.status.replace("_", " ")}</span>
+            <span className={cx("truncate", tone === "danger" ? "tone-text-danger" : tone === "warning" ? "tone-text-warning" : "muted")} data-tip={r.failure || r.waiting || undefined} data-memory-wait={held || undefined}>{held ? "waiting for memory" : running ? r.stages?.join(", ") || "running" : r.failure || r.status.replace("_", " ")}</span>
             {(running || r.finished) && <span className="faint when-wide">{duration(r.started, r.finished || undefined)}</span>}
             <span className="faint" data-tip={new Date(r.started).toLocaleString()}>{ago(r.started)}</span>
           </div>
@@ -105,6 +106,15 @@ function useUnreadByRun(): Record<string, number> {
 }
 
 /** A bell on a run that notified: lit while one is not read yet. */
+/** A run held back by its workflow's memory limit. */
+function MemoryBadge({ why, short }: { why: string; short?: boolean }) {
+  return (
+    <Badge tone="warning" className="memory-wait" title={why}>
+      <MemoryStick size={11} /> {short ? "waiting" : "waiting for memory"}
+    </Badge>
+  );
+}
+
 function NotifiedBadge({ run, unread }: { run: WorkflowRunSummary; unread: number }) {
   const n = Math.max(run.notifications ?? 0, unread);
   if (!n) return null;
@@ -177,7 +187,7 @@ export function RunsPanel({ params, api }: IDockviewPanelProps<{ fleet: string; 
         {runs?.map((r) => (
           <button key={r.runId} type="button" className={cx("run-row", id === r.runId && "is-on", !!unread[r.runId] && "has-unread")} onClick={() => setPicked(r.runId)}>
             <span className="row">
-              <Badge tone={TONE[r.status] ?? "neutral"}>{r.status.replace("_", " ")}</Badge>
+              {r.status === "running" && r.waiting ? <MemoryBadge why={r.waiting} short /> : <Badge tone={TONE[r.status] ?? "neutral"}>{r.status.replace("_", " ")}</Badge>}
               <NotifiedBadge run={r} unread={unread[r.runId] ?? 0} />
               <span className="spacer" />
               <span className="faint">{ago(r.started)}</span>
@@ -244,7 +254,7 @@ function RunView({ fleet, id, visible, onStatus }: { fleet: string; id: string; 
   return (
     <>
       <header className="run-head">
-        <Badge tone={TONE[run.status] ?? "neutral"}>{run.status.replace("_", " ")}</Badge>
+        {wf.memoryWait(run) ? <MemoryBadge why={wf.memoryWait(run)} /> : <Badge tone={TONE[run.status] ?? "neutral"}>{run.status.replace("_", " ")}</Badge>}
         <span>round {run.round}</span>
         <span className="faint">{new Date(run.started).toLocaleString()} · {duration(run.started, run.finished)}</span>
         {run.trigger && <span className="faint truncate">by {run.trigger}</span>}

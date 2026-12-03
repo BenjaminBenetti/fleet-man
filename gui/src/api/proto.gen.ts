@@ -1781,6 +1781,7 @@ export interface Workflow {
   stages: Record<string, WorkflowStage>;
   decisions: Record<string, WorkflowDecision>;
   instancePerStage: boolean;
+  memoryLimitGb: number;
 }
 
 export interface WorkflowCase {
@@ -1834,6 +1835,7 @@ export interface WorkflowRunSummary {
   stages: string[];
   failure: string;
   notifications: number;
+  waiting: string;
 }
 
 export interface WorkflowStage {

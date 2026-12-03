@@ -1652,6 +1652,8 @@ type WorkflowRunSummary struct {
 	Failure string   `protobuf:"bytes,8,opt,name=failure,proto3" json:"failure,omitempty"`
 	// How many notifications its notify stages gave.
 	Notifications int32 `protobuf:"varint,9,opt,name=notifications,proto3" json:"notifications,omitempty"`
+	// Why the run is held back, while it is: its workflow's memory limit.
+	Waiting       string `protobuf:"bytes,10,opt,name=waiting,proto3" json:"waiting,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1747,6 +1749,13 @@ func (x *WorkflowRunSummary) GetNotifications() int32 {
 		return x.Notifications
 	}
 	return 0
+}
+
+func (x *WorkflowRunSummary) GetWaiting() string {
+	if x != nil {
+		return x.Waiting
+	}
+	return ""
 }
 
 type ListWorkflowRunsReply struct {
@@ -1895,7 +1904,7 @@ const file_control_proto_rawDesc = "" +
 	"\brun_json\x18\x01 \x01(\fR\arunJson\"K\n" +
 	"\x17ListWorkflowRunsRequest\x12\x14\n" +
 	"\x05fleet\x18\x01 \x01(\tR\x05fleet\x12\x1a\n" +
-	"\bworkflow\x18\x02 \x01(\tR\bworkflow\"\x83\x02\n" +
+	"\bworkflow\x18\x02 \x01(\tR\bworkflow\"\x9d\x02\n" +
 	"\x12WorkflowRunSummary\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x1a\n" +
 	"\bworkflow\x18\x02 \x01(\tR\bworkflow\x12\x16\n" +
@@ -1905,7 +1914,9 @@ const file_control_proto_rawDesc = "" +
 	"\bfinished\x18\x06 \x01(\tR\bfinished\x12\x16\n" +
 	"\x06stages\x18\a \x03(\tR\x06stages\x12\x18\n" +
 	"\afailure\x18\b \x01(\tR\afailure\x12$\n" +
-	"\rnotifications\x18\t \x01(\x05R\rnotifications\"J\n" +
+	"\rnotifications\x18\t \x01(\x05R\rnotifications\x12\x18\n" +
+	"\awaiting\x18\n" +
+	" \x01(\tR\awaiting\"J\n" +
 	"\x15ListWorkflowRunsReply\x121\n" +
 	"\x04runs\x18\x01 \x03(\v2\x1d.fleetgrpc.WorkflowRunSummaryR\x04runsB:Z8github.com/BenjaminBenetti/fleet-man/fleetgrpc;fleetgrpcb\x06proto3"
 

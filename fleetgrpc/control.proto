@@ -272,6 +272,8 @@ message WorkflowRunSummary {
   string failure = 8;
   // How many notifications its notify stages gave.
   int32 notifications = 9;
+  // Why the run is held back, while it is: its workflow's memory limit.
+  string waiting = 10;
 }
 message ListWorkflowRunsReply {
   repeated WorkflowRunSummary runs = 1;

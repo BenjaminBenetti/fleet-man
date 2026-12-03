@@ -1,9 +1,12 @@
 package fleet
 
 import (
+	"math"
 	"os"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 // A workflow may start with several stages, but not with one that reads nothing.
@@ -71,5 +74,31 @@ func TestWorkflowYAMLStrictAndScoped(t *testing.T) {
 		if err == nil {
 			t.Errorf("accepted invalid change %q → %q", tc[0], tc[1])
 		}
+	}
+}
+
+// A memory limit is from 0, none, up to the cap, and survives YAML.
+func TestWorkflowMemoryLimit(t *testing.T) {
+	agents := []Agent{{Name: "worker"}}
+	w := Workflow{Name: "w", EntryStage: "a", Stages: map[string]WorkflowStage{"a": {Agent: "worker", Inputs: map[string]string{"e": "run.trigger_payload"}}}}
+	for _, gb := range []float64{0, 0.5, 16, MaxWorkflowMemoryLimitGB} {
+		w.MemoryLimitGB = gb
+		if err := w.Validate(agents); err != nil {
+			t.Errorf("%v GB: %v", gb, err)
+		}
+	}
+	for _, gb := range []float64{-1, MaxWorkflowMemoryLimitGB + 1, math.NaN(), math.Inf(1)} {
+		w.MemoryLimitGB = gb
+		if err := w.Validate(agents); err == nil {
+			t.Errorf("%v GB was taken", gb)
+		}
+	}
+	back, err := ParseWorkflow([]byte("name: w\nentry_stage: a\nmemory_limit_gb: 12.5\nstages:\n  a: {agent: worker, inputs: {e: run.trigger_payload}}\n"))
+	if err != nil || back.MemoryLimitGB != 12.5 {
+		t.Fatalf("parsed %v, %v", back.MemoryLimitGB, err)
+	}
+	w.MemoryLimitGB = 0
+	if b, err := yaml.Marshal(w); err != nil || strings.Contains(string(b), "memory_limit") {
+		t.Fatalf("no limit is written as %s, %v", b, err)
 	}
 }

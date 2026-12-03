@@ -38,9 +38,12 @@ type visitShare struct {
 	creator bool
 	// launched: a visit ran there, so the instance is not created again.
 	launched bool
+	// held: its creator waits on the workflow's memory limit.
+	held bool
 }
 
 func (s *service) advanceWorkflow(r *workflowRun) (bool, error) {
+	s.noteWorkflowRun(r)
 	if err := s.notifyStages(r); err != nil {
 		return false, err
 	}
@@ -49,9 +52,13 @@ func (s *service) advanceWorkflow(r *workflowRun) (bool, error) {
 		return false, err
 	}
 	launched := map[string]bool{}
+	held := map[string]bool{}
 	for _, v := range r.Visits {
 		if v.Session != "" && v.Launched != nil {
 			launched[v.Instance] = true
+		}
+		if v.Finished == nil && heldForMemory(v) {
+			held[v.Instance] = true
 		}
 	}
 	observations := make(chan workflowObservation, len(r.Visits))
@@ -72,7 +79,7 @@ func (s *service) advanceWorkflow(r *workflowRun) (bool, error) {
 		if v.Session != "" && v.Finished != nil && owned && (v.Released || r.Status != "running") {
 			continue
 		}
-		share := visitShare{launched: launched[v.Instance], creator: v.Session != "" && v.Finished == nil && !creators[v.Instance]}
+		share := visitShare{launched: launched[v.Instance], held: held[v.Instance], creator: v.Session != "" && v.Finished == nil && !creators[v.Instance]}
 		if share.creator {
 			creators[v.Instance] = true
 		}
@@ -140,6 +147,11 @@ func (s *service) advanceWorkflow(r *workflowRun) (bool, error) {
 			if v.Status == obs.visit.Status && v.Waiting == obs.visit.Waiting {
 				continue
 			}
+			if heldForMemory(v) && !heldForMemory(&obs.visit) {
+				// Held back by the memory limit until now: it starts now, and
+				// so does its deadline.
+				obs.visit.Started = time.Now().UTC()
+			}
 			*v = obs.visit
 		}
 		if err := r.save(); err != nil {
@@ -150,8 +162,9 @@ func (s *service) advanceWorkflow(r *workflowRun) (bool, error) {
 }
 
 func (s *service) advanceVisit(r *workflowRun, v *workflowVisit, inst *fleet.Instance, share visitShare) error {
+	// A stage held back by its workflow's memory limit has not started.
 	elapsed := time.Since(v.Started)
-	if workflowStageTimeout > 0 && elapsed >= workflowStageTimeout {
+	if workflowStageTimeout > 0 && elapsed >= workflowStageTimeout && !heldForMemory(v) {
 		return fmt.Errorf("stage deadline exceeded after %s", workflowStageTimeout)
 	}
 	if v.Session != "" {
@@ -162,6 +175,9 @@ func (s *service) advanceVisit(r *workflowRun, v *workflowVisit, inst *fleet.Ins
 		owned := inst != nil && inst.WorkflowRun == r.ID
 		if !share.creator && (inst == nil || owned && (inst.Status == fleet.StatusDeleting || inst.Status == fleet.StatusFailed && interruptedCreate(inst))) {
 			v.Waiting = "waiting for the run's instance " + v.Instance
+			if inst == nil && share.held {
+				v.Waiting = memoryWaitPrefix + ": the run's instance " + v.Instance + " waits for room"
+			}
 			return nil
 		}
 	}
@@ -264,6 +280,22 @@ else printf 'EXIT '; cat %[1]s/exit 2>/dev/null || true; fi`, dir, session)
 // A workflow waits in its persisted visit. Use the same limiter reservations as
 // direct trigger runs so concurrent workflows and triggers share cluster capacity.
 func (s *service) createWorkflowInstance(r *workflowRun, v *workflowVisit) (string, error) {
+	// The workflow's memory limit first: held from its check through the
+	// create, so the next check sees this instance.
+	st, err := state.Load()
+	if err != nil {
+		return "", err
+	}
+	if limit := memoryLimit(st, r); limit > 0 {
+		m := &s.workflowMemory
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if why := s.memoryGateLocked(st, r, v, limit, time.Now()); why != "" {
+			return why, nil
+		}
+	} else if heldForMemory(v) {
+		s.dropMemoryWaiter(r, v)
+	}
 	ag := r.Agents[v.Agent]
 	var reservation *queuedRun
 	if ag.Backend == fleet.BackendKubernetes {
@@ -289,7 +321,7 @@ func (s *service) createWorkflowInstance(r *workflowRun, v *workflowVisit) (stri
 		l.reserveLocked(nil, reservation, now)
 		l.mu.Unlock()
 	}
-	_, err := s.startCreateInstanceJobWith(automationCreateRequest(r.Fleet, v.Instance, ag), true, nil, r.ID)
+	_, err = s.startCreateInstanceJobWith(automationCreateRequest(r.Fleet, v.Instance, ag), true, nil, r.ID)
 	if reservation != nil {
 		holder := ""
 		if err == nil {

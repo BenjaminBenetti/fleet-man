@@ -164,6 +164,7 @@ func (s *service) startWorkflow(fleetName, name, trigger, prompt string, input [
 	if err := r.save(); err != nil {
 		return "", err
 	}
+	s.noteWorkflowRun(r)
 	s.trackWorkflow(r.ID)
 	return r.ID, nil
 }
@@ -244,6 +245,9 @@ func (r *workflowRun) summary() *fleetgrpc.WorkflowRunSummary {
 		case "succeeded", "failed", "cancelled":
 		default:
 			s.Stages = append(s.Stages, v.Stage)
+			if heldForMemory(v) && s.Waiting == "" {
+				s.Waiting = v.Waiting
+			}
 		}
 	}
 	slices.Sort(s.Stages)
@@ -594,6 +598,8 @@ func (s *service) restoreWorkflows() {
 			continue
 		}
 		notes = append(notes, r.notes(r.Notifications)...)
+		// Its instances count toward its workflow's memory limit.
+		s.noteWorkflowRun(r)
 		needed := r.Status == "running"
 		for _, v := range r.Visits {
 			if v.Instance == "" {

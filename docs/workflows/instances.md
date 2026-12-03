@@ -45,3 +45,33 @@ instance per stage.
 
 In a run's view, each stage shows its instance and, in a shared instance, its
 session. **Terminal** opens that session.
+
+## Memory limit
+
+A workflow can limit the memory its runs use. There is no limit by default.
+
+- While the instances of the workflow's own active runs use more memory than
+  the limit, a new run waits to start, and so does a stage that needs a new
+  instance. Other workflows' runs and other instances do not count.
+- A stage that runs in an instance the run already has, the usual case with
+  **Single instance**, is not held back. A Notify stage never is.
+- Waiting runs and stages go once there is room, the earliest run first.
+- Memory is what Fleet last measured of each instance. An instance that is
+  still being created, or not measured yet, counts as no room, so waiting
+  stages start one at a time.
+- Waiting only helps while a stage of a run holding the memory is in progress,
+  since only those finish and free it. When none is, for example when a run's
+  stage on a second deploy target waits on the run's own first instance, the
+  earliest waiting run goes anyway rather than waiting forever.
+- A waiting stage has not started: its 30-minute deadline starts when it does.
+- The limit applies as it is saved now, so raising or removing it lets waiting
+  runs go.
+- A waiting run shows **waiting for memory** in the run lists and the
+  **Activity** panel, and why in the run's view.
+
+To set it:
+
+- **GUI editor:** **Memory limit (GB)** in the workflow's pane (click the
+  empty canvas to show it). Leave it blank for no limit.
+- **TUI editor:** **L**, or the **[Memory: no limit]** button. 0 removes it.
+- **YAML:** `memory_limit_gb: 8`.

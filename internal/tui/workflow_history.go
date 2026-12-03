@@ -179,6 +179,9 @@ func (h workflowHistory) draw(p *workflowPanel) {
 		for i := start; i < len(h.runs) && len(p.lines) < p.height; i++ {
 			r := h.runs[i]
 			text := r.RunId + "  " + r.Status
+			if r.GetWaiting() != "" && r.Status == "running" {
+				text = r.RunId + "  waiting for memory"
+			}
 			if n := r.GetNotifications(); n > 0 {
 				text += fmt.Sprintf("  ✉ %d", n)
 			}

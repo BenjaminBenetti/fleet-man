@@ -5,6 +5,7 @@ import (
 	"image"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/BenjaminBenetti/fleet-man/internal/fleet"
@@ -254,3 +255,6 @@ func (e *workflowEditor) renameInput(name string) tea.Cmd {
 	e.values = []string{name}
 	return e.nextField()
 }
+
+// formatGB writes a memory limit in GB without trailing zeros.
+func formatGB(gb float64) string { return strconv.FormatFloat(gb, 'f', -1, 64) }
