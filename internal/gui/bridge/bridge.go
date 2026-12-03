@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/BenjaminBenetti/fleet-man/internal/questions"
 	"github.com/gorilla/websocket"
 )
 
@@ -57,10 +58,11 @@ type Bridge struct {
 	retained map[string]any
 	order    []string
 
-	link *link
-	svc  *services
-	asks asks
-	tmux tmuxInstalls
+	link            *link
+	svc             *services
+	asks            asks
+	tmux            tmuxInstalls
+	questionSources questions.Registry
 	// terminals counts the running ones, and those whose processes are being
 	// ended.
 	terminals atomic.Int32
@@ -77,13 +79,14 @@ func New(opts Options) (*Bridge, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	b := &Bridge{
-		opts:     opts,
-		token:    base64.RawURLEncoding.EncodeToString(raw[:]),
-		methods:  map[string]handler{},
-		ctx:      ctx,
-		cancel:   cancel,
-		sessions: map[*Session]struct{}{},
-		retained: map[string]any{},
+		opts:            opts,
+		token:           base64.RawURLEncoding.EncodeToString(raw[:]),
+		methods:         map[string]handler{},
+		ctx:             ctx,
+		cancel:          cancel,
+		sessions:        map[*Session]struct{}{},
+		retained:        map[string]any{},
+		questionSources: questions.Builtin(),
 	}
 	b.link = newLink(b)
 	b.svc = newServices(b)

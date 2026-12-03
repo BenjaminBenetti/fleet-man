@@ -1,6 +1,14 @@
 import { expect, it } from "vitest";
 import type { AgentActivity, Instance, InstanceRuntime, PrRef, PrStatus } from "../api/proto.gen";
-import { knownActivities, prBadges } from "./instance";
+import { activity, knownActivities, prBadges } from "./instance";
+
+it("shows questions only on a known running instance", () => {
+  const rt = { agentActivity: "AGENT_ACTIVITY_WAITING_FOR_USER" } as InstanceRuntime;
+  const running = { status: "INSTANCE_STATUS_RUNNING" } as Instance;
+  expect(activity(running, rt, false)).toBe("question");
+  expect(activity(running, rt, true)).toBe("unknown");
+  expect(activity({ ...running, status: "INSTANCE_STATUS_STOPPED" }, rt, false)).toBe("idle");
+});
 
 it("keeps what an agent was known to do while it cannot be told", () => {
   let was = new Map<string, AgentActivity>();

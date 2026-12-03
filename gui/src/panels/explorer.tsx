@@ -1,4 +1,4 @@
-import { Bot, ChevronRight, CircleDot, Filter, Network, Plus, Search, Settings2, TerminalSquare, Workflow, X, Zap } from "lucide-react";
+import { Bot, ChevronRight, CircleDot, Filter, Hand, Network, Plus, Search, Settings2, TerminalSquare, Workflow, X, Zap } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { DragEvent, KeyboardEvent, MouseEvent } from "react";
 import type { Fleet, Instance, InstanceRuntime } from "../api/proto.gen";
@@ -374,6 +374,7 @@ function InstanceRows({ fleet, i, selection }: { fleet: Fleet; i: Instance; sele
 export function ActivityDot({ i, act, rt }: { i: Instance; act: ReturnType<typeof activity>; rt: InstanceRuntime | undefined }) {
   if (isBusy(i)) return <Spinner size={12} />;
   if (act === "working") return <span className="agent-working" data-tip={`${toolName(rt?.agentTool)} is working`} />;
+  if (act === "question") return <Hand className="question-mark" size={13} role="img" aria-label="Waiting for user" data-tip="Waiting for user" />;
   if (act === "waiting") return <Dot tone="warning" title={`${toolName(rt?.agentTool)} is waiting`} />;
   return <Dot tone={i.status === "INSTANCE_STATUS_FAILED" ? "danger" : isRunning(i) ? "success" : "neutral"} title={STATUS[i.status].word} />;
 }
@@ -382,6 +383,7 @@ function StatusText({ i, act, rt }: { i: Instance; act: ReturnType<typeof activi
   const st = STATUS[i.status];
   if (!isRunning(i)) return <span className={cx("status-text", `tone-${st.tone}`)} data-tip={i.error || undefined}>{st.word}</span>;
   if (act === "working") return <span className="status-text tone-success">{toolName(rt?.agentTool)}</span>;
+  if (act === "question") return <span className="status-text tone-question" data-tip="Waiting for user">Question</span>;
   if (act === "waiting") return <span className="status-text tone-warning">waiting</span>;
   if (act === "unknown") return <span className="status-text tone-neutral">agent ?</span>;
   return null;

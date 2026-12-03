@@ -5,6 +5,7 @@ import (
 
 	"github.com/BenjaminBenetti/fleet-man/internal/agentdetect"
 	"github.com/BenjaminBenetti/fleet-man/internal/backend"
+	"github.com/BenjaminBenetti/fleet-man/internal/questions"
 	"github.com/BenjaminBenetti/fleet-man/internal/state"
 )
 
@@ -20,9 +21,11 @@ import (
 // This is a near-verbatim port of internal/tui/activity.go (which the TUI keeps
 // until Step 7 deletes it, once the server owns the live read path).
 type agentTracker struct {
-	states    map[string]agentdetect.State
-	tools     map[string]state.AgentTool
-	detectors map[string]agentdetect.Detector
+	sources     questions.Registry
+	askingTools map[string]state.AgentTool
+	states      map[string]agentdetect.State
+	tools       map[string]state.AgentTool
+	detectors   map[string]agentdetect.Detector
 	// failures counts each container's failed captures in a row.
 	failures map[string]int
 }
@@ -33,7 +36,12 @@ type agentTracker struct {
 const unknownAfter = 5
 
 func newAgentTracker() *agentTracker {
+	return newAgentTrackerWithQuestionSources(questions.Builtin())
+}
+
+func newAgentTrackerWithQuestionSources(sources questions.Registry) *agentTracker {
 	return &agentTracker{
+		sources:   sources,
 		states:    make(map[string]agentdetect.State),
 		tools:     make(map[string]state.AgentTool),
 		detectors: make(map[string]agentdetect.Detector),
@@ -50,6 +58,9 @@ func (t *agentTracker) State(containerID string) agentdetect.State {
 // Tool returns the detected agent tool for a container, or "" when none has been
 // observed.
 func (t *agentTracker) Tool(containerID string) state.AgentTool {
+	if tool := t.askingTools[containerID]; tool != "" {
+		return tool
+	}
 	return t.tools[containerID]
 }
 
@@ -69,6 +80,7 @@ func (t *agentTracker) Update(
 	newTools := make(map[string]state.AgentTool, len(expectedIDs))
 	newDetectors := make(map[string]agentdetect.Detector, len(expectedIDs))
 	newFailures := make(map[string]int, len(expectedIDs))
+	asking := make(map[string]state.AgentTool)
 
 	for _, id := range expectedIDs {
 		capture, captured := captures[id]
@@ -81,6 +93,9 @@ func (t *agentTracker) Update(
 				newStates[id] = agentdetect.StateUnknown
 				continue
 			}
+			if tool := t.askingTools[id]; tool != "" {
+				asking[id] = tool
+			}
 			if prev, ok := t.states[id]; ok {
 				newStates[id] = prev
 			}
@@ -90,17 +105,22 @@ func (t *agentTracker) Update(
 			continue
 		}
 
-		probeConfirmedEmpty := t.applyProbe(id, probes, newTools)
-		if probeConfirmedEmpty {
+		if t.applyProbe(id, probes, newTools) {
 			newStates[id] = agentdetect.StateNotRunning
-			continue
+		} else {
+			detector := t.detectorFor(id, newTools[id])
+			newDetectors[id] = detector
+			newStates[id] = detector.Detect(capture, now)
 		}
-
-		detector := t.detectorFor(id, newTools[id])
-		newDetectors[id] = detector
-		newStates[id] = detector.Detect(capture, now)
+		// Preserve the regular detector's history while a concurrent agent
+		// terminal needs an answer, even when the probe picked another tool.
+		if owner := t.sources.FirstActive(capture.ExtraFiles); owner != "" {
+			asking[id] = state.AgentTool(owner)
+			newStates[id] = agentdetect.StateWaitingForUser
+		}
 	}
 
+	t.askingTools = asking
 	t.states = newStates
 	t.tools = newTools
 	t.detectors = newDetectors
@@ -143,6 +163,7 @@ func (t *agentTracker) applyProbe(
 // start over too: captures made before the gap say nothing about now. The
 // tools are kept.
 func (t *agentTracker) forgetHistory() {
+	t.askingTools = nil
 	t.detectors = make(map[string]agentdetect.Detector)
 	t.states = make(map[string]agentdetect.State)
 	t.failures = make(map[string]int)

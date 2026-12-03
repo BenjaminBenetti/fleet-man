@@ -1,5 +1,7 @@
 // Opens each kind of panel with its title.
 import type { Ref } from "../lib/instance";
+import { rpc } from "../api/client";
+import { data } from "../store/data";
 import { openPanel, panelId, type ActivityTab, type OpenOptions } from "./dock";
 
 let n = Date.now() % 100000;
@@ -25,6 +27,22 @@ export const openRuns = (fleet: string, workflow: string, run?: string) => openP
 export const openLogs = (r: Ref, o?: OpenOptions) => openPanel("logs", { fleet: r.fleet, instance: r.instance }, `${r.instance} logs`, o);
 export const openTriggerLogs = (fleet: string, trigger: string) => openPanel("triggerLogs", { fleet, trigger }, `${trigger} events`);
 export const openShell = (r: Ref, o?: OpenOptions) => openPanel("shell", { fleet: r.fleet, instance: r.instance, n: ++n }, `${r.instance} shell`, o);
+
+/** Opens the terminal with this outstanding question, or its run if it ended. */
+export async function openQuestion(fleet: string, workflow: string, runId: string, stage: string, round: number, questionId: string): Promise<void> {
+  const gen = data().conn?.gen;
+  try {
+    const target = await rpc("ResolveWorkflowQuestion", { fleet, runId, stage, round, questionId });
+    if (data().conn?.gen !== gen) return;
+    if (target.instance && target.session && target.pane && target.containerId) {
+      openPanel("shell", { fleet, instance: target.instance, question: { ...target, questionId, runId, workflow, stage, round }, n: ++n }, `${stage} · ${target.instance}`);
+      return;
+    }
+  } catch {
+    // The visit ended, or this daemon cannot resolve an exact terminal.
+  }
+  if (data().conn?.gen === gen) openRuns(fleet, workflow, runId);
+}
 /** What to do once a local command ended, by its panel. */
 export const localDone = new Map<string, (code: number) => void>();
 

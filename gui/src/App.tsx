@@ -11,14 +11,15 @@ import { armadaMenu } from "./actions/armada";
 import { commands } from "./commands";
 import { closePanels, switchDock, switchLayout } from "./dock/dock";
 import { currentLayout, saveLayoutAs, updateLayout } from "./actions/layouts";
-import { openActivity, openLocal, openRuns, openSettings } from "./dock/open";
+import { openActivity, openLocal, openQuestion, openRuns, openSettings } from "./dock/open";
 import { Dock } from "./dock/Shell";
 import { pickTheme } from "./dialogs/themes";
 import { Overlays } from "./dialogs/overlays";
 import { data, onSwitch, useData, useFleets, type Conn } from "./store/data";
 import { notify, ui, usePref, useUI } from "./store/ui";
 import { useJobs } from "./store/jobs";
-import { arrived, markRead, useUnread } from "./store/notifications";
+import { markRead, useUnread } from "./store/notifications";
+import { announce } from "./lib/notifications";
 import { Badge, Button, cx, Dot, IconButton, Spinner } from "./ui/basic";
 import { DialogHost, MenuHost, openMenu, Toaster } from "./ui/overlay";
 import { openPalette, Palette } from "./ui/Palette";
@@ -122,19 +123,16 @@ function announceAgents(next: ReturnType<typeof data>["runtime"], prev: ReturnTy
   }
 }
 
-/** Tells the desktop what a workflow's notify stage said; a click shows its
- * run. */
+/** A question opens its asking terminal. Everything else opens its run. */
 function announceNotifications(next: ReturnType<typeof data>["notifications"], prev: ReturnType<typeof data>["notifications"]): void {
-  if (!ui().prefs.notifyWorkflows) return;
-  // Oldest first, as they happened.
-  for (const w of arrived(next, prev).reverse()) {
-    const n = new Notification(w.workflow, { body: w.message, tag: w.id });
-    n.onclick = () => {
-      void host.window("focus");
-      markRead([w.id]);
-      openRuns(w.fleet, w.workflow, w.runId);
-    };
-  }
+  const gen = data().conn?.gen;
+  announce(next, prev, ui().prefs.notifyWorkflows, (w) => {
+    if (data().conn?.gen !== gen) return;
+    void host.window("focus");
+    markRead([w.id]);
+    if (w.questionId) void openQuestion(w.fleet, w.workflow, w.runId, w.stage, w.round, w.questionId);
+    else openRuns(w.fleet, w.workflow, w.runId);
+  });
 }
 
 // ---- title bar -----------------------------------------------------------------

@@ -1,13 +1,16 @@
 package tui
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/BenjaminBenetti/fleet-man/internal/state"
+	"github.com/creack/pty"
 )
 
 // runGUIAttachPre runs what the GUI's attach does before tmux, with a tmux
@@ -31,6 +34,69 @@ func runGUIAttachPre(t *testing.T, version string, images bool) string {
 		t.Fatalf("pre script: %v\n%s", err, out)
 	}
 	return string(out)
+}
+
+// A question may be in a background window while another visit and a manual
+// terminal are also running on this instance. Use only an isolated tmux server.
+func TestGUIQuestionAttachToExistingPane(t *testing.T) {
+	tmux, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Skip("no tmux")
+	}
+	dir, err := os.MkdirTemp("/tmp", "fleet-question-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "socket")
+	wrapper := "#!/bin/sh\nexec " + shQuote(tmux) + " -f /dev/null -S " + shQuote(sock) + " \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "tmux"), []byte(wrapper), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	env := []string{"HOME=" + dir, "PATH=" + dir + ":/usr/bin:/bin", "TERM=xterm-256color", "SHELL=/bin/sh"}
+	run := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command(filepath.Join(dir, "tmux"), args...)
+		cmd.Env = env
+		b, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("tmux %v: %v, %s", args, err, b)
+		}
+		return strings.TrimSpace(string(b))
+	}
+	const session = "shared~review-2"
+	run("new-session", "-d", "-s", session, "sleep 60")
+	t.Cleanup(func() { run("kill-server") })
+	run("new-session", "-d", "-s", "shared~build", "sleep 60")
+	run("new-session", "-d", "-s", "shared~manual", "sleep 60")
+	pane := run("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "="+session+":", "sleep 60")
+	argv := ShellCommandForGUIPane(nil, session, pane, "true", 80, 24, false)
+	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.Env = env
+	pt, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: 80, Rows: 24})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = pt.Close(); _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		got := run("list-clients", "-F", "#{session_name} #{pane_id}")
+		if got == session+" "+pane {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("client attached to %q, want %s %s", got, session, pane)
+		}
+	}
+	argv = ShellCommandForGUIPane(nil, "shared~ended", pane, "false", 0, 0, false)
+	stale := exec.Command(argv[0], argv[1:]...)
+	stale.Env = env
+	var exit *exec.ExitError
+	if err := stale.Run(); !errors.As(err, &exit) || exit.ExitCode() != 74 {
+		t.Fatalf("stale question: %v", err)
+	}
+	if names := run("list-sessions", "-F", "#{session_name}"); strings.Contains(names, "ended") {
+		t.Fatalf("stale action created a terminal: %s", names)
+	}
 }
 
 func TestGUIAttachByTmuxVersion(t *testing.T) {

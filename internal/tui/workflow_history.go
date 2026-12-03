@@ -117,6 +117,7 @@ func workflowRunLines(data []byte) ([]string, string) {
 			Stage, Instance, Session, Status, Error, Decision, Waiting string
 			Round                                                      int
 			Output                                                     json.RawMessage
+			Questions                                                  []json.RawMessage
 		}
 	}
 	if err := json.Unmarshal(data, &r); err != nil {
@@ -146,7 +147,11 @@ func workflowRunLines(data []byte) ([]string, string) {
 		if v.Session != "" {
 			where += "   session " + v.Session
 		}
-		lines = append(lines, fmt.Sprintf("Round %d   %s   %s", v.Round, v.Stage, v.Status), where)
+		label := fmt.Sprintf("Round %d   %s   %s", v.Round, v.Stage, v.Status)
+		if r.Status == "running" && v.Status == "running" && len(v.Questions) > 0 {
+			label += agentQuestionStyle.Render("   Question")
+		}
+		lines = append(lines, label, where)
 		for _, s := range []string{v.Error, v.Waiting, v.Decision, string(v.Output)} {
 			if s != "" {
 				lines = append(lines, "  "+s)
@@ -184,6 +189,9 @@ func (h workflowHistory) draw(p *workflowPanel) {
 			}
 			if n := r.GetNotifications(); n > 0 {
 				text += fmt.Sprintf("  ✉ %d", n)
+			}
+			if r.GetWaitingForUser() {
+				text += agentQuestionStyle.Render("  Question")
 			}
 			if i == h.selection {
 				text = selectedStyle.Render("› " + text)

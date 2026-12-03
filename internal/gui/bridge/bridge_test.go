@@ -40,7 +40,8 @@ type fakeDaemon struct {
 	nudges   int
 	writes   int // settings writes taken
 	// exec answers Exec: what the command prints and its exit code.
-	exec func(argv []string) (string, int)
+	exec            func(argv []string) (string, int)
+	resolveQuestion func(*fleetgrpc.ResolveWorkflowQuestionRequest) *fleetgrpc.ResolveWorkflowQuestionReply
 }
 
 func (d *fakeDaemon) Hello(context.Context, *fleetgrpc.HelloRequest) (*fleetgrpc.HelloReply, error) {

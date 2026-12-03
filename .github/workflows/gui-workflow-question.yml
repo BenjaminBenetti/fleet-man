@@ -1,0 +1,46 @@
+name: Workflow question renderer
+
+on:
+  # A change to the walkthrough itself can be checked before opening a PR.
+  push:
+    branches-ignore: [main]
+    paths:
+      - 'gui/scripts/workflow-question/**'
+      - '.github/workflows/gui-workflow-question.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'gui/**'
+      - 'fleetgrpc/**'
+      - 'internal/gui/bridge/**'
+      - '.github/workflows/gui-workflow-question.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  walkthrough:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: gui/package-lock.json
+      - name: Build the production renderer
+        working-directory: gui
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+      - name: Exercise the question lifecycle in Chrome
+        run: node gui/scripts/workflow-question/walkthrough.mjs google-chrome gui/dist/renderer "$RUNNER_TEMP/question-proof"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: workflow-question-renderer
+          path: ${{ runner.temp }}/question-proof
+          if-no-files-found: warn

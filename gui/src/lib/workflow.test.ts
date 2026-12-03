@@ -113,6 +113,19 @@ describe("where a workflow's stages run", () => {
     expect(wf.visitSession(visit)).toBe("agent");
     expect(wf.visitSession({ ...visit, session: "a-2" })).toBe("a-2");
   });
+
+  it("marks only the active visit, and keeps the ids of its questions distinct", () => {
+    const visit: wf.Visit = { stage: "review", agent: "a", round: 1, instance: "shared", session: "review-1", status: "running", questions: [{ id: "old", pane: "%2" }] };
+    const current = { ...visit, round: 2, session: "review-2", questions: [{ id: "new", pane: "%3" }] };
+    const peer = { ...visit, stage: "build", session: "build-2", questions: [] };
+    const run: wf.Run = { id: "r", fleet: "f", workflow: "w", round: 2, started: "", definition: { name: "w", entry_stage: "review", stages: {} }, status: "running", visits: [visit, current, peer], current: { review: 1, build: 2 } };
+    expect(wf.askingVisit(run, "review")).toBe(current);
+    expect(wf.askingVisit(run, "build")).toBeUndefined();
+    expect(wf.askingVisit({ ...run, status: "succeeded" }, "review")).toBeUndefined();
+    const first = wf.notificationId("r", { stage: "review", round: 2, question_id: "one" });
+    expect(first).toBe("r/review/2/question/one");
+    expect(wf.notificationId("r", { stage: "review", round: 2, question_id: "two" })).not.toBe(first);
+  });
 });
 
 describe("notify stages", () => {

@@ -15,7 +15,7 @@ func CaptureAllSessionsForAll(instanceBackend Backend, containerIDs []string) ma
 		wg.Add(1)
 		go func(containerID string) {
 			defer wg.Done()
-			sessions := instanceBackend.CaptureAllSessions(containerID)
+			sessions := instanceBackend.CaptureAllSessions(containerID, CaptureAllScript)
 			mu.Lock()
 			result[containerID] = sessions
 			mu.Unlock()

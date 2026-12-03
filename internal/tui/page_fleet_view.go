@@ -370,6 +370,9 @@ func (fleetPage *fleetPage) viewFleetList(m *model) string {
 				case fleetgrpc.AgentActivity_AGENT_ACTIVITY_WAITING:
 					agentStr = agentWaitingStyle.Render(fmt.Sprintf("  ⏸ %s", label))
 					throbber = agentWaitingStyle.Render("○")
+				case fleetgrpc.AgentActivity_AGENT_ACTIVITY_WAITING_FOR_USER:
+					agentStr = agentQuestionStyle.Render("  Question")
+					throbber = agentQuestionStyle.Render("?")
 				default:
 					agentStr = agentOffStyle.Render("  ○ idle")
 				}

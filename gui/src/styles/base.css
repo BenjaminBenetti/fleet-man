@@ -68,6 +68,7 @@ a:hover { text-decoration: underline; }
 .tone-success { --tone: var(--success); --tone-soft: var(--success-soft); }
 .tone-warning { --tone: var(--warning); --tone-soft: var(--warning-soft); }
 .tone-danger { --tone: var(--danger); --tone-soft: var(--danger-soft); }
+.tone-question { --tone: var(--c-blue); --tone-soft: var(--ship-soft); }
 .tone-info { --tone: var(--info); --tone-soft: var(--info-soft); }
 .tone-neutral { --tone: var(--muted); --tone-soft: var(--hover-soft); }
 .tone-accent { --tone: var(--accent-text); --tone-soft: var(--accent-soft); }

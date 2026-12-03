@@ -109,8 +109,8 @@ message WorkflowNotifications {
   repeated WorkflowNotification notifications = 1;
 }
 
-// WorkflowNotification is what a run's notify stage said, once. id is
-// <run_id>/<stage>/<round>, unique as a stage is visited once a round.
+// Notify-stage ids are <run_id>/<stage>/<round>. Each question appends
+// /question/<question_id> to its visit's id.
 message WorkflowNotification {
   string id = 1;
   string fleet = 2;
@@ -121,6 +121,8 @@ message WorkflowNotification {
   string message = 7;
   // RFC 3339.
   string at = 8;
+  // Opaque question episode, empty for a notify stage.
+  string question_id = 9;
 }
 
 // AutomationStatus is every automation agent the scheduler has something to

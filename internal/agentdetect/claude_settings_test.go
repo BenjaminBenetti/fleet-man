@@ -75,8 +75,12 @@ func eventGroups(t *testing.T, hooks map[string]any, event string) []any {
 // produce on a fresh insertion for a given event when the
 // provisioner resolved testScriptPath.
 func canonicalGroup(event string) map[string]any {
+	matcher := "*"
+	if event == "PermissionDenied" || event == "PostToolUseFailure" {
+		matcher = "^AskUserQuestion$"
+	}
 	return map[string]any{
-		"matcher": "*",
+		"matcher": matcher,
 		"hooks": []any{
 			map[string]any{
 				"type":    "command",
@@ -127,8 +131,12 @@ func TestInjectFleetManHooks_ZeroStates(t *testing.T) {
 
 			for _, event := range fleetManManagedEvents {
 				groups := eventGroups(t, hooks, event)
-				if len(groups) != 1 {
-					t.Fatalf("event %q: got %d groups, want 1", event, len(groups))
+				want := 1
+				if event == "PreToolUse" || event == "PostToolUse" {
+					want = 2
+				}
+				if len(groups) != want {
+					t.Fatalf("event %q: got %d groups, want %d", event, len(groups), want)
 				}
 				if !reflect.DeepEqual(groups[0], canonicalGroup(event)) {
 					t.Errorf("event %q group mismatch:\n got: %#v\nwant: %#v",
@@ -222,8 +230,8 @@ func TestInjectFleetManHooks_AppendsAlongsideForeignEntries(t *testing.T) {
 	out := mustInject(t, input)
 	groups := eventGroups(t, hooksMap(t, parseRoot(t, out)), "PreToolUse")
 
-	if len(groups) != 3 {
-		t.Fatalf("PreToolUse: got %d groups, want 3 (2 user + 1 ours)", len(groups))
+	if len(groups) != 4 {
+		t.Fatalf("PreToolUse: got %d groups, want 4 (2 user + activity and question hooks)", len(groups))
 	}
 	// User's entries unchanged at positions 0 and 1.
 	if group := groups[0].(map[string]any); group["matcher"] != "Bash" {
@@ -298,8 +306,8 @@ func TestInjectFleetManHooks_ReplacesStaleEntry(t *testing.T) {
 	out := mustInject(t, input)
 	groups := eventGroups(t, hooksMap(t, parseRoot(t, out)), "PreToolUse")
 
-	if len(groups) != 1 {
-		t.Fatalf("got %d groups, want 1 (replacement, no duplicate)", len(groups))
+	if len(groups) != 2 {
+		t.Fatalf("got %d groups, want 2 (replacement + exact question)", len(groups))
 	}
 	if !reflect.DeepEqual(groups[0], canonicalGroup("PreToolUse")) {
 		t.Errorf("entry not refreshed: got %#v", groups[0])
@@ -323,8 +331,8 @@ func TestInjectFleetManHooks_PreservesPositionDuringReplace(t *testing.T) {
 	out := mustInject(t, input)
 	groups := eventGroups(t, hooksMap(t, parseRoot(t, out)), "PreToolUse")
 
-	if len(groups) != 3 {
-		t.Fatalf("got %d groups, want 3", len(groups))
+	if len(groups) != 4 {
+		t.Fatalf("got %d groups, want 4", len(groups))
 	}
 	if findOurGroupIndex(groups) != 1 {
 		t.Errorf("our group moved: index = %d, want 1", findOurGroupIndex(groups))
@@ -357,8 +365,8 @@ func TestInjectFleetManHooks_DedupesMultipleStaleEntries(t *testing.T) {
 	groups := eventGroups(t, hooksMap(t, parseRoot(t, out)), "PreToolUse")
 
 	// Three duplicates collapse to one; foreign entry preserved.
-	if len(groups) != 2 {
-		t.Fatalf("got %d groups, want 2 (dedupe to one + foreign)", len(groups))
+	if len(groups) != 3 {
+		t.Fatalf("got %d groups, want 3 (activity and question hooks + foreign)", len(groups))
 	}
 	if findOurGroupIndex(groups) != 0 {
 		t.Errorf("dedup landed at wrong index: %d, want 0 (first occurrence)", findOurGroupIndex(groups))
@@ -423,8 +431,8 @@ func TestInjectFleetManHooks_LookalikeNotConfusedAsOurs(t *testing.T) {
 	out := mustInject(t, input)
 	groups := eventGroups(t, hooksMap(t, parseRoot(t, out)), "PreToolUse")
 
-	if len(groups) != 2 {
-		t.Fatalf("got %d groups, want 2 (lookalike preserved + ours appended)", len(groups))
+	if len(groups) != 3 {
+		t.Fatalf("got %d groups, want 3 (lookalike preserved + ours appended)", len(groups))
 	}
 	// Lookalike still at position 0.
 	group := groups[0].(map[string]any)

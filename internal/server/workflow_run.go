@@ -48,7 +48,7 @@ type workflowRun struct {
 	// in a session of its own (workflowVisit.Session). A run started before
 	// workflows shared instances has none: each visit has an instance.
 	SharedInstance bool `json:"shared_instance,omitempty"`
-	// Notifications are what its notify stages said, in order.
+	// Notifications include notify-stage messages and reported question episodes.
 	Notifications []workflowNotification `json:"notifications,omitempty"`
 }
 
@@ -72,6 +72,10 @@ type workflowVisit struct {
 	// the run's other visits. Empty: the instance is the visit's own, and its
 	// agent runs in "agent". Released means its session was ended.
 	Session string `json:"session,omitempty"`
+	// Container at launch (or first observation after an upgrade). Questions
+	// from a replacement container cannot be attributed to this visit.
+	QuestionContainerID string             `json:"question_container_id,omitempty"`
+	Questions           []workflowQuestion `json:"questions,omitempty"`
 }
 
 func workflowDir() string { return filepath.Join(state.FleetDir(), "automation", "workflows") }
@@ -253,6 +257,7 @@ func (r *workflowRun) summary() *fleetgrpc.WorkflowRunSummary {
 		case "succeeded", "failed", "cancelled":
 		default:
 			s.Stages = append(s.Stages, v.Stage)
+			s.WaitingForUser = s.WaitingForUser || len(v.Questions) > 0
 			if heldForMemory(v) && s.Waiting == "" {
 				s.Waiting = v.Waiting
 			}
@@ -458,6 +463,7 @@ func (r *workflowRun) finish(outcome string, v *workflowVisit) {
 		if other.Finished == nil {
 			other.Status = "cancelled"
 			other.Finished = &now
+			other.Questions = nil
 		}
 	}
 }
@@ -465,6 +471,7 @@ func (r *workflowRun) finish(outcome string, v *workflowVisit) {
 func (r *workflowRun) fail(v *workflowVisit, err error) {
 	now := time.Now().UTC()
 	v.Status = "failed"
+	v.Questions = nil
 	v.Error = err.Error()
 	v.Finished = &now
 	r.Failure = fmt.Sprintf("stage %s (round %d): %v", v.Stage, v.Round, err)
@@ -483,6 +490,7 @@ func (r *workflowRun) published(v *workflowVisit, data []byte) {
 	}
 	v.Output = json.RawMessage(data)
 	v.Status = "succeeded"
+	v.Questions = nil
 	now := time.Now().UTC()
 	v.Finished = &now
 	stage := r.Definition.Stages[v.Stage]
@@ -573,6 +581,7 @@ func (r *workflowRun) goBack(v *workflowVisit, key string, route fleet.WorkflowR
 			if old := r.Visits[i]; old.Finished == nil {
 				old.Status = "cancelled"
 				old.Finished = &now
+				old.Questions = nil
 			}
 			delete(r.Current, id)
 		}

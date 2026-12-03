@@ -173,7 +173,7 @@ function General() {
     <>
       <Section id="gui" title="This window">
         <SwitchRow label="Notify about agents" hint="A desktop notification when an agent starts to wait for you" checked={notifyAgents} onChange={(v) => setPrefs({ notifyAgents: v })} />
-        <SwitchRow label="Notify about workflows" hint="A desktop notification when a workflow's notify stage says something. The bell counts them either way." checked={notifyWorkflows} onChange={(v) => setPrefs({ notifyWorkflows: v })} />
+        <SwitchRow label="Notify about workflows" hint="A desktop notification when a workflow notifies you or an agent in the run asks a question. The bell counts them either way." checked={notifyWorkflows} onChange={(v) => setPrefs({ notifyWorkflows: v })} />
         <SwitchRow label="Open instances with one click" hint="Otherwise a click selects and a double click opens the shell" checked={clickOpens} onChange={(v) => setPrefs({ clickOpens: v })} />
         <SwitchRow label="Ask before closing" hint="While terminals are attached" checked={confirmClose} onChange={(v) => setPrefs({ confirmClose: v })} />
         {update && (

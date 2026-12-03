@@ -80,3 +80,36 @@ can read it.
 The daemon keeps every run's notifications in its journal, and sends the latest
 100 to the apps that watch it. An app that was closed when a notification
 fired counts it as unread when it starts, without a desktop notification.
+
+## When Claude asks a question
+
+When Claude Code opens its built-in `AskUserQuestion` prompt, **Question**
+appears in blue on the instance row. In a workflow, the run and the asking
+stage on its graph also show **Waiting for user**. Choose **Answer in
+terminal** on that stage or in the run's notification history to open the
+pane where Claude asked. This works when parallel stages share an instance.
+The question and your answer stay in that terminal. Other agents keep their
+usual working and idle indicators until they have a supported question source.
+
+Each question gets one workflow notification. **Settings → Notify about
+workflows** controls its desktop alert. The bell and run history also work
+with desktop alerts turned off. Answering the question, cancelling it, or
+ending the session clears the live indicator. The history entry remains,
+and clicking an expired desktop alert opens the run. A question in a
+standalone instance appears on its row.
+
+When reopening a saved question terminal, Fleet verifies the visit, session
+and pane again. An older saved panel that lacks the visit information opens
+the run, where you can select the current question.
+
+Some Claude Code versions give Fleet no immediate event for an Escape
+cancellation. In that case the indicator clears when Claude reports the
+end of the turn, receives another prompt, or exits. If the daemon was
+offline, each visit can replay its latest 128 question episodes. Entries
+already in the run journal remain in its history.
+
+Fleet installs the hooks in the instance user's Claude settings during
+provisioning. Existing supported instances receive the update through Fleet's
+normal hook repair. A running Claude session may need to be restarted to
+load the updated hooks. Older daemons and hooks continue to report their
+usual working and idle states.

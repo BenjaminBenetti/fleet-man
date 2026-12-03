@@ -1,4 +1,4 @@
-// The notifications of the workflows' notify stages: the daemon pushes the
+// Workflow notifications: the daemon pushes the
 // latest ones, and which of them were read is this app's.
 import type { WorkflowNotification } from "../api/proto.gen";
 import { keptSeen, unread } from "../lib/notifications";
@@ -33,5 +33,3 @@ export function markRunRead(run: string): void {
 export function markAllRead(): void {
   markRead((data().notifications ?? []).map((n) => n.id));
 }
-
-export { arrived } from "../lib/notifications";

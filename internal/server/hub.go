@@ -8,6 +8,7 @@ import (
 
 	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
 	"github.com/BenjaminBenetti/fleet-man/internal/backend"
+	"github.com/BenjaminBenetti/fleet-man/internal/questions"
 	"github.com/BenjaminBenetti/fleet-man/internal/state"
 	"google.golang.org/protobuf/proto"
 )
@@ -24,6 +25,9 @@ import (
 // channel. A slow client therefore never stalls the hub loop or other
 // subscribers — it just coalesces missed updates into the newest snapshot.
 type hub struct {
+	questionSources questions.Registry // immutable, also used by workflow actors
+	captureScript   string             // compiled once from the same sources for the activity poll
+
 	in   chan func(*hub)
 	done chan struct{} // closed when run() returns
 
@@ -115,14 +119,18 @@ type hub struct {
 	notified       *fleetgrpc.State
 }
 
-func newHub() *hub {
+func newHub() *hub { return newHubWithQuestionSources(questions.Builtin()) }
+
+func newHubWithQuestionSources(sources questions.Registry) *hub {
 	h := &hub{
 		in:               make(chan func(*hub), 64),
 		done:             make(chan struct{}),
 		st:               &fleetgrpc.State{},
 		runtime:          make(map[string]*fleetgrpc.InstanceRuntime),
 		subs:             make(map[*subscriber]struct{}),
-		agent:            newAgentTracker(),
+		agent:            newAgentTrackerWithQuestionSources(sources),
+		questionSources:  sources,
+		captureScript:    backend.CaptureAllScriptWithQuestions(sources),
 		runtimeEdge:      make(chan struct{}, 1),
 		remoteMcp:        &fleetgrpc.RemoteMcpStatus{}, // state == UNSPECIFIED (not connected)
 		micSources:       &fleetgrpc.MicSources{},

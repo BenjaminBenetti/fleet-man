@@ -101,7 +101,7 @@ interface Data {
   clusters?: KubeClusterStatus[];
   jobs: Record<string, JobSummary>;
   automation: AutomationAgentStatus[];
-  /** The latest notifications of the workflows' notify stages, newest first;
+  /** The latest workflow notifications, newest first;
    * unset until the daemon told them. */
   notifications?: WorkflowNotification[];
   armada: { entries: ArmadaEntry[]; loaded: boolean; error: string };

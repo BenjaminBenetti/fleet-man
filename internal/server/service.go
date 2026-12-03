@@ -9,6 +9,7 @@ import (
 
 	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
 	"github.com/BenjaminBenetti/fleet-man/internal/protoconv"
+	"github.com/BenjaminBenetti/fleet-man/internal/questions"
 	"github.com/BenjaminBenetti/fleet-man/internal/server/remote"
 	"github.com/BenjaminBenetti/fleet-man/internal/server/sshtunnel"
 	"github.com/BenjaminBenetti/fleet-man/internal/state"
@@ -171,10 +172,12 @@ func (s *service) wakeScheduler() {
 	}
 }
 
-func newService() *service {
+func newService() *service { return newServiceWithQuestionSources(questions.Builtin()) }
+
+func newServiceWithQuestionSources(sources questions.Registry) *service {
 	svc := &service{
 		startedAt:    time.Now(),
-		hub:          newHub(),
+		hub:          newHubWithQuestionSources(sources),
 		jobs:         newJobManager(),
 		mic:          newMicHub(),
 		output:       newOutputHub(),

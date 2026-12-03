@@ -11,7 +11,7 @@ import { fleetMenu, instanceMenu, sessionMenu } from "../actions/menus";
 import { newFleet } from "../dialogs/newFleet";
 import { BackendIcon } from "../dialogs/instance";
 import { ForwardForm, ForwardList } from "../dialogs/ports";
-import { leave, opened, type ActivityTab } from "../dock/dock";
+import { leave, opened, type ActivityTab, type PanelParams } from "../dock/dock";
 import { localDone, openAutomation, openFleet, openRuns } from "../dock/open";
 import { activity, ago, branchOf, colorVar, cpu, displayName, duration, isBusy, isRunning, memory, parseRef, prBadges, refKey, shipTool, shortId, STATUS, statsOf, stepLabel, targetLabel, toolName, type Ref } from "../lib/instance";
 import { kubeNotes } from "../lib/kube";
@@ -24,6 +24,7 @@ import { FleetTerminal, type TermState } from "../term/terminal";
 import { Badge, Button, Callout, Card, cx, Dot, Empty, IconButton, KeyValue, Segmented, Select, Spinner, Toggle } from "../ui/basic";
 import { Loading, openMenu } from "../ui/overlay";
 import { PaneOverlay, TermHost } from "./group";
+import { ActivityDot } from "./explorer";
 import { PrBadges, ReviewIcon } from "./pr";
 import { AllRuns, useVisible } from "./runs";
 
@@ -128,7 +129,7 @@ function InstanceInspector({ r }: { r: Ref }) {
       <Card title="Details" actions={<IconButton size="sm" tip="More" icon={<span>⋯</span>} onClick={(e) => openMenu(e.currentTarget, instanceMenu(r))} />}>
         <KeyValue
           rows={[
-            running && ["Agent", act === "working" ? `${toolName(rt?.agentTool)} is working` : act === "waiting" ? `${toolName(rt?.agentTool)} is waiting` : act],
+            running && ["Agent", act === "question" ? "Waiting for user" : act === "working" ? `${toolName(rt?.agentTool)} is working` : act === "waiting" ? `${toolName(rt?.agentTool)} is waiting` : act],
             ["Branch", branch || "default"],
             ["Tag", i.tag ? <button key="t" type="button" className="link" onClick={() => tagInstance(r)}>{i.tag}</button> : <button key="t" type="button" className="link faint" onClick={() => tagInstance(r)}>add…</button>],
             ["Deployed to", <span className="row end" key="b"><BackendIcon backend={i.backend} size={13} /> {targetLabel({ backend: i.backend, kubeCluster: i.kubeCluster ?? "" }, clusters)}</span>],
@@ -308,11 +309,11 @@ function InstanceCard({ r, showFleet }: { r: Ref; showFleet?: boolean }) {
   return (
     <article data-instance={refKey(r)} className={cx("card dash-card", act === "waiting" && "is-waiting", active && "is-active")} onClick={() => select({ kind: "instance", ...r })} onDoubleClick={() => openInstance(r)} onContextMenu={(e) => openMenu(e, instanceMenu(r))}>
       <header className="row">
-        {act === "working" ? <span className="agent-working" /> : <Dot tone={act === "waiting" ? "warning" : st.tone} pulse={isBusy(i)} />}
+        <ActivityDot i={i} act={act} rt={rt} />
         <b className="truncate" style={{ color: colorVar(i.color) }}>{displayName(i)}</b>
         {showFleet && <span className="faint truncate">{r.fleet}</span>}
         <span className="spacer" />
-        <span className={cx("status-text", `tone-${act === "waiting" ? "warning" : st.tone}`)}>{act === "working" ? toolName(rt?.agentTool) : act === "waiting" ? "waiting" : st.word}</span>
+        <span className={cx("status-text", `tone-${act === "question" ? "question" : act === "waiting" ? "warning" : st.tone}`)}>{act === "question" ? "Question" : act === "working" ? toolName(rt?.agentTool) : act === "waiting" ? "waiting" : st.word}</span>
       </header>
       <div className="row faint">
         {branch && <><GitBranch size={12} /><span className="truncate">{branch}</span></>}
@@ -575,9 +576,18 @@ export function LogsPanel({ params: r }: IDockviewPanelProps<Ref>) {
 
 // ---- terminals of their own --------------------------------------------------------
 
-/** A shell without a session: it ends with its panel. */
-export function ShellPanel({ params, api }: IDockviewPanelProps<Ref & { n: number }>) {
-  const t = useTerminal(() => new FleetTerminal({ method: "pty.attach", params: { fleet: params.fleet, instance: params.instance, session: "" } }), api);
+/** A plain shell, or an attachment to the existing pane of a workflow question. */
+export function ShellPanel({ params, api }: IDockviewPanelProps<PanelParams["shell"]>) {
+  const { fleet, instance, question } = params;
+  const t = useTerminal(() => new FleetTerminal({ method: "pty.attach", params: {
+    fleet, instance, session: question?.session ?? "", pane: question?.pane, containerId: question?.containerId, questionId: question?.questionId,
+    runId: question?.runId, stage: question?.stage, round: question?.round,
+  } }), api, (s) => {
+    if (question && s.state === "exited" && s.exit.code !== 0) {
+      api.close();
+      openRuns(fleet, question.workflow, question.runId);
+    }
+  });
   if (!t.term) return null;
   return (
     <div className="pane is-only">

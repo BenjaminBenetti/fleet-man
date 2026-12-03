@@ -181,14 +181,14 @@ func (s *Stub) ListSessions(containerID string) string {
 	return string(out)
 }
 
-// CaptureAllSessions runs backend.CaptureAllScript in the running container.
-func (s *Stub) CaptureAllSessions(containerID string) backend.AllSessions {
+// CaptureAllSessions runs the supplied Fleet capture script in the instance.
+func (s *Stub) CaptureAllSessions(containerID, script string) backend.AllSessions {
 	_ = s.begin("CaptureAllSessions", containerID, "")
 	c, ok := s.running(containerID)
 	if !ok {
 		return backend.AllSessions{}
 	}
-	out, err := s.command(c, c.home(), []string{"sh", "-c", backend.CaptureAllScript}).Output()
+	out, err := s.command(c, c.home(), []string{"sh", "-c", script}).Output()
 	if err != nil {
 		return backend.AllSessions{}
 	}

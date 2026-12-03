@@ -62,6 +62,8 @@ enum AgentActivity {
   // agent's state nor the instance's stats are known. Drawn grey and still;
   // the next good capture reports the state afresh.
   AGENT_ACTIVITY_UNKNOWN = 4;
+  // A question source has verified an unanswered question in a live terminal.
+  AGENT_ACTIVITY_WAITING_FOR_USER = 5;
 }
 
 // ContainerStats mirrors internal/backend.ContainerStats (the dim mcpu/MB in the
