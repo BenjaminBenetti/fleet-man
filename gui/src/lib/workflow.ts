@@ -496,14 +496,24 @@ export function caseText(d: WorkflowDecision, c: WorkflowCase): string {
   return `ends the run: ${c.finish.replace("_", " ")}`;
 }
 
-/** Return inputs of stages no decision returns to any more: they make the
- * definition invalid. */
+/** Return inputs no return can set: of a stage nothing returns to any more,
+ * or reading a stage that no return to it comes after. They make the
+ * definition invalid. One that some returns set and others do not is fine:
+ * a return hands back only what ran in its round (fleet.returnFeeds). */
 export function strayReturnInputs(w: Workflow): { stage: string; name: string }[] {
-  const returned = new Set([
-    ...Object.values(w.stages).flatMap((s) => Object.values(s.routes).map((r) => r.returnTo)),
-    ...Object.values(w.decisions).flatMap((d) => Object.values(d.cases).map((c) => c.returnTo)),
-  ]);
-  return Object.entries(w.stages).flatMap(([stage, s]) => (returned.has(stage) ? [] : Object.keys(s.returnInputs).map((name) => ({ stage, name }))));
+  const before = new Map<string, Set<string>>();
+  const add = (to: string, from: string) => {
+    const set = before.get(to) ?? new Set<string>();
+    for (const id of ancestors(w, from)) set.add(id);
+    before.set(to, set);
+  };
+  for (const [id, s] of Object.entries(w.stages)) for (const r of Object.values(s.routes)) if (r.returnTo) add(r.returnTo, id);
+  for (const d of Object.values(w.decisions)) for (const c of Object.values(d.cases)) if (c.returnTo) add(c.returnTo, d.from);
+  return Object.entries(w.stages).flatMap(([stage, s]) =>
+    Object.entries(s.returnInputs)
+      .filter(([, src]) => !before.get(stage)?.has(sourceStage(src).stage))
+      .map(([name]) => ({ stage, name })),
+  );
 }
 
 export function same(a: Workflow, b: Workflow): boolean {

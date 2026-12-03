@@ -175,3 +175,35 @@ describe("decisions in the editor", () => {
     expect(w.stages.a!.prompt).toBe("");
   });
 });
+
+describe("feedback some returns set", () => {
+  // A plan reviewed twice; each review can send it back with its result.
+  const twoReviews = (): Workflow =>
+    wf.normalize({
+      name: "review",
+      entryStage: "plan",
+      stages: {
+        plan: { agent: "w", inputs: { event: wf.PAYLOAD }, returnInputs: { qa: wf.previousRef("qa"), qa2: wf.previousRef("qa2") } },
+        build: { agent: "w", inputs: { plan: wf.stageRef("plan") } },
+        qa: { agent: "w", inputs: { build: wf.stageRef("build") } },
+        qa2: { agent: "w", inputs: { qa: wf.stageRef("qa") } },
+      },
+      decisions: {
+        next_step: { from: "qa", field: "next_step", cases: { issues: { returnTo: "plan", maxReturns: 2, onLimit: "needs_attention" }, pass: { to: "qa2" } } },
+        next_step_2: { from: "qa2", field: "next_step", cases: { fail: { returnTo: "plan", maxReturns: 2, onLimit: "needs_attention" }, pass: { finish: "succeeded" } } },
+      },
+    } as never);
+
+  it("keeps feedback only a later return sets", () => {
+    expect(wf.strayReturnInputs(twoReviews())).toEqual([]);
+  });
+
+  it("flags feedback no return sets any more", () => {
+    expect(wf.strayReturnInputs(wf.removeCase(twoReviews(), "next_step_2", "fail"))).toEqual([{ stage: "plan", name: "qa2" }]);
+    const none = wf.removeCase(wf.removeCase(twoReviews(), "next_step_2", "fail"), "next_step", "issues");
+    expect(wf.strayReturnInputs(none)).toEqual([
+      { stage: "plan", name: "qa" },
+      { stage: "plan", name: "qa2" },
+    ]);
+  });
+});

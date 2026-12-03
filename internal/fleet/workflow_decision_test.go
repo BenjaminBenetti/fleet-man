@@ -268,3 +268,65 @@ func TestWithoutStageDropsItsDecisionAndCases(t *testing.T) {
 		t.Errorf("after removing the deciding stage: %+v", n)
 	}
 }
+
+// twoReviewsYAML: a plan reviewed twice, each review able to send it back.
+// The plan takes both reviews as feedback, though only the second return
+// comes after the second review.
+const twoReviewsYAML = `
+name: review
+entry_stage: plan
+stages:
+  plan:
+    agent: worker
+    inputs: {event: run.trigger_payload}
+    return_inputs: {qa: previous.qa.output, qa2: previous.qa2.output}
+  build:
+    agent: worker
+    inputs: {plan: stages.plan.output}
+  qa:
+    agent: worker
+    inputs: {build: stages.build.output}
+  qa2:
+    agent: worker
+    inputs: {qa: stages.qa.output}
+decisions:
+  next_step:
+    from: qa
+    field: next_step
+    cases:
+      issues: {return_to: plan, max_returns: 2, on_limit: needs_attention}
+      pass: {to: qa2}
+  next_step_2:
+    from: qa2
+    field: next_step
+    cases:
+      fail: {return_to: plan, max_returns: 2, on_limit: needs_attention}
+      pass: {finish: succeeded}
+`
+
+// A return input needs one return that comes after its stage, not every
+// return: the first review's return leaves the second review's out.
+func TestWorkflowReturnInputsSetBySomeReturns(t *testing.T) {
+	agents := []Agent{{Name: "worker"}}
+	w, err := ParseWorkflow([]byte(twoReviewsYAML))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Validate(agents); err != nil {
+		t.Fatalf("a return input only the later return sets: %v", err)
+	}
+	// Without the second review's return, nothing sets qa2.
+	d := w.Decisions["next_step_2"]
+	d.Cases = map[string]WorkflowCase{"pass": {Finish: "succeeded"}, "fail": {Finish: "failed"}}
+	w.Decisions["next_step_2"] = d
+	if err := w.Validate(agents); err == nil || !strings.Contains(err.Error(), "stage plan return input qa2: no return to plan comes after qa2") {
+		t.Fatalf("a return input no return sets: %v", err)
+	}
+	// Nor anything at all once nothing returns.
+	d = w.Decisions["next_step"]
+	d.Cases = map[string]WorkflowCase{"issues": {Finish: "failed"}, "pass": {To: "qa2"}}
+	w.Decisions["next_step"] = d
+	if err := w.Validate(agents); err == nil || !strings.Contains(err.Error(), "declares return_inputs without a return route") {
+		t.Fatalf("return inputs with no return: %v", err)
+	}
+}

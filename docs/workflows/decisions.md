@@ -96,6 +96,11 @@ removed is removed with it; renaming a stage renames it in every case.
   deciding stage itself. The returned stage gets its `previous.<id>.output`
   inputs, for example the deciding stage's result as feedback. After
   `max_returns` returns by that case, the run ends with `on_limit` instead.
+- Several decisions can return to one stage, each with its own result as
+  feedback. A return hands back what ran in its round: if a first review sends
+  the work back, a second review that comes after it has not run, so its
+  feedback input is left out. Only feedback that no return could set is an
+  error.
 - A missing field, a value that is not a string, or a value that is no case
   **fails the run**. No case is taken by default.
 - A run that is not ended by a case succeeds when every stage that was not
