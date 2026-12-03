@@ -10,10 +10,10 @@ import (
 	"time"
 
 	"github.com/BenjaminBenetti/fleet-man/internal/backend"
-	"github.com/BenjaminBenetti/fleet-man/internal/claudequestion"
 	"github.com/BenjaminBenetti/fleet-man/internal/dotfiles"
 	"github.com/BenjaminBenetti/fleet-man/internal/fleet"
 	"github.com/BenjaminBenetti/fleet-man/internal/flog"
+	"github.com/BenjaminBenetti/fleet-man/internal/questions"
 	"github.com/BenjaminBenetti/fleet-man/internal/state"
 	"github.com/BenjaminBenetti/fleet-man/internal/tui"
 	"google.golang.org/grpc/codes"
@@ -30,7 +30,7 @@ type workflowObservation struct {
 	index     int
 	visit     workflowVisit
 	err       error
-	questions []claudequestion.Question
+	questions []questions.Question
 }
 
 // visitShare is what a visit in a shared instance knows of the run's other
@@ -136,7 +136,7 @@ func (s *service) advanceWorkflow(r *workflowRun) (bool, error) {
 		v := r.Visits[obs.index]
 		var said []workflowNotification
 		if v.Finished == nil && r.Status == "running" && len(obs.questions) > 0 {
-			said = r.recordQuestions(v, obs.questions)
+			obs.visit.Questions, said = r.recordQuestions(v, obs.questions, s.hub.questionSources)
 		}
 		if v.Finished != nil {
 			if obs.err != nil {
@@ -273,25 +273,22 @@ elif [ -f %[1]s/output.json ]; then printf 'RESULT '; head -c 1048577 %[1]s/outp
 else printf 'EXIT '; cat %[1]s/exit 2>/dev/null || true; fi`, dir, session)
 	// Observe even a question answered immediately before publication. Only
 	// metadata precedes the record separator; the result stays opaque here.
-	withQuestions := inst.ContainerID != "" && v.QuestionContainerID == inst.ContainerID
-	if withQuestions {
-		probe = "(\n" + claudequestion.VisitScript(dir, session) + "\n) 2>/dev/null || :\nprintf '\\036'\n" + probe
+	var questionProbe string
+	if inst.ContainerID != "" && v.QuestionContainerID == inst.ContainerID {
+		questionProbe = s.hub.questionSources.VisitScript(dir, session)
+	}
+	if questionProbe != "" {
+		probe = "(\n" + questionProbe + "\n) 2>/dev/null || :\nprintf '\\036'\n" + probe
 	}
 	out, err := s.hub.backendFor(inst).RunScript(inst.ContainerID, probe)
 	if err != nil {
 		v.Waiting = "result probe: " + err.Error()
 		return nil
 	}
-	if withQuestions {
+	if questionProbe != "" {
 		if reports, result, ok := strings.Cut(out, "\x1e"); ok {
 			out = result
-			obs.questions = claudequestion.Parse(reports)
-			for _, q := range obs.questions {
-				if q.Active {
-					v.Questions = append(v.Questions, workflowQuestion{ID: q.ID, Pane: q.Pane})
-				}
-			}
-			slices.SortFunc(v.Questions, func(a, b workflowQuestion) int { return strings.Compare(a.ID, b.ID) })
+			obs.questions = s.hub.questionSources.Parse(reports)
 		}
 	}
 	if out == "WAIT" {

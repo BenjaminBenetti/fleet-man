@@ -3,7 +3,7 @@ package backend
 import (
 	"strings"
 
-	"github.com/BenjaminBenetti/fleet-man/internal/claudequestion"
+	"github.com/BenjaminBenetti/fleet-man/internal/questions"
 )
 
 // sessionMarker is emitted before each session's capture inside
@@ -16,12 +16,8 @@ const sessionMarker = "\x1eFLEET_SESSION_8f4a2b1c\x1e"
 // payload type so the parser knows which map the body belongs to.
 const fileMarker = "\x1eFLEET_FILE_8f4a2b1c\x1e"
 
-// hookMissingMarker is emitted by CaptureAllScript when any fleet-man
-// state-detection hook script (Claude Code's or auggie's) is absent,
-// or the Claude question hook migration is incomplete in this instance. The host uses this
-// signal to re-install the scripts — without them, the corresponding
-// hook detector silently sticks at "waiting" because the agent has no
-// way to write its state file.
+// hookMissingMarker asks the host to repair a missing state-detection hook
+// or an incomplete installation reported by a registered question source.
 const hookMissingMarker = "\x1eFLEET_HOOK_MISSING_8f4a2b1c\x1e"
 
 // CaptureAllScript runs every per-container read fleet-man needs in a
@@ -30,8 +26,7 @@ const hookMissingMarker = "\x1eFLEET_HOOK_MISSING_8f4a2b1c\x1e"
 //  1. List tmux sessions and capture each pane's visible content.
 //  2. Cat any /tmp/fleet-man/*-state files written by in-container
 //     hook scripts (Claude Code's and auggie's state-hook scripts).
-//  3. Report whether a live Claude process is waiting on an exact question.
-//  4. Verify the state-detection hook scripts (Claude Code's and
+//  3. Verify the state-detection hook scripts (Claude Code's and
 //     auggie's) are still present in $HOME, emitting a marker line when
 //     either is not so the host can re-provision them. The paths match
 //     FleetManScriptSuffix / AuggieScriptSuffix in the agentdetect
@@ -70,15 +65,17 @@ for f in /tmp/fleet-man/*-state; do
   # The next marker must start on its own line, even after a partial write.
   printf '\n'
 done
-if
-` + claudequestion.AnyLiveScript + `
-then
-  printf '\036FLEET_FILE_8f4a2b1c\036%s\nactive\n' '` + claudequestion.Snapshot + `'
-fi
-if [ ! -f "${FLEET_MAN_STATE_DIR:-/tmp/fleet-man}/claude-questions-v1" ] || [ ! -x "$HOME/.fleet/scripts/claude-state-hook.sh" ] || [ ! -x "$HOME/.fleet/scripts/auggie-state-hook.sh" ]; then
+if [ ! -x "$HOME/.fleet/scripts/claude-state-hook.sh" ] || [ ! -x "$HOME/.fleet/scripts/auggie-state-hook.sh" ]; then
   printf '\036FLEET_HOOK_MISSING_8f4a2b1c\036\n'
 fi
 `
+
+// CaptureAllScriptWithQuestions appends source checks to the same per-container
+// capture. Runtime callers build this once; ordinary detectors and the
+// scheduler can use CaptureAllScript alone.
+func CaptureAllScriptWithQuestions(sources questions.Registry) string {
+	return CaptureAllScript + sources.CaptureScript(fileMarker, hookMissingMarker)
+}
 
 // ParseCaptureOutput demultiplexes CaptureAllScript output into its
 // payload kinds:

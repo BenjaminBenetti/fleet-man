@@ -35,7 +35,7 @@ export async function openQuestion(fleet: string, workflow: string, runId: strin
     const target = await rpc("ResolveWorkflowQuestion", { fleet, runId, stage, round, questionId });
     if (data().conn?.gen !== gen) return;
     if (target.instance && target.session && target.pane && target.containerId) {
-      openPanel("shell", { fleet, instance: target.instance, question: { ...target, questionId, runId, workflow }, n: ++n }, `${stage} · ${target.instance}`);
+      openPanel("shell", { fleet, instance: target.instance, question: { ...target, questionId, runId, workflow, stage, round }, n: ++n }, `${stage} · ${target.instance}`);
       return;
     }
   } catch {

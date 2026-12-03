@@ -161,7 +161,7 @@ const (
 	// agent's state nor the instance's stats are known. Drawn grey and still;
 	// the next good capture reports the state afresh.
 	AgentActivity_AGENT_ACTIVITY_UNKNOWN AgentActivity = 4
-	// Claude has an unanswered AskUserQuestion in a live terminal.
+	// A question source has verified an unanswered question in a live terminal.
 	AgentActivity_AGENT_ACTIVITY_WAITING_FOR_USER AgentActivity = 5
 )
 

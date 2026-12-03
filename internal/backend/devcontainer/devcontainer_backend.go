@@ -630,12 +630,12 @@ func (devcontainerBackend *DevcontainerBackend) LogsCommand(containerID string, 
 
 // CaptureAllSessions lists and captures every tmux session inside a
 // container in one docker exec call.
-func (devcontainerBackend *DevcontainerBackend) CaptureAllSessions(containerID string) backend.AllSessions {
+func (devcontainerBackend *DevcontainerBackend) CaptureAllSessions(containerID, script string) backend.AllSessions {
 	args := []string{"exec"}
 	if user := devcontainerBackend.containerUser(containerID); user != "" {
 		args = append(args, "-u", user)
 	}
-	args = append(args, containerID, "sh", "-c", backend.CaptureAllScript)
+	args = append(args, containerID, "sh", "-c", script)
 	cmd := exec.Command("docker", args...)
 	out, err := cmd.Output()
 	if err != nil {

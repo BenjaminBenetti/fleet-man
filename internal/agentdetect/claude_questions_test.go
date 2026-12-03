@@ -17,6 +17,7 @@ import (
 
 	"github.com/BenjaminBenetti/fleet-man/internal/backend"
 	"github.com/BenjaminBenetti/fleet-man/internal/claudequestion"
+	"github.com/BenjaminBenetti/fleet-man/internal/questions"
 )
 
 func TestQuestionHookMigration(t *testing.T) {
@@ -152,15 +153,16 @@ func TestQuestionLifecycle(t *testing.T) {
 			}
 		}
 	}
-	report := func(session string) []claudequestion.Question {
+	sources := questions.Builtin()
+	report := func(session string) []questions.Question {
 		t.Helper()
-		out, err := exec.Command("sh", "-c", claudequestion.VisitScript(visitDir, session)).CombinedOutput()
+		out, err := exec.Command("sh", "-c", sources.VisitScript(visitDir, session)).CombinedOutput()
 		if err != nil {
 			t.Fatalf("question probe: %v: %s", err, out)
 		}
-		return claudequestion.Parse(string(out))
+		return sources.Parse(string(out))
 	}
-	expect := func(session string, total, active int) []claudequestion.Question {
+	expect := func(session string, total, active int) []questions.Question {
 		t.Helper()
 		rows := report(session)
 		got := 0
@@ -174,9 +176,9 @@ func TestQuestionLifecycle(t *testing.T) {
 		}
 		return rows
 	}
-	target := func(session string, q claudequestion.Question, want bool) {
+	target := func(session string, q questions.Question, want bool) {
 		t.Helper()
-		err := exec.Command("sh", "-c", claudequestion.TargetScript(session, q.Pane, q.ID)).Run()
+		err := exec.Command("sh", "-c", sources.TargetScript(session, q.Pane, q.ID)).Run()
 		if (err == nil) != want {
 			t.Fatalf("target %+v in %s: %v, want live=%v", q, session, err, want)
 		}
@@ -184,7 +186,7 @@ func TestQuestionLifecycle(t *testing.T) {
 	row := func(want bool) {
 		t.Helper()
 		scratch := filepath.Join(home, "empty", "fleet-man")
-		script := strings.ReplaceAll(backend.CaptureAllScript, "for f in /tmp/fleet-man/*-state", "for f in "+backend.ShellQuote(scratch)+"/*-state")
+		script := strings.ReplaceAll(backend.CaptureAllScriptWithQuestions(sources), "for f in /tmp/fleet-man/*-state", "for f in "+backend.ShellQuote(scratch)+"/*-state")
 		out, err := exec.Command("sh", "-c", script).Output()
 		if err != nil {
 			t.Fatal(err)
@@ -192,7 +194,7 @@ func TestQuestionLifecycle(t *testing.T) {
 		_, files, missing := backend.ParseCaptureOutput(string(out))
 		// The fixture installs just Claude's hooks; the auggie check
 		// correctly asks for repair. The question marker is independent.
-		if !missing || ClaudeWaitingForUser(backend.AllSessions{ExtraFiles: files}) != want {
+		if !missing || (sources.FirstActive(files) == "claude") != want {
 			t.Fatalf("capture flags %+v", files)
 		}
 	}

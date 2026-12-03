@@ -114,9 +114,11 @@ try {
   await snap("02-asking-stage");
   await click(graph + " button");
   await until(() => evaluate("fixture.attaches.length === 1"), "graph action opened exact terminal");
-  const compareTarget = async n => assert.equal(await evaluate(
-    "Object.entries({...fixture.target, fleet:fixture.request.fleet, runId:fixture.request.runId, questionId:fixture.request.questionId}).every(([k,v])=>fixture.attaches[" + n + "][k]===v)"
-  ), true);
+  const compareTarget = async (n, source = "claude") => {
+    const { target, request } = await evaluate("fixture.episodes[" + JSON.stringify(source) + "]");
+    const attach = await evaluate("fixture.attaches[" + n + "]");
+    for (const [key, value] of Object.entries({ ...target, ...request })) assert.equal(attach[key], value, key);
+  };
   await compareTarget(0);
   await evaluate("fixture.desktop[0].onclick()");
   await until(() => evaluate("fixture.attaches.length === 2"), "notification opened exact terminal");
@@ -131,15 +133,43 @@ try {
   assert.equal(await exists(".bell-count"), false);
   assert.equal(await evaluate("document.querySelector('.run-head').innerText.includes('running')"), true);
   await snap("03-answered");
-  const result = await evaluate("({target:fixture.attaches[0], resolves:fixture.resolves, desktop:fixture.desktop.map(n => ({ title:n.title, ...n.options })), seen:fixture.prefs.seenNotifications})");
-  assert.ok(result.seen?.includes(result.desktop[0].tag));
+
+  // A second, test-only source sends the same raw episode id from another
+  // pane. A late click on the first episode must stay on the run.
+  const peer = ".react-flow__node[data-id='verify']";
+  await evaluate("fixture.ask('fixture'); fixture.publish()");
+  await shown(row);
+  await shown(".run-row " + mark);
+  await shown(".run-head " + mark);
+  await shown(peer + " " + mark);
+  assert.equal(await exists(graph + " " + mark), false);
+  assert.equal(await evaluate("fixture.desktop.length"), 2);
+  assert.equal(await evaluate("fixture.desktop[1].options.body"), "Waiting for user input");
+  assert.equal(await evaluate("document.querySelector('.instance-row').innerText.includes('Claude')"), false);
+  await snap("04-fixture-source");
+  await evaluate("fixture.desktop[0].onclick()");
+  await until(() => evaluate("fixture.resolves.length === 4"), "rechecking the original episode");
+  assert.equal(await evaluate("fixture.attaches.length"), 2);
+  await click(peer + " button");
+  await until(() => evaluate("fixture.attaches.length === 3"), "second source graph action");
+  await compareTarget(2, "fixture");
+  await evaluate("fixture.desktop[1].onclick()");
+  await until(() => evaluate("fixture.attaches.length === 4"), "second source notification");
+  await compareTarget(3, "fixture");
+  await evaluate("fixture.answer(); fixture.desktop[1].onclick()");
+  await until(async () => await exists(".run-notes") && !await exists(row) && !await exists(peer + " " + mark) && !await exists(".run-row " + mark) && !await exists(".run-head " + mark), "second source cleared");
+  assert.equal(await evaluate("fixture.attaches.length"), 4);
+  assert.equal(await evaluate("document.querySelectorAll('.run-note').length"), 2);
+  const result = await evaluate("({target:fixture.attaches[0], fixtureTarget:fixture.attaches[2], resolves:fixture.resolves, desktop:fixture.desktop.map(n => ({ title:n.title, ...n.options })), seen:fixture.prefs.seenNotifications})");
+  assert.notEqual(result.desktop[0].tag, result.desktop[1].tag);
+  for (const n of result.desktop) assert.ok(result.seen?.includes(n.tag));
   // Chromium can defer a ResizeObserver delivery for one frame as Dockview
   // switches tabs. Keep those messages with the evidence. The assertions
   // above wait for the visible run and its settled state after the switch.
   const browserMessages = await evaluate("fixture.problems");
   assert.deepEqual(browserMessages.filter(s => s.trim() !== "ResizeObserver loop completed with undelivered notifications."), []);
   assert.deepEqual(errors, []);
-  await writeFile(join(proof,"renderer-checks.json"), JSON.stringify({ chrome: (await send("Browser.getVersion")).product, color, browserMessages, checks: ["instance, run list and detail marked", "only asking graph stage marked", "one alert and unread entry", "graph and desktop open exact second-round session and pane", "answer clears live state, keeps history, expired click opens run"], ...result }, null, 2) + "\n");
+  await writeFile(join(proof,"renderer-checks.json"), JSON.stringify({ chrome: (await send("Browser.getVersion")).product, color, browserMessages, checks: ["instance, run list and detail marked", "only asking graph stage marked", "one alert and unread entry", "graph and desktop open exact second-round session and pane", "answer clears live state, keeps history, expired click opens run", "test-only source: neutral label, distinct read and terminal targets for identical raw episode ids"], ...result }, null, 2) + "\n");
 } catch (e) {
   await mkdir(proof, { recursive: true });
   let dom;

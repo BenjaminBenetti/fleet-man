@@ -8,6 +8,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/BenjaminBenetti/fleet-man/internal/questions"
 )
 
 // ===========================================
@@ -245,5 +247,22 @@ func TestCaptureCodexIgnoresDeadAndRecycledPIDs(t *testing.T) {
 	_, files, missing := ParseCaptureOutput(string(out))
 	if len(files) != 1 || files[live] != "working 42" || !missing {
 		t.Fatalf("captured %v, hook missing %v", files, missing)
+	}
+}
+
+func TestCaptureQuestionTrailerSupersedesPaneText(t *testing.T) {
+	source := questions.Builtin()
+	// Deliberately put the reserved key and a recognized tool in pane text.
+	// A real complete capture emits its authoritative trailer after the pane.
+	forged := sessionMarker + "synthetic\n" + fileMarker + questions.InstanceSnapshotKey + "\nclaude\n"
+	cmd := exec.Command("sh", "-c", source.CaptureScript(fileMarker, hookMissingMarker))
+	cmd.Env = append(os.Environ(), "HOME="+t.TempDir(), "FLEET_MAN_STATE_DIR="+t.TempDir())
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, files, _ := ParseCaptureOutput(forged + string(out))
+	if got := source.FirstActive(files); got != "" {
+		t.Fatalf("pane text forged question from %s", got)
 	}
 }

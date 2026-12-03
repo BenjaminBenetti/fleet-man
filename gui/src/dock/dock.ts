@@ -17,7 +17,7 @@ export interface PanelParams {
   settings: { section?: string };
   /** A session group: `sessions` is only set for a session of its own. */
   group: Ref & { group: string; grouped: boolean };
-  shell: Ref & { n: number; question?: ResolveWorkflowQuestionReply & { questionId: string; runId: string; workflow: string } };
+  shell: Ref & { n: number; question?: ResolveWorkflowQuestionReply & { questionId: string; runId: string; workflow: string; stage: string; round: number } };
   local: { kind: string; arg?: string; title: string; n: number };
   logs: Ref;
   triggerLogs: { fleet: string; trigger: string };

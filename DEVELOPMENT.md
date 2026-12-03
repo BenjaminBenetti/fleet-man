@@ -47,6 +47,34 @@ release likewise needs a matching locally built binary (with the same version
 ldflag). Missing or invalid artifacts fail before the service-stop hook.
 Kubernetes continues to use its separate `fleet-pod` artifacts and overrides.
 
+## Adding an agent question source
+
+Fleet's ordinary run-state detectors live in `internal/agentdetect`. An agent
+that can identify an unanswered question and its terminal can also implement
+the `QuestionSource` interface from `internal/questions`. Keep that adapter
+with the agent's own evidence reader, as `internal/claudequestion` does for
+Claude Code's `AskUserQuestion` hook.
+
+1. Give the adapter a stable source ID matching its agent tool key. Keep its
+   lifecycle handling and any helper installation with that agent. Record a new
+   opaque ID for each question, including a second question in the same turn.
+   Keep the question and answer in the terminal.
+2. Implement `AnyLiveScript` and `VisitScript`. Report a visit episode as
+   `rawID %pane active` while it is open and `rawID %pane seen` after it
+   closes. Each probe can report up to 128 episodes. Scope it to the visit
+   directory and actual session Fleet passes in. Verify the terminal owner's
+   lifetime so pane or session reuse cannot revive a stale question.
+3. Implement `TargetScript` for the same episode, session and pane.
+   Return success only while that owner still has the question open. Register
+   the adapter once in `internal/questions/builtin.go`.
+
+Fleet qualifies episode IDs by source. When several sources are waiting on one
+instance, the tracker attributes its row indicator to the lexicographically
+first source ID. The workflow actor journals each source's episodes
+independently. The GUI rechecks the journal and terminal ownership on attach.
+Agents without this capability continue to use their usual working and idle
+states.
+
 ## Test
 
 ```bash

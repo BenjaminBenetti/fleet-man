@@ -1,9 +1,18 @@
 // Synthetic WebSocket and Electron host for Fleet's unmodified production renderer.
 (() => {
   const id = "0123456789abcdeffedcba98", fleet = "fixture", instance = "wf-" + id, workflow = "Patch review", containerId = "fixture-container";
-  const stage = "review", session = instance + "~review-2", pane = "%9", questionId = "aabb00112233445566778899aabbccdd";
-  const target = { instance, session, pane, containerId };
-  const request = { fleet, runId: id, stage, round: 2, questionId };
+  const rawId = "aabb00112233445566778899aabbccdd";
+  // Both sources use the same opaque id and share an instance. The second
+  // source exists only in this fixture and has no public agent-tool enum.
+  const episode = (source, stage, pane, visit, tool) => ({
+    request: { fleet, runId: id, stage, round: 2, questionId: source + ":" + rawId },
+    target: { instance, session: instance + "~" + stage + "-2", pane, containerId },
+    visit, tool,
+  });
+  const episodes = {
+    claude: episode("claude", "review", "%9", 2, "AGENT_TOOL_CLAUDE"),
+    fixture: episode("fixture", "verify", "%12", 3, "AGENT_TOOL_UNSPECIFIED"),
+  };
   const stageVisit = (name, round, status) => ({ stage: name, round, status, instance, agent: "reviewer", session: name + "-" + round });
   const run = {
     id, fleet, workflow, status: "running", round: 2, started: new Date(Date.now() - 420000).toISOString(), shared_instance: true,
@@ -15,11 +24,11 @@
     visits: [stageVisit("prepare", 1, "succeeded"), stageVisit("review", 1, "succeeded"), stageVisit("review", 2, "running"), stageVisit("verify", 2, "running")],
     notifications: []
   };
-  const runtime = { fleet, instance, sessions: [session, instance + "~verify-2", instance + "~manual"].map(name => ({name, windows: 1, attached: false, shipPrUrl: ""})), forwardedPorts: [], agentTool: "AGENT_TOOL_CLAUDE", agentActivity: "AGENT_ACTIVITY_WORKING" };
+  const runtime = { fleet, instance, sessions: [episodes.claude.target.session, episodes.fixture.target.session, instance + "~manual"].map(name => ({name, windows: 1, attached: false, shipPrUrl: ""})), forwardedPorts: [], agentTool: "AGENT_TOOL_CLAUDE", agentActivity: "AGENT_ACTIVITY_WORKING" };
   const state = { fleets: { [fleet]: { name: fleet, remote: "file:///fixtures/patch-review", instances: [
     { name: instance, displayName: "Review workspace", status: "INSTANCE_STATUS_RUNNING", containerId, backend: "BACKEND_TYPE_DEVCONTAINER", automated: true, warnings: [], workflowRun: id, branch: "review" },
   ], settings: { workflows: [], agents: [], triggers: [], layoutPresets: [], claudeCodeMount: true } } }, groupLayouts: {} };
-  let active = false;
+  let active;
   const notices = [], desktop = [], attaches = [], resolves = [], problems = [], prefs = { welcomed: true, termWebgl: false };
   let ws;
   const frame = (f) => ws.onmessage({ data: JSON.stringify(f) });
@@ -57,10 +66,10 @@
         if (p.fleet !== fleet || p.runId !== id) throw Error("Unexpected requested run");
         value = { run: JSON.stringify(run) };
       }
-      if (m === "rpc" && p.method === "ListWorkflowRuns") value = { runs: [{ runId: id, fleet, workflow, status: "running", started: run.started, stages: ["review", "verify"], notifications: notices.length, waitingForUser: active }] };
+      if (m === "rpc" && p.method === "ListWorkflowRuns") value = { runs: [{ runId: id, fleet, workflow, status: "running", started: run.started, stages: ["review", "verify"], notifications: notices.length, waitingForUser: !!active }] };
       if (m === "rpc" && p.method === "ResolveWorkflowQuestion") {
         resolves.push(p.request);
-        value = active && Object.keys(request).every(k => p.request[k] === request[k]) ? target : {};
+        value = active && Object.entries(active.request).every(([k,v]) => p.request[k] === v) ? active.target : {};
       }
       if (m === "pty.attach") {
         attaches.push(p);
@@ -76,21 +85,25 @@
       queueMicrotask(() => frame({ id: call, r: value }));
     }
   };
-  window.fixture = { attaches, resolves, desktop, prefs, request, target, problems, publish,
-    ask() {
-      active = true;
-      const at = new Date().toISOString(), message = "Claude is waiting for user input";
-      run.visits[2].questions = [{ id: questionId, pane }];
-      run.visits[2].question_container_id = containerId;
+  window.fixture = { attaches, resolves, desktop, prefs, episodes, problems, publish,
+    ask(source = "claude") {
+      active = episodes[source];
+      const { request, target, visit, tool } = active;
+      const { stage, questionId, round } = request;
+      const at = new Date().toISOString(), message = "Waiting for user input";
+      run.visits[visit].questions = [{ id: questionId, pane: target.pane }];
+      run.visits[visit].question_container_id = containerId;
       run.notifications.push({ stage, round: 2, question_id: questionId, at, message });
-      notices.push({ ...request, id: id + "/review/2/question/" + questionId, workflow, at, message });
+      notices.unshift({ ...request, id: [id, stage, round, "question", questionId].join("/"), workflow, at, message });
+      runtime.agentTool = tool;
       runtime.agentActivity = "AGENT_ACTIVITY_WAITING_FOR_USER";
       publish();
     },
     answer() {
-      active = false;
-      delete run.visits[2].questions;
-      delete run.visits[2].question_container_id;
+      delete run.visits[active.visit].questions;
+      delete run.visits[active.visit].question_container_id;
+      active = undefined;
+      runtime.agentTool = "AGENT_TOOL_CLAUDE";
       runtime.agentActivity = "AGENT_ACTIVITY_WORKING";
       publish();
     }

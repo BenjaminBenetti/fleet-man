@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WorkflowNotification } from "../api/proto.gen";
 import { announce, arrived, keptSeen, unread } from "./notifications";
+import { notificationId } from "./workflow";
 
 const note = (id: string): WorkflowNotification => ({ id, fleet: "f", workflow: "w", runId: id.split("/")[0]!, stage: "tell", round: 1, message: id, at: "", questionId: "" });
 
@@ -46,5 +47,23 @@ describe("workflow notifications", () => {
     expect(keptSeen(all, ["b/tell/1"], ["b/tell/1"])).toBeUndefined();
     // One that fell out of the latest is let go; an unknown id is not kept.
     expect(keptSeen(all.slice(0, 2), ["a/tell/1"], ["x/tell/1"])).toEqual([]);
+  });
+
+  it("keeps questions from separate sources independently readable across reconnects", () => {
+    function episode(questionId: string): WorkflowNotification {
+      const id = notificationId("r", { stage: "tell", round: 1, question_id: questionId });
+      return { ...note(id), questionId };
+    }
+    const legacy = episode("00000000000000000000000000000001");
+    const raw = "00000000000000000000000000000002";
+    const first = episode(`claude:${raw}`);
+    const second = episode(`fixture:${raw}`);
+    const history = [first, legacy];
+    const all = [second, ...history];
+    expect(arrived(all, history)).toEqual([second]);
+    const seen = keptSeen(all, [legacy.id], [first.id])!;
+    expect(unread(all, seen)).toEqual([second]);
+    expect(arrived(all, undefined)).toEqual([]);
+    expect(arrived(all, all)).toEqual([]);
   });
 });

@@ -48,7 +48,7 @@ type workflowRun struct {
 	// in a session of its own (workflowVisit.Session). A run started before
 	// workflows shared instances has none: each visit has an instance.
 	SharedInstance bool `json:"shared_instance,omitempty"`
-	// Notifications include notify-stage messages and Claude question episodes.
+	// Notifications include notify-stage messages and reported question episodes.
 	Notifications []workflowNotification `json:"notifications,omitempty"`
 }
 

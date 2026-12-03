@@ -3,11 +3,12 @@ package server
 import (
 	"context"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
-	"github.com/BenjaminBenetti/fleet-man/internal/claudequestion"
 	"github.com/BenjaminBenetti/fleet-man/internal/fleet"
+	"github.com/BenjaminBenetti/fleet-man/internal/questions"
 	"github.com/BenjaminBenetti/fleet-man/internal/state"
 )
 
@@ -19,26 +20,35 @@ type workflowQuestion struct {
 // recordQuestions runs on the journal's single writer. A reported episode may
 // already have an answer by the time the actor sees it. Its notification is
 // still durable; only unanswered episodes appear in the visit's Questions.
-func (r *workflowRun) recordQuestions(v *workflowVisit, reports []claudequestion.Question) []workflowNotification {
-	known := make(map[string]bool)
+func (r *workflowRun) recordQuestions(v *workflowVisit, reports []questions.Question, sources questions.Registry) ([]workflowQuestion, []workflowNotification) {
+	// Keep a stored notification's public ID, including a pre-upgrade ID
+	// that its source still recognizes. This preserves bell/read state and
+	// lets the run detail match the note to the current terminal.
+	known := make(map[string]string)
 	for _, n := range r.Notifications {
-		if n.Stage == v.Stage && n.Round == v.Round {
-			known[n.QuestionID] = true
+		if n.Stage == v.Stage && n.Round == v.Round && n.QuestionID != "" {
+			known[sources.CanonicalID(n.QuestionID)] = n.QuestionID
 		}
 	}
+	var live []workflowQuestion
 	var added []workflowNotification
 	for _, q := range reports {
-		if known[q.ID] {
-			continue
+		id, ok := known[q.ID]
+		if !ok {
+			id = q.ID
+			known[id] = id
+			added = append(added, workflowNotification{
+				Stage: v.Stage, Round: v.Round, At: time.Now().UTC(),
+				Message: "Waiting for user input", QuestionID: id,
+			})
 		}
-		known[q.ID] = true
-		added = append(added, workflowNotification{
-			Stage: v.Stage, Round: v.Round, At: time.Now().UTC(),
-			Message: "Claude is waiting for user input", QuestionID: q.ID,
-		})
+		if q.Active {
+			live = append(live, workflowQuestion{ID: id, Pane: q.Pane})
+		}
 	}
+	slices.SortFunc(live, func(a, b workflowQuestion) int { return strings.Compare(a.ID, b.ID) })
 	r.Notifications = append(r.Notifications, added...)
-	return added
+	return live, added
 }
 
 // ResolveWorkflowQuestion checks the journal's current visit and rechecks the
@@ -57,7 +67,12 @@ func (s *service) ResolveWorkflowQuestion(_ context.Context, req *fleetgrpc.Reso
 	if v == nil || v.Stage != req.GetStage() || v.Finished != nil || v.Status != "running" || v.Round != int(req.GetRound()) || v.QuestionContainerID == "" {
 		return empty, nil
 	}
-	index := slices.IndexFunc(v.Questions, func(q workflowQuestion) bool { return q.ID == req.GetQuestionId() })
+	sources := s.hub.questionSources
+	id := sources.CanonicalID(req.GetQuestionId())
+	if id == "" {
+		return empty, nil
+	}
+	index := slices.IndexFunc(v.Questions, func(q workflowQuestion) bool { return sources.CanonicalID(q.ID) == id })
 	if index < 0 {
 		return empty, nil
 	}
@@ -71,7 +86,7 @@ func (s *service) ResolveWorkflowQuestion(_ context.Context, req *fleetgrpc.Reso
 	}
 	q := v.Questions[index]
 	session := workflowVisitSession(v)
-	check := "(\n" + claudequestion.TargetScript(session, q.Pane, q.ID) + "\n) && printf live"
+	check := "(\n" + sources.TargetScript(session, q.Pane, q.ID) + "\n) && printf live"
 	out, err := s.hub.backendFor(inst).RunScript(inst.ContainerID, check)
 	if err != nil || out != "live" {
 		return empty, nil

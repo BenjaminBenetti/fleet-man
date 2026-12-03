@@ -4,15 +4,19 @@ package claudequestion
 
 import (
 	"regexp"
-	"strings"
 
 	"github.com/BenjaminBenetti/fleet-man/internal/shellquote"
 )
 
-// The hook writes no terminal content here. These files identify live owners
-// and the immutable PID of the root process of a tmux pane. Pane IDs alone
-// can be reused by a new tmux server.
-const Snapshot = "/tmp/fleet-man/claude-questions-live"
+// Source observes the AskUserQuestion hook's metadata inside the instance.
+type Source struct{}
+
+func (Source) ID() string              { return "claude" }
+func (Source) LegacyID(id string) bool { return questionID.MatchString(id) }
+
+func (Source) MissingHookScript() string {
+	return `[ ! -f "${FLEET_MAN_STATE_DIR:-/tmp/fleet-man}/claude-questions-v1" ]`
+}
 
 const questionProbe = `fleet_question_live() (
   wanted_pane=${2:-} wanted_session=${3:-}
@@ -35,18 +39,20 @@ const questionProbe = `fleet_question_live() (
 `
 
 // AnyLiveScript succeeds when any valid reporter in the instance is asking.
-const AnyLiveScript = questionProbe + `(
+func (Source) AnyLiveScript() string {
+	return questionProbe + `(
   for f in "${FLEET_MAN_STATE_DIR:-/tmp/fleet-man}"/claude-questions/live-*; do
     [ -f "$f" ] && fleet_question_live "$f" 2>/dev/null && exit 0
   done
   exit 1
 )
 `
+}
 
 // VisitScript reads a bounded spool written only by a visit's
 // child processes. A resolved episode can still be delivered on the first
 // probe following a quick answer, or after the daemon restarts.
-func VisitScript(dir, session string) string {
+func (Source) VisitScript(dir, session string) string {
 	return questionProbe + `(
   spool=` + shellquote.Single(dir+"/claude-questions") + `
   [ -f "$spool" ] && [ ! -L "$spool" ] || exit 0
@@ -68,7 +74,7 @@ func VisitScript(dir, session string) string {
 // TargetScript is a shell predicate for an existing-only attach.
 // Resolve again at attach time so a new pane with the same name cannot receive
 // an old notification click.
-func TargetScript(session, pane, id string) string {
+func (Source) TargetScript(session, pane, id string) string {
 	if !questionID.MatchString(id) || !tmuxPaneID.MatchString(pane) {
 		return "false"
 	}
@@ -78,25 +84,5 @@ func TargetScript(session, pane, id string) string {
 )`
 }
 
-type Question struct {
-	ID     string
-	Pane   string
-	Active bool
-}
-
 var questionID = regexp.MustCompile(`^[0-9a-f]{32}$`)
 var tmuxPaneID = regexp.MustCompile(`^%[0-9]+$`)
-
-// Parse accepts only the three fields emitted by the visit
-// probe. Arbitrary terminal text is never a source of question state.
-func Parse(output string) []Question {
-	var questions []Question
-	for line := range strings.SplitSeq(output, "\n") {
-		fields := strings.Fields(line)
-		if len(fields) == 3 && questionID.MatchString(fields[0]) && tmuxPaneID.MatchString(fields[1]) &&
-			(fields[2] == "active" || fields[2] == "seen") {
-			questions = append(questions, Question{fields[0], fields[1], fields[2] == "active"})
-		}
-	}
-	return questions
-}

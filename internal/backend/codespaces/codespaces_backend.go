@@ -292,8 +292,8 @@ func (codespacesBackend *CodespacesBackend) LogsCommand(containerID string, foll
 
 // CaptureAllSessions lists and captures every tmux session inside a
 // codespace in a single SSH round trip.
-func (codespacesBackend *CodespacesBackend) CaptureAllSessions(containerID string) backend.AllSessions {
-	cmd := codespacesBackend.sshCommand(containerID, []string{backend.CaptureAllScript}, false)
+func (codespacesBackend *CodespacesBackend) CaptureAllSessions(containerID, script string) backend.AllSessions {
+	cmd := codespacesBackend.sshCommand(containerID, []string{script}, false)
 	out, err := cmd.Output()
 	if err != nil {
 		return backend.AllSessions{OK: false}

@@ -4,7 +4,6 @@ import (
 	"time"
 
 	"github.com/BenjaminBenetti/fleet-man/internal/backend"
-	"github.com/BenjaminBenetti/fleet-man/internal/claudequestion"
 )
 
 // ===========================================
@@ -62,8 +61,4 @@ func (d *ClaudeHookDetector) Detect(capture backend.AllSessions, _ time.Time) St
 		return StateWaiting
 	}
 	return reading.State
-}
-
-func ClaudeWaitingForUser(capture backend.AllSessions) bool {
-	return capture.ExtraFiles[claudequestion.Snapshot] == "active"
 }

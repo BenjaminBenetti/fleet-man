@@ -333,7 +333,7 @@ func statsActivityPass(h *hub) {
 		it := items[i]
 		b := h.backendFor(it.inst)
 		p := &probedAt[i]
-		p.capture = b.CaptureAllSessions(it.containerID)
+		p.capture = b.CaptureAllSessions(it.containerID, h.captureScript)
 		p.tool, p.toolOK = b.AgentToolProbe(it.containerID)
 	})
 	activeKeys := make([]string, 0, len(items))

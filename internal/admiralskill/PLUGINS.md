@@ -208,7 +208,7 @@ stops it. `lastSignal(name)` is the latest value. `emit(name, value)` tells one.
 | --- | --- | --- |
 | `active` | `{ fleet, instance? } \| undefined` | The active instance or fleet. Emitting it changes it. |
 | `panel` | `{ id, kind, fleet?, instance?, plugin?, pane? } \| undefined` | The panel the user is in. |
-| `agent` | `{ fleet, instance, activity, was }` | An agent started working (`AGENT_ACTIVITY_WORKING`), went idle (`…_WAITING`), has a Claude question open (`…_WAITING_FOR_USER`), or exited (`…_NOT_RUNNING`). Delivered for changes after the window opens, while activity is known. |
+| `agent` | `{ fleet, instance, activity, was }` | An agent started working (`AGENT_ACTIVITY_WORKING`), went idle (`…_WAITING`), has an unanswered question in a live terminal (`…_WAITING_FOR_USER`), or exited (`…_NOT_RUNNING`). Delivered for changes after the window opens, while activity is known. |
 | `instance` | `{ fleet, instance, status, was }` | An instance is new (no `was`), changed status (`INSTANCE_STATUS_RUNNING`…), or is gone (no `status`). |
 | `daemon` | `{ connected, remote, key }` | The connection to the daemon, or a switch to another one. |
 | `theme` | `{ id, dark }` | The theme changed. |
@@ -250,7 +250,7 @@ are in `proto.gen.ts` and exported from `"fleet"` (`Fleet`, `Instance`,
   or the closed and merged ones when none is open (`openCount` is 0). `checksPassed`,
   `checksTotal` and `checksSignal`, `prSignal` (`PR_SIGNAL_GREEN`…) and `review` are of
   all open ones together; for those of one, `exec` a `gh pr view`.
-- `useAgentState(ref)` returns `"question"` while Claude has an open `AskUserQuestion`.
+- `useAgentState(ref)` returns `"question"` while a supported agent has a verified open question. Claude Code's `AskUserQuestion` currently provides this signal.
   Its other values are `"working"`, `"waiting"`, `"idle"` (including an absent agent), and
   `"unknown"`. Use `agentState(ref)` outside a component or `<InstanceDot fleet instance />`
   for the explorer's indicator.

@@ -40,13 +40,15 @@ func (u unavailable) CopyFile(string, io.Reader, string, int) error { return u.e
 func (u unavailable) Stats([]string) (map[string]*backend.ContainerStats, error) {
 	return nil, u.err
 }
-func (u unavailable) Logs(string, bool) error                       { return u.err }
-func (u unavailable) LogsCommand(string, bool) *exec.Cmd            { return u.cmd() }
-func (u unavailable) CaptureAllSessions(string) backend.AllSessions { return backend.AllSessions{} }
-func (u unavailable) ListSessions(string) string                    { return "" }
-func (u unavailable) AgentToolProbe(string) (string, bool)          { return "", false }
-func (u unavailable) RunScript(string, string) (string, error)      { return "", u.err }
-func (u unavailable) EditorURI(string, string) (string, bool)       { return "", false }
+func (u unavailable) Logs(string, bool) error            { return u.err }
+func (u unavailable) LogsCommand(string, bool) *exec.Cmd { return u.cmd() }
+func (u unavailable) CaptureAllSessions(string, string) backend.AllSessions {
+	return backend.AllSessions{}
+}
+func (u unavailable) ListSessions(string) string               { return "" }
+func (u unavailable) AgentToolProbe(string) (string, bool)     { return "", false }
+func (u unavailable) RunScript(string, string) (string, error) { return "", u.err }
+func (u unavailable) EditorURI(string, string) (string, bool)  { return "", false }
 func (u unavailable) PortForwardCommand(string, int, int) *exec.Cmd {
 	return u.cmd()
 }

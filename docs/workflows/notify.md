@@ -88,7 +88,8 @@ appears in blue on the instance row. In a workflow, the run and the asking
 stage on its graph also show **Waiting for user**. Choose **Answer in
 terminal** on that stage or in the run's notification history to open the
 pane where Claude asked. This works when parallel stages share an instance.
-The question and your answer stay in that terminal.
+The question and your answer stay in that terminal. Other agents keep their
+usual working and idle indicators until they have a supported question source.
 
 Each question gets one workflow notification. **Settings → Notify about
 workflows** controls its desktop alert. The bell and run history also work
@@ -96,6 +97,10 @@ with desktop alerts turned off. Answering the question, cancelling it, or
 ending the session clears the live indicator. The history entry remains,
 and clicking an expired desktop alert opens the run. A question in a
 standalone instance appears on its row.
+
+When reopening a saved question terminal, Fleet verifies the visit, session
+and pane again. An older saved panel that lacks the visit information opens
+the run, where you can select the current question.
 
 Some Claude Code versions give Fleet no immediate event for an Escape
 cancellation. In that case the indicator clears when Claude reports the

@@ -580,7 +580,8 @@ export function LogsPanel({ params: r }: IDockviewPanelProps<Ref>) {
 export function ShellPanel({ params, api }: IDockviewPanelProps<PanelParams["shell"]>) {
   const { fleet, instance, question } = params;
   const t = useTerminal(() => new FleetTerminal({ method: "pty.attach", params: {
-    fleet, instance, session: question?.session ?? "", pane: question?.pane, containerId: question?.containerId, questionId: question?.questionId, runId: question?.runId,
+    fleet, instance, session: question?.session ?? "", pane: question?.pane, containerId: question?.containerId, questionId: question?.questionId,
+    runId: question?.runId, stage: question?.stage, round: question?.round,
   } }), api, (s) => {
     if (question && s.state === "exited" && s.exit.code !== 0) {
       api.close();

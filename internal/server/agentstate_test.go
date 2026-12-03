@@ -6,7 +6,7 @@ import (
 
 	"github.com/BenjaminBenetti/fleet-man/internal/agentdetect"
 	"github.com/BenjaminBenetti/fleet-man/internal/backend"
-	"github.com/BenjaminBenetti/fleet-man/internal/claudequestion"
+	"github.com/BenjaminBenetti/fleet-man/internal/questions"
 	"github.com/BenjaminBenetti/fleet-man/internal/state"
 )
 
@@ -141,7 +141,7 @@ func TestAgentTrackerForgetsFailuresAcrossAGap(t *testing.T) {
 func TestAgentTrackerPrioritizesLiveQuestionFromConcurrentClaude(t *testing.T) {
 	tr := newAgentTracker()
 	c := backend.AllSessions{OK: true, Sessions: map[string]backend.ScreenCapture{"peer": {OK: true, Content: "unchanged"}},
-		ExtraFiles: map[string]string{claudequestion.Snapshot: "active"}}
+		ExtraFiles: map[string]string{questions.InstanceSnapshotKey: "claude"}}
 	update := func(probe map[string]string) {
 		tr.Update(map[string]backend.AllSessions{"id": c}, probe, []string{"id"}, time.Now())
 	}
@@ -149,9 +149,19 @@ func TestAgentTrackerPrioritizesLiveQuestionFromConcurrentClaude(t *testing.T) {
 	if tr.State("id") != agentdetect.StateWaitingForUser || tr.Tool("id") != state.AgentToolClaude {
 		t.Fatal("a concurrent tool hid the asking terminal")
 	}
-	delete(c.ExtraFiles, claudequestion.Snapshot)
+	// The regular frame detector must still register new activity behind
+	// the row override; a transient read error preserves the verified owner.
+	c.Sessions["peer"] = backend.ScreenCapture{OK: true, Content: "working, new frame"}
 	update(nil)
-	if tr.State("id") == agentdetect.StateWaitingForUser || tr.Tool("id") != state.AgentToolGemini {
+	c.OK = false
+	update(nil)
+	if tr.Tool("id") != state.AgentToolClaude || tr.State("id") != agentdetect.StateWaitingForUser {
+		t.Fatal("a transient capture lost the active question's reporter")
+	}
+	c.OK = true
+	delete(c.ExtraFiles, questions.InstanceSnapshotKey)
+	update(nil)
+	if tr.State("id") != agentdetect.StateWorking || tr.Tool("id") != state.AgentToolGemini {
 		t.Fatal("clearing a question lost the concurrent tool's state")
 	}
 }

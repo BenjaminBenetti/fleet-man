@@ -15,7 +15,7 @@ it("resolves the specific run, round and episode before attaching its pane", asy
   await answer();
   expect(rpc).toHaveBeenCalledExactlyOnceWith("ResolveWorkflowQuestion", { fleet: "f", runId: "r", stage: "verify", round: 2, questionId: "episode" });
   expect(panel).toHaveBeenCalledExactlyOnceWith("shell", expect.objectContaining({
-    fleet: "f", instance: "shared", question: { ...target, questionId: "episode", workflow: "review", runId: "r" },
+    fleet: "f", instance: "shared", question: { ...target, questionId: "episode", workflow: "review", runId: "r", stage: "verify", round: 2 },
   }), "verify · shared");
 });
 

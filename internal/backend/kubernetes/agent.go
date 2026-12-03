@@ -86,8 +86,8 @@ func (b *Backend) ListSessions(containerID string) string {
 }
 
 // CaptureAllSessions captures every tmux session's screen in one script.
-func (b *Backend) CaptureAllSessions(containerID string) backend.AllSessions {
-	out, ok := b.poll(containerID, backend.CaptureAllScript)
+func (b *Backend) CaptureAllSessions(containerID, script string) backend.AllSessions {
+	out, ok := b.poll(containerID, script)
 	if !ok {
 		return backend.AllSessions{OK: false}
 	}

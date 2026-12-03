@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
-	"github.com/BenjaminBenetti/fleet-man/internal/claudequestion"
 	"github.com/BenjaminBenetti/fleet-man/internal/configutil"
 	"github.com/BenjaminBenetti/fleet-man/internal/execstream"
 	"github.com/BenjaminBenetti/fleet-man/internal/fleetclient"
@@ -31,6 +30,8 @@ import (
 // rejoinExit is the exit code of an attach whose pod was replaced: attaching
 // again joins a fresh session in the new pod.
 const rejoinExit = 75
+
+var errQuestionEnded = errors.New("the workflow question has ended")
 
 const (
 	// pidTimeout bounds waiting for a closed terminal's process to say its id.
@@ -76,6 +77,8 @@ type ptyParams struct {
 	ContainerID string `json:"containerId"`
 	QuestionID  string `json:"questionId"`
 	RunID       string `json:"runId"`
+	Stage       string `json:"stage"`
+	Round       int32  `json:"round"`
 	// Command runs in place of a shell.
 	Command []string `json:"command"`
 	Size    ptySize  `json:"size"`
@@ -95,10 +98,10 @@ func (b *Bridge) ptyAttach(c *Call, raw json.RawMessage) error {
 	hangUps := b.hangUps(p.instanceRef)
 	remote, isRemote := fleetclient.CurrentRemote()
 	for {
-		if p.QuestionID != "" && !b.questionContainer(p) {
+		argv, err := b.shellArgv(c.ctx, p, size)
+		if errors.Is(err, errQuestionEnded) {
 			return c.Emit(map[string]any{"exit": ptyExit{Code: 74}})
 		}
-		argv, err := b.shellArgv(c.ctx, p, size)
 		if err != nil {
 			return err
 		}
@@ -136,7 +139,13 @@ func (b *Bridge) questionContainer(p ptyParams) bool {
 }
 
 func (b *Bridge) shellArgv(ctx context.Context, p ptyParams, size ptySize) ([]string, error) {
-	if len(p.Command) > 0 {
+	var guard string
+	if p.QuestionID != "" {
+		guard = b.questionGuard(ctx, p)
+		if guard == "" {
+			return nil, errQuestionEnded
+		}
+	} else if len(p.Command) > 0 {
 		return announced(p.Command), nil
 	}
 	cfg, err := b.svc.currentConfig(ctx)
@@ -144,17 +153,34 @@ func (b *Bridge) shellArgv(ctx context.Context, p ptyParams, size ptySize) ([]st
 		return nil, err
 	}
 	conf := protoconv.ConfigFromProto(cfg, configutil.DefaultConfig())
-	if p.QuestionID != "" {
-		if p.Pane == "" || p.Session == "" {
-			return nil, errors.New("question terminal is missing its session or pane")
-		}
-		guard := claudequestion.TargetScript(p.Session, p.Pane, p.QuestionID)
+	if guard != "" {
 		return announced(tui.ShellCommandForGUIPane(conf, p.Session, p.Pane, guard, int(size.Cols), int(size.Rows), p.Images)), nil
 	}
 	if p.Session == "" {
 		return announced(tui.FreshShellCommand(conf)), nil
 	}
 	return announced(tui.ShellCommandForGUISession(conf, p.Session, int(size.Cols), int(size.Rows), p.Images)), nil
+}
+
+// Opening a saved panel or reconnecting it starts a fresh attach. Resolve its
+// episode against the journal again, then guard the pane within the terminal.
+func (b *Bridge) questionGuard(ctx context.Context, p ptyParams) string {
+	id := b.questionSources.CanonicalID(p.QuestionID)
+	if id == "" || p.Stage == "" || p.Round < 1 || p.Session == "" || p.Pane == "" || !b.questionContainer(p) {
+		return ""
+	}
+	req := &fleetgrpc.ResolveWorkflowQuestionRequest{Fleet: p.Fleet, RunId: p.RunID, Stage: p.Stage, Round: p.Round, QuestionId: id}
+	var target *fleetgrpc.ResolveWorkflowQuestionReply
+	gen := b.link.generation()
+	err := b.link.call(ctx, execResolveTimeout, func(ctx context.Context, svc fleetgrpc.FleetServiceClient) (err error) {
+		target, err = svc.ResolveWorkflowQuestion(ctx, req)
+		return err
+	})
+	if err != nil || b.link.generation() != gen || target.GetInstance() != p.Instance || target.GetContainerId() != p.ContainerID ||
+		target.GetSession() != p.Session || target.GetPane() != p.Pane {
+		return ""
+	}
+	return b.questionSources.TargetScript(target.GetSession(), target.GetPane(), id)
 }
 
 // announced makes a command say its process id first, in an escape sequence

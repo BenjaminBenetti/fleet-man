@@ -656,7 +656,7 @@ export interface Visit {
   /** The visit's session group in the instance it shares with the run's
    * other visits; without one the instance is its own and it runs in "agent". */
   session?: string;
-  /** Unanswered Claude tool calls in this visit. The text stays in its terminal. */
+  /** Unanswered questions in this visit. The text stays in its terminal. */
   questions?: { id: string; pane: string }[];
 }
 
