@@ -37,8 +37,38 @@ export function parseMemoryLimit(text: string): number | string {
 /** A workflow's memory limit as the editor shows it: "" for none. */
 export const memoryLimitText = (w: Workflow): string => (w.memoryLimitGb > 0 ? String(w.memoryLimitGb) : "");
 
+/** How long a stage may take when its workflow sets no timeout (fleet.DefaultWorkflowStageTimeout), in minutes. */
+export const DEFAULT_STAGE_TIMEOUT_MINUTES = 12 * 60;
+
+/** The longest stage timeout a workflow takes, in minutes (fleet.MaxWorkflowStageTimeoutMinutes). */
+export const MAX_STAGE_TIMEOUT_MINUTES = 30 * 24 * 60;
+
+/** A number of minutes as 12h, 1h30m or 45m (fleet.FormatTimeout). */
+export function formatMinutes(minutes: number): string {
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return h && m ? `${h}h${m}m` : h ? `${h}h` : `${m}m`;
+}
+
+/**
+ * A stage timeout as typed, in minutes, like fleet.ParseStageTimeout: 12h, 90m,
+ * 1h30m or a number of minutes. Blank or 0 is the default. A string says what
+ * is wrong.
+ */
+export function parseStageTimeout(text: string): number | string {
+  const t = text.trim().toLowerCase();
+  const m = /^(?:(\d+)\s*h)?\s*(?:(\d+)\s*m?)?$/.exec(t);
+  const bad = `Enter a time such as 12h, 90m or 1h30m, up to ${formatMinutes(MAX_STAGE_TIMEOUT_MINUTES)} (blank for the default, ${formatMinutes(DEFAULT_STAGE_TIMEOUT_MINUTES)})`;
+  if (!m || (t && !m[1] && !m[2])) return bad;
+  const minutes = Number(m[1] ?? 0) * 60 + Number(m[2] ?? 0);
+  return minutes > MAX_STAGE_TIMEOUT_MINUTES ? bad : minutes;
+}
+
+/** A workflow's stage timeout as the editor shows it: "" for the default. */
+export const stageTimeoutText = (w: Workflow): string => (w.stageTimeoutMinutes > 0 ? formatMinutes(w.stageTimeoutMinutes) : "");
+
 export function emptyWorkflow(name = ""): Workflow {
-  return { name, entryStage: "", stages: {}, decisions: {}, instancePerStage: false, memoryLimitGb: 0 };
+  return { name, entryStage: "", stages: {}, decisions: {}, instancePerStage: false, memoryLimitGb: 0, stageTimeoutMinutes: 0 };
 }
 
 export function newStage(agent: string): WorkflowStage {
@@ -619,6 +649,7 @@ export function normalize(w: Partial<Workflow>): Workflow {
     ),
     instancePerStage: w.instancePerStage ?? false,
     memoryLimitGb: w.memoryLimitGb ?? 0,
+    stageTimeoutMinutes: w.stageTimeoutMinutes ?? 0,
   };
 }
 
@@ -671,7 +702,7 @@ export interface Run {
   finished?: string;
   round: number;
   trigger_payload?: unknown;
-  definition: { name: string; entry_stage: string; stages: Record<string, RawStage>; decisions?: Record<string, RawDecision>; instance_per_stage?: boolean; memory_limit_gb?: number };
+  definition: { name: string; entry_stage: string; stages: Record<string, RawStage>; decisions?: Record<string, RawDecision>; instance_per_stage?: boolean; memory_limit_gb?: number; stage_timeout_minutes?: number };
   current?: Record<string, number>;
   returns?: Record<string, number>;
   visits?: Visit[];
@@ -741,6 +772,7 @@ export function runWorkflow(r: Run): Workflow {
     ),
     instancePerStage: !!r.definition.instance_per_stage,
     memoryLimitGb: r.definition.memory_limit_gb ?? 0,
+    stageTimeoutMinutes: r.definition.stage_timeout_minutes ?? 0,
   });
 }
 

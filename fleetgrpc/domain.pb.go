@@ -692,8 +692,11 @@ type Workflow struct {
 	// together: above it, a stage that needs a new instance waits. 0 is no
 	// limit.
 	MemoryLimitGb float64 `protobuf:"fixed64,6,opt,name=memory_limit_gb,json=memoryLimitGb,proto3" json:"memory_limit_gb,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// stage_timeout_minutes is how long each stage of a run may take before the
+	// run fails. 0 is the daemon's default (12 hours).
+	StageTimeoutMinutes int32 `protobuf:"varint,7,opt,name=stage_timeout_minutes,json=stageTimeoutMinutes,proto3" json:"stage_timeout_minutes,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *Workflow) Reset() {
@@ -764,6 +767,13 @@ func (x *Workflow) GetInstancePerStage() bool {
 func (x *Workflow) GetMemoryLimitGb() float64 {
 	if x != nil {
 		return x.MemoryLimitGb
+	}
+	return 0
+}
+
+func (x *Workflow) GetStageTimeoutMinutes() int32 {
+	if x != nil {
+		return x.StageTimeoutMinutes
 	}
 	return 0
 }
@@ -1888,7 +1898,7 @@ const file_domain_proto_rawDesc = "" +
 	"\x14_prefer_fleet_launchB\x11\n" +
 	"\x0f_coder_templateB\x0f\n" +
 	"\r_coder_presetB\x17\n" +
-	"\x15_coder_workspace_name\"\xc0\x03\n" +
+	"\x15_coder_workspace_name\"\xf4\x03\n" +
 	"\bWorkflow\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1f\n" +
 	"\ventry_stage\x18\x02 \x01(\tR\n" +
@@ -1896,7 +1906,8 @@ const file_domain_proto_rawDesc = "" +
 	"\x06stages\x18\x03 \x03(\v2\x1f.fleetgrpc.Workflow.StagesEntryR\x06stages\x12@\n" +
 	"\tdecisions\x18\x04 \x03(\v2\".fleetgrpc.Workflow.DecisionsEntryR\tdecisions\x12,\n" +
 	"\x12instance_per_stage\x18\x05 \x01(\bR\x10instancePerStage\x12&\n" +
-	"\x0fmemory_limit_gb\x18\x06 \x01(\x01R\rmemoryLimitGb\x1aS\n" +
+	"\x0fmemory_limit_gb\x18\x06 \x01(\x01R\rmemoryLimitGb\x122\n" +
+	"\x15stage_timeout_minutes\x18\a \x01(\x05R\x13stageTimeoutMinutes\x1aS\n" +
 	"\vStagesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12.\n" +
 	"\x05value\x18\x02 \x01(\v2\x18.fleetgrpc.WorkflowStageR\x05value:\x028\x01\x1aY\n" +

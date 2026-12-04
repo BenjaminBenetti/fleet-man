@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/BenjaminBenetti/fleet-man/internal/fleet"
 	tea "github.com/charmbracelet/bubbletea"
@@ -283,3 +284,20 @@ func (e *workflowEditor) renameInput(name string) tea.Cmd {
 
 // formatGB writes a memory limit in GB without trailing zeros.
 func formatGB(gb float64) string { return strconv.FormatFloat(gb, 'f', -1, 64) }
+
+// stageTimeoutText writes a workflow's stage timeout as the editor shows it:
+// "0" for the default.
+func stageTimeoutText(minutes int) string {
+	if minutes <= 0 {
+		return "0"
+	}
+	return fleet.FormatTimeout(time.Duration(minutes) * time.Minute)
+}
+
+// stageTimeoutButton labels the editor's stage timeout button.
+func stageTimeoutButton(minutes int) string {
+	if minutes <= 0 {
+		return "Stage timeout: " + fleet.FormatTimeout(fleet.DefaultWorkflowStageTimeout)
+	}
+	return "Stage timeout: " + stageTimeoutText(minutes)
+}

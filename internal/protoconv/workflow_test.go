@@ -11,7 +11,7 @@ import (
 // and whether its stages share an instance crosses the wire and comes back the
 // same.
 func TestWorkflowWireRoundTrip(t *testing.T) {
-	pinArity[fleet.Workflow](t, 6)
+	pinArity[fleet.Workflow](t, 7)
 	pinArity[fleet.WorkflowStage](t, 8)
 	pinArity[fleet.WorkflowNotify](t, 1)
 	pinArity[fleet.WorkflowBack](t, 3)
@@ -34,13 +34,13 @@ func TestWorkflowWireRoundTrip(t *testing.T) {
 			"ask":   {Meaning: "needs a person", To: "tell"},
 		}}},
 	}, {Name: "plain", EntryStage: "a", Stages: map[string]fleet.WorkflowStage{"a": {Agent: "x", Inputs: map[string]string{"e": "run.trigger_payload"}}}}, {
-		Name: "apart", EntryStage: "a", InstancePerStage: true, MemoryLimitGB: 12.5, Stages: map[string]fleet.WorkflowStage{"a": {Agent: "x", Inputs: map[string]string{"e": "run.trigger_payload"}}},
+		Name: "apart", EntryStage: "a", InstancePerStage: true, MemoryLimitGB: 12.5, StageTimeoutMinutes: 150, Stages: map[string]fleet.WorkflowStage{"a": {Agent: "x", Inputs: map[string]string{"e": "run.trigger_payload"}}},
 	}}
 	out := WorkflowsFromProto(WorkflowsToProto(in))
 	if !reflect.DeepEqual(in, out) {
 		t.Fatalf("round trip:\n%+v\n%+v", in, out)
 	}
-	if p := WorkflowsToProto(in[1:])[0]; p.GetDecisions() != nil || p.GetStages()["a"].GetPrompt() != "" || p.GetInstancePerStage() || p.GetMemoryLimitGb() != 0 || p.GetStages()["a"].GetNotify() != nil || p.GetStages()["a"].GetBack() != nil {
+	if p := WorkflowsToProto(in[1:])[0]; p.GetDecisions() != nil || p.GetStages()["a"].GetPrompt() != "" || p.GetInstancePerStage() || p.GetMemoryLimitGb() != 0 || p.GetStageTimeoutMinutes() != 0 || p.GetStages()["a"].GetNotify() != nil || p.GetStages()["a"].GetBack() != nil {
 		t.Fatalf("a plain workflow gained fields: %v", p)
 	}
 }

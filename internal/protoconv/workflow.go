@@ -8,7 +8,7 @@ import (
 func WorkflowsToProto(in []fleet.Workflow) []*fleetgrpc.Workflow {
 	var out []*fleetgrpc.Workflow
 	for _, w := range in {
-		p := &fleetgrpc.Workflow{Name: w.Name, EntryStage: w.EntryStage, Stages: map[string]*fleetgrpc.WorkflowStage{}, InstancePerStage: w.InstancePerStage, MemoryLimitGb: w.MemoryLimitGB}
+		p := &fleetgrpc.Workflow{Name: w.Name, EntryStage: w.EntryStage, Stages: map[string]*fleetgrpc.WorkflowStage{}, InstancePerStage: w.InstancePerStage, MemoryLimitGb: w.MemoryLimitGB, StageTimeoutMinutes: int32(w.StageTimeoutMinutes)}
 		for id, s := range w.Stages {
 			st := &fleetgrpc.WorkflowStage{Agent: s.Agent, Prompt: s.Prompt, Inputs: s.Inputs, ReturnInputs: s.ReturnInputs, SwitchOn: s.SwitchOn}
 			if b := s.Back; b != nil {
@@ -43,7 +43,7 @@ func WorkflowsToProto(in []fleet.Workflow) []*fleetgrpc.Workflow {
 func WorkflowsFromProto(in []*fleetgrpc.Workflow) []fleet.Workflow {
 	var out []fleet.Workflow
 	for _, p := range in {
-		w := fleet.Workflow{Name: p.GetName(), EntryStage: p.GetEntryStage(), Stages: map[string]fleet.WorkflowStage{}, InstancePerStage: p.GetInstancePerStage(), MemoryLimitGB: p.GetMemoryLimitGb()}
+		w := fleet.Workflow{Name: p.GetName(), EntryStage: p.GetEntryStage(), Stages: map[string]fleet.WorkflowStage{}, InstancePerStage: p.GetInstancePerStage(), MemoryLimitGB: p.GetMemoryLimitGb(), StageTimeoutMinutes: int(p.GetStageTimeoutMinutes())}
 		for id, st := range p.GetStages() {
 			s := fleet.WorkflowStage{Agent: st.GetAgent(), Prompt: st.GetPrompt(), Inputs: st.GetInputs(), ReturnInputs: st.GetReturnInputs(), SwitchOn: st.GetSwitchOn()}
 			if b := st.GetBack(); b != nil {

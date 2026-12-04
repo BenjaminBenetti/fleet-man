@@ -8,7 +8,9 @@ import (
 	"math"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -38,10 +40,63 @@ type Workflow struct {
 	// that needs a new instance, a run's first one too, waits until they use
 	// less. Zero, the default, sets no limit.
 	MemoryLimitGB float64 `json:"memory_limit_gb,omitempty" yaml:"memory_limit_gb,omitempty"`
+	// StageTimeoutMinutes is how long each stage of a run may take, from when
+	// it starts, before the run fails. Zero, the default, takes the daemon's
+	// default, DefaultWorkflowStageTimeout.
+	StageTimeoutMinutes int `json:"stage_timeout_minutes,omitempty" yaml:"stage_timeout_minutes,omitempty"`
 }
 
 // MaxWorkflowMemoryLimitGB is the largest memory limit a workflow takes.
 const MaxWorkflowMemoryLimitGB = 1 << 16
+
+// DefaultWorkflowStageTimeout is how long a stage may take when its workflow
+// sets no stage timeout. An agent's work can take hours.
+const DefaultWorkflowStageTimeout = 12 * time.Hour
+
+// MaxWorkflowStageTimeoutMinutes is the longest stage timeout a workflow
+// takes: 30 days.
+const MaxWorkflowStageTimeoutMinutes = 30 * 24 * 60
+
+var stageTimeoutText = regexp.MustCompile(`^(?:(\d+)\s*h)?\s*(?:(\d+)\s*m?)?$`)
+
+// ParseStageTimeout reads a stage timeout as typed: "12h", "90m", "1h30m",
+// or a number of minutes. Blank or 0 is the default.
+func ParseStageTimeout(text string) (int, error) {
+	t := strings.ToLower(strings.TrimSpace(text))
+	m := stageTimeoutText.FindStringSubmatch(t)
+	bad := fmt.Errorf("enter a time such as 12h, 90m or 1h30m, up to %s (blank for the default, %s)", FormatTimeout(MaxWorkflowStageTimeoutMinutes*time.Minute), FormatTimeout(DefaultWorkflowStageTimeout))
+	if m == nil || t != "" && m[1] == "" && m[2] == "" {
+		return 0, bad
+	}
+	minutes := 0
+	for i, unit := range []int{60, 1} {
+		if m[i+1] == "" {
+			continue
+		}
+		n, err := strconv.Atoi(m[i+1])
+		if err != nil || n > MaxWorkflowStageTimeoutMinutes {
+			return 0, bad
+		}
+		minutes += n * unit
+	}
+	if minutes > MaxWorkflowStageTimeoutMinutes {
+		return 0, bad
+	}
+	return minutes, nil
+}
+
+// FormatTimeout writes a timeout the way ParseStageTimeout reads it: 12h,
+// 1h30m, 45m.
+func FormatTimeout(d time.Duration) string {
+	s := d.Round(time.Second).String()
+	if strings.HasSuffix(s, "m0s") {
+		s = strings.TrimSuffix(s, "0s")
+	}
+	if strings.HasSuffix(s, "h0m") {
+		s = strings.TrimSuffix(s, "0m")
+	}
+	return s
+}
 
 type WorkflowStage struct {
 	// Agent runs the stage; empty for a notify stage.
@@ -231,6 +286,9 @@ func (w Workflow) Validate(agents []Agent) error {
 	}
 	if l := w.MemoryLimitGB; math.IsNaN(l) || l < 0 || l > MaxWorkflowMemoryLimitGB {
 		return fmt.Errorf("memory_limit_gb must be from 0 (no limit) to %d", MaxWorkflowMemoryLimitGB)
+	}
+	if m := w.StageTimeoutMinutes; m < 0 || m > MaxWorkflowStageTimeoutMinutes {
+		return fmt.Errorf("stage_timeout_minutes must be from 0 (the default, %s) to %d (30 days)", FormatTimeout(DefaultWorkflowStageTimeout), MaxWorkflowStageTimeoutMinutes)
 	}
 	// The decision edges count as dependencies below: check their ends first.
 	for _, id := range slices.Sorted(maps.Keys(w.Decisions)) {

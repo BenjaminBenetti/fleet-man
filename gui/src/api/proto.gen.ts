@@ -1798,6 +1798,7 @@ export interface Workflow {
   decisions: Record<string, WorkflowDecision>;
   instancePerStage: boolean;
   memoryLimitGb: number;
+  stageTimeoutMinutes: number;
 }
 
 export interface WorkflowBack {

@@ -337,6 +337,44 @@ func TestWorkflowMemoryLimitInTheEditor(t *testing.T) {
 	}
 }
 
+// T sets the workflow's stage timeout; 0 goes back to the default, and
+// nonsense is refused.
+func TestWorkflowStageTimeoutInTheEditor(t *testing.T) {
+	d := testWorkflowEditor(t, 118)
+	enter := func() { d.send(tea.KeyMsg{Type: tea.KeyEnter}) }
+	if view := ansi.Strip(d.m.View()); !strings.Contains(view, "Stage timeout: 12h") || !strings.Contains(view, "T timeout") {
+		t.Fatalf("no stage timeout button in\n%s", view)
+	}
+	d.key("T")
+	if d.e.input.Value() != "0" {
+		t.Fatalf("the form starts from %q", d.e.input.Value())
+	}
+	d.e.input.SetValue("2h30m")
+	enter()
+	if d.e.draft.StageTimeoutMinutes != 150 || !d.e.dirty || d.e.op != "" {
+		t.Fatalf("timeout %v, dirty %v, op %q, %s", d.e.draft.StageTimeoutMinutes, d.e.dirty, d.e.op, d.e.message)
+	}
+	if view := ansi.Strip(d.m.View()); !strings.Contains(view, "Stage timeout: 2h30m") {
+		t.Fatalf("no timeout shown in\n%s", view)
+	}
+	d.key("T")
+	if d.e.input.Value() != "2h30m" {
+		t.Fatalf("the form starts from %q", d.e.input.Value())
+	}
+	d.e.input.SetValue("soon")
+	enter()
+	if d.e.draft.StageTimeoutMinutes != 150 || !strings.Contains(d.e.message, "such as 12h") {
+		t.Fatalf("nonsense: %v, %s", d.e.draft.StageTimeoutMinutes, d.e.message)
+	}
+	d.send(tea.KeyMsg{Type: tea.KeyEsc})
+	d.key("T")
+	d.e.input.SetValue("0")
+	enter()
+	if view := ansi.Strip(d.m.View()); d.e.draft.StageTimeoutMinutes != 0 || !strings.Contains(view, "Stage timeout: 12h") {
+		t.Fatalf("back to the default: %v, %s\n%s", d.e.draft.StageTimeoutMinutes, d.e.message, view)
+	}
+}
+
 func TestWorkflowWayBackInTheEditor(t *testing.T) {
 	d := testWorkflowEditor(t, 118)
 	enter := func() { d.send(tea.KeyMsg{Type: tea.KeyEnter}) }

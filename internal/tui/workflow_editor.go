@@ -279,6 +279,8 @@ func (p *fleetPage) updateWorkflowEditor(m *model, msg tea.Msg) tea.Cmd {
 		}
 	case "L":
 		return e.form("memory", typed("Memory limit in GB, 0 for none: while this workflow's runs use more, new runs and stages that need an instance wait", formatGB(e.draft.MemoryLimitGB)))
+	case "T":
+		return e.form("timeout", typed("Stage timeout (12h, 90m, 1h30m), 0 for the default of "+fleet.FormatTimeout(fleet.DefaultWorkflowStageTimeout)+": how long each stage may take before the run fails", stageTimeoutText(e.draft.StageTimeoutMinutes)))
 	case "a":
 		return e.form("add", choose("Agent definition", append(agents, notifyChoice)), typed("New stage ID", ""))
 	case "n":
@@ -411,6 +413,13 @@ func (e *workflowEditor) applyEdit() error {
 			return fmt.Errorf("enter a number of GB from 0 (no limit) to %d", fleet.MaxWorkflowMemoryLimitGB)
 		}
 		e.draft.MemoryLimitGB = gb
+		return nil
+	case "timeout":
+		minutes, err := fleet.ParseStageTimeout(v[0])
+		if err != nil {
+			return err
+		}
+		e.draft.StageTimeoutMinutes = minutes
 		return nil
 	case "add":
 		id = v[1]
