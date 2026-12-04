@@ -22,6 +22,7 @@ import { Section, SettingRow, SwitchRow } from "./fleet";
 import { KubeSection } from "./kube";
 import { LayoutsPage } from "./layouts";
 import { PluginsPage } from "./plugins";
+import { RegistriesPage } from "./registries";
 import { PAGES, type PageId } from "./settingsPages";
 
 
@@ -60,6 +61,7 @@ export function SettingsPanel({ params, api }: IDockviewPanelProps<{ section?: s
         {page === "appearance" && <Appearance />}
         {page === "layouts" && <LayoutsPage />}
         {page === "plugins" && <PluginsPage />}
+        {page === "registries" && <RegistriesPage />}
         {page === "general" && <General />}
         {page === "dotfiles" && <Dotfiles />}
         {page === "codespaces" && <Codespaces />}

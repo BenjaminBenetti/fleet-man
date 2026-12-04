@@ -1,5 +1,5 @@
 // The pages of the settings, for the panel and the palette.
-import { Anchor, Bot, Boxes, CircleHelp, Globe, LayoutTemplate, Mic as MicIcon, Network, Palette, Puzzle, Server, Settings2, Ship, Terminal, Volume2, Wrench } from "lucide-react";
+import { Anchor, Bot, Boxes, CircleHelp, Globe, LayoutTemplate, Library, Mic as MicIcon, Network, Palette, Puzzle, Server, Settings2, Ship, Terminal, Volume2, Wrench } from "lucide-react";
 
 export const PAGES = [
   ["appearance", "Appearance", Palette, "theme color font density scale window terminal cursor"],
@@ -13,6 +13,7 @@ export const PAGES = [
   ["output", "Audio output", Volume2, "speaker sound"],
   ["status", "Agent status lines", Bot, "claude codex mod"],
   ["plugins", "Plugins", Puzzle, "pane panel create custom extension agent"],
+  ["registries", "Plugin Registries", Library, "plugin registry git repository catalog install update source team"],
   ["remote", "Remote access", Network, "mcp gateway webhook registry token ssh grpc"],
   ["armada", "Armada", Anchor, "remote fleets"],
   ["tools", "Tools", Wrench, "docker devcontainer gh coder"],

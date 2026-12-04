@@ -312,6 +312,13 @@
 .plugin-row .row { gap: 6px; margin-top: 3px; }
 .plugin-row .setting-label { flex-wrap: wrap; }
 .plugin-row .badge { white-space: nowrap; }
+.plugin-origin { display: flex; flex-direction: column; gap: 4px; }
+.plugin-origin .row { margin-top: 0; align-items: center; }
+.section-body > .registry-row { width: 100%; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; border-radius: 6px; padding-inline: 6px; }
+.section-body > .registry-row:hover { background: var(--hover-soft); }
+.registry-row > svg:last-child { align-self: center; }
+.registry-nav { gap: 6px; margin-bottom: 6px; }
+.plugin-row .kv { margin: 4px 0; }
 @container (max-width: 460px) {
   .section-body > .plugin-row { flex-wrap: wrap; align-items: center; }
   .plugin-row > .grow { order: 1; flex-basis: 100%; }

@@ -22,6 +22,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
+	"github.com/BenjaminBenetti/fleet-man/internal/gui/plugins"
 )
 
 // The editor demo serves the built renderer to a browser, talking to this
@@ -45,6 +46,9 @@ import (
 //	FLEET_GUI_DEMO_TRIGGERS optional: triggers the fleet starts with, a JSON
 //	                     list of protojson Triggers
 //	FLEET_GUI_DEMO_PORT  optional: the page's port on 127.0.0.1
+//	FLEET_GUI_DEMO_PLUGINS optional: when set, the GUI's plugins are built and
+//	                     its plugin registries looked at, as in the app (the
+//	                     renderer cannot load a plugin's bundle in a browser)
 const (
 	envDemo          = "FLEET_GUI_DEMO"
 	envDemoApp       = "FLEET_GUI_DEMO_APP"
@@ -52,6 +56,7 @@ const (
 	envDemoWorkflows = "FLEET_GUI_DEMO_WORKFLOWS"
 	envDemoTriggers  = "FLEET_GUI_DEMO_TRIGGERS"
 	envDemoPort      = "FLEET_GUI_DEMO_PORT"
+	envDemoPlugins   = "FLEET_GUI_DEMO_PLUGINS"
 )
 
 // ListDeployTargets offers the demo's agents a devcontainer, by default, or
@@ -230,6 +235,13 @@ func TestEditorDemo(t *testing.T) {
 	notesCtx, stopNotes := context.WithCancel(context.Background())
 	t.Cleanup(stopNotes)
 	go d.pushDemoNotes(notesCtx, dir)
+	if os.Getenv(envDemoPlugins) != "" {
+		if err := plugins.InstallSDK(filepath.Dir(app)); err != nil {
+			t.Fatal(err)
+		}
+		go b.svc.plugins.Run(notesCtx)
+		go b.svc.registries.Run(notesCtx)
+	}
 
 	page := strings.Replace(string(index), "<script", fmt.Sprintf(hostShim, "ws"+strings.TrimPrefix(bridgeURL, "http")+"/ws?token="+url.QueryEscape(b.Token()))+"\n<script", 1)
 	files := http.FileServer(http.Dir(app))

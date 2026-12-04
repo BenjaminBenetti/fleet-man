@@ -1,5 +1,6 @@
 // The settings page of the user's plugins.
-import { Bot, Download, FolderOpen, MoreHorizontal, Pencil, Plus, Puzzle, RotateCw, Trash2, Upload, Wrench } from "lucide-react";
+import { Bot, Download, FolderOpen, Library, MoreHorizontal, Pencil, Plus, Puzzle, RotateCw, Trash2, Upload, Wrench } from "lucide-react";
+import { useEffect } from "react";
 import { bridge } from "../api/client";
 import { copyText, host } from "../api/host";
 import { exportPlugins, importPlugins } from "../dialogs/sharePlugins";
@@ -9,10 +10,12 @@ import { Icon } from "../plugin/icon";
 import { openPane } from "../plugin/open";
 import { idProblem, problemLine, problemText, reloadPlugin, turnPlugin, usePlugins, without, type PaneSpec, type PluginInfo } from "../plugin/store";
 import { useData } from "../store/data";
+import { checkForUpdates, loadRegistries } from "../store/registries";
 import { attempt, notify, setPrefs, ui, usePref, useUI } from "../store/ui";
 import { Badge, Button, Empty, IconButton, Toggle } from "../ui/basic";
 import { confirm, Loading, openMenu, prompt } from "../ui/overlay";
 import { Section } from "./fleet";
+import { PluginOrigin, showRegistry } from "./registries";
 
 async function fromTemplate(): Promise<void> {
   const id = await prompt({
@@ -39,6 +42,12 @@ export function PluginsPage() {
   const agent = useData((s) => s.app?.agent);
   const home = useData((s) => s.app?.home);
   const { ready, dir, list, problem } = usePlugins();
+  // Opening the page looks for updates of what came from registries, in the
+  // background: once each time, however recent the last look was.
+  useEffect(() => {
+    loadRegistries();
+    checkForUpdates();
+  }, []);
   return (
     <>
       <div className="plugin-hero">
@@ -47,6 +56,7 @@ export function PluginsPage() {
           <p className="muted">Panes of your own, built by the GUI from <span className="mono selectable">{home && dir.startsWith(`${home}/`) ? `~${dir.slice(home.length)}` : dir || "~/.fleet/plugins"}</span>. They run as a part of it: they can do all that it can.</p>
         </div>
         <div className="row wrap">
+          <Button icon={<Library size={14} />} tip="Install plugins from Git repositories" onClick={() => showRegistry()}>Registries…</Button>
           <Button icon={<Upload size={14} />} onClick={() => void importPlugins()}>Import…</Button>
           <Button icon={<Plus size={14} />} onClick={() => void fromTemplate()}>From template</Button>
           <Button variant="primary" icon={<Bot size={14} />} disabled={!agent} tip={agent ? `Starts ${agent} with the Fleet Admiral skill, to build it with you` : NO_AGENT} onClick={createPane}>Create pane</Button>
@@ -92,6 +102,7 @@ function PluginRow({ p, agent }: { p: PluginInfo; agent: boolean }) {
           <Badge tone={tone}>{word}</Badge>
         </div>
         <p className="field-hint">{[p.description, p.author && `by ${p.author}`].filter(Boolean).join(" · ") || p.id}</p>
+        <PluginOrigin id={p.id} name={p.name} />
         {!off && (bad || p.warnings.length > 0) && <pre className={bad ? "plugin-problems selectable is-bad" : "plugin-problems selectable"}>{bad ? problemText(p) : p.warnings.map(problemLine).join("\n")}</pre>}
         <div className="row wrap">
           {p.panes.map((x) => <OpenButton key={x.id} p={p} x={x} off={off || !loaded} only={p.panes.length === 1} />)}
