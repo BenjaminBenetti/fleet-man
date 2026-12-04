@@ -1,166 +1,82 @@
 # Project-local Claude settings
 
-Enable the fleet's Claude Code mount and rebuild existing instances to apply
-it. Fleet runs its staged helper as the remote user in the configured
-workspace on create, clone, rebuild and start. In an owned, full Linux Git
-checkout it synchronizes `.claude/settings.local.json` at the repository
-root, including when the configured `workspaceFolder` is a subdirectory.
-New project leaves are regular 0600 files. Fleet adds local Git excludes
-under `.git/info` if needed. A repository can already exclude the file.
-Coder and Codespaces have no shared mount support. Disabling the mount stops synchronization.
+Enable the fleet's Claude Code mount and every instance of a project shares
+one `.claude/settings.local.json`: the permissions and MCP approvals Claude
+Code saves there in one instance reach the others. Coder and Codespaces have
+no shared mount support; disabling the mount stops synchronization.
 
-While fleetd runs, it checks eligible running instances ten seconds after
-each pass, two instances at a time. Each check uses one bounded backend exec
-and reads the current pathname. A change usually reaches a sibling within
-two passes. A second exec applies or acknowledges changes. Each exec has a
-15-second deadline. Slow or unreachable instances extend the interval.
-Stop, rebuild and instance teardown attempt a final pass. At rebuild or
-teardown a valid conflicting local document is also saved privately beside
-the daemon revision in a content-addressed `.recovery` file. Stop/start, pod recovery
-and daemon restart resume from disk. Wait for a sibling to observe a critical
-edit before destroying the only checkout containing it.
+## Where the file is
 
-The daemon stores private revisions in
-`~/.fleet/project-settings/<fleet-project>/<scope>.json`. Docker and both
-Kubernetes tiers reach the same store over Fleet's existing exec channel.
-The key includes the persisted fleet name and source, the Git first-parent
-root commit, the configured directory relative to the repository root, and
-the bytes of each `.mcp.json` from there to the root. A server name alone
-cannot establish a match. Clones and Git-backed templates with that identity
-share settings. The daemon keeps separate revisions for different configured
-directories. A change of scope in a managed checkout holds sync for review.
+The file is a regular, 0600, Git-excluded file at the repository root, also
+when the configured `workspaceFolder` is a subdirectory (Claude Code uses
+the Git root for local settings since v2.1.211). Fleet adds the exclude
+under `.git/info` when the repository does not already ignore it.
 
-## Saves, resets and conflicts
+The project is the fleet's name and remote, the repository's first commit
+and the configured workspace folder. Branches and `.mcp.json` changes do
+not split it. A checkout whose project changes (a new workspace folder, or
+rewritten history) brings its file into the new one.
 
-Fleet accepts complete JSON objects up to 256 KiB and preserves their bytes,
-including unknown fields. Zero-byte, malformed or oversized settings stay in
-the checkout. Saving `{}` or removing a managed leaf resets the shared
-document; Fleet materializes the reset as a regular `{}` file. A checkout
-that missed the reset pulls it on its next pass. An independently edited
-stale checkout keeps its own copy for review.
+## How it syncs
 
-A private receipt at `.git/fleet-project-settings-<root hash>.json` binds the
-root file to one scope before its first publication. It then records the
-revision and content digest last seen in that checkout. The root hash is
-SHA-256 of a single dot with no newline. If an interrupted first claim
-leaves a partial receipt, pause sync, back up the receipt and local document,
-and move the partial receipt aside before retrying with the same scope.
+The helper is the instance's staged Fleet binary (`fleet project-settings`),
+run as the remote user in the workspace. Fleet stages its own binary there
+before the first sync of each instance, so instances made by an older Fleet
+join without a rebuild.
 
-Fleet serializes updates at the daemon, compares both sides to that receipt,
-and rechecks the checkout before installing anything. Concurrent edits to
-different copies can require a human choice, even for disjoint keys. Fleet
-reports the hold in the provisioning warning or in `fleet.log`. To reconcile,
-back up both documents privately, bring the held checkout to the exact shared
-contents, allow one pass to acknowledge them, then save the reviewed edit.
-A current sibling provides the shared contents. On the daemon the revision's
-`Data` field contains those bytes encoded in base64.
+Fleet syncs on create, clone, rebuild, start, stop and teardown. While fleetd
+runs, it checks running instances ten seconds after each pass, two at a
+time; an edit usually reaches the other instances within two passes. The
+daemon keeps each project's settings in
+`~/.fleet/project-settings/<project>/<scope>.json`, and the last 32
+revisions beside it as merge bases.
 
-A fresh install uses a same-directory atomic rename. A pull exchanges the
-staged file with the existing entry so a final racing save remains
-recoverable. An interrupted or contested exchange can leave an ignored
-`.claude/.fleet-settings-swap`; sync pauses while it exists. Inspect the
-leaf and the swap as directory entries, back up both, and restore the intended
-regular file before moving the swap away. Explicitly review any outstanding
-conflict on the next pass.
+- An edit made on the latest settings is taken as it is.
+- Edits made in two instances at once merge three ways, from the revision
+  both started from: what each changed survives, lists such as
+  `permissions.allow` merge as sets, and a value both changed takes the
+  later one's. Without that revision, what either has is kept.
+- Saving `{}` or removing the file resets the settings everywhere, unless
+  they changed meanwhile.
+- A new instance takes the project's settings. One that already has its own
+  file merges it in.
+- A file that is not a complete JSON object of at most 256 KiB (a save under
+  way, say) waits in its checkout until it is.
 
-## Upgrading older instances
+An install raced by a save is undone and retried on the next pass. Anything
+it left in `.claude/.fleet-settings-swap` is kept in the Git directory as
+`fleet-project-settings-swap-<digest>.json`.
 
-Quiesce old writers, back up local overrides and the fleet's original
-`files/claude-settings.local.json`, then upgrade Fleet and rebuild the
-instances. An old binary continues to use its fleet-wide backing. New
-instances do not write project edits back to it.
+## Upgrading from the shared file
 
-Fleet detaches only its exact untracked legacy link with a valid backing
-under the mounted files directory. It retains that backing. Existing
-regular files, including edits made after detaching a link by hand, can seed
-a new project when the legacy backing is empty or the original `{}` seed.
-A differing established revision holds the local file for reconciliation.
+Before project sync, every instance linked `.claude/settings.local.json` to
+one file for the fleet, `files/claude-settings.local.json` in the shared
+mount. Nothing needs doing by hand:
 
-A populated legacy backing predates project and declaration fingerprints.
-When a fresh checkout has no local file, Fleet installs the current project
-revision, or `{}` for a new project. Its receipt lets subsequent edits reach
-new instances of that project. An existing link or regular file can already
-contain historical choices. Fleet preserves those bytes locally. Before
-importing them into a new scope, review one checkout's local document and
-its current declarations, including denials and unknown fields. Save any corrections
-and allow a pass. In that checkout's Git directory, rename the matching
-`fleet-project-settings-<root hash>.json.pending` file to the same name
-ending in `.json.reviewed`. The token selects those exact local bytes,
-legacy backing and scope.
-One selection seeds that project. Fresh siblings can then pull normally.
-Keep the old backing for recovery and any older clients.
+- The first new instance of a project starts its settings from that file.
+- An old instance gets the current Fleet binary on its next sync; its link
+  becomes a regular file, and what the shared file has merges into the
+  project's settings.
+- The shared file stays as it was, for any older Fleet still using it.
 
-### When a change appears to be missing
+## Removing an instance
 
-Before deleting the writer, check whether another running **new** instance
-of the same project receives the edit. In the GUI, Settings → Fleet daemon
-shows the connected daemon's version. Inside each checkout,
-`/usr/bin/fleet version` identifies the staged helper. Starting a stopped
-instance attempts to refresh it.
+Rebuild and teardown sync the checkout one last time first. When that pass
+cannot finish, removal still goes ahead: the result and `fleet.log` carry
+`final project settings sync <fleet>/<instance>: ...`, and a valid local file
+is kept beside the project's settings as `<scope>-<digest>.recovery`. A
+pass that could not read the checkout (the helper unreachable, say) has
+nothing to keep; look for the edit in another instance.
 
-From the configured workspace, `git rev-parse --show-prefix` gives its
-position within the checkout. At the Git root, compare `id -u` with
-`stat -c '%F %u' . .git .claude .claude/settings.local.json`. Check
-`git ls-files -- .claude/settings.local.json` for tracking and
-`git check-ignore -- .claude/settings.local.json` for exclusion.
-Report only entry types, ownership matches, and whether the root receipt
-and its review token exist. Keep settings, token contents and logs private.
+## What stops sync
 
-On v4.5.0, a populated backing can hold even a new checkout with a missing
-leaf. That checkout has no pending token until it has a regular local file.
-To start sharing on that version, choose one eligible checkout, save the
-reviewed settings there and follow the pending-token procedure above.
+Fleet leaves a checkout alone, and says why in the instance's warning and
+`fleet.log`, when the file or `.claude` is tracked by Git or is a link
+elsewhere, the checkout is not a full Git clone owned by the remote user
+(a shallow clone, a linked worktree, a home directory, a separate mount on
+the path), a path is read-only, or the filesystem lacks Linux atomic
+rename and exchange.
 
-Fleet reports ongoing holds as `Project settings sync:` warnings in the
-daemon's `~/.fleet/fleet.log`. Keep a private backup before deleting a
-checkout with a hold. A completed deletion removes the workspace and record
-even when the final settings pass fails. The delete result and the daemon log
-carry the warning. For an already deleted writer, look privately for
-`final project settings sync FLEET/INSTANCE:` with its actual names.
-
-* If the warning names a `.recovery` file, it contains the local document
-  from that pass. Keep a private copy and review it against the current
-  declarations and project revision, including any newer denials or reset.
-  In a fresh checkout that has acknowledged the revision, save the choices
-  you still intend at the Git root. For a checkout held on first contact,
-  use the review procedure above. Verify the result on a new sibling.
-* If inspection failed, for example because the helper was unreachable or
-  the declaration changed, that pass had no snapshot to save. Look for a
-  sibling that already received the edit or a private backup. The old backing
-  holds only historical choices. If the deleted checkout had the only copy,
-  Fleet cannot reconstruct those bytes.
-
-### Nested workspaces
-
-Claude Code has used the Git root for local settings in ordinary owned
-checkouts since v2.1.211. It can also apply permission rules from a file an
-older client left in the launch directory. For clients using launch-local
-settings, configure the repository root as the launch directory to use
-Fleet sync. [Claude Code file placement](https://code.claude.com/docs/en/settings#where-claude-code-keeps-the-local-file-in-a-git-repository)
-
-When upgrading a nested workspace, Fleet pauses if the launch directory
-still has a local file, a link, a recovery swap or a previous Fleet receipt.
-This includes a link to an empty backing, which another writer can populate.
-Stop older writers. Privately back up the root and nested files, any swap,
-the shared backing and the old receipt or review tokens. The old receipt
-uses the SHA-256 of the repository-relative launch directory, without a
-newline. Review both documents and the current declarations, including
-denials. Move the old nested entry, swap and old receipt or tokens aside,
-leaving a reviewed regular file at the root. Keep any tracked entries under
-repository control. Fleet retains the old backing and starts a distinct
-nested-workspace revision for the root file. Use the review procedure above
-if a populated backing also needs review.
-
-Fleet supports full checkouts owned by the remote user. The root, its
-`.git` and `.claude` directories, and each directory from the root to the
-configured workspace must be owned directories. Fleet holds sync for a home
-directory checkout, linked worktree, non-Git workspace or separate mount on
-a managed path. Claude can use a different location in those layouts.
-
-Fleet holds tracked entries (including staged removal), foreign links,
-linked Git directories, shallow or missing Git history, unreadable
-declarations and read-only paths. Workspace filesystems must support Linux
-atomic no-replace rename and exchange. Check the warning and keep the local
-overrides when a layout cannot support sync. To rebind after an intentional
-declaration or project change, back up the local file and its receipt, then
-move both aside and rebuild. Reapply reviewed choices for the new scope.
+A nested workspace that still has a launch-directory settings file, link or
+receipt from an older Claude Code or Fleet waits for it to be moved aside,
+since Claude could read both files: keep what you need in the root file.

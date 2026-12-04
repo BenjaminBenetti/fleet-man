@@ -227,3 +227,39 @@ func jsonIndent(like []byte) (string, bool) {
 	}
 	return string(like[nl+1 : end]), true
 }
+
+// MergeJSON3 merges two copies of a JSON settings document as the json3
+// policy does: what each changed from base survives, lists merge as sets,
+// and a value both changed takes incoming's. A nil base (not known) keeps
+// whatever either copy has. The empty object never replaces content, and a
+// copy that does not parse is an error. The result keeps current's layout.
+func MergeJSON3(base, current, incoming []byte) ([]byte, error) {
+	f := jsonFormat{}
+	inc, err := f.parse(incoming)
+	if err != nil {
+		return nil, err
+	}
+	cur, err := f.parse(current)
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case f.seed(inc):
+		return current, nil
+	case f.seed(cur):
+		return incoming, nil
+	}
+	var b *value
+	if base != nil {
+		b, _ = f.parse(base)
+	}
+	m := &merger3{incomingWins: true}
+	merged := m.merge(b, cur, inc, "")
+	switch {
+	case same(merged, cur):
+		return current, nil
+	case same(merged, inc), isEmptyObject(merged):
+		return incoming, nil
+	}
+	return f.render(merged, current, cur)
+}

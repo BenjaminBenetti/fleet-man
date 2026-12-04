@@ -147,8 +147,9 @@ Enabling a fleet's **Claude Code mount** shares `~/.claude` and the separate
 home config `~/.claude.json`. In each eligible Git checkout, Fleet
 creates a regular, Git-excluded `.claude/settings.local.json` owned by the
 remote user. Fleet synchronizes that file between instances of the same
-project, including saves that replace the file. Both MCP approvals and
-rejections survive rebuild and recreation. Other project settings and hooks
+project, including saves that replace the file; edits made in two
+instances at once merge. Both MCP approvals and rejections survive rebuild
+and recreation, and instances from older Fleet versions join on their own. Other project settings and hooks
 belong to the checkout. This works on devcontainer and on both Kubernetes
 storage tiers. Kubernetes still keeps a login per cluster and fleet.
 See [project settings and migration](doc/project-settings.md)

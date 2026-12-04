@@ -53,8 +53,8 @@ wait_settings() {
 }
 
 fleet_up beta
-assert_equals '{}' "$(read_settings alpha)" "initial project settings"
-assert_equals '{}' "$(read_settings beta)" "sibling has a separate regular file"
+assert_equals "${legacy}" "$(read_settings alpha)" "the old shared file seeded the project"
+assert_equals "${legacy}" "$(read_settings beta)" "sibling has a separate regular file"
 
 settings='{"enabledMcpjsonServers":["fixture-yes"],"disabledMcpjsonServers":["fixture-no"],"futureSetting":{"n":17}}'
 "${FLEET_BIN}" exec "${FIXTURE_REPO_NAME}/alpha" -- sh -ec '
@@ -81,5 +81,17 @@ fleet_up alpha
 assert_equals "${final}" "$(read_settings alpha)" "new checkout restored the edit immediately before down"
 wait_settings beta "${final}"
 assert_equals "${legacy}" "$(cat "${legacy_dir}/claude-settings.local.json")" "the old backing retains its historical choices"
+
+info "an instance from before project sync: its link to the fleet's shared file joins"
+old_link='{"permissions":{"allow":["Bash(legacy)"]}}'
+# Link first, then drop the receipt: a pass in between sees a link it does not
+# own and leaves it alone.
+"${FLEET_BIN}" exec "${FIXTURE_REPO_NAME}/beta" -- sh -ec '
+  printf "%s" "$1" > /fleet-mounts/files/claude-settings.local.json
+  ln -sfn /fleet-mounts/files/claude-settings.local.json .claude/settings.local.json
+  rm -f .git/fleet-project-settings-*.json' writer "${old_link}"
+joined='{"disabledMcpjsonServers":["fixture-no","fixture-two"],"futureSetting":{"n":23},"permissions":{"allow":["Bash(legacy)"]}}'
+wait_settings beta "${joined}"
+wait_settings alpha "${joined}"
 
 pass "shared home login and regular, synchronized checkout settings"

@@ -91,9 +91,10 @@ exec "$FLEET_TEST_DESTROY_PEER" -test.run='^TestDestroySettingsPeer$'
 			writer, sibling := clone("writer"), clone("sibling")
 			f.Instances = []*fleet.Instance{writer, sibling}
 			seedFleets(t, map[string]*fleet.Fleet{f.Name: f})
+			// The old shared file seeds the project.
 			for _, i := range f.Instances {
 				syncOne(i)
-				requireSameFile(t, filepath.Join(i.WorkspaceDir, leaf), []byte("{}"))
+				requireSameFile(t, filepath.Join(i.WorkspaceDir, leaf), []byte(tc.backing))
 			}
 			path := filepath.Join(writer.WorkspaceDir, leaf)
 			if tc.rename {

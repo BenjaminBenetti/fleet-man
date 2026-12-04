@@ -97,8 +97,19 @@ func (r receipt) valid() bool {
 
 // Claim one scope before sending root bytes to the daemon. Different scopes
 // have different daemon locks and could otherwise both publish the same file.
-func (c *checkout) bind(scope string) error {
+// A checkout whose scope changed claims the new one in place.
+func (c *checkout) bind(scope string, rebind bool) error {
 	if c.last.Scope != "" || c.last.Binding != "" {
+		return nil
+	}
+	if rebind {
+		b, err := json.Marshal(receipt{Binding: scope})
+		if err != nil {
+			return ErrIgnore
+		}
+		if _, err := c.tree.WriteFile(c.marker, bytes.NewReader(b), 0600); err != nil {
+			return ErrIgnore
+		}
 		return nil
 	}
 	f, err := c.tree.OpenFile(c.marker, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
@@ -132,26 +143,12 @@ func (c *checkout) scope(ctx context.Context, project string) (string, error) {
 		}
 		c.last.Head, c.last.Root = head, root
 	}
-	// Include the effective declaration contents in every directory between
-	// the configured workspace and the checkout root, including uncommitted edits.
+	// The project, its first commit and the configured workspace: every
+	// checkout of the fleet shares its settings, whatever branch it is on.
 	parts := []string{project, c.last.Root, c.launchPrefix}
 	if c.launchPrefix != "." {
 		// Older revisions for this launch path describe the nested leaf.
 		parts = append(parts, "git-root-local")
-	}
-	for dir := c.launchPrefix; ; dir = filepath.Dir(dir) {
-		b, err := read(c.tree, filepath.Join(dir, ".mcp.json"), MaxDocument)
-		switch {
-		case errors.Is(err, fs.ErrNotExist):
-			parts = append(parts, "absent")
-		case err != nil || !ValidDocument(b):
-			return "", ErrScope
-		default:
-			parts = append(parts, Hash(b))
-		}
-		if dir == "." {
-			break
-		}
 	}
 	return Hash([]byte(strings.Join(parts, "\x00"))), nil
 }
@@ -272,8 +269,15 @@ func (c *checkout) inspect(ctx context.Context, project, legacy string) (Snapsho
 	var err error
 	previousHead := c.last.Head
 	s.Scope, err = c.scope(ctx, project)
-	if err != nil || (c.last.Scope != "" && c.last.Scope != s.Scope) || (c.last.Binding != "" && c.last.Binding != s.Scope) {
+	if err != nil {
 		return s, ErrScope
+	}
+	// A new scope (a new workspace folder, or rewritten history, say): the
+	// checkout meets it as a first contact, and what it has joins it.
+	rebind := c.last.Scope != "" && c.last.Scope != s.Scope || c.last.Binding != "" && c.last.Binding != s.Scope
+	if rebind {
+		c.last.Common, c.last.Binding = Common{}, ""
+		s.Common = Common{}
 	}
 	s.Refresh = previousHead != c.last.Head
 	if err := c.checkOldLocation(ctx); err != nil {
@@ -292,8 +296,8 @@ func (c *checkout) inspect(ctx context.Context, project, legacy string) (Snapsho
 	if syscall.Access(filepath.Join(c.rootDir, ".claude"), 3) != nil {
 		return s, ErrIgnore
 	}
-	if _, err := c.tree.Lstat(".claude/.fleet-settings-swap"); !errors.Is(err, fs.ErrNotExist) {
-		return s, ErrConflict
+	if err := c.recoverSwap(); err != nil {
+		return s, err
 	}
 	c.info, err = c.tree.Lstat(leaf)
 	switch {
@@ -317,67 +321,74 @@ func (c *checkout) inspect(ctx context.Context, project, legacy string) (Snapsho
 		return s, ErrPath
 	}
 	if c.last.Scope == "" {
-		root, err := safefs.Open("/", safefs.Options{})
-		if err != nil {
+		// First contact: the fleet's old shared file joins the project.
+		// Only a link to it needs it: a checkout without one goes on.
+		b, err := readLegacy(legacy)
+		if err != nil && s.Kind == "legacy" {
 			return s, ErrLegacy
 		}
-		defer root.Close()
-		f, err := root.Open(strings.TrimPrefix(legacy, "/"))
-		if err != nil {
-			return s, ErrLegacy
+		if err == nil && s.Kind == "legacy" && len(b) > 0 {
+			s.Data = b
 		}
-		defer f.Close()
-		info, err := f.Stat()
-		if err != nil || info.Sys().(*syscall.Stat_t).Nlink != 1 {
-			return s, ErrLegacy
-		}
-		b, err := ReadBounded(f, MaxDocument)
-		if err != nil {
-			return s, ErrLegacy
-		}
-		if len(b) > 0 {
-			if !ValidDocument(b) {
-				return s, ErrLegacy
-			}
-			if !emptyObject(b) {
-				s.LegacyDigest = Hash(b)
-			}
-			if s.Kind == "legacy" {
-				s.Data = b
-			}
-		}
-	}
-	if s.LegacyDigest != "" && s.Kind == "regular" {
-		s.Reviewed, err = c.legacyReview(s)
-		if err != nil {
-			return s, err
+		if err == nil && len(b) > 0 && !emptyObject(b) {
+			s.Legacy = b
 		}
 	}
 	if err := c.exclude(ctx); err != nil {
 		return s, err
 	}
-	return s, c.bind(s.Scope)
+	return s, c.bind(s.Scope, rebind)
 }
 
-// Historical Fleet backings did not identify the declaration a choice was
-// made against. Record a review token in private Git metadata. Renaming it
-// to .reviewed selects the exact local bytes, old backing and project scope
-// for import; a subsequent edit invalidates the selection.
-func (c *checkout) legacyReview(s Snapshot) (bool, error) {
-	token := []byte(Hash([]byte(s.Scope+s.LegacyDigest+Hash(s.Data))) + "\n")
-	for _, suffix := range []string{".reviewed", ".pending"} {
-		got, err := read(c.tree, c.marker+suffix, 128)
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return false, ErrLegacy
-		}
-		if bytes.Equal(got, token) {
-			return suffix == ".reviewed", nil
-		}
+// readLegacy reads the fleet's old shared file, empty when there is none.
+func readLegacy(legacy string) ([]byte, error) {
+	root, err := safefs.Open("/", safefs.Options{})
+	if err != nil {
+		return nil, err
 	}
-	if _, err := c.tree.WriteFile(c.marker+".pending", bytes.NewReader(token), 0600); err != nil {
-		return false, ErrLegacy
+	defer root.Close()
+	f, err := root.Open(strings.TrimPrefix(legacy, "/"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
 	}
-	return false, nil
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || info.Sys().(*syscall.Stat_t).Nlink != 1 {
+		return nil, ErrLegacy
+	}
+	b, err := ReadBounded(f, MaxDocument)
+	if err != nil || len(b) > 0 && !ValidDocument(b) {
+		return nil, ErrLegacy
+	}
+	return b, nil
+}
+
+// recoverSwap clears what an interrupted or raced install left: the swap
+// then holds the daemon's data or a copy the checkout has since replaced.
+// It is kept in the Git directory, by its digest, and sync goes on.
+func (c *checkout) recoverSwap() error {
+	const swap = ".claude/.fleet-settings-swap"
+	info, err := c.tree.Lstat(swap)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil || !info.Mode().IsRegular() {
+		return ErrPath
+	}
+	b, err := read(c.tree, swap, MaxDocument)
+	if err != nil {
+		return ErrPath
+	}
+	if _, err := c.tree.WriteFile(receiptPrefix+"swap-"+Hash(b)+".json", bytes.NewReader(b), 0600); err != nil {
+		return ErrIgnore
+	}
+	if err := c.tree.Remove(swap); err != nil {
+		return ErrPath
+	}
+	return nil
 }
 
 // Serve runs one inspection or compare-and-install. Errors crossing the wire
@@ -429,12 +440,6 @@ func process(ctx context.Context, in io.Reader, dir, legacy string, mounts mount
 	}
 	if !ValidDocument(req.Data) || req.Expect != s.Fingerprint() {
 		return Reply{}, ErrChanged
-	}
-	if req.Detach {
-		if s.Kind != "legacy" || !bytes.Equal(req.Data, s.Data) {
-			return Reply{}, ErrChanged
-		}
-		return Reply{}, install(c, s, s.Data)
 	}
 	if s.Kind != "regular" || !bytes.Equal(req.Data, s.Data) {
 		if err := install(c, s, req.Data); err != nil {

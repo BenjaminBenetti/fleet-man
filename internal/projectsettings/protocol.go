@@ -26,8 +26,7 @@ var (
 	ErrJSON     = errors.New("settings must be a complete JSON object of at most 256 KiB")
 	ErrChanged  = errors.New("checkout changed during synchronization")
 	ErrLocation = errors.New("review the previous launch-directory settings and receipt before synchronizing the Git-root file")
-	ErrLegacy   = errors.New("review the existing local and legacy settings before synchronizing")
-	ErrConflict = errors.New("local and shared settings have diverged; review both copies")
+	ErrLegacy   = errors.New("the fleet's shared settings mount is missing or its file is unreadable")
 )
 
 func Hash(data []byte) string {
@@ -83,17 +82,17 @@ type Common struct {
 }
 
 type Snapshot struct {
-	Refresh      bool // Git HEAD changed since the checkout receipt was saved.
-	Scope        string
-	Common       Common
-	Kind         string // missing, regular or legacy
-	Data         []byte
-	LegacyDigest string // populated legacy backing, on first contact only
-	Reviewed     bool   // operator selected this exact document for this project
+	Refresh bool // Git HEAD changed since the checkout receipt was saved.
+	Scope   string
+	Common  Common
+	Kind    string // missing, regular or legacy
+	Data    []byte
+	// Legacy is the fleet's old shared file, which instances from before
+	// project sync link to, when it has content: on first contact only.
+	Legacy []byte `json:",omitempty"`
 }
 
 type Request struct {
-	Detach   bool   // preserve a populated legacy link locally without endorsing its scope
 	Project  string // hash of daemon-owned fleet identity
 	Expect   string // empty for inspect, otherwise the prior Snapshot fingerprint
 	Revision uint64
@@ -116,48 +115,84 @@ type Revision struct {
 	Data   []byte
 }
 
-// Next compares both sides to the last acknowledged revision. Independent
-// concurrent edits are held for review, even if both are valid JSON.
-func Next(s Snapshot, head Revision) (Revision, error) {
-	if !ValidHash(s.Scope) || (s.Kind != "missing" && s.Kind != "regular" && s.Kind != "legacy") || !ValidDocument(s.Data) {
+// Merge merges two copies of the settings, each changed from base (nil when
+// it is not known), into one: the daemon's is current, the checkout's
+// incoming.
+type Merge func(base, current, incoming []byte) ([]byte, error)
+
+// Next is the revision after a checkout's snapshot meets the daemon's head.
+// Nothing is held for review: a change made on the current revision is taken
+// as it is, and changes made at once on both sides merge, from base, the
+// revision the checkout last installed when the daemon still has it.
+//
+// A checkout's first contact adds what it has: the first checkout of a
+// project seeds it, with the fleet's old shared file when that has content,
+// and a later one merges its own file in. A fresh checkout with no file of
+// its own takes the head. Removing the file resets the settings to {}, unless
+// they changed meanwhile.
+func Next(s Snapshot, head Revision, base []byte, merge Merge) (Revision, error) {
+	if !ValidHash(s.Scope) || (s.Kind != "missing" && s.Kind != "regular" && s.Kind != "legacy") || !ValidDocument(s.Data) || (s.Legacy != nil && !ValidDocument(s.Legacy)) {
 		return head, ErrJSON
 	}
 	if s.Common.Scope != "" && s.Common.Scope != s.Scope {
 		return head, ErrScope
 	}
-	if s.Common.Scope == "" && head.Number == 0 && s.LegacyDigest != "" {
-		// A fresh checkout has no historical choices to import. Install the
-		// project seed and its receipt so subsequent edits have a known base.
-		if s.Kind == "missing" {
+	ahead := func(data []byte) Revision {
+		return Revision{Number: max(head.Number, s.Common.Revision) + 1, Data: data}
+	}
+	combine := func(base, data []byte) (Revision, error) {
+		if bytes.Equal(data, head.Data) {
 			return head, nil
 		}
-		if s.Kind != "regular" || !s.Reviewed {
-			return head, ErrLegacy
+		merged, err := merge(base, head.Data, data)
+		if err != nil || !ValidDocument(merged) {
+			return head, ErrJSON
 		}
-		return Revision{Number: 1, Data: s.Data}, nil
-	}
-	if bytes.Equal(s.Data, head.Data) {
-		// Even removing a virgin seed is an explicit reset. Record it so a
-		// detached pre-migration file cannot seed this project afterwards.
-		if s.Kind == "missing" && s.Common.Scope != "" && head.Number == 0 {
-			return Revision{Number: 1, Data: s.Data}, nil
+		if bytes.Equal(merged, head.Data) {
+			return head, nil
 		}
-		return head, nil
+		return ahead(merged), nil
 	}
 	if s.Common.Scope == "" {
-		if s.Kind == "missing" || (s.Kind == "legacy" && emptyObject(s.Data)) {
+		data := s.Data
+		if s.Kind == "missing" {
+			if head.Number != 0 || s.Legacy == nil {
+				return head, nil
+			}
+			data = s.Legacy
+		}
+		if head.Number == 0 {
+			if s.Kind == "regular" && s.Legacy != nil && !bytes.Equal(s.Legacy, data) {
+				merged, err := merge(nil, s.Legacy, data)
+				if err != nil || !ValidDocument(merged) {
+					return head, ErrJSON
+				}
+				data = merged
+			}
+			if bytes.Equal(data, head.Data) || emptyObject(data) && emptyObject(head.Data) {
+				return head, nil
+			}
+			return Revision{Number: 1, Data: data}, nil
+		}
+		if emptyObject(data) {
 			return head, nil
 		}
-		if head.Number != 0 {
-			return head, ErrConflict
-		}
-	} else {
-		if Hash(s.Data) == s.Common.Digest && s.Kind != "missing" {
-			return head, nil
-		}
-		if s.Common.Revision != head.Number || s.Common.Digest != Hash(head.Data) {
-			return head, ErrConflict
-		}
+		return combine(nil, data)
 	}
-	return Revision{Number: head.Number + 1, Data: s.Data}, nil
+	if s.Kind == "missing" {
+		if s.Common.Revision != head.Number || s.Common.Digest != Hash(head.Data) || emptyObject(head.Data) {
+			return head, nil
+		}
+		return ahead([]byte("{}")), nil
+	}
+	switch {
+	case s.Common.Revision > head.Number:
+		// The daemon lost revisions the checkout saw: keep what it has.
+		return combine(nil, s.Data)
+	case Hash(s.Data) == s.Common.Digest:
+		return head, nil
+	case s.Common.Revision == head.Number && s.Common.Digest == Hash(head.Data):
+		return ahead(s.Data), nil
+	}
+	return combine(base, s.Data)
 }
