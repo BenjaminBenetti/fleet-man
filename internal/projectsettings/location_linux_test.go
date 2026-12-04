@@ -89,7 +89,7 @@ func TestPreviousLaunchLocalStateHoldsRootSync(t *testing.T) {
 	}
 }
 
-func TestNestedRootWorkaroundAndDeclarationBinding(t *testing.T) {
+func TestNestedRootWorkaroundAndRebinding(t *testing.T) {
 	root := makeFixture(t)
 	f := nestedWorkspace(t, root)
 	data := []byte(`{"disabledMcpjsonServers":["fixture-no"],"unknown":true}`)
@@ -100,27 +100,30 @@ func TestNestedRootWorkaroundAndDeclarationBinding(t *testing.T) {
 	f.git(t, "add", ".claude/hook")
 	f.git(t, "commit", "-qm", "neighbor")
 	s := f.inspect(t)
-	next, err := Next(s, Revision{Data: []byte("{}")})
+	next, err := Next(s, Revision{Data: []byte("{}")}, nil, merge)
 	must(t, err)
 	if !bytes.Equal(next.Data, data) || s.Common.Scope != "" {
 		t.Fatal("unlinked regular root was not preserved", next)
 	}
-	if reply := root.call(t, Request{}); reply.Problem != ErrScope.Error() {
-		t.Fatal("a different launch scope claimed the same root before acknowledgement", reply)
-	}
 	if reply := f.call(t, Request{Expect: s.Fingerprint(), Revision: next.Number, Data: data}); reply.Problem != "" {
 		t.Fatal(reply)
-	}
-	if reply := root.call(t, Request{}); reply.Problem != ErrScope.Error() {
-		t.Fatal("different launch scope claimed acknowledged root", reply)
 	}
 	for _, dir := range []string{root.ws, filepath.Dir(f.ws), f.ws} {
 		path := filepath.Join(dir, ".mcp.json")
 		must(t, os.WriteFile(path, []byte(`{"mcpServers":{"fixture-no":{}}}`), 0600))
-		if reply := f.call(t, Request{}); reply.Problem != ErrScope.Error() {
-			t.Fatal("declaration change crossed scope", reply)
+		if got := f.inspect(t); got.Scope != s.Scope || got.Common.Revision != next.Number {
+			t.Fatal("a declaration change moved the checkout", got)
 		}
 		must(t, os.Remove(path))
+	}
+	// Another workspace folder is another scope: the checkout meets it as a
+	// first contact, its file kept, instead of being held.
+	other := root.inspect(t)
+	if other.Scope == s.Scope || other.Common != (Common{}) || other.Kind != "regular" || !bytes.Equal(other.Data, data) {
+		t.Fatalf("rebinding: %+v", other)
+	}
+	if got := root.inspect(t); got.Scope != other.Scope {
+		t.Fatal("the new binding did not hold", got)
 	}
 	got, err := os.ReadFile(hook)
 	must(t, err)
@@ -129,12 +132,12 @@ func TestNestedRootWorkaroundAndDeclarationBinding(t *testing.T) {
 	}
 }
 
-func TestOnlyOneInitialScopeCanPublish(t *testing.T) {
-	root := makeFixture(t)
-	f := nestedWorkspace(t, root)
+// Two first contacts at once in one scope: one claims the checkout, the
+// other tries again on the next pass.
+func TestOnlyOneInitialClaim(t *testing.T) {
+	f := makeFixture(t)
 	ctx := context.Background()
-	// Both processes opened the same empty checkout before either could bind.
-	a, err := openCheckout(ctx, root.ws, nil)
+	a, err := openCheckout(ctx, f.ws, nil)
 	must(t, err)
 	defer a.tree.Close()
 	b, err := openCheckout(ctx, f.ws, nil)
@@ -146,8 +149,8 @@ func TestOnlyOneInitialScopeCanPublish(t *testing.T) {
 	if _, err := b.inspect(ctx, f.project, f.backing); err != ErrChanged {
 		t.Fatal("second initial claim", err)
 	}
-	if reply := f.call(t, Request{}); reply.Problem != ErrScope.Error() {
-		t.Fatal("second scope received a snapshot", reply)
+	if reply := f.call(t, Request{}); reply.Problem != "" {
+		t.Fatal("the next pass", reply)
 	}
 }
 

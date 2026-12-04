@@ -201,21 +201,108 @@ func exerciseCheckouts(t *testing.T, tier, workspace string) {
 		}
 	}
 	t.Log("in-place save followed by RunRebuild completed; both checkouts still have regular, ignored files with both decisions")
-	// Both edit from the same base. A rejection stays in the losing checkout
-	// and is never replaced with the winner's approval.
+	// Both edit from the same base: the edits merge, and both checkouts get
+	// the merged settings.
 	save(first, `{"enabledMcpjsonServers":["fixture-new"]}`)
 	save(second, `{"disabledMcpjsonServers":["fixture-new"]}`)
 	syncOne(first)
-	if err := projectsync.Sync(ctx, f, backendFixture, second); err != projectsettings.ErrConflict {
-		t.Fatalf("concurrent edit = %v", err)
+	syncOne(second)
+	syncOne(first)
+	merged, err := os.ReadFile(filepath.Join(first, leaf))
+	if err != nil {
+		t.Fatal(err)
 	}
-	launch(second, `{"disabledMcpjsonServers":["fixture-new"]}`)
+	if string(merged) != `{"enabledMcpjsonServers":["fixture-new"],"disabledMcpjsonServers":["fixture-new"]}` {
+		t.Fatalf("merged %s", merged)
+	}
+	launch(second, string(merged))
+	// Removing the file resets the settings everywhere.
 	if err := os.Remove(filepath.Join(first, leaf)); err != nil {
 		t.Fatal(err)
 	}
 	syncOne(first)
+	syncOne(second)
 	launch(first, "{}")
-	if err := projectsync.Sync(ctx, f, backendFixture, second); err != projectsettings.ErrConflict {
-		t.Fatalf("stale editor after reset: %v", err)
+	launch(second, "{}")
+}
+
+// A fleet upgraded with instances of both kinds: an old one still links to
+// the fleet's shared file, which has content, and new ones have none. The
+// first new checkout seeds the project from that file, the old one joins as
+// a regular file once its helper is current, and from then on an edit in any
+// of them reaches the others.
+func TestProjectSettingsMixedFleet(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	repo := gitFixtureRepo(t)
+	ctx := context.Background()
+	f := &fleet.Fleet{Name: "alpha", Remote: repo, Settings: fleet.FleetSettings{ClaudeCodeMount: true}}
+	b := &settingsBackend{backings: map[string]string{}, workdirs: map[string]string{}}
+	shared := filepath.Join(t.TempDir(), "claude-settings.local.json")
+	old := `{"permissions":{"allow":["Bash(ls)"]}}`
+	if err := os.WriteFile(shared, []byte(old), 0600); err != nil {
+		t.Fatal(err)
+	}
+	const leaf = ".claude/settings.local.json"
+	checkouts := map[string]string{}
+	for _, name := range []string{"old", "new1", "new2"} {
+		ws := filepath.Join(t.TempDir(), "w")
+		if out, err := exec.Command("git", "clone", "-q", "--", repo, ws).CombinedOutput(); err != nil {
+			t.Fatal(string(out), err)
+		}
+		if err := os.MkdirAll(filepath.Join(ws, ".claude"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if name == "old" {
+			if err := os.Symlink(shared, filepath.Join(ws, leaf)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		b.workdirs[ws], b.backings[ws] = ws, shared
+		checkouts[name] = ws
+	}
+	// One pass publishes an edit; the next brings it to the checkouts that
+	// synced before it.
+	pass := func() {
+		t.Helper()
+		for range 2 {
+			for _, name := range []string{"new1", "new2", "old"} {
+				if err := projectsync.Sync(ctx, f, b, checkouts[name]); err != nil {
+					t.Fatalf("%s: %v", name, err)
+				}
+			}
+		}
+	}
+	expect := func(want string) {
+		t.Helper()
+		for name, ws := range checkouts {
+			info, err := os.Lstat(filepath.Join(ws, leaf))
+			got, readErr := os.ReadFile(filepath.Join(ws, leaf))
+			if err != nil || readErr != nil || !info.Mode().IsRegular() || string(got) != want {
+				t.Fatalf("%s has %q (%v %v)", name, got, err, readErr)
+			}
+		}
+	}
+	pass()
+	expect(old)
+	edit := func(name, data string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(checkouts[name], leaf), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	edit("new1", `{"permissions":{"allow":["Bash(ls)","Bash(make)"]}}`)
+	pass()
+	expect(`{"permissions":{"allow":["Bash(ls)","Bash(make)"]}}`)
+	edit("old", `{"permissions":{"allow":["Bash(ls)","Bash(make)","Bash(go test)"]}}`)
+	pass()
+	expect(`{"permissions":{"allow":["Bash(ls)","Bash(make)","Bash(go test)"]}}`)
+	// Two at once merge.
+	edit("new1", `{"permissions":{"allow":["Bash(ls)","Bash(make)","Bash(go test)","Bash(a)"]}}`)
+	edit("new2", `{"permissions":{"allow":["Bash(ls)","Bash(make)","Bash(go test)","Bash(b)"]}}`)
+	pass()
+	expect(`{"permissions":{"allow":["Bash(ls)","Bash(make)","Bash(go test)","Bash(a)","Bash(b)"]}}`)
+	// The old shared file stays as it was, for older Fleet binaries.
+	if got, err := os.ReadFile(shared); err != nil || string(got) != old {
+		t.Fatalf("shared file %q, %v", got, err)
 	}
 }

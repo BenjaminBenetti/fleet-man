@@ -7,10 +7,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
+
+	"github.com/BenjaminBenetti/fleet-man/internal/sharesync"
 )
 
 type fixture struct{ ws, backing, project string }
@@ -66,21 +69,24 @@ func (f fixture) inspect(t *testing.T) Snapshot {
 	return *reply.Snapshot
 }
 
-func TestMigrateAndPreserve(t *testing.T) {
+// An instance from before project sync links to the fleet's old shared
+// file: its first contact adopts that file and installs a regular one.
+func TestLegacyLinkJoins(t *testing.T) {
 	f := makeFixture(t)
 	data := []byte(`{"disabledMcpjsonServers":["fixture-no"],"nested":{"extra":true}}`)
 	must(t, os.WriteFile(f.backing, data, 0600))
 	local := filepath.Join(f.ws, leaf)
 	must(t, os.Symlink(f.backing, local))
 	s := f.inspect(t)
-	if s.Kind != "legacy" {
-		t.Fatal(s.Kind)
+	if s.Kind != "legacy" || !bytes.Equal(s.Data, data) || !bytes.Equal(s.Legacy, data) {
+		t.Fatal(s.Kind, string(s.Data), string(s.Legacy))
 	}
-	if _, err := Next(s, Revision{Data: []byte("{}")}); err != ErrLegacy {
-		t.Fatal("automatic adoption of unscoped legacy choices", err)
+	next, err := Next(s, Revision{Data: []byte("{}")}, nil, merge)
+	must(t, err)
+	if next.Number != 1 || !bytes.Equal(next.Data, data) {
+		t.Fatal(next)
 	}
-	r := f.call(t, Request{Expect: s.Fingerprint(), Data: s.Data, Detach: true})
-	if r.Problem != "" {
+	if r := f.call(t, Request{Expect: s.Fingerprint(), Data: next.Data, Revision: 1}); r.Problem != "" {
 		t.Fatal(r.Problem)
 	}
 	for _, name := range []string{local, f.backing} {
@@ -97,25 +103,10 @@ func TestMigrateAndPreserve(t *testing.T) {
 	if info.Mode().Perm() != 0600 {
 		t.Fatal(info.Mode())
 	}
-	// One deliberate import establishes scope without changing the old
-	// file or distributing an ambiguous grant.
-	f.inspect(t)
-	pending, err := filepath.Glob(filepath.Join(f.ws, receiptPrefix+"*.json.pending"))
-	must(t, err)
-	if len(pending) != 1 {
-		t.Fatal(pending)
-	}
-	must(t, os.Rename(pending[0], pending[0][:len(pending[0])-len(".pending")]+".reviewed"))
-	reviewed := f.inspect(t)
-	next, err := Next(reviewed, Revision{Data: []byte("{}")})
-	must(t, err)
-	if next.Number != 1 || !bytes.Equal(next.Data, data) {
-		t.Fatal(next)
-	}
-	if reply := f.call(t, Request{Expect: reviewed.Fingerprint(), Data: data, Revision: 1}); reply.Problem != "" {
-		t.Fatal(reply.Problem)
-	}
 	before := f.inspect(t)
+	if before.Legacy != nil || before.Common.Revision != 1 {
+		t.Fatalf("a bound checkout read the old file again: %+v", before)
+	}
 	must(t, os.WriteFile(local, []byte(`{"new":true}`), 0600))
 	if got := f.call(t, Request{Expect: before.Fingerprint(), Data: []byte("{}")}); got.Problem != ErrChanged.Error() {
 		t.Fatal(got.Problem)
@@ -125,10 +116,15 @@ func TestMigrateAndPreserve(t *testing.T) {
 	if string(got) != `{"new":true}` {
 		t.Fatal("stale pull overwrote a new edit")
 	}
+	// The repository's MCP declarations do not split the project.
 	must(t, os.WriteFile(filepath.Join(f.ws, ".mcp.json"), []byte(`{"mcpServers":{"fixture-no":{}}}`), 0600))
-	if got := f.call(t, Request{}); got.Problem != ErrScope.Error() {
-		t.Fatal("declaration change should hold", got)
+	if got := f.inspect(t); got.Scope != before.Scope || got.Common != before.Common {
+		t.Fatal("a declaration change moved the checkout to another scope", got)
 	}
+}
+
+func merge(base, current, incoming []byte) ([]byte, error) {
+	return sharesync.MergeJSON3(base, current, incoming)
 }
 
 func TestHeldPaths(t *testing.T) {
@@ -173,12 +169,14 @@ func TestHeldPaths(t *testing.T) {
 			case "untracked workaround":
 				must(t, os.WriteFile(local, []byte(`{"disabledMcpjsonServers":["fixture-no"]}`), 0600))
 				s := f.inspect(t)
-				if next, err := Next(s, Revision{Data: []byte("{}")}); err != nil || !bytes.Equal(next.Data, s.Data) {
+				if next, err := Next(s, Revision{Data: []byte("{}")}, nil, merge); err != nil || !bytes.Equal(next.Data, s.Data) {
 					t.Fatal(next, err)
 				}
-				must(t, os.WriteFile(f.backing, []byte(`{"enabledMcpjsonServers":["fixture-no"]}`), 0600))
-				if _, err := Next(f.inspect(t), Revision{Data: []byte("{}")}); !errors.Is(err, ErrLegacy) {
-					t.Fatal(err)
+				// The fleet's old shared file merges into a first checkout's own.
+				must(t, os.WriteFile(f.backing, []byte(`{"enabledMcpjsonServers":["fixture-yes"]}`), 0600))
+				next, err := Next(f.inspect(t), Revision{Data: []byte("{}")}, nil, merge)
+				if err != nil || next.Number != 1 || string(next.Data) != `{"enabledMcpjsonServers":["fixture-yes"],"disabledMcpjsonServers":["fixture-no"]}` {
+					t.Fatal(string(next.Data), err)
 				}
 				return
 			case "unrelated launch":
@@ -211,8 +209,8 @@ func TestProjectScope(t *testing.T) {
 	first := scope(f)
 	rootCommit, err := git(context.Background(), f.ws, "rev-parse", "HEAD")
 	must(t, err)
-	if first != Hash([]byte(f.project+"\x00"+rootCommit+"\x00.\x00absent")) {
-		t.Fatal("ordinary root lost its established revision namespace")
+	if first != Hash([]byte(f.project+"\x00"+rootCommit+"\x00.")) {
+		t.Fatal("scope is not the project, its first commit and the workspace")
 	}
 	f.project = Hash([]byte("second fleet"))
 	if scope(f) == first {
@@ -227,11 +225,12 @@ func TestProjectScope(t *testing.T) {
 	if got := scope(nested); got == first || got == oldNested {
 		t.Fatal("nested launch shared root-launch or historical launch-local approvals")
 	}
+	// Every branch and declaration of the project shares its settings.
 	must(t, os.WriteFile(filepath.Join(f.ws, ".mcp.json"), []byte(`{"mcpServers":{"fixture":{"command":"first"}}}`), 0600))
-	first = scope(f)
-	must(t, os.WriteFile(filepath.Join(f.ws, ".mcp.json"), []byte(`{"mcpServers":{"fixture":{"command":"second"}}}`), 0600))
-	if scope(f) == first {
-		t.Fatal("same short name shared decisions across different declarations")
+	f.git(t, "add", ".mcp.json")
+	f.git(t, "commit", "-qm", "declare")
+	if scope(f) != first {
+		t.Fatal("a new commit or declaration moved the scope")
 	}
 }
 
@@ -240,38 +239,81 @@ func TestResetAndStaleSeed(t *testing.T) {
 	scope := Hash([]byte("scope"))
 	base := Common{Scope: scope, Revision: 4, Digest: Hash(head.Data)}
 	for _, kind := range []string{"regular", "missing"} {
-		reset, err := Next(Snapshot{Scope: scope, Common: base, Kind: kind, Data: []byte("{}")}, head)
+		reset, err := Next(Snapshot{Scope: scope, Common: base, Kind: kind, Data: []byte("{}")}, head, head.Data, merge)
 		must(t, err)
 		if reset.Number != 5 || string(reset.Data) != "{}" {
 			t.Fatal(reset)
 		}
 		unchanged := Snapshot{Scope: scope, Common: base, Kind: "regular", Data: head.Data}
-		got, err := Next(unchanged, reset)
+		got, err := Next(unchanged, reset, head.Data, merge)
 		must(t, err)
 		if !bytes.Equal(got.Data, reset.Data) {
 			t.Fatal("stale sibling revived reset")
 		}
-		unchanged.Common = Common{}
-		if _, err := Next(unchanged, reset); err != ErrConflict {
-			t.Fatal("unbased local revived reset", err)
-		}
+	}
+	// A removal made on an old revision loses to the newer settings.
+	stale := Snapshot{Scope: scope, Common: Common{Scope: scope, Revision: 3, Digest: Hash([]byte(`{"a":1}`))}, Kind: "missing", Data: []byte("{}")}
+	if got, err := Next(stale, head, nil, merge); err != nil || got.Number != head.Number {
+		t.Fatal(got, err)
 	}
 }
 
-func TestDeletionOfVirginSeedIsDurable(t *testing.T) {
-	seed := Revision{Data: []byte("{}")}
+// Nothing waits for review: changes made at once on two checkouts merge.
+func TestConcurrentChangesMerge(t *testing.T) {
 	scope := Hash([]byte("scope"))
-	s := Snapshot{Kind: "missing", Data: seed.Data, Scope: scope, Common: Common{Scope: scope, Digest: Hash(seed.Data)}}
-	reset, err := Next(s, seed)
+	base := []byte(`{"permissions":{"allow":["Bash(ls)"]}}`)
+	common := Common{Scope: scope, Revision: 2, Digest: Hash(base)}
+	head := Revision{Number: 3, Data: []byte(`{"permissions":{"allow":["Bash(ls)","Bash(make)"]}}`)}
+	mine := Snapshot{Scope: scope, Common: common, Kind: "regular", Data: []byte(`{"permissions":{"allow":["Bash(go test)"]}}`)}
+	next, err := Next(mine, head, base, merge)
 	must(t, err)
-	if reset.Number != 1 || !bytes.Equal(reset.Data, seed.Data) {
-		t.Fatal(reset)
+	if next.Number != 4 || string(next.Data) != `{"permissions":{"allow":["Bash(make)","Bash(go test)"]}}` {
+		t.Fatal(next.Number, string(next.Data))
 	}
-	s.Kind = "regular"
-	s.Common = Common{}
-	s.Data = []byte(`{"enabledMcpjsonServers":["old"]}`)
-	if _, err := Next(s, reset); err != ErrConflict {
-		t.Fatal("an unbased old file replaced a reset", err)
+	// Without the base, what either has is kept.
+	next, err = Next(mine, head, nil, merge)
+	must(t, err)
+	if string(next.Data) != `{"permissions":{"allow":["Bash(ls)","Bash(make)","Bash(go test)"]}}` {
+		t.Fatal(string(next.Data))
+	}
+	// A daemon that lost revisions the checkout saw keeps what it has.
+	mine.Common = Common{Scope: scope, Revision: 9, Digest: Hash(mine.Data)}
+	next, err = Next(mine, head, nil, merge)
+	must(t, err)
+	if next.Number != 10 || !bytes.Contains(next.Data, []byte("go test")) || !bytes.Contains(next.Data, []byte("make")) {
+		t.Fatal(next.Number, string(next.Data))
+	}
+}
+
+// A checkout's first contact: a fresh one takes the project's settings, one
+// with its own file merges it in, and the old shared file seeds a new project
+// only.
+func TestFirstContact(t *testing.T) {
+	scope := Hash([]byte("scope"))
+	legacy := []byte(`{"permissions":{"allow":["Bash(old)"]}}`)
+	head := Revision{Number: 2, Data: []byte(`{"permissions":{"allow":["Bash(new)"]}}`)}
+	seed := Revision{Data: []byte("{}")}
+	for _, tc := range []struct {
+		name   string
+		s      Snapshot
+		head   Revision
+		number uint64
+		want   string
+	}{
+		{"fresh, new project", Snapshot{Kind: "missing", Data: []byte("{}")}, seed, 0, "{}"},
+		{"fresh, old shared file", Snapshot{Kind: "missing", Data: []byte("{}"), Legacy: legacy}, seed, 1, string(legacy)},
+		{"fresh, project exists", Snapshot{Kind: "missing", Data: []byte("{}"), Legacy: legacy}, head, 2, string(head.Data)},
+		{"own file, project exists", Snapshot{Kind: "regular", Data: []byte(`{"permissions":{"allow":["Bash(mine)"]}}`), Legacy: legacy}, head, 3, `{"permissions":{"allow":["Bash(new)","Bash(mine)"]}}`},
+		{"empty file, project exists", Snapshot{Kind: "regular", Data: []byte("{}")}, head, 2, string(head.Data)},
+		{"old link, project exists", Snapshot{Kind: "legacy", Data: legacy, Legacy: legacy}, head, 3, `{"permissions":{"allow":["Bash(new)","Bash(old)"]}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.s.Scope = scope
+			next, err := Next(tc.s, tc.head, nil, merge)
+			if err != nil || next.Number != tc.number || string(next.Data) != tc.want {
+				t.Fatalf("%d %s, %v", next.Number, next.Data, err)
+			}
+		})
 	}
 }
 
@@ -289,7 +331,7 @@ func TestExchangeRetainsRacingSave(t *testing.T) {
 	changed := []byte(`{"disabledMcpjsonServers":["last-writer"]}`)
 	must(t, os.WriteFile(path+".new", changed, 0600))
 	must(t, os.Rename(path+".new", path))
-	if err := install(c, s, []byte(`{"other":true}`)); err != ErrConflict {
+	if err := install(c, s, []byte(`{"other":true}`)); err != ErrChanged {
 		t.Fatal(err)
 	}
 	got, err := os.ReadFile(path)
@@ -297,7 +339,16 @@ func TestExchangeRetainsRacingSave(t *testing.T) {
 	if !bytes.Equal(got, changed) {
 		t.Fatal("displaced rejection did not retain the active pathname")
 	}
-	if r := f.call(t, Request{}); r.Problem != ErrConflict.Error() {
-		t.Fatal("recovery copy did not hold sync", r)
+	// The next pass keeps the swap in the Git directory and goes on.
+	if r := f.call(t, Request{}); r.Problem != "" || r.Snapshot == nil || !bytes.Equal(r.Snapshot.Data, changed) {
+		t.Fatal("the swap held sync", r)
+	}
+	if _, err := os.Lstat(filepath.Join(f.ws, ".claude/.fleet-settings-swap")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatal("swap left in place", err)
+	}
+	kept, err := os.ReadFile(filepath.Join(f.ws, receiptPrefix+"swap-"+Hash([]byte(`{"other":true}`))+".json"))
+	must(t, err)
+	if string(kept) != `{"other":true}` {
+		t.Fatal("swap not kept", string(kept))
 	}
 }

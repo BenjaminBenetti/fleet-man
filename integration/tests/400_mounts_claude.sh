@@ -74,4 +74,16 @@ assert_equals "${updated}" "$(read_settings alpha)" "approval and rejections sur
 fleet_up alpha
 assert_equals "${updated}" "$(read_settings alpha)" "new checkout restored both choices"
 
+info "an instance from before project sync: its link to the fleet's shared file joins"
+legacy='{"permissions":{"allow":["Bash(legacy)"]}}'
+# Link first, then drop the receipt: a pass in between sees a link it does not
+# own and leaves it alone.
+"${FLEET_BIN}" exec "${FIXTURE_REPO_NAME}/beta" -- sh -ec '
+  printf "%s" "$1" > /fleet-mounts/files/claude-settings.local.json
+  ln -sfn /fleet-mounts/files/claude-settings.local.json .claude/settings.local.json
+  rm -f .git/fleet-project-settings-*.json' writer "${legacy}"
+joined='{"enabledMcpjsonServers":["fixture-yes"],"disabledMcpjsonServers":["fixture-no","fixture-two"],"futureSetting":{"n":19},"permissions":{"allow":["Bash(legacy)"]}}'
+wait_settings beta "${joined}"
+wait_settings alpha "${joined}"
+
 pass "shared home login and regular, synchronized checkout settings"

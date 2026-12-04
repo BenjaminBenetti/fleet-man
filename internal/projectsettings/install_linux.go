@@ -15,7 +15,8 @@ import (
 
 // Install at the directory entry, never through a link. An exchange keeps the
 // displaced inode recoverable even if a user saved again between inspection
-// and rename. An interrupted exchange leaves the ignored swap for review.
+// and rename. A raced or interrupted exchange leaves the ignored swap, which
+// the next inspection keeps in the Git directory (recoverSwap).
 func install(c *checkout, s Snapshot, data []byte) error {
 	dfd, err := unix.Open(filepath.Join(c.rootDir, ".claude"), unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
@@ -58,12 +59,12 @@ func install(c *checkout, s Snapshot, data []byte) error {
 		return nil
 	}
 	// Restore the racing writer's entry while the pathname still holds our
-	// untouched temp inode. Keep both sides for review in either case.
+	// untouched temp inode. The next pass sees and merges the racing save.
 	conflict := func() error {
 		if current, err := c.tree.Lstat(leaf); err == nil && os.SameFile(current, staged) && current.ModTime().Equal(staged.ModTime()) && current.Size() == staged.Size() {
 			_ = unix.Renameat2(dfd, swap, dfd, name, unix.RENAME_EXCHANGE)
 		}
-		return ErrConflict
+		return ErrChanged
 	}
 	var st unix.Stat_t
 	old := c.info.Sys().(*syscall.Stat_t)
@@ -83,7 +84,7 @@ func install(c *checkout, s Snapshot, data []byte) error {
 		}
 	}
 	if err := unix.Unlinkat(dfd, swap, 0); err != nil {
-		return ErrConflict
+		return ErrChanged
 	}
 	return nil
 }
