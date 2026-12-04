@@ -1,5 +1,5 @@
 // The settings page of the user's plugins.
-import { Bot, Download, FolderOpen, Library, MoreHorizontal, Pencil, Plus, Puzzle, RotateCw, Trash2, Upload, Wrench } from "lucide-react";
+import { Bot, Download, FolderOpen, Library, MoreHorizontal, Pencil, Puzzle, RotateCw, Trash2, Upload, Wrench } from "lucide-react";
 import { useEffect } from "react";
 import { bridge } from "../api/client";
 import { copyText, host } from "../api/host";
@@ -8,27 +8,14 @@ import { closePanels } from "../dock/dock";
 import { createPane, editPlugin, fixPlugin, NO_AGENT } from "../plugin/agent";
 import { Icon } from "../plugin/icon";
 import { openPane } from "../plugin/open";
-import { idProblem, problemLine, problemText, reloadPlugin, turnPlugin, usePlugins, without, type PaneSpec, type PluginInfo } from "../plugin/store";
+import { problemLine, problemText, reloadPlugin, turnPlugin, usePlugins, without, type PaneSpec, type PluginInfo } from "../plugin/store";
 import { useData } from "../store/data";
 import { checkForUpdates, loadRegistries } from "../store/registries";
 import { attempt, notify, setPrefs, ui, usePref, useUI } from "../store/ui";
 import { Badge, Button, Empty, IconButton, Toggle } from "../ui/basic";
-import { confirm, Loading, openMenu, prompt } from "../ui/overlay";
+import { confirm, Loading, openMenu } from "../ui/overlay";
 import { Section } from "./fleet";
 import { PluginOrigin, showRegistry } from "./registries";
-
-async function fromTemplate(): Promise<void> {
-  const id = await prompt({
-    title: "New plugin",
-    label: "Id",
-    placeholder: "my-pane",
-    hint: "The folder's name. It starts as a small pane that works.",
-    submit: "Create",
-    validate: (v) => idProblem(v.trim()),
-    run: (v) => bridge().call("plugins.new", { id: v.trim() }),
-  });
-  if (id) notify("success", `Created ${usePlugins.getState().dir}/${id.trim()}`);
-}
 
 async function remove(p: PluginInfo): Promise<void> {
   if (!(await confirm({ title: `Delete ${p.name}`, body: `Delete the plugin ${p.id}? Its folder moves to ${p.dir.slice(0, -p.id.length)}.trash.`, confirm: "Delete", danger: true }))) return;
@@ -56,9 +43,8 @@ export function PluginsPage() {
           <p className="muted">Panes of your own, built by the GUI from <span className="mono selectable">{home && dir.startsWith(`${home}/`) ? `~${dir.slice(home.length)}` : dir || "~/.fleet/plugins"}</span>. They run as a part of it: they can do all that it can.</p>
         </div>
         <div className="row wrap">
-          <Button icon={<Library size={14} />} tip="Install plugins from Git repositories" onClick={() => showRegistry()}>Registries…</Button>
           <Button icon={<Upload size={14} />} onClick={() => void importPlugins()}>Import…</Button>
-          <Button icon={<Plus size={14} />} onClick={() => void fromTemplate()}>From template</Button>
+          <Button icon={<Library size={14} />} tip="Install plugins from Git repositories" onClick={() => showRegistry()}>Registries…</Button>
           <Button variant="primary" icon={<Bot size={14} />} disabled={!agent} tip={agent ? `Starts ${agent} with the Fleet Admiral skill, to build it with you` : NO_AGENT} onClick={createPane}>Create pane</Button>
         </div>
       </div>
