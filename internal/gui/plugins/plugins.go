@@ -196,7 +196,7 @@ func parse(id string, raw []byte, err error) Plugin {
 		m.API = APIVersion
 	}
 	if m.API > APIVersion {
-		fail("it needs version %d of the plugin API; this fleet has %d", m.API, APIVersion)
+		fail("%s", apiProblem(m.API))
 	}
 	if !filepath.IsLocal(filepath.FromSlash(m.Main)) {
 		fail("main %q is outside the plugin's folder", m.Main)
@@ -239,6 +239,11 @@ func parse(id string, raw []byte, err error) Plugin {
 	return p
 }
 
+// apiProblem is what is wrong with a plugin for a newer API.
+func apiProblem(api int) string {
+	return fmt.Sprintf("it needs version %d of the plugin API; this fleet has %d", api, APIVersion)
+}
+
 // jsonProblem places a JSON error in its file.
 func jsonProblem(raw []byte, err error) Problem {
 	p := Problem{File: ManifestName, Line: 1, Text: err.Error()}
@@ -276,6 +281,7 @@ func Remove(id string) (string, error) {
 	}
 	_ = os.Remove(statusPath(id))
 	_ = os.RemoveAll(filepath.Join(buildDir(), id))
+	forget(id)
 	if st.Mode()&fs.ModeSymlink != 0 {
 		return "", os.Remove(dir)
 	}

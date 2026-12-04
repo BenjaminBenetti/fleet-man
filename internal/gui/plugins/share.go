@@ -450,6 +450,8 @@ func (m *Manager) place(from string, picks []Pick) error {
 			}
 			return err
 		}
+		// Of a zip file, it is the user's own now.
+		forget(p.ID)
 	}
 	return nil
 }
