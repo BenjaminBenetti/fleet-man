@@ -372,6 +372,34 @@ func NormalizeTriggers(in []Trigger, agents []Agent, workflows ...Workflow) ([]T
 	return out, nil
 }
 
+// OneLineCommand puts a pasted agent command on the one line the TUI and GUI
+// command fields keep. A backslash-newline continuation joins its lines as the
+// shell would, and other line breaks become spaces. Flattened alone, a
+// continuation would leave `\ `, an escaped space, which the shell passes on
+// as an argument of its own (codex then stops with "unexpected argument ' '",
+// exit 2). A backslash that a backslash escapes is not a continuation.
+func OneLineCommand(command string) string {
+	out := make([]byte, 0, len(command))
+	escaped := false // the previous byte is an unescaped backslash
+	for i := 0; i < len(command); i++ {
+		c := command[i]
+		if escaped {
+			escaped = false
+			if c == '\n' || c == '\r' && strings.HasPrefix(command[i+1:], "\n") {
+				out = out[:len(out)-1]
+				if c == '\r' {
+					i++
+				}
+				continue
+			}
+		} else if c == '\\' {
+			escaped = true
+		}
+		out = append(out, c)
+	}
+	return strings.NewReplacer("\r\n", " ", "\n", " ").Replace(string(out))
+}
+
 // SubstituteAgentCommand expands the ${PROMPT} and ${SYS_PROMPT} placeholders in
 // an agent command, replacing each with a SINGLE-QUOTE-ESCAPED value (any
 // embedded ' becomes the close-escape-reopen sequence) so it is safe inside the

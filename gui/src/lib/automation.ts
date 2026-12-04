@@ -132,3 +132,15 @@ export function parseEvents(logs: string): TriggerEvent[] {
   done();
   return out.reverse();
 }
+
+/**
+ * oneLineCommand puts a pasted agent command on the one line the field keeps.
+ * A backslash-newline continuation joins its lines as the shell would, and
+ * other line breaks become spaces. Flattened alone, a continuation would leave
+ * `\ `, an escaped space, which the shell passes on as an argument of its own
+ * (codex then stops with "unexpected argument ' '", exit 2). A backslash that
+ * a backslash escapes is not a continuation.
+ */
+export function oneLineCommand(command: string): string {
+  return command.replace(/(?<!\\)((?:\\\\)*)\\\r?\n/g, "$1").replace(/\r?\n/g, " ");
+}

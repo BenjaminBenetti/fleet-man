@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { nextFires, parseEvents, triggerSummary } from "./automation";
+import { nextFires, oneLineCommand, parseEvents, triggerSummary } from "./automation";
 import type { Trigger } from "../api/proto.gen";
 
 describe("nextFires", () => {
@@ -30,4 +30,20 @@ it("summarizes triggers", () => {
   expect(triggerSummary(t({ type: "", cron: "0 9 * * *" }))).toBe("0 9 * * *");
   expect(triggerSummary(t({ type: "bash" }))).toBe("bash (no schedule)");
   expect(triggerSummary(t({ type: "webhook", webhookName: "pr" }))).toBe("webhook:pr");
+});
+
+describe("oneLineCommand", () => {
+  it("joins continuations as the shell does", () => {
+    const pasted = "codex --model gpt-6.2-astra \\\n  -c 'model_reasoning_effort=\"xhigh\"' \\\r\n  -- '${PROMPT}'";
+    expect(oneLineCommand(pasted)).toBe("codex --model gpt-6.2-astra   -c 'model_reasoning_effort=\"xhigh\"'   -- '${PROMPT}'");
+    expect(oneLineCommand("a\\\nb")).toBe("ab");
+    expect(oneLineCommand("a \\\n\\\n  b")).toBe("a   b");
+  });
+  it("turns other line breaks into spaces", () => {
+    expect(oneLineCommand("cd x\nrun")).toBe("cd x run");
+  });
+  it("keeps an escaped backslash at a line end", () => {
+    expect(oneLineCommand("echo a\\\\\nb")).toBe("echo a\\\\ b");
+    expect(oneLineCommand("echo a\\\\\\\nb")).toBe("echo a\\\\b");
+  });
 });

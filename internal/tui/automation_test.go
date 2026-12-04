@@ -363,6 +363,27 @@ func TestEditAgentInstantSavesFieldCommit(t *testing.T) {
 	}
 }
 
+// TestPastedCommandJoinsContinuations: a multi-line command pasted into the
+// command row is saved as the shell reads it. Flattening its continuations
+// alone left `\ ` arguments, and codex exited 2 on them.
+func TestPastedCommandJoinsContinuations(t *testing.T) {
+	m, fp := newAutomationModel(t)
+	m.st.Fleets["alpha"].Settings.Agents = []fleet.Agent{{Name: "builder", Command: "echo hi", Backend: fleet.BackendDevcontainer}}
+
+	fp.openEditAgentDialog(m, "alpha", 0)
+	fp.agentDlg.row = agentRowCommand
+	fp.updateAutomationAgent(m, tea.KeyMsg{Type: tea.KeyEnter}) // activate field
+	fp.agentDlg.input.SetValue("")
+	pasted := "codex --model gpt-6.2-astra \\\n  -c 'model_reasoning_effort=\"xhigh\"' \\\n  -- '${PROMPT}'"
+	fp.updateAutomationAgent(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(pasted), Paste: true})
+	fp.updateAutomationAgent(m, tea.KeyMsg{Type: tea.KeyEnter}) // commit → instant-save
+
+	want := "codex --model gpt-6.2-astra   -c 'model_reasoning_effort=\"xhigh\"'   -- '${PROMPT}'"
+	if got := m.st.Fleets["alpha"].Settings.Agents[0].Command; got != want {
+		t.Fatalf("saved %q, want %q", got, want)
+	}
+}
+
 // TestEditTriggerTypeSwitchDoesNotFlashError: flipping Type while editing makes
 // the other type's required fields appear empty; that transient invalid state
 // must not flash a validation error, and must not persist over the last good one.
