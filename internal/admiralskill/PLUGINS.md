@@ -105,7 +105,11 @@ README.md, src/, …      anything else; fleet does not look at it
 - A plugin is installed as it is in its folder: files only, no names that start
   with a dot, no links and no submodules (a plugin with one cannot be installed),
   64 MB and 20,000 files at most. Nothing is fetched for it and no script runs:
-  ship what it needs, `node_modules` packages included, in its folder.
+  ship what it needs, `node_modules` packages included, in its folder. Its
+  `plugin.json` is 64 KB at most, with a name of 100 characters, a description
+  of 1,000 and 32 panes at most.
+- Fleet fetches only the branch's last commit, but all of that commit: in a large
+  repository, a registry is as slow to fetch as its files are many.
 
 To publish, merge into the branch the registry follows, its default branch unless
 a user chose another; no tag, zip or index is needed. Raise the plugin's own
@@ -131,8 +135,8 @@ for updates every four hours and whenever that page opens: one fetch of each
 registry a plugin came from, and a registry that cannot be reached is shown as
 such, not as up to date. An update is one click, and only ever of the plugin's
 own registry: never of another with a plugin of the same id, nor of one that was
-removed or added again with another address. One the user changed, or made a
-link, is not replaced. An update keeps what the plugin keeps (`.data`) and moves
+removed or added again with another address. One the user changed, added a file
+to (a hidden one too), or made a link, is not replaced. An update keeps what the plugin keeps (`.data`) and moves
 the version before to `.trash`. To go back to it, delete the plugin and move its
 folder from `.trash` back to `~/.fleet/plugins/<id>`: it is a local plugin then.
 Removing a registry leaves its plugins installed, without updates. Deleting a

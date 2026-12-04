@@ -44,6 +44,13 @@ const (
 	maxRegistryFile = 64 << 10
 	// maxCatalog bounds the plugins one registry lists.
 	maxCatalog = 1000
+	// maxEntryManifest bounds a registry plugin's plugin.json, and
+	// maxCatalogManifests all of them in one registry: a catalog is held, and
+	// sent to the window, whole.
+	maxEntryManifest    = 64 << 10
+	maxCatalogManifests = 4 << 20
+	// maxPanes bounds the panes a registry's plugin lists.
+	maxPanes = 32
 )
 
 func registriesDir() string     { return filepath.Join(fleetpaths.Dir(), "gui", "registries") }
@@ -251,7 +258,7 @@ func readCatalog(ctx context.Context, g gitRepo, commit string) (*Catalog, error
 		return nil, fmt.Errorf("%s is too large", registryFile)
 	}
 	want := []treeEntry{*info}
-	manifests := map[string]string{}
+	var manifestBytes int64
 	for _, id := range order {
 		p := byID[id]
 		if err := ValidID(id); err != nil {
@@ -262,11 +269,14 @@ func readCatalog(ctx context.Context, g gitRepo, commit string) (*Catalog, error
 		}
 		for _, f := range p.files {
 			if f.Path == registryDir+"/"+id+"/"+ManifestName {
-				if f.Size > maxManifest {
-					p.invalid("its %s is too large", ManifestName)
-				} else if p.State != EntryInvalid {
+				switch {
+				case f.Size > maxEntryManifest:
+					p.invalid("its %s is larger than %d KB", ManifestName, maxEntryManifest>>10)
+				case manifestBytes+f.Size > maxCatalogManifests:
+					p.invalid("the registry's %s files are larger than %d MB in all", ManifestName, maxCatalogManifests>>20)
+				case p.State != EntryInvalid:
+					manifestBytes += f.Size
 					want = append(want, f)
-					manifests[f.OID] = id
 				}
 			}
 		}
@@ -302,7 +312,12 @@ func readCatalog(ctx context.Context, g gitRepo, commit string) (*Catalog, error
 func (p *Entry) invalid(format string, args ...any) {
 	if p.State != EntryInvalid {
 		p.State, p.Problem = EntryInvalid, fmt.Sprintf(format, args...)
+		if len(p.Problem) > 500 {
+			p.Problem = p.Problem[:500] + "…"
+		}
 	}
+	// What a broken manifest says is not shown.
+	p.Name, p.Description, p.Author, p.Icon, p.Panes = p.ID, "", "", "", nil
 }
 
 // describe reads a registry plugin's manifest. Unlike one of a local plugin,
@@ -328,6 +343,20 @@ func (p *Entry) describe(raw []byte) {
 	}
 	if p.State == EntryInvalid {
 		return
+	}
+	switch {
+	case len(m.Name) > 100 || len(m.Author) > 100 || len(m.Icon) > 64 || len(m.Description) > 1000:
+		p.invalid("its name, author, icon or description is too long")
+		return
+	case len(m.Panes) > maxPanes:
+		p.invalid("it has more than %d panes", maxPanes)
+		return
+	}
+	for _, x := range m.Panes {
+		if len(x.Title) > 100 || len(x.Description) > 1000 || len(x.Icon) > 64 || len(x.Export) > 100 {
+			p.invalid("pane %q: its title, description, icon or export is too long", x.ID)
+			return
+		}
 	}
 	if _, err := parseSemver(m.Version); err != nil {
 		p.invalid("%v", err)
@@ -386,6 +415,8 @@ type Registries struct {
 	kicks    chan struct{}
 	// ops serializes what changes the plugins folder.
 	ops sync.Mutex
+	// published serializes Publish.
+	published sync.Mutex
 	// fetches counts what was fetched from a registry's host.
 	fetches atomic.Int64
 }
@@ -405,7 +436,13 @@ type tip struct {
 	Commit    string    `json:"commit"`
 	Branch    string    `json:"branch"`
 	FetchedAt time.Time `json:"fetchedAt"`
+	// CleanedAt is when the cache was last rid of what is long unused.
+	CleanedAt time.Time `json:"cleanedAt,omitzero"`
 }
+
+// cleanEvery is how often a registry's cache is cleaned. What no ref keeps
+// stays for two weeks, so a version that was shown can still be installed.
+const cleanEvery = 7 * 24 * time.Hour
 
 func tipPath(id string) string { return filepath.Join(cacheDir(id), "fleet-tip.json") }
 
@@ -606,7 +643,16 @@ func (r *Registries) fetchNow(ctx context.Context, reg Registry) error {
 	if err := g.pin(ctx, "refs/fleet/tip", commit); err != nil {
 		return err
 	}
-	raw, err := json.MarshalIndent(tip{Commit: commit, Branch: branch, FetchedAt: time.Now().UTC()}, "", "  ")
+	now := time.Now().UTC()
+	next := tip{Commit: commit, Branch: branch, FetchedAt: now, CleanedAt: now}
+	if before, ok := readTip(reg.ID); ok && now.Sub(before.CleanedAt) < cleanEvery {
+		next.CleanedAt = before.CleanedAt
+	} else if ok {
+		if _, err := g.run(ctx, gitFetchTimeout, nil, "gc", "--quiet", "--prune=2.weeks.ago"); err != nil {
+			r.logf("gui: registry %s: %v", reg.ID, err)
+		}
+	}
+	raw, err := json.MarshalIndent(next, "", "  ")
 	if err != nil {
 		return err
 	}

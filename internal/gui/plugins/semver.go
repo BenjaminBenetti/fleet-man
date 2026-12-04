@@ -40,12 +40,17 @@ func parseSemver(s string) (semver, error) {
 }
 
 // compareSemver is -1, 0 or 1 as a's precedence is lower, the same or higher
-// than b's. Both must be valid.
+// than b's. What is not a version comes before every version.
 func compareSemver(a, b string) int {
 	x, errX := parseSemver(a)
 	y, errY := parseSemver(b)
-	if errX != nil || errY != nil {
-		panic("compareSemver of an invalid version")
+	switch {
+	case errX != nil && errY != nil:
+		return 0
+	case errX != nil:
+		return -1
+	case errY != nil:
+		return 1
 	}
 	for i := range 3 {
 		if x.core[i] != y.core[i] {

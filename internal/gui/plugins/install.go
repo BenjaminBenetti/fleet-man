@@ -67,7 +67,10 @@ func ReadReceipt(id string) (Receipt, bool) {
 		return Receipt{}, false
 	}
 	var r Receipt
-	if json.Unmarshal(raw, &r) != nil || r.Plugin != id || r.Registry == "" || r.Files == nil {
+	if json.Unmarshal(raw, &r) != nil || r.Plugin != id || r.Registry == "" || r.Files == nil || !objectID.MatchString(r.Commit) || r.Content == "" {
+		return Receipt{}, false
+	}
+	if _, err := parseSemver(r.Version); err != nil {
 		return Receipt{}, false
 	}
 	return r, true
@@ -149,10 +152,12 @@ func localState(r Receipt) (string, string) {
 		rel, _ := filepath.Rel(dir, p)
 		rel = filepath.ToSlash(rel)
 		if unshared(d.Name()) {
-			if d.IsDir() {
-				return fs.SkipDir
+			// Not installed, so added here; but for what Finder leaves.
+			if d.Name() == ".DS_Store" {
+				return nil
 			}
-			return nil
+			why = rel + " was added"
+			return fs.SkipAll
 		}
 		if d.IsDir() {
 			return nil
@@ -369,7 +374,22 @@ func (r *Registries) put(ctx context.Context, reg Registry, id, commit, content 
 	if old != nil {
 		rec.Previous = &Previous{Version: old.Version, Commit: old.Commit}
 	}
-	if err := r.Manager.swap(id, staged, old != nil, &rec); err != nil {
+	// What was checked before staging may have changed meanwhile: by a zip
+	// file's import, an edit, another GUI.
+	still := func() error {
+		if old == nil {
+			return nil
+		}
+		cur, ok := ReadReceipt(id)
+		if !ok || cur.Commit != old.Commit || cur.Content != old.Content || !sameSource(cur, reg) {
+			return &Conflict{Why: fmt.Sprintf("%s changed while it was being updated: look again", id)}
+		}
+		if state, why := localState(cur); state != LocalClean {
+			return &Conflict{Why: fmt.Sprintf("%s was not updated: %s since it was installed", id, why)}
+		}
+		return nil
+	}
+	if err := r.Manager.swap(id, staged, still, &rec); err != nil {
 		return Receipt{}, err
 	}
 	r.Manager.Look()
@@ -434,11 +454,15 @@ func unpackEntry(ctx context.Context, g gitRepo, e *Entry, to string) (map[strin
 }
 
 // swap puts a staged plugin where it belongs, unseen by a look, with its
-// receipt; the folder it replaces goes to the trash. If any of it fails, all of
-// it is undone.
-func (m *Manager) swap(id, staged string, replace bool, rec *Receipt) error {
+// receipt; the folder it replaces, which still must hold, goes to the trash.
+// If any of it fails, all of it is undone.
+func (m *Manager) swap(id, staged string, still func() error, rec *Receipt) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	replace := rec.Previous != nil
+	if err := still(); err != nil {
+		return err
+	}
 	dir := filepath.Join(Dir(), id)
 	old := ""
 	if _, err := os.Lstat(dir); err == nil {

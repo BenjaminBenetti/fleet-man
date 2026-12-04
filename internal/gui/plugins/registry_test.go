@@ -187,6 +187,7 @@ func TestParseSource(t *testing.T) {
 		"git::https://example.com/x",
 		"-uhttps://example.com/x",
 		"ssh://-oProxyCommand=touch/x",
+		"ssh://-oProxyCommand=x@example.com/x",
 		"example.com:-oProxyCommand=x",
 		"https://example.com/plugins?x=1",
 		"https://example.com/a b",
@@ -229,6 +230,9 @@ func TestSemver(t *testing.T) {
 			}
 		}
 	}
+	if compareSemver("1.0", "0.0.1") != -1 || compareSemver("0.0.1", "x") != 1 {
+		t.Error("what is not a version comes first")
+	}
 	if compareSemver("1.0.0+build.1", "1.0.0+build.2") != 0 {
 		t.Error("build metadata counted")
 	}
@@ -263,6 +267,8 @@ func TestRegistryCatalog(t *testing.T) {
 			".fleet/plugins/no-manifest/index.tsx":  "x",
 			".fleet/plugins/not-dir":                "a file",
 			".fleet/plugins/linked/plugin.json":     manifest("Linked", "1.0.0", 1),
+			".fleet/plugins/huge/plugin.json":       `{"name": "Huge", "version": "1.0.0", "api": 1, "description": "` + strings.Repeat("x", 70<<10) + `"}`,
+			".fleet/plugins/wordy/plugin.json":      `{"name": "Wordy", "version": "1.0.0", "api": 1, "description": "` + strings.Repeat("x", 2000) + `"}`,
 		},
 		plugin("good", "Good", "1.2.3", 1, "export default 1;"),
 		plugin("future", "Future", "3.0.0", 9, "export default 1;"),
@@ -280,7 +286,7 @@ func TestRegistryCatalog(t *testing.T) {
 	for _, e := range v.Plugins {
 		ids = append(ids, e.ID)
 	}
-	if want := []string{"Bad_ID", "bad-semver", "corrupt", "future", "good", "linked", "no-api", "no-manifest", "no-name", "no-version", "not-dir"}; !slices.Equal(ids, want) {
+	if want := []string{"Bad_ID", "bad-semver", "corrupt", "future", "good", "huge", "linked", "no-api", "no-manifest", "no-name", "no-version", "not-dir", "wordy"}; !slices.Equal(ids, want) {
 		t.Errorf("lists %v, want %v", ids, want)
 	}
 	good := entry(t, v, "good")
@@ -293,8 +299,9 @@ func TestRegistryCatalog(t *testing.T) {
 	for id, why := range map[string]string{
 		"no-version": "no version", "no-api": "which plugin API", "no-name": "does not name it", "bad-semver": "not a semantic version",
 		"corrupt": "", "Bad_ID": "invalid id", "no-manifest": "no plugin.json", "not-dir": "not a folder", "linked": "is a link",
+		"huge": "larger than 64 KB", "wordy": "too long",
 	} {
-		if e := entry(t, v, id); e.State != EntryInvalid || !strings.Contains(e.Problem, why) {
+		if e := entry(t, v, id); e.State != EntryInvalid || !strings.Contains(e.Problem, why) || e.Description != "" {
 			t.Errorf("%s: %+v", id, e)
 		}
 	}
@@ -809,5 +816,66 @@ func TestFetchCoalesces(t *testing.T) {
 	}
 	if n := r.fetches.Load() - before; n != 1 {
 		t.Errorf("%d fetches", n)
+	}
+}
+
+// What changes while an update is staged, or was added to the plugin's
+// folder, is not replaced; a broken receipt is no receipt.
+func TestUpdateRechecks(t *testing.T) {
+	gitHome(t)
+	a := newSource(t, "main")
+	a.commit(merge(map[string]string{".fleet/registry.json": registryJSON("Team A")}, plugin("p", "P", "1.0.0", 1, "v1"), plugin("q", "Q", "1.0.0", 1, "q1")))
+	r := newRegistries()
+	va := add(t, r, a, "")
+	install(t, r, va, "p")
+	install(t, r, va, "q")
+	a.commit(merge(plugin("p", "P", "1.1.0", 1, "v2"), plugin("q", "Q", "1.1.0", 1, "q2")))
+	r.Check(t.Context())
+	v := installed(t, r, "p")
+
+	// An edit while the update waits to be put in place.
+	r.Manager.mu.Lock()
+	done := make(chan error, 1)
+	go func() {
+		_, err := r.Update(t.Context(), "p", v.Update.Commit, v.Update.Content)
+		done <- err
+	}()
+	time.Sleep(300 * time.Millisecond)
+	if err := os.WriteFile(filepath.Join(Dir(), "p", "index.tsx"), []byte("edited meanwhile"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r.Manager.mu.Unlock()
+	if err := <-done; !isConflict(err) {
+		t.Errorf("updated over an edit: %v", err)
+	}
+	if got := readFile(t, filepath.Join(Dir(), "p", "index.tsx")); got != "edited meanwhile" {
+		t.Errorf("the edit is gone: %q", got)
+	}
+
+	// A hidden file of the user's is a change too.
+	if err := os.WriteFile(filepath.Join(Dir(), "q", ".env"), []byte("TOKEN=1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if v := installed(t, r, "q"); v.Local != LocalChanged {
+		t.Errorf("a hidden file added: %s", v.Local)
+	}
+	vq := installed(t, r, "q").Update
+	if _, err := r.Update(t.Context(), "q", vq.Commit, vq.Content); !isConflict(err) {
+		t.Errorf("updated over a hidden file: %v", err)
+	}
+	if readFile(t, filepath.Join(Dir(), "q", ".env")) != "TOKEN=1" {
+		t.Error("the hidden file is gone")
+	}
+
+	// A receipt edited by hand into nonsense.
+	raw := strings.Replace(readFile(t, receiptPath("q")), `"version": "1.0.0"`, `"version": "1.0"`, 1)
+	if err := os.WriteFile(receiptPath("q"), []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := ReadReceipt("q"); ok {
+		t.Error("took a receipt without a version")
+	}
+	if _, ok := r.Snapshot(t.Context()).Installed["q"]; ok {
+		t.Error("a broken receipt is listed")
 	}
 }

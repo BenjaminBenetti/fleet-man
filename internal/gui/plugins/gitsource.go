@@ -91,6 +91,9 @@ func parseSource(raw string) (gitSource, error) {
 		if _, has := u.User.Password(); has {
 			return bad("it has a password in it; use an SSH key")
 		}
+		if strings.HasPrefix(u.User.Username(), "-") {
+			return bad("its user name starts with a dash")
+		}
 	case "file":
 		if u.Host != "" || u.User != nil || !filepath.IsAbs(filepath.FromSlash(u.Path)) {
 			return bad("a file:// address is of a folder on this machine: file:///path/to/repo")
@@ -141,7 +144,6 @@ func gitEnv(protocol string) []string {
 	return append(env,
 		"GIT_ALLOW_PROTOCOL="+protocol,
 		"GIT_TERMINAL_PROMPT=0",
-		"GIT_CONFIG_NOSYSTEM=1",
 		"GIT_NO_REPLACE_OBJECTS=1",
 		"GIT_NO_LAZY_FETCH=1",
 		"LC_ALL=C",

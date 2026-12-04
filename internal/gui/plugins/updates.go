@@ -192,6 +192,9 @@ func (r *Registries) Publish() {
 	if r.Changed == nil {
 		return
 	}
+	// One at a time, so that the last one sent is of the last state.
+	r.published.Lock()
+	defer r.published.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), gitReadTimeout)
 	defer cancel()
 	r.Changed(r.Snapshot(ctx))
