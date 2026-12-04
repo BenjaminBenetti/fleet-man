@@ -143,7 +143,9 @@ its settings as they started and ended, with the number of settings writes, to
 `settings.json`. `FLEET_GUI_DEMO_WORKFLOWS` and `FLEET_GUI_DEMO_TRIGGERS` name
 JSON lists of workflows and triggers the fleet starts with. Drive it
 by hand or from a browser script, for example in a throwaway
-`mcr.microsoft.com/playwright` container. `FLEET_GUI_DEMO_RUNS` serves run
+`mcr.microsoft.com/playwright` container. `FLEET_GUI_DEMO_PLUGINS` also builds
+the plugins of its home and runs the plugin registries' update checks, as the
+app does. `FLEET_GUI_DEMO_RUNS` serves run
 snapshots, such as those `FLEET_WORKFLOW_E2E_RUNS` makes
 `TestWorkflowDecisionLaunchesOnlyTheChosenBranch` write, and
 `FLEET_WORKFLOW_E2E_DEFINITION` makes that test run a `saved.json` workflow.
@@ -162,6 +164,18 @@ puts it in `~/.fleet/plugins/.sdk` with the guide and the `.proto` files.
 meaning while `APIVersion` in `internal/gui/plugins` is the same, and is in the
 guide, `internal/admiralskill/PLUGINS.md` (a test checks). The rest of `gui/src`
 can be imported too, without that promise.
+
+Plugin registries (`registry.go`, `gitsource.go`, `install.go`, `updates.go` in
+`internal/gui/plugins`) are Git repositories with a `.fleet/registry.json`. The
+host's `git` fetches each into a bare cache in `~/.fleet/gui/registries/cache`,
+run by argv with only the source's transport allowed, no hooks and no checkout;
+the catalog is read by object. An install stages the plugin's files in a hidden
+folder of `~/.fleet/plugins`, swaps it in under the manager's lock and writes a
+receipt to `~/.fleet/gui/registries/installed`, undoing all of it on failure. The
+bridge's `registries.*` methods drive it and push `registries`; the window's side
+is `gui/src/panels/registries.tsx`. Their tests make Git repositories in temporary
+folders and fetch them over `file://`: nothing of the network or of the user's
+own home is used.
 
 ## Integration tests
 
