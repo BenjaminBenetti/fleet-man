@@ -290,3 +290,19 @@ func TestCodexAutomationDefaultsAndArguments(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestOneLineCommand(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{"codex --model gpt-6.2-astra \\\n  -c 'model_reasoning_effort=\"xhigh\"' \\\r\n  -- '${PROMPT}'", "codex --model gpt-6.2-astra   -c 'model_reasoning_effort=\"xhigh\"'   -- '${PROMPT}'"},
+		{"a\\\nb", "ab"},
+		{"a \\\n\\\n  b", "a   b"},
+		{"cd x\nrun", "cd x run"},
+		{"echo a\\\\\nb", "echo a\\\\ b"},
+		{"echo a\\\\\\\nb", "echo a\\\\b"},
+		{"no breaks \\ here", "no breaks \\ here"},
+	} {
+		if got := OneLineCommand(tc.in); got != tc.want {
+			t.Errorf("OneLineCommand(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}

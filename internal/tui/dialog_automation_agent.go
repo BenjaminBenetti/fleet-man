@@ -136,7 +136,7 @@ func (fleetPage *fleetPage) updateAutomationAgent(m *model, msg tea.Msg) tea.Cmd
 			return fleetPage.cancelAutomationAgent(m)
 		}
 		var cmd tea.Cmd
-		st.input, cmd = st.input.Update(msg)
+		st.input, cmd = st.input.Update(st.fieldKey(key))
 		return cmd
 	}
 
@@ -173,10 +173,20 @@ func (fleetPage *fleetPage) updateAutomationAgent(m *model, msg tea.Msg) tea.Cmd
 	if isDialogTextKey(key) && agentRowIsText(st.row) && st.row != agentRowSystemPrompt {
 		blink := fleetPage.activateAgentField()
 		var cmd tea.Cmd
-		st.input, cmd = st.input.Update(msg)
+		st.input, cmd = st.input.Update(st.fieldKey(key))
 		return tea.Batch(blink, cmd)
 	}
 	return nil
+}
+
+// fieldKey joins a paste's line continuations before the command row takes
+// it: the input turns each newline into a space, and a continuation would
+// become `\ `, an argument of its own (see fleet.OneLineCommand).
+func (st *automationAgentState) fieldKey(key tea.KeyMsg) tea.KeyMsg {
+	if st.row == agentRowCommand && key.Type == tea.KeyRunes && strings.ContainsAny(string(key.Runes), "\r\n") {
+		key.Runes = []rune(fleet.OneLineCommand(string(key.Runes)))
+	}
+	return key
 }
 
 func agentRowIsText(row int) bool {

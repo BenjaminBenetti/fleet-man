@@ -10,7 +10,7 @@ import { addAgentToTrigger, deleteItem, itemKey, itemMenu, logIn, orderItems, se
 import { BackendIcon } from "../dialogs/instance";
 import { closeGuards, type CloseGuard } from "../dock/dock";
 import { openRuns, openTriggerLogs, openWorkflow } from "../dock/open";
-import { agentRefs, agentStatus, agentTarget, nextFires, parseEvents, triggerSummary, TRIGGER_TYPES } from "../lib/automation";
+import { agentRefs, agentStatus, agentTarget, nextFires, oneLineCommand, parseEvents, triggerSummary, TRIGGER_TYPES } from "../lib/automation";
 import { ago, targetLabel, withWarnings } from "../lib/instance";
 import { acknowledge, adopt, changedFields, patchOf, type ItemState } from "../lib/itemForm";
 import { data, onSwitch, useData, useFleet } from "../store/data";
@@ -566,7 +566,7 @@ function AgentForm({ f, name, stored, guard, onName, onClose, shell = drawer, ke
           <Input autoFocus={isNew} placeholder="agent-name" maxLength={1024} value={v.name} onValue={(x) => change({ name: x })} onBlur={form.flush} />
         </Field>
         <Field label="Command" hint={<>Runs in a terminal of its instance. <code>{"${PROMPT}"}</code>, <code>{"${SYS_PROMPT}"}</code> and <code>{"${SYS_PROMPT_TOML}"}</code> are filled in; keep them in single quotes.</>}>
-          <TextArea className="mono" rows={3} maxLength={1024} placeholder={fallback} value={v.command} onValue={(x) => change({ command: x.replace(/\n/g, " ") })} onBlur={form.flush} />
+          <TextArea className="mono" rows={3} maxLength={1024} placeholder={fallback} value={v.command} onValue={(x) => change({ command: oneLineCommand(x) })} onBlur={form.flush} />
         </Field>
         <div className="row wrap">
           {COMMANDS.map(([label, command]) => <Button key={label} size="sm" variant="ghost" onClick={() => change({ command }, "now")}>{label}</Button>)}
