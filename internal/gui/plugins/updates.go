@@ -168,6 +168,8 @@ func (r *Registries) Snapshot(ctx context.Context) RegistrySnapshot {
 			r.Manager.prune(id)
 			continue
 		}
+		// The window has no use for each file's digest.
+		v.Files = nil
 		reg, ok := byID[rec.Registry]
 		if !ok || !sameSource(rec, reg) {
 			v.Update = UpdateStatus{State: UpdateRemoved, Message: fmt.Sprintf("it came from %s (%s), which is not one of your registries", rec.RegistryName, rec.URL)}
