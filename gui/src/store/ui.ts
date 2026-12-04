@@ -37,7 +37,7 @@ export interface Prefs {
   copyOnSelect: boolean;
   confirmClose: boolean;
   notifyAgents: boolean;
-  /** A desktop notification when a workflow's notify stage says something. */
+  /** Desktop alerts for workflow notifications. */
   notifyWorkflows: boolean;
   /** The workflow notifications read, by id. */
   seenNotifications: string[];

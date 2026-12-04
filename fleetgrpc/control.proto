@@ -270,11 +270,28 @@ message WorkflowRunSummary {
   // The stages at work, by name.
   repeated string stages = 7;
   string failure = 8;
-  // How many notifications its notify stages gave.
+  // How many notifications the run gave.
   int32 notifications = 9;
   // Why the run is held back, while it is: its workflow's memory limit.
   string waiting = 10;
+  bool waiting_for_user = 11;
 }
 message ListWorkflowRunsReply {
   repeated WorkflowRunSummary runs = 1;
+}
+// Resolves a notification or live badge to the terminal of an unanswered
+// question. An expired episode returns an empty reply.
+message ResolveWorkflowQuestionRequest {
+  string fleet = 1;
+  string run_id = 2;
+  string stage = 3;
+  int32 round = 4;
+  string question_id = 5;
+}
+message ResolveWorkflowQuestionReply {
+  string instance = 1;
+  string container_id = 2;
+  // Full tmux session name and the pane in that session.
+  string session = 3;
+  string pane = 4;
 }

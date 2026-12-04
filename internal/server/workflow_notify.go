@@ -12,12 +12,13 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// workflowNotification is what a visit of a notify stage said.
+// workflowNotification is a durable notify-stage message or question episode.
 type workflowNotification struct {
-	Stage   string    `json:"stage"`
-	Round   int       `json:"round"`
-	Message string    `json:"message"`
-	At      time.Time `json:"at"`
+	Stage      string    `json:"stage"`
+	Round      int       `json:"round"`
+	Message    string    `json:"message"`
+	At         time.Time `json:"at"`
+	QuestionID string    `json:"question_id,omitempty"`
 }
 
 // noteTime is RFC 3339 of a fixed width, so that newer sorts after.
@@ -72,8 +73,12 @@ func (s *service) notifyStages(r *workflowRun) error {
 func (r *workflowRun) notes(list []workflowNotification) []*fleetgrpc.WorkflowNotification {
 	out := make([]*fleetgrpc.WorkflowNotification, 0, len(list))
 	for _, n := range list {
+		id := fmt.Sprintf("%s/%s/%d", r.ID, n.Stage, n.Round)
+		if n.QuestionID != "" {
+			id += "/question/" + n.QuestionID
+		}
 		out = append(out, &fleetgrpc.WorkflowNotification{
-			Id: fmt.Sprintf("%s/%s/%d", r.ID, n.Stage, n.Round), Fleet: r.Fleet, Workflow: r.Workflow, RunId: r.ID,
+			Id: id, Fleet: r.Fleet, Workflow: r.Workflow, RunId: r.ID, QuestionId: n.QuestionID,
 			Stage: n.Stage, Round: int32(n.Round), Message: n.Message, At: n.At.UTC().Format(noteTime),
 		})
 	}

@@ -23,15 +23,15 @@ import (
 // Fallback semantics for the "no signal" cases (file absent, empty,
 // or unparseable):
 //
-//   The activity tracker only routes captures to a detector after
-//   the agent-tool probe has confirmed Claude is alive. Reaching
-//   Detect with an empty state file therefore means "Claude is
-//   running but has not yet emitted a hook event" — fresh
-//   container, hook script not yet provisioned (pre-Phase-4), or
-//   fresh session with no UserPromptSubmit yet. In all of those the
-//   safe display is StateWaiting (Claude exists, idle from our
-//   perspective) rather than StateNotRunning (which would
-//   contradict the probe).
+//	The activity tracker only routes captures to a detector after
+//	the agent-tool probe has confirmed Claude is alive. Reaching
+//	Detect with an empty state file therefore means "Claude is
+//	running but has not yet emitted a hook event" — fresh
+//	container, hook script not yet provisioned (pre-Phase-4), or
+//	fresh session with no UserPromptSubmit yet. In all of those the
+//	safe display is StateWaiting (Claude exists, idle from our
+//	perspective) rather than StateNotRunning (which would
+//	contradict the probe).
 type ClaudeHookDetector struct{}
 
 // ===========================================

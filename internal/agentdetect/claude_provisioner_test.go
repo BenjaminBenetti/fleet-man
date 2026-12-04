@@ -48,6 +48,9 @@ type fakeExec struct {
 // Run satisfies ContainerExecutor.
 func (f *fakeExec) Run(args []string, stdin []byte) ([]byte, error) {
 	f.calls = append(f.calls, fakeCall{args: append([]string(nil), args...), stdin: append([]byte(nil), stdin...)})
+	if len(args) == 3 && args[2] == markClaudeQuestionHooks {
+		return nil, nil
+	}
 	if len(f.calls) > len(f.responses) {
 		return nil, errors.New("fakeExec: unexpected extra call")
 	}
@@ -77,6 +80,8 @@ func callKind(call fakeCall) string {
 	}
 	body := call.args[2]
 	switch {
+	case body == markClaudeQuestionHooks:
+		return "mark-question-hooks"
 	case strings.Contains(body, "echo") && strings.Contains(body, "$HOME"):
 		return "query-home"
 	case strings.Contains(body, "if [ -f") && strings.Contains(body, "settings.json"):
@@ -138,19 +143,18 @@ func TestProvision_FreshContainer(t *testing.T) {
 		t.Fatalf("Provision: %v", err)
 	}
 
-	// The settings write now streams through CopyFile, so only three Run calls
-	// remain (home, drop, read) plus one recorded copy.
-	if len(exec.calls) != 3 {
-		t.Fatalf("expected 3 exec calls, got %d", len(exec.calls))
+	// Settings use CopyFile. The small installation marker takes no stdin.
+	if len(exec.calls) != 4 {
+		t.Fatalf("expected 4 exec calls, got %d", len(exec.calls))
 	}
-	wantKinds := []string{"query-home", "drop-script", "read-settings"}
+	wantKinds := []string{"query-home", "drop-script", "read-settings", "mark-question-hooks"}
 	for i, want := range wantKinds {
 		if got := callKind(exec.calls[i]); got != want {
 			t.Errorf("call %d kind = %q, want %q", i, got, want)
 		}
 	}
 	if len(exec.copies) != 1 {
-		t.Fatalf("expected 1 settings CopyFile, got %d", len(exec.copies))
+		t.Fatalf("expected one settings CopyFile, got %d", len(exec.copies))
 	}
 	if want := "/home/test/" + settingsSuffix; exec.copies[0].path != want {
 		t.Errorf("settings written to %q, want %q", exec.copies[0].path, want)

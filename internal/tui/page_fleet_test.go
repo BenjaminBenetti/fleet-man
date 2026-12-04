@@ -549,6 +549,13 @@ func TestViewFleetListShowsAgentWaitingIndicator(t *testing.T) {
 	if !strings.Contains(view, "\u23f8") || !strings.Contains(view, "Claude Code") {
 		t.Fatalf("view missing waiting indicator:\n%s", view)
 	}
+
+	// An active Claude question has its own indicator in the same column.
+	m.runtime["alpha/agent-1"].AgentActivity = fleetgrpc.AgentActivity_AGENT_ACTIVITY_WAITING_FOR_USER
+	view = fp.viewFleetList(m)
+	if !strings.Contains(view, "Question") || strings.Contains(view, "⏸ Claude Code") {
+		t.Fatalf("view missing distinct question indicator:\n%s", view)
+	}
 }
 
 func TestViewFleetListShowsAgentOffIndicator(t *testing.T) {

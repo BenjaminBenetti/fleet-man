@@ -67,9 +67,10 @@ var (
 	prPurpleStyle lipgloss.Style
 
 	// Agent tool indicator
-	agentWorkingStyle lipgloss.Style
-	agentWaitingStyle lipgloss.Style
-	agentOffStyle     lipgloss.Style
+	agentWorkingStyle  lipgloss.Style
+	agentWaitingStyle  lipgloss.Style
+	agentQuestionStyle lipgloss.Style
+	agentOffStyle      lipgloss.Style
 
 	// Help bar
 	helpStyle lipgloss.Style
@@ -207,6 +208,8 @@ func applyTheme(t theme.Theme) {
 	agentWaitingStyle = lipgloss.NewStyle().
 		Foreground(t.Warning).
 		Bold(true)
+
+	agentQuestionStyle = lipgloss.NewStyle().Foreground(t.Primary).Bold(true)
 
 	agentOffStyle = lipgloss.NewStyle().
 		Foreground(t.Muted)

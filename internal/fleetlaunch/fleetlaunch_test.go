@@ -106,7 +106,7 @@ func (b *recordingBackend) Stats([]string) (map[string]*backend.ContainerStats, 
 }
 func (b *recordingBackend) Logs(string, bool) error            { return nil }
 func (b *recordingBackend) LogsCommand(string, bool) *exec.Cmd { return nil }
-func (b *recordingBackend) CaptureAllSessions(string) backend.AllSessions {
+func (b *recordingBackend) CaptureAllSessions(string, string) backend.AllSessions {
 	return backend.AllSessions{}
 }
 func (b *recordingBackend) ListSessions(string) string                    { return "" }

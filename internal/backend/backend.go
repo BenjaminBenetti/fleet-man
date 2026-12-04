@@ -138,9 +138,9 @@ type Backend interface {
 
 	// CaptureAllSessions lists every tmux session inside a container
 	// and captures each pane's visible content in a single shell
-	// invocation. Used to detect agent activity across all sessions
-	// without knowing their names in advance.
-	CaptureAllSessions(containerID string) AllSessions
+	// invocation. The caller supplies CaptureAllScript or its version with
+	// the registered question probes.
+	CaptureAllSessions(containerID, script string) AllSessions
 
 	// ListSessions lists the live tmux sessions inside a container, returning
 	// the raw `tmux list-sessions` output (see ListSessionsScript) for the

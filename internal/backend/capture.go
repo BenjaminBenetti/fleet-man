@@ -1,6 +1,10 @@
 package backend
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/BenjaminBenetti/fleet-man/internal/questions"
+)
 
 // sessionMarker is emitted before each session's capture inside
 // CaptureAllScript. ASCII RS (\x1e) does not appear in tmux pane
@@ -12,12 +16,8 @@ const sessionMarker = "\x1eFLEET_SESSION_8f4a2b1c\x1e"
 // payload type so the parser knows which map the body belongs to.
 const fileMarker = "\x1eFLEET_FILE_8f4a2b1c\x1e"
 
-// hookMissingMarker is emitted by CaptureAllScript when any fleet-man
-// state-detection hook script (Claude Code's or auggie's) is not
-// present (or not executable) in the container. The host uses this
-// signal to re-install the scripts — without them, the corresponding
-// hook detector silently sticks at "waiting" because the agent has no
-// way to write its state file.
+// hookMissingMarker asks the host to repair a missing state-detection hook
+// or an incomplete installation reported by a registered question source.
 const hookMissingMarker = "\x1eFLEET_HOOK_MISSING_8f4a2b1c\x1e"
 
 // CaptureAllScript runs every per-container read fleet-man needs in a
@@ -69,6 +69,13 @@ if [ ! -x "$HOME/.fleet/scripts/claude-state-hook.sh" ] || [ ! -x "$HOME/.fleet/
   printf '\036FLEET_HOOK_MISSING_8f4a2b1c\036\n'
 fi
 `
+
+// CaptureAllScriptWithQuestions appends source checks to the same per-container
+// capture. Runtime callers build this once; ordinary detectors and the
+// scheduler can use CaptureAllScript alone.
+func CaptureAllScriptWithQuestions(sources questions.Registry) string {
+	return CaptureAllScript + sources.CaptureScript(fileMarker, hookMissingMarker)
+}
 
 // ParseCaptureOutput demultiplexes CaptureAllScript output into its
 // payload kinds:

@@ -79,7 +79,7 @@ func (g *gatedBackend) ListSessions(containerID string) string {
 	return "main-" + containerID + ":1:0\n"
 }
 
-func (g *gatedBackend) CaptureAllSessions(containerID string) backend.AllSessions {
+func (g *gatedBackend) CaptureAllSessions(containerID, _ string) backend.AllSessions {
 	g.gate(containerID)
 	return backend.AllSessions{OK: true}
 }
@@ -226,8 +226,10 @@ func TestForEachBoundedPollsShareBackendsSafely(t *testing.T) {
 // docker stats, say, but not its execs).
 type failingBackend struct{ backend.Backend }
 
-func (failingBackend) CaptureAllSessions(string) backend.AllSessions { return backend.AllSessions{} }
-func (failingBackend) AgentToolProbe(string) (string, bool)          { return "", false }
+func (failingBackend) CaptureAllSessions(string, string) backend.AllSessions {
+	return backend.AllSessions{}
+}
+func (failingBackend) AgentToolProbe(string) (string, bool) { return "", false }
 func (failingBackend) Stats(ids []string) (map[string]*backend.ContainerStats, error) {
 	out := map[string]*backend.ContainerStats{}
 	for _, id := range ids {

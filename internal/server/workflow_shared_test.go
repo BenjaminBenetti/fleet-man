@@ -122,8 +122,9 @@ func TestWorkflowSharedInstanceCreatorRule(t *testing.T) {
 		{"gone for the creator too", nil, visitShare{creator: true, launched: true}, "pending", "", "is gone"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := *v
-			err := svc.advanceVisit(r, &got, tc.inst, tc.share)
+			observation := workflowObservation{visit: *v}
+			err := svc.advanceVisit(r, &observation, tc.inst, tc.share)
+			got := observation.visit
 			if (err == nil) != (tc.err == "") || err != nil && !strings.Contains(err.Error(), tc.err) {
 				t.Fatalf("err %v, want %q", err, tc.err)
 			}

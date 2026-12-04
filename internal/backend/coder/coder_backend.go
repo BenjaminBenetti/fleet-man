@@ -269,9 +269,9 @@ func (coderBackend *CoderBackend) LogsCommand(containerID string, follow bool) *
 
 // CaptureAllSessions lists and captures every tmux session inside a
 // Coder workspace in a single SSH round trip.
-func (coderBackend *CoderBackend) CaptureAllSessions(containerID string) backend.AllSessions {
+func (coderBackend *CoderBackend) CaptureAllSessions(containerID, script string) backend.AllSessions {
 	target := coderBackend.resolveSSHTarget(containerID)
-	cmd := exec.Command("coder", sshArgs(target, []string{backend.CaptureAllScript})...)
+	cmd := exec.Command("coder", sshArgs(target, []string{script})...)
 	out, err := cmd.Output()
 	if err != nil {
 		return backend.AllSessions{OK: false}

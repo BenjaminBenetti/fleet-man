@@ -69,6 +69,33 @@ func (f fixture) inspect(t *testing.T) Snapshot {
 	return *reply.Snapshot
 }
 
+// A fresh checkout beside a populated old shared file seeds the project
+// from it and installs it as a regular file.
+func TestMissingLeafWithPopulatedLegacy(t *testing.T) {
+	f := makeFixture(t)
+	historical := []byte(`{"enabledMcpjsonServers":["old"]}`)
+	must(t, os.WriteFile(f.backing, historical, 0600))
+	first := f.inspect(t)
+	if first.Kind != "missing" || !bytes.Equal(first.Legacy, historical) {
+		t.Fatal(first.Kind, string(first.Legacy))
+	}
+	next, err := Next(first, Revision{Data: []byte("{}")}, nil, merge)
+	must(t, err)
+	if next.Number != 1 || !bytes.Equal(next.Data, historical) {
+		t.Fatal("a fresh checkout did not seed the project from the old shared file", next)
+	}
+	if reply := f.call(t, Request{Expect: first.Fingerprint(), Data: next.Data, Revision: next.Number}); reply.Problem != "" {
+		t.Fatal(reply.Problem)
+	}
+	managed := f.inspect(t)
+	if managed.Kind != "regular" || !bytes.Equal(managed.Data, historical) || managed.Common != (Common{Scope: first.Scope, Revision: 1, Digest: Hash(historical)}) || managed.Legacy != nil {
+		t.Fatalf("fresh checkout did not acknowledge the seed: %+v", managed)
+	}
+	if got, err := os.ReadFile(f.backing); err != nil || !bytes.Equal(got, historical) {
+		t.Fatal("the old shared file changed", err)
+	}
+}
+
 // An instance from before project sync links to the fleet's old shared
 // file: its first contact adopts that file and installs a regular one.
 func TestLegacyLinkJoins(t *testing.T) {

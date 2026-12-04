@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BenjaminBenetti/fleet-man/internal/backend"
 	"github.com/BenjaminBenetti/fleet-man/internal/shellquote"
 )
 
@@ -78,7 +79,7 @@ func caseSessions(c *C) {
 		c.Errorf("ListSessions line %q, want %s:1:0: (name:windows:attached:ship)", line, name)
 	}
 	c.Eventually("CaptureAllSessions to capture the pane", 15*time.Second, func() (bool, string) {
-		all := i.B.CaptureAllSessions(i.ID())
+		all := i.B.CaptureAllSessions(i.ID(), backend.CaptureAllScript)
 		capture, ok := all.Sessions[name]
 		return all.OK && ok && strings.Contains(capture.Content, marker), fmt.Sprintf("%+v", all)
 	})

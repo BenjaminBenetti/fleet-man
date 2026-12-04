@@ -1,6 +1,7 @@
 // Opening, finding and arranging dock panels.
 import type { DockviewApi, DockviewGroupPanel, IDockviewPanel } from "dockview-react";
 import type { Ref } from "../lib/instance";
+import type { ResolveWorkflowQuestionReply } from "../api/proto.gen";
 import { data } from "../store/data";
 import { notify, setPrefs, ui, type SavedLayout } from "../store/ui";
 import { intend } from "./active";
@@ -16,7 +17,7 @@ export interface PanelParams {
   settings: { section?: string };
   /** A session group: `sessions` is only set for a session of its own. */
   group: Ref & { group: string; grouped: boolean };
-  shell: Ref & { n: number };
+  shell: Ref & { n: number; question?: ResolveWorkflowQuestionReply & { questionId: string; runId: string; workflow: string; stage: string; round: number } };
   local: { kind: string; arg?: string; title: string; n: number };
   logs: Ref;
   triggerLogs: { fleet: string; trigger: string };

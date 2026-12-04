@@ -502,7 +502,7 @@ func TestPollsWithoutASession(t *testing.T) {
 	if out := b.ListSessions(inst.ContainerID); out != "" {
 		t.Errorf("sessions %q", out)
 	}
-	if s := b.CaptureAllSessions(inst.ContainerID); s.OK {
+	if s := b.CaptureAllSessions(inst.ContainerID, backend.CaptureAllScript); s.OK {
 		t.Error("a capture without a session")
 	}
 	if _, ok := b.AgentToolProbe(inst.ContainerID); ok {

@@ -59,6 +59,15 @@ mount. Nothing needs doing by hand:
   project's settings.
 - The shared file stays as it was, for any older Fleet still using it.
 
+## Removing an instance
+
+Rebuild and teardown sync the checkout one last time first. When that pass
+cannot finish, removal still goes ahead: the result and `fleet.log` carry
+`final project settings sync <fleet>/<instance>: ...`, and a valid local file
+is kept beside the project's settings as `<scope>-<digest>.recovery`. A
+pass that could not read the checkout (the helper unreachable, say) has
+nothing to keep; look for the edit in another instance.
+
 ## What stops sync
 
 Fleet leaves a checkout alone, and says why in the instance's warning and

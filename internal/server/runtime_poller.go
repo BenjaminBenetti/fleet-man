@@ -10,6 +10,7 @@ import (
 	"github.com/BenjaminBenetti/fleet-man/internal/backend"
 	"github.com/BenjaminBenetti/fleet-man/internal/backendutil"
 	"github.com/BenjaminBenetti/fleet-man/internal/fleet"
+	"github.com/BenjaminBenetti/fleet-man/internal/fleetlaunch"
 	"github.com/BenjaminBenetti/fleet-man/internal/protoconv"
 	"github.com/BenjaminBenetti/fleet-man/internal/state"
 	"google.golang.org/protobuf/proto"
@@ -332,7 +333,7 @@ func statsActivityPass(h *hub) {
 		it := items[i]
 		b := h.backendFor(it.inst)
 		p := &probedAt[i]
-		p.capture = b.CaptureAllSessions(it.containerID)
+		p.capture = b.CaptureAllSessions(it.containerID, h.captureScript)
 		p.tool, p.toolOK = b.AgentToolProbe(it.containerID)
 	})
 	activeKeys := make([]string, 0, len(items))
@@ -368,6 +369,11 @@ func statsActivityPass(h *hub) {
 		cid, wsDir, fleetName, instanceName := it.containerID, it.workspaceDir, it.fleetName, it.instance
 		go func() {
 			defer h.reprovisioning.Delete(cid)
+			// The question hook uses the in-instance Fleet binary. Stage it
+			// before marking an upgraded hook installation complete.
+			if _, err := fleetlaunch.EnsureFresh(b, wsDir, nil); err != nil {
+				state.WriteWarnQuiet(fleetName, instanceName, fmt.Sprintf("stage Fleet for Claude hooks: %v", err))
+			}
 			executor := agentdetect.NewBackendExecutor(b, wsDir)
 			if err := agentdetect.NewClaudeProvisioner(executor).Provision(); err != nil {
 				state.WriteWarnQuiet(fleetName, instanceName, fmt.Sprintf("claude hook reinstall failed: %v", err))

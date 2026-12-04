@@ -14,6 +14,7 @@ import (
 
 	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
 	"github.com/BenjaminBenetti/fleet-man/internal/agentdetect"
+	"github.com/BenjaminBenetti/fleet-man/internal/backend"
 	"github.com/BenjaminBenetti/fleet-man/internal/dotfiles"
 	"github.com/BenjaminBenetti/fleet-man/internal/fleet"
 	"github.com/BenjaminBenetti/fleet-man/internal/flog"
@@ -1157,7 +1158,7 @@ var automationActivity = func(s *service, w *watchedAgent, inst *fleet.Instance,
 		return agentdetect.StateNotRunning, false
 	}
 	b := s.hub.backendFor(inst)
-	caps := b.CaptureAllSessions(inst.ContainerID)
+	caps := b.CaptureAllSessions(inst.ContainerID, backend.CaptureAllScript)
 	if !caps.OK {
 		return agentdetect.StateNotRunning, false
 	}

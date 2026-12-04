@@ -69,6 +69,11 @@ var fleetManManagedEvents = []string{
 	"PostToolUse",
 	"Notification",
 	"Stop",
+	"StopFailure",
+	"SessionEnd",
+	"PostToolUseFailure",
+	"PermissionDenied",
+	"PostToolBatch",
 }
 
 // ===========================================
@@ -89,7 +94,7 @@ var fleetManManagedEvents = []string{
 // Guarantees:
 //
 //   - Every key, value, and hook entry that fleet-man does not own is
-//     preserved exactly as it appeared in the input. Ownership is
+//     retained when reconciling the owned commands. Ownership is
 //     determined by suffix-matching the command path against
 //     FleetManScriptSuffix, so any prior fleet-man entry — even one
 //     written under a different $HOME — is recognised and updated.
@@ -114,6 +119,9 @@ func InjectFleetManHooks(current []byte, scriptPath string) ([]byte, error) {
 		}
 	}
 
+	if root == nil {
+		return nil, fmt.Errorf("settings.json must be an object")
+	}
 	hooks, err := getOrCreateHooksMap(root)
 	if err != nil {
 		return nil, err
@@ -154,14 +162,12 @@ func getOrCreateHooksMap(root map[string]any) (map[string]any, error) {
 	return hooks, nil
 }
 
-// upsertEvent reconciles fleet-man's matcher group inside the array
-// at hooks[event].
+// upsertEvent reconciles the Fleet commands inside hooks[event].
 //
 // Behaviour:
-//   - If our group is present, it is replaced in place (preserving
-//     its position relative to foreign entries).
-//   - Any duplicate fleet-man groups are collapsed into a single
-//     entry at the position of the first occurrence.
+//   - Replace the primary group at its previous position and remove stale
+//     copies. Keep foreign commands in mixed groups with their own matcher.
+//   - For PreToolUse/PostToolUse, add an exact AskUserQuestion group.
 //   - If our group is absent, it is appended after all existing
 //     entries.
 //   - Foreign matcher groups are passed through unchanged.
@@ -178,22 +184,50 @@ func upsertEvent(hooks map[string]any, event, scriptPath string) error {
 		groups = existing
 	}
 
-	desired := desiredGroup(event, scriptPath)
-
-	result := make([]any, 0, len(groups)+1)
-	foundOurs := false
-	for _, group := range groups {
-		if isFleetManGroup(group) {
-			if !foundOurs {
-				result = append(result, desired)
-				foundOurs = true
-			}
+	// Move just our commands out of mixed matcher groups. A user may have
+	// placed an audit command alongside an old Fleet command.
+	var result []any
+	insert := -1
+	for _, entry := range groups {
+		group, ok := entry.(map[string]any)
+		inner, _ := group["hooks"].([]any)
+		if !ok || !isFleetManGroup(entry) {
+			result = append(result, entry)
 			continue
 		}
-		result = append(result, group)
+		var keep []any
+		for _, h := range inner {
+			m, _ := h.(map[string]any)
+			command, _ := m["command"].(string)
+			if !isFleetManCommand(command) {
+				keep = append(keep, h)
+			}
+		}
+		if len(keep) > 0 {
+			group["hooks"] = keep
+			result = append(result, group)
+		}
+		if insert < 0 {
+			insert = len(result)
+		}
 	}
-	if !foundOurs {
-		result = append(result, desired)
+	if insert < 0 {
+		insert = len(result)
+	}
+	desired := desiredGroup(event, scriptPath)
+	if event == "PostToolUseFailure" || event == "PermissionDenied" {
+		desired["matcher"] = "^AskUserQuestion$"
+	}
+	result = append(result, nil)
+	copy(result[insert+1:], result[insert:])
+	result[insert] = desired
+	if event == "PreToolUse" || event == "PostToolUse" {
+		// Retain the cheap, wildcard working signal. Only the question
+		// hook needs structured event identifiers.
+		result = append(result, map[string]any{
+			"matcher": "^AskUserQuestion$",
+			"hooks":   []any{map[string]any{"type": "command", "command": scriptPath + " " + event + " question"}},
+		})
 	}
 	hooks[event] = result
 	return nil
