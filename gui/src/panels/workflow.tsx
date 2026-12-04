@@ -732,6 +732,22 @@ export function WorkflowPanel({ params, api }: IDockviewPanelProps<{ fleet: stri
                   }}
                 />
               </Field>
+              <Field label="Stage timeout" hint={`How long each stage may take, from when it is ready to go, before the run fails: 12h, 90m or 1h30m. Blank is the default, ${wf.formatMinutes(wf.DEFAULT_STAGE_TIMEOUT_MINUTES)}. Raising it gives running stages the time.`}>
+                <CommitInput
+                  data-stage-timeout
+                  value={wf.stageTimeoutText(draft)}
+                  placeholder={`${wf.formatMinutes(wf.DEFAULT_STAGE_TIMEOUT_MINUTES)} (default)`}
+                  validate={(v) => {
+                    const minutes = wf.parseStageTimeout(v);
+                    return typeof minutes === "string" ? minutes : "";
+                  }}
+                  onCommit={(v) => {
+                    const minutes = wf.parseStageTimeout(v);
+                    if (typeof minutes === "number")
+                      apply((w) => ({ ...w, stageTimeoutMinutes: minutes }), `Each stage of ${draft.name || "this workflow"} may take ${wf.formatMinutes(minutes || wf.DEFAULT_STAGE_TIMEOUT_MINUTES)}${minutes ? "" : " (the default)"}`);
+                  }}
+                />
+              </Field>
               <p className="muted">{nStages === 1 ? "1 stage" : `${nStages} stages`}{nDecisions ? `, ${nDecisions === 1 ? "1 decision" : `${nDecisions} decisions`}` : ""}{draft.entryStage && `, starting with ${wf.starts(draft).join(", ")}`}. Select one to edit it.</p>
               <p className="faint">Drag from a stage's right edge to send its result on. Add a decision to run one of several stages depending on what the agent answers: click its “+ case” to add one, and drag each case's port to the stage it runs. A Notify stage sends you a desktop notification, often on one case of a decision. Dropping on the empty canvas adds a stage, a notify stage or a decision.</p>
             </div>

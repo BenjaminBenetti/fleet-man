@@ -20,7 +20,25 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-var workflowStageTimeout = envDurationDefault("FLEET_WORKFLOW_STAGE_TIMEOUT", 30*time.Minute)
+// workflowStageTimeout is how long a stage may take when its workflow sets no
+// stage timeout of its own.
+var workflowStageTimeout = envDurationDefault("FLEET_WORKFLOW_STAGE_TIMEOUT", fleet.DefaultWorkflowStageTimeout)
+
+// stageTimeout is how long each stage of run r may take: its workflow's stage
+// timeout as it is saved now, or as the run froze it when the workflow is
+// gone, else the daemon's default. Raising it gives running stages the time.
+func stageTimeout(st *state.State, r *workflowRun) time.Duration {
+	minutes := r.Definition.StageTimeoutMinutes
+	if f := st.Fleets[r.Fleet]; f != nil {
+		if w, ok := fleet.FindWorkflow(f.Settings.Workflows, r.Workflow); ok {
+			minutes = w.StageTimeoutMinutes
+		}
+	}
+	if minutes > 0 {
+		return time.Duration(minutes) * time.Minute
+	}
+	return workflowStageTimeout
+}
 
 // Each actor retains exclusive ownership of the journal. Slow backend work for
 // ready peers happens concurrently, on visit copies, outside that ownership.
@@ -43,6 +61,9 @@ type visitShare struct {
 	launched bool
 	// held: its creator waits on the workflow's memory limit.
 	held bool
+	// timeout is how long the stage may take (stageTimeout); 0 is the
+	// daemon's default.
+	timeout time.Duration
 }
 
 func (s *service) advanceWorkflow(r *workflowRun) (bool, error) {
@@ -54,6 +75,7 @@ func (s *service) advanceWorkflow(r *workflowRun) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	timeout := stageTimeout(st, r)
 	launched := map[string]bool{}
 	held := map[string]bool{}
 	for _, v := range r.Visits {
@@ -82,7 +104,7 @@ func (s *service) advanceWorkflow(r *workflowRun) (bool, error) {
 		if v.Session != "" && v.Finished != nil && owned && (v.Released || r.Status != "running") {
 			continue
 		}
-		share := visitShare{launched: launched[v.Instance], held: held[v.Instance], creator: v.Session != "" && v.Finished == nil && !creators[v.Instance]}
+		share := visitShare{launched: launched[v.Instance], held: held[v.Instance], creator: v.Session != "" && v.Finished == nil && !creators[v.Instance], timeout: timeout}
 		if share.creator {
 			creators[v.Instance] = true
 		}
@@ -176,9 +198,12 @@ func (s *service) advanceVisit(r *workflowRun, obs *workflowObservation, inst *f
 	v := &obs.visit
 	v.Questions = nil // only a successful probe below can confirm a live question
 	// A stage held back by its workflow's memory limit has not started.
-	elapsed := time.Since(v.Started)
-	if workflowStageTimeout > 0 && elapsed >= workflowStageTimeout && !heldForMemory(v) {
-		return fmt.Errorf("stage deadline exceeded after %s", workflowStageTimeout)
+	timeout := share.timeout
+	if timeout <= 0 {
+		timeout = workflowStageTimeout
+	}
+	if time.Since(v.Started) >= timeout && !heldForMemory(v) {
+		return fmt.Errorf("stage deadline exceeded after %s (the workflow's stage timeout)", fleet.FormatTimeout(timeout))
 	}
 	if v.Session != "" {
 		// Work done in a shared instance is not redone in another one.

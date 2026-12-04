@@ -191,3 +191,28 @@ describe("memory limit", () => {
     expect(wf.memoryWait({ ...held, visits: [{ ...held.visits![0]!, waiting: "waiting for the run's instance wf-r" }] })).toBe("");
   });
 });
+
+describe("stage timeout", () => {
+  it("reads what fleet.ParseStageTimeout reads", () => {
+    expect(wf.parseStageTimeout("")).toBe(0);
+    expect(wf.parseStageTimeout("0")).toBe(0);
+    expect(wf.parseStageTimeout("12h")).toBe(720);
+    expect(wf.parseStageTimeout(" 90M ")).toBe(90);
+    expect(wf.parseStageTimeout("1h30m")).toBe(90);
+    expect(wf.parseStageTimeout("2 h 15")).toBe(135);
+    expect(wf.parseStageTimeout("45")).toBe(45);
+    expect(wf.parseStageTimeout("720h")).toBe(wf.MAX_STAGE_TIMEOUT_MINUTES);
+    for (const bad of ["721h", "h", "1.5h", "-5", "2d", "soon"]) expect(typeof wf.parseStageTimeout(bad)).toBe("string");
+  });
+  it("shows what it reads back", () => {
+    expect(wf.stageTimeoutText(wf.emptyWorkflow("w"))).toBe("");
+    for (const [minutes, text] of [[720, "12h"], [90, "1h30m"], [45, "45m"]] as const) {
+      expect(wf.stageTimeoutText({ ...wf.emptyWorkflow("w"), stageTimeoutMinutes: minutes })).toBe(text);
+      expect(wf.parseStageTimeout(text)).toBe(minutes);
+    }
+  });
+  it("keeps a run's timeout", () => {
+    const run = { definition: { name: "w", entry_stage: "a", stages: { a: { agent: "x" } }, stage_timeout_minutes: 90 } } as unknown as wf.Run;
+    expect(wf.runWorkflow(run).stageTimeoutMinutes).toBe(90);
+  });
+});

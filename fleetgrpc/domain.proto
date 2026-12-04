@@ -272,6 +272,9 @@ message Workflow {
   // together: above it, a stage that needs a new instance waits. 0 is no
   // limit.
   double memory_limit_gb = 6;
+  // stage_timeout_minutes is how long each stage of a run may take before the
+  // run fails. 0 is the daemon's default (12 hours).
+  int32 stage_timeout_minutes = 7;
 }
 message WorkflowStage {
   string agent = 1;

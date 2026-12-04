@@ -63,7 +63,8 @@ A workflow can limit the memory its runs use. There is no limit by default.
   since only those finish and free it. When none is, for example when a run's
   stage on a second deploy target waits on the run's own first instance, the
   earliest waiting run goes anyway rather than waiting forever.
-- A waiting stage has not started: its 30-minute deadline starts when it does.
+- A waiting stage has not started: its [stage timeout](#stage-timeout) starts
+  when it does.
 - The limit applies as it is saved now, so raising or removing it lets waiting
   runs go.
 - A waiting run shows **waiting for memory** in the run lists and the
@@ -75,3 +76,27 @@ To set it:
   empty canvas to show it). Leave it blank for no limit.
 - **TUI editor:** **L**, or the **[Memory: no limit]** button. 0 removes it.
 - **YAML:** `memory_limit_gb: 8`.
+
+## Stage timeout
+
+Each stage of a run may take 12 hours by default. When a stage runs out of
+time, the run fails with `stage deadline exceeded after 12h (the workflow's
+stage timeout)`. Its other stages stop, and its instances are destroyed, with
+any work in them that was not pushed.
+
+- The time counts from when the stage is ready to go. It includes creating
+  the run's instance and any time its agent waits for an answer from you.
+- A workflow can set a timeout of its own, from 1 minute to 30 days. It
+  applies as it is saved now, so raising it gives stages that are running the
+  extra time.
+- `FLEET_WORKFLOW_STAGE_TIMEOUT` in the daemon's environment (a duration such
+  as `4h`) changes the default for workflows that set none.
+
+To set it:
+
+- **GUI editor:** **Stage timeout** in the workflow's pane (click the empty
+  canvas to show it): `12h`, `90m`, `1h30m`, or a number of minutes. Leave it
+  blank for the default.
+- **TUI editor:** **T**, or the **[Stage timeout: 12h]** button. 0 sets the
+  default.
+- **YAML:** `stage_timeout_minutes: 240`.
