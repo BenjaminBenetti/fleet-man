@@ -100,3 +100,15 @@ To set it:
 - **TUI editor:** **T**, or the **[Stage timeout: 12h]** button. 0 sets the
   default.
 - **YAML:** `stage_timeout_minutes: 240`.
+
+## Stopping a run
+
+A running run can be stopped by hand. Its stages that have not finished are
+cancelled, their agents' sessions end, and its instances are destroyed, with
+any work in them that was not pushed. The run ends as `stopped`, and its
+history keeps what its stages did until then.
+
+- **GUI:** **Stop** at the top of the run.
+- **TUI:** in the run's view (**H** in the graph editor, then **Enter** on the
+  run), **S** or **[Stop]**, then **S** again to confirm.
+- **CLI:** `fleet workflow stop <fleet> <run-id>`.

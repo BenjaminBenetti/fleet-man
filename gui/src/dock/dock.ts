@@ -3,7 +3,7 @@ import type { DockviewApi, DockviewGroupPanel, IDockviewPanel } from "dockview-r
 import type { Ref } from "../lib/instance";
 import type { ResolveWorkflowQuestionReply } from "../api/proto.gen";
 import { data } from "../store/data";
-import { notify, setPrefs, ui, type SavedLayout } from "../store/ui";
+import { notify, renameTab, setPrefs, ui, type SavedLayout } from "../store/ui";
 import { intend } from "./active";
 
 export interface PanelParams {
@@ -262,6 +262,8 @@ export async function requestClose(id: string): Promise<void> {
   const guard = closeGuards.get(id);
   if (guard?.dirty(false) && !(await guard.ask(false))) return;
   api?.getPanel(id)?.api.close();
+  // A tab opened again later starts with its own title.
+  if (!api?.getPanel(id)) renameTab(id, "");
 }
 
 export function togglePanel<K extends PanelKind>(kind: K, params: PanelParams[K], title: string): void {

@@ -295,3 +295,14 @@ message ResolveWorkflowQuestionReply {
   string session = 3;
   string pane = 4;
 }
+// Stops a running workflow run: its unfinished stages are cancelled, their
+// agents' sessions end and the run's instances are destroyed.
+message StopWorkflowRunRequest {
+  string fleet = 1;
+  string run_id = 2;
+}
+message StopWorkflowRunReply {
+  // The run's status: "stopped", "stopping" while its daemon has yet to act
+  // on it, or how it had already ended.
+  string status = 1;
+}

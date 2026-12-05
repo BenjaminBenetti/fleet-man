@@ -1,6 +1,6 @@
 import { DockviewReact, type DockviewReadyEvent, type IDockviewHeaderActionsProps, type IDockviewPanelHeaderProps, type IWatermarkPanelProps } from "dockview-react";
 import "dockview-react/dist/styles/dockview.css";
-import { AppWindow, Bot, Columns2, ExternalLink, Maximize2, Minimize2, PanelBottom, Plus, Puzzle, Rows2, SquareTerminal, X, type LucideIcon } from "lucide-react";
+import { AppWindow, Bot, Columns2, ExternalLink, Maximize2, Minimize2, PanelBottom, Pencil, Plus, Puzzle, Rows2, SquareTerminal, X, type LucideIcon } from "lucide-react";
 import { Activity as ActivityIcon, FileText, Folder, Info, LayoutDashboard, Network, Play, Settings, Ship, Workflow, FolderTree } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { ComponentType } from "react";
@@ -14,13 +14,14 @@ import { PaneIcon } from "../plugin/icon";
 import { colorVar, displayName, isRunning } from "../lib/instance";
 import { follow, intended, trackPanels } from "./active";
 import { Boundary } from "./Boundary";
-import { useData, useInstance } from "../store/data";
-import { flushPrefs, groupKey, ui, useUI } from "../store/ui";
+import { tabText } from "./tabs";
+import { currentInstance, useData, useInstance } from "../store/data";
+import { flushPrefs, groupKey, renameTab, ui, useUI } from "../store/ui";
 import { useCurrentThemeId, themeDocument } from "../theme/current";
 import { detachPane, groupController } from "../term/group";
 import { Button, cx, Dot, IconButton, Kbd } from "../ui/basic";
 import { dragged, endDrag } from "../ui/dnd";
-import { installTooltips, openMenu, type MenuItem } from "../ui/overlay";
+import { installTooltips, openMenu, prompt, type MenuItem } from "../ui/overlay";
 import { dockApi, dockPanel, floatPanel, holdUnload, kindOf, popout, requestClose, restoreDock, setDockApi, storeDock, switchLayout, type OpenOptions, type PanelKind } from "./dock";
 import { PANELS } from "./registry";
 import { splitPane } from "../panels/group";
@@ -30,12 +31,33 @@ const ICONS: Record<PanelKind, LucideIcon> = {
   local: SquareTerminal, logs: FileText, triggerLogs: FileText, fleet: Folder, automation: Bot, workflow: Workflow, runs: Play, plugin: Puzzle,
 };
 
+const refOf = (p: Record<string, unknown> | undefined) => (p?.["instance"] && p["fleet"] ? { fleet: String(p["fleet"]), instance: String(p["instance"]) } : undefined);
+
+async function renameTabAsk(id: string): Promise<void> {
+  const p = dockApi()?.getPanel(id);
+  if (!p) return;
+  const ref = refOf(p.params as Record<string, unknown>);
+  const inst = ref && currentInstance(ref);
+  const name = await prompt({
+    title: "Rename tab",
+    label: "Name",
+    value: ui().tabNames[id] ?? tabText(p.title ?? "", ref, inst ? displayName(inst) : ""),
+    hint: "Not saved: the tab has its own name again when Fleet restarts. Leave it empty for that name now.",
+    submit: "Rename",
+    allowEmpty: true,
+  });
+  if (name !== undefined && dockApi()?.getPanel(id)) renameTab(id, name);
+}
+
 function tabMenu(id: string): MenuItem[] {
   const p = dockApi()?.getPanel(id);
   if (!p) return [];
   const where = p.api.location.type;
   const c = ctlOf(p.params as Record<string, unknown>, kindOf(p));
   return [
+    { label: "Rename…", icon: <Pencil size={14} />, run: () => void renameTabAsk(id) },
+    ...(id in ui().tabNames ? [{ label: "Reset name", run: () => renameTab(id, "") }] : []),
+    { separator: true },
     ...(c
       ? [
           { label: "Split right", icon: <Columns2 size={14} />, run: () => c.focused && void splitPane(c, c.focused, "right") },
@@ -63,7 +85,7 @@ function Tab({ api, params }: IDockviewPanelHeaderProps) {
   const kind = kindOf({ id: api.id });
   const Icon = ICONS[kind];
   const p = params as Record<string, string | undefined>;
-  const ref = p["instance"] && p["fleet"] ? { fleet: p["fleet"], instance: p["instance"] } : undefined;
+  const ref = refOf(p);
   const inst = useInstance(ref);
   const act = useData((s) => (ref && isRunning(inst) ? s.runtime[`${ref.fleet}/${ref.instance}`]?.agentActivity : undefined));
   const [title, setTitle] = useState(api.title);
@@ -71,11 +93,9 @@ function Tab({ api, params }: IDockviewPanelHeaderProps) {
     const d = api.onDidTitleChange((e) => setTitle(e.title));
     return () => d.dispose();
   }, [api]);
+  const named = useUI((s) => s.tabNames[api.id]);
   // Titles name the instance; what it is called can change.
-  const called = inst ? displayName(inst) : "";
-  let shown = title ?? "";
-  if (ref && called && shown.endsWith(` · ${ref.instance}`)) shown = shown.slice(0, -ref.instance.length) + called;
-  else if (ref && called && shown.startsWith(`${ref.instance} `)) shown = called + shown.slice(ref.instance.length);
+  const shown = named ?? tabText(title ?? "", ref, inst ? displayName(inst) : "");
   return (
     <div
       className="tab"

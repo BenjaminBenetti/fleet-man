@@ -431,3 +431,48 @@ func TestWorkflowWayBackInTheEditor(t *testing.T) {
 		t.Fatal("the way back is still there")
 	}
 }
+
+// In a running run's view, S asks before it stops the run, and the reply
+// reloads the view. A run that is over has nothing to stop.
+func TestWorkflowRunStopInTheHistory(t *testing.T) {
+	d := testWorkflowEditor(t, 118)
+	const id = "112233445566778899aabbcc"
+	d.e.history = workflowHistory{open: true, fleet: "alpha", name: "Review", id: id}
+	d.send(workflowHistoryMsg{fleet: "alpha", name: "Review", id: id, data: []byte(`{"status":"running","round":1,"visits":[{"stage":"write","instance":"wf-1","status":"running","round":1}]}`)})
+	h := &d.e.history
+	if view := ansi.Strip(d.m.View()); h.status != "running" || !strings.Contains(view, "[Stop]") {
+		t.Fatalf("no Stop for a running run: %q\n%s", h.status, view)
+	}
+	d.key("S")
+	if !h.confirmStop || !strings.Contains(h.message, "S again to stop") {
+		t.Fatalf("S did not ask first: %v %q", h.confirmStop, h.message)
+	}
+	d.send(tea.KeyMsg{Type: tea.KeyEsc})
+	if h.confirmStop || h.id != id || h.message != "" {
+		t.Fatalf("esc should keep the run and its view: %v %q %q", h.confirmStop, h.id, h.message)
+	}
+	d.key("S")
+	d.key("S")
+	if h.confirmStop || h.message != "Stopping…" {
+		t.Fatalf("the second S did not stop: %v %q", h.confirmStop, h.message)
+	}
+	// Clicking the button is the same as S.
+	d.e.history.confirmStop = false
+	d.click(d.at("[Stop]", ""))
+	if !h.confirmStop {
+		t.Fatal("clicking Stop did not ask")
+	}
+	h.confirmStop, h.message = false, "Stopping…"
+	d.send(workflowStopMsg{fleet: "alpha", name: "Review", id: id, status: "stopped"})
+	if h.message != "Run stopped" {
+		t.Fatalf("after the reply: %q", h.message)
+	}
+	d.send(workflowHistoryMsg{fleet: "alpha", name: "Review", id: id, data: []byte(`{"status":"stopped","round":1,"visits":[{"stage":"write","instance":"wf-1","status":"cancelled","round":1}]}`)})
+	if view := ansi.Strip(d.m.View()); strings.Contains(view, "[Stop]") {
+		t.Fatalf("a stopped run still offers Stop\n%s", view)
+	}
+	d.key("S")
+	if h.confirmStop {
+		t.Fatal("S asked to stop a run that is over")
+	}
+}

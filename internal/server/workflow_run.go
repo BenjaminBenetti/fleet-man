@@ -227,6 +227,65 @@ func (s *service) GetWorkflowRun(req *fleetgrpc.GetWorkflowRunRequest, stream fl
 	return nil
 }
 
+// StopWorkflowRun stops a running run. Only the run's actor writes its
+// journal, so this leaves a stop request beside it for the actor's next pass
+// (stopRequested), and waits a little for the actor to act on it.
+func (s *service) StopWorkflowRun(ctx context.Context, req *fleetgrpc.StopWorkflowRunRequest) (*fleetgrpc.StopWorkflowRunReply, error) {
+	r, err := readWorkflowRun(req.GetRunId())
+	if err != nil {
+		return nil, err
+	}
+	if req.GetFleet() != r.Fleet {
+		return nil, status.Error(codes.NotFound, "workflow run not found in fleet")
+	}
+	if r.Status != "running" {
+		return &fleetgrpc.StopWorkflowRunReply{Status: r.Status}, nil
+	}
+	if err := atomicfile.Write(workflowStopPath(r.ID), []byte("stop\n"), 0600); err != nil {
+		return nil, err
+	}
+	s.trackWorkflow(r.ID)
+	wait, cancel := context.WithTimeout(ctx, workflowStopWait)
+	defer cancel()
+	for {
+		select {
+		case <-wait.Done():
+			return &fleetgrpc.StopWorkflowRunReply{Status: "stopping"}, nil
+		case <-time.After(100 * time.Millisecond):
+		}
+		if now, err := readWorkflowRun(r.ID); err == nil && now.Status != "running" {
+			// Gone once the actor took it; left when the run ended on its own
+			// first, and its actor is done with it.
+			_ = os.Remove(workflowStopPath(r.ID))
+			return &fleetgrpc.StopWorkflowRunReply{Status: now.Status}, nil
+		}
+	}
+}
+
+// workflowStopWait is how long StopWorkflowRun waits for the run's actor.
+var workflowStopWait = 5 * time.Second
+
+// workflowStopPath is where a stop request for run id waits for its actor.
+func workflowStopPath(id string) string { return filepath.Join(workflowDir(), id+".stop") }
+
+// stopRequested applies a stop request to run r, once: a running run stops,
+// and the request goes once the journal has it.
+func stopRequested(r *workflowRun) error {
+	if _, err := os.Stat(workflowStopPath(r.ID)); err != nil {
+		return nil
+	}
+	if r.Status == "running" {
+		r.end("stopped")
+		if err := r.save(); err != nil {
+			return err
+		}
+	}
+	if err := os.Remove(workflowStopPath(r.ID)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
 func (s *service) ListWorkflowRuns(_ context.Context, req *fleetgrpc.ListWorkflowRunsRequest) (*fleetgrpc.ListWorkflowRunsReply, error) {
 	ids, err := workflowIDs()
 	if err != nil {
@@ -455,15 +514,22 @@ func (r *workflowRun) skippedStages() []string {
 }
 
 func (r *workflowRun) finish(outcome string, v *workflowVisit) {
+	r.end(outcome)
+	r.Result = v.Output
+}
+
+// end ends the run with outcome and cancels its unfinished visits. The
+// actor's next passes end their agents' sessions and destroy the run's
+// instances.
+func (r *workflowRun) end(outcome string) {
 	now := time.Now().UTC()
 	r.Finished = &now
 	r.Status = outcome
-	r.Result = v.Output
-	for _, other := range r.Visits {
-		if other.Finished == nil {
-			other.Status = "cancelled"
-			other.Finished = &now
-			other.Questions = nil
+	for _, v := range r.Visits {
+		if v.Finished == nil {
+			v.Status = "cancelled"
+			v.Finished = &now
+			v.Questions = nil
 		}
 	}
 }

@@ -1693,6 +1693,15 @@ export interface StopInstanceRequest {
   instance: string;
 }
 
+export interface StopWorkflowRunReply {
+  status: string;
+}
+
+export interface StopWorkflowRunRequest {
+  fleet: string;
+  runId: string;
+}
+
 export interface TestKubeClusterEvent {
   check?: KubeCheck;
   result?: KubeClusterStatus;
@@ -1906,6 +1915,7 @@ export interface UnaryMethods {
   StartWorkflow: { req: StartWorkflowRequest; res: StartWorkflowReply };
   ListWorkflowRuns: { req: ListWorkflowRunsRequest; res: ListWorkflowRunsReply };
   ResolveWorkflowQuestion: { req: ResolveWorkflowQuestionRequest; res: ResolveWorkflowQuestionReply };
+  StopWorkflowRun: { req: StopWorkflowRunRequest; res: StopWorkflowRunReply };
   GetAutomationStatus: { req: GetAutomationStatusRequest; res: GetAutomationStatusReply };
   ListMicSources: { req: ListMicSourcesRequest; res: ListMicSourcesReply };
   ListOutputTargets: { req: ListOutputTargetsRequest; res: ListOutputTargetsReply };

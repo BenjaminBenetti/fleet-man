@@ -62,6 +62,7 @@ const (
 	FleetService_GetWorkflowRun_FullMethodName          = "/fleetgrpc.FleetService/GetWorkflowRun"
 	FleetService_ListWorkflowRuns_FullMethodName        = "/fleetgrpc.FleetService/ListWorkflowRuns"
 	FleetService_ResolveWorkflowQuestion_FullMethodName = "/fleetgrpc.FleetService/ResolveWorkflowQuestion"
+	FleetService_StopWorkflowRun_FullMethodName         = "/fleetgrpc.FleetService/StopWorkflowRun"
 	FleetService_GetAutomationStatus_FullMethodName     = "/fleetgrpc.FleetService/GetAutomationStatus"
 	FleetService_Forward_FullMethodName                 = "/fleetgrpc.FleetService/Forward"
 	FleetService_Mic_FullMethodName                     = "/fleetgrpc.FleetService/Mic"
@@ -195,6 +196,7 @@ type FleetServiceClient interface {
 	GetWorkflowRun(ctx context.Context, in *GetWorkflowRunRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[GetWorkflowRunReply], error)
 	ListWorkflowRuns(ctx context.Context, in *ListWorkflowRunsRequest, opts ...grpc.CallOption) (*ListWorkflowRunsReply, error)
 	ResolveWorkflowQuestion(ctx context.Context, in *ResolveWorkflowQuestionRequest, opts ...grpc.CallOption) (*ResolveWorkflowQuestionReply, error)
+	StopWorkflowRun(ctx context.Context, in *StopWorkflowRunRequest, opts ...grpc.CallOption) (*StopWorkflowRunReply, error)
 	// GetAutomationStatus is the automation scheduler's view of a fleet's
 	// agents (every fleet's when fleet is empty), as Watch pushes it
 	// (Event.automation_status): which ones the login check refuses, and how
@@ -805,6 +807,16 @@ func (c *fleetServiceClient) ResolveWorkflowQuestion(ctx context.Context, in *Re
 	return out, nil
 }
 
+func (c *fleetServiceClient) StopWorkflowRun(ctx context.Context, in *StopWorkflowRunRequest, opts ...grpc.CallOption) (*StopWorkflowRunReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(StopWorkflowRunReply)
+	err := c.cc.Invoke(ctx, FleetService_StopWorkflowRun_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *fleetServiceClient) GetAutomationStatus(ctx context.Context, in *GetAutomationStatusRequest, opts ...grpc.CallOption) (*GetAutomationStatusReply, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetAutomationStatusReply)
@@ -1212,6 +1224,7 @@ type FleetServiceServer interface {
 	GetWorkflowRun(*GetWorkflowRunRequest, grpc.ServerStreamingServer[GetWorkflowRunReply]) error
 	ListWorkflowRuns(context.Context, *ListWorkflowRunsRequest) (*ListWorkflowRunsReply, error)
 	ResolveWorkflowQuestion(context.Context, *ResolveWorkflowQuestionRequest) (*ResolveWorkflowQuestionReply, error)
+	StopWorkflowRun(context.Context, *StopWorkflowRunRequest) (*StopWorkflowRunReply, error)
 	// GetAutomationStatus is the automation scheduler's view of a fleet's
 	// agents (every fleet's when fleet is empty), as Watch pushes it
 	// (Event.automation_status): which ones the login check refuses, and how
@@ -1430,6 +1443,9 @@ func (UnimplementedFleetServiceServer) ListWorkflowRuns(context.Context, *ListWo
 }
 func (UnimplementedFleetServiceServer) ResolveWorkflowQuestion(context.Context, *ResolveWorkflowQuestionRequest) (*ResolveWorkflowQuestionReply, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ResolveWorkflowQuestion not implemented")
+}
+func (UnimplementedFleetServiceServer) StopWorkflowRun(context.Context, *StopWorkflowRunRequest) (*StopWorkflowRunReply, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method StopWorkflowRun not implemented")
 }
 func (UnimplementedFleetServiceServer) GetAutomationStatus(context.Context, *GetAutomationStatusRequest) (*GetAutomationStatusReply, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GetAutomationStatus not implemented")
@@ -2208,6 +2224,24 @@ func _FleetService_ResolveWorkflowQuestion_Handler(srv interface{}, ctx context.
 	return interceptor(ctx, in, info, handler)
 }
 
+func _FleetService_StopWorkflowRun_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(StopWorkflowRunRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FleetServiceServer).StopWorkflowRun(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FleetService_StopWorkflowRun_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FleetServiceServer).StopWorkflowRun(ctx, req.(*StopWorkflowRunRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _FleetService_GetAutomationStatus_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(GetAutomationStatusRequest)
 	if err := dec(in); err != nil {
@@ -2730,6 +2764,10 @@ var FleetService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ResolveWorkflowQuestion",
 			Handler:    _FleetService_ResolveWorkflowQuestion_Handler,
+		},
+		{
+			MethodName: "StopWorkflowRun",
+			Handler:    _FleetService_StopWorkflowRun_Handler,
 		},
 		{
 			MethodName: "GetAutomationStatus",

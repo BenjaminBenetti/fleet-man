@@ -1,6 +1,6 @@
 // The runs of a workflow: what each stage got, published and decided.
 import type { IDockviewPanelProps } from "dockview-react";
-import { Bell, Hand, MemoryStick, Play, RefreshCw, RotateCcw, SquareTerminal, Workflow } from "lucide-react";
+import { Bell, Hand, MemoryStick, Play, RefreshCw, RotateCcw, Square, SquareTerminal, Workflow } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { bridge, errorText, rpc } from "../api/client";
 import type { Workflow as Definition, WorkflowRunSummary } from "../api/proto.gen";
@@ -17,7 +17,7 @@ import { Badge, Button, Callout, cx, Dot, Empty, Field, IconButton, Spinner, Tex
 import { confirm, Dialog, Loading } from "../ui/overlay";
 import { WorkflowGraph, type StageState } from "./workflowGraph";
 
-const TONE: Record<string, Tone> = { running: "info", succeeded: "success", needs_attention: "warning", failed: "danger", cancelled: "neutral", pending: "neutral", creating: "info", recovering: "warning", waiting: "neutral" };
+const TONE: Record<string, Tone> = { running: "info", succeeded: "success", needs_attention: "warning", failed: "danger", stopped: "neutral", cancelled: "neutral", pending: "neutral", creating: "info", recovering: "warning", waiting: "neutral" };
 
 const time = (iso: string | undefined) => (iso ? Date.parse(iso) || 0 : 0);
 
@@ -211,6 +211,7 @@ function RunView({ fleet, id, visible, onStatus }: { fleet: string; id: string; 
   const [run, setRun] = useState<wf.Run>();
   const [problem, setProblem] = useState("");
   const [stage, setStage] = useState<string>();
+  const [stopping, setStopping] = useState(false);
   const last = useRef("");
   const load = () =>
     bridge().call<{ run: string }>("workflow.run", { fleet, runId: id }).then(
@@ -250,6 +251,19 @@ function RunView({ fleet, id, visible, onStatus }: { fleet: string; id: string; 
   if (problem && !run) return <Callout tone="danger">{problem}</Callout>;
   if (!run || !definition) return <Loading what="Loading…" />;
   const visits = (run.visits ?? []).filter((v) => !stage || v.stage === stage);
+  const stop = async () => {
+    if (!(await confirm({ title: "Stop this run", body: "Its stages that have not finished are cancelled, their agents stop, and the run's instances are destroyed with any work in them that was not pushed.", confirm: "Stop", danger: true }))) return;
+    setStopping(true);
+    try {
+      const { status } = await rpc("StopWorkflowRun", { fleet, runId: id }, { timeoutMs: 15_000 });
+      if (status === "stopping") notify("info", "The run is stopping");
+      await load();
+    } catch (e) {
+      notify("error", errorText(e));
+    } finally {
+      setStopping(false);
+    }
+  };
   const again = async () => {
     if (!(await confirm({ title: "Run again", body: "Starts a new run of the current definition with this run's payload.", confirm: "Run" }))) return;
     try {
@@ -269,6 +283,7 @@ function RunView({ fleet, id, visible, onStatus }: { fleet: string; id: string; 
         <span className="faint">{new Date(run.started).toLocaleString()} · {duration(run.started, run.finished)}</span>
         {run.trigger && <span className="faint truncate">by {run.trigger}</span>}
         <span className="spacer" />
+        {running && <Button size="sm" variant="ghost" icon={<Square size={13} />} busy={stopping} data-stop-run onClick={() => void stop()}>Stop</Button>}
         <Button size="sm" variant="ghost" icon={<RotateCcw size={13} />} onClick={() => void again()}>Run again</Button>
         <IconButton size="sm" tip="Refresh" icon={<RefreshCw size={14} />} onClick={() => void load()} />
       </header>
