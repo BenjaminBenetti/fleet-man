@@ -454,7 +454,7 @@ export function PortsPanel() {
       {active.map(([key, list]) => {
         const r = parseRef(key);
         return (
-          <Card key={key} title={key} icon={<Network size={14} />} className={cx(key === at && "is-active")} onClick={() => key !== at && select({ kind: "instance", ...r })}>
+          <Card key={key} title={key} icon={<Network size={14} />} className={cx(key === at && "is-active")} onClick={key !== at ? () => select({ kind: "instance", ...r }) : undefined}>
             <ForwardList r={r} forwards={list} />
           </Card>
         );

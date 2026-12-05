@@ -366,7 +366,7 @@ function AgentVisit({ run, v, w }: { run: wf.Run; v: wf.Visit; w: Definition }) 
   const active = useActiveKey() === refKey({ fleet, instance: v.instance });
   const go = () => there && select({ kind: "instance", fleet, instance: v.instance });
   return (
-    <section className={cx("visit", active && "is-active")} onClick={() => !active && go()}>
+    <section className={cx("visit", active && "is-active", !active && there && "is-clickable")} onClick={() => !active && go()}>
       <div className="row">
         <Badge tone={TONE[v.status] ?? "neutral"}>{v.status}</Badge>
         {asking && <QuestionBadge />}
