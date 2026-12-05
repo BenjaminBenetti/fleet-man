@@ -2,6 +2,7 @@ package plugins
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -880,6 +881,26 @@ func TestUpdateRechecks(t *testing.T) {
 	}
 }
 
+// editReceipt changes a receipt as a hand would, through its JSON.
+func editReceipt(t *testing.T, id string, change func(map[string]any)) {
+	t.Helper()
+	var m map[string]any
+	if err := json.Unmarshal([]byte(readFile(t, receiptPath(id))), &m); err != nil {
+		t.Fatal(err)
+	}
+	change(m)
+	raw, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(receiptPath(id), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := ReadReceipt(id); !ok {
+		t.Fatalf("the receipt edited for the test does not read: %s", raw)
+	}
+}
+
 // cacheGit runs git in a registry's cache.
 func cacheGit(t *testing.T, regID string, args ...string) error {
 	t.Helper()
@@ -943,14 +964,19 @@ func TestDiscardLocalChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Version != "1.0.0" || c.Commit != first.Commit || c.Content != first.Content || c.RegistryName != "Team A" || c.Why == "" || c.Edits == "" {
+	if c.Version != "1.0.0" || c.Commit != first.Commit || c.Content != first.Content || c.RegistryName != "Team A" || c.Why == "" || c.Token == "" {
 		t.Errorf("changes: %+v", c)
 	}
 	write("index.tsx", "edited twice")
-	if _, err := r.Discard(t.Context(), Discard{Plugin: "p", Commit: c.Commit, Content: c.Content, Edits: c.Edits}); !isConflict(err) {
+	if _, err := r.Discard(t.Context(), Discard{Plugin: "p", Token: c.Token}); !isConflict(err) {
 		t.Errorf("discarded what changed after the confirmation: %v", err)
 	}
-	for _, bad := range []Discard{{Plugin: "p", Commit: c.Commit, Content: c.Content}, {Plugin: "p", Commit: v.Update.Commit, Content: v.Update.Content, Edits: c.Edits}} {
+	c2, err := r.Changes(t.Context(), "p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []Discard{{Plugin: "p"}, {Plugin: "p", Token: "made-up"}, {Plugin: "q", Token: c2.Token}, {Plugin: "p", Token: c2.Token}} {
+		// The last: its token was taken by the one for q.
 		if _, err := r.Discard(t.Context(), bad); err == nil {
 			t.Errorf("discarded with %+v", bad)
 		}
@@ -970,7 +996,7 @@ func TestDiscardLocalChanges(t *testing.T) {
 	r.Manager.mu.Lock()
 	done := make(chan error, 1)
 	go func() {
-		_, err := r.Discard(t.Context(), Discard{Plugin: "p", Commit: c.Commit, Content: c.Content, Edits: c.Edits})
+		_, err := r.Discard(t.Context(), Discard{Plugin: "p", Token: c.Token})
 		done <- err
 	}()
 	time.Sleep(300 * time.Millisecond)
@@ -993,7 +1019,7 @@ func TestDiscardLocalChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	fetches := r.fetches.Load()
-	d, err := r.Discard(t.Context(), Discard{Plugin: "p", Commit: c.Commit, Content: c.Content, Edits: c.Edits})
+	d, err := r.Discard(t.Context(), Discard{Plugin: "p", Token: c.Token})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1092,5 +1118,213 @@ func TestDiscardLocalChanges(t *testing.T) {
 	}
 	if _, err := r.Changes(t.Context(), "../p"); err == nil {
 		t.Error("took a path for an id")
+	}
+}
+
+// A discard is of what the user confirmed, or of nothing: not of the same
+// commit installed again, nor of a copy of the folder, nor of one with a link
+// in it; and what it moves to the trash must still be that, into a trash that
+// is a folder, with nothing put over a folder that appeared meanwhile.
+func TestDiscardIsOfWhatWasConfirmed(t *testing.T) {
+	gitHome(t)
+	a := newSource(t, "main")
+	a.commit(merge(map[string]string{".fleet/registry.json": registryJSON("Team A")}, plugin("p", "P", "1.0.0", 1, "v1")))
+	r := newRegistries()
+	va := add(t, r, a, "")
+	install(t, r, va, "p")
+	pdir := filepath.Join(Dir(), "p")
+	index := filepath.Join(pdir, "index.tsx")
+	edit := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(index, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	confirm := func() LocalChanges {
+		t.Helper()
+		c, err := r.Changes(t.Context(), "p")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	refused := func(what string, c LocalChanges, want string) {
+		t.Helper()
+		_, err := r.Discard(t.Context(), Discard{Plugin: "p", Token: c.Token})
+		if err == nil {
+			t.Fatalf("%s: discarded", what)
+		}
+		t.Logf("%s: %v", what, err)
+		if got := readFile(t, index); got != want {
+			t.Fatalf("%s: the folder changed: %q", what, got)
+		}
+	}
+	edit("mine")
+
+	// Installed again, of the same commit: another receipt.
+	c := confirm()
+	editReceipt(t, "p", func(m map[string]any) { m["installedAt"] = "2000-01-01T00:00:00Z" })
+	refused("another install of the same commit", c, "mine")
+
+	// A copy of the folder, of the same content, in its place.
+	c = confirm()
+	if err := os.Rename(pdir, pdir+".moved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.CopyFS(pdir, os.DirFS(pdir+".moved")); err != nil {
+		t.Fatal(err)
+	}
+	refused("a copy of the folder", c, "mine")
+	if err := os.RemoveAll(pdir + ".moved"); err != nil {
+		t.Fatal(err)
+	}
+
+	// A link in it: neither offered nor done.
+	c = confirm()
+	if err := os.Symlink(t.TempDir(), filepath.Join(pdir, "elsewhere")); err != nil {
+		t.Skip("no symlinks here")
+	}
+	if v := installed(t, r, "p"); v.Local != LocalLink || !strings.Contains(v.LocalWhy, "elsewhere is a link") {
+		t.Errorf("with a link in it: %s %q", v.Local, v.LocalWhy)
+	}
+	if _, err := r.Changes(t.Context(), "p"); !isConflict(err) {
+		t.Errorf("offered to discard a folder with a link in it: %v", err)
+	}
+	refused("a link added after the confirmation", c, "mine")
+	if err := os.Remove(filepath.Join(pdir, "elsewhere")); err != nil {
+		t.Fatal(err)
+	}
+
+	// What reached the trash changed on its way: it goes back.
+	c = confirm()
+	afterTrash = func(trash string) {
+		_ = os.WriteFile(filepath.Join(trash, "index.tsx"), []byte("changed on its way"), 0o644)
+	}
+	refused("a folder that changed in the trash", c, "changed on its way")
+	afterTrash = func(string) {}
+	if rec, _ := ReadReceipt("p"); rec.Version != "1.0.0" {
+		t.Errorf("receipt: %+v", rec)
+	}
+
+	// A folder that appeared where it was: nothing is put over it.
+	edit("mine")
+	c = confirm()
+	var moved string
+	afterTrash = func(trash string) {
+		// Empty: a rename over it would work, where renames replace one.
+		moved = trash
+		_ = os.Mkdir(pdir, 0o755)
+	}
+	_, err := r.Discard(t.Context(), Discard{Plugin: "p", Token: c.Token})
+	afterTrash = func(string) {}
+	if entries, _ := os.ReadDir(pdir); err == nil || len(entries) != 0 || readFile(t, filepath.Join(moved, "index.tsx")) != "mine" {
+		t.Fatalf("over a folder that appeared: %v, %v", err, entries)
+	}
+	if err := os.RemoveAll(pdir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(moved, pdir); err != nil {
+		t.Fatal(err)
+	}
+
+	// A trash that is a link takes nothing.
+	c = confirm()
+	trash := filepath.Join(Dir(), ".trash")
+	outside := t.TempDir()
+	if err := os.RemoveAll(trash); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, trash); err != nil {
+		t.Fatal(err)
+	}
+	refused("into a trash that is a link", c, "mine")
+	if entries, _ := os.ReadDir(outside); len(entries) != 0 {
+		t.Errorf("moved into the link's target: %v", entries)
+	}
+	if err := os.Remove(trash); err != nil {
+		t.Fatal(err)
+	}
+
+	// As confirmed, once.
+	c = confirm()
+	if _, err := r.Discard(t.Context(), Discard{Plugin: "p", Token: c.Token}); err != nil {
+		t.Fatal(err)
+	}
+	if readFile(t, index) != "v1" {
+		t.Error("not discarded")
+	}
+	edit("mine again")
+	if _, err := r.Discard(t.Context(), Discard{Plugin: "p", Token: c.Token}); !isConflict(err) {
+		t.Errorf("a confirmation used twice: %v", err)
+	}
+}
+
+// An update refused for a change the window was not told of tells it.
+func TestRefusalIsPublished(t *testing.T) {
+	gitHome(t)
+	a := newSource(t, "main")
+	a.commit(merge(map[string]string{".fleet/registry.json": registryJSON("Team A")}, plugin("p", "P", "1.0.0", 1, "v1")))
+	r := newRegistries()
+	va := add(t, r, a, "")
+	install(t, r, va, "p")
+	a.commit(plugin("p", "P", "1.1.0", 1, "v2"))
+	r.Check(t.Context())
+	v := installed(t, r, "p")
+	var last RegistrySnapshot
+	r.Changed = func(s RegistrySnapshot) { last = s }
+	if err := os.WriteFile(filepath.Join(Dir(), "p", ".env"), []byte("TOKEN=1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Update(t.Context(), "p", v.Update.Commit, v.Update.Content); !isConflict(err) {
+		t.Fatalf("updated over a hidden file: %v", err)
+	}
+	if got := last.Installed["p"]; got.Local != LocalChanged || got.LocalWhy != ".env was added" {
+		t.Errorf("told %+v", got)
+	}
+}
+
+// Whether a file runs is a change, where it can be one: of a new install, by
+// its receipt; of an old one, by the commit pinned for it.
+func TestExecutableBit(t *testing.T) {
+	if !execMatters {
+		t.Skip("no executable bit here")
+	}
+	gitHome(t)
+	a := newSource(t, "main")
+	a.commit(merge(map[string]string{".fleet/registry.json": registryJSON("Team A")}, plugin("p", "P", "1.0.0", 1, "v1"), map[string]string{".fleet/plugins/p/run.sh": "#!/bin/sh\n"}))
+	a.git("update-index", "--chmod=+x", ".fleet/plugins/p/run.sh")
+	a.git("commit", "--quiet", "-m", "runs")
+	r := newRegistries()
+	va := add(t, r, a, "")
+	rec := install(t, r, va, "p")
+	if rec.Modes["run.sh"] != "755" || rec.Modes["index.tsx"] != "644" {
+		t.Fatalf("modes %v", rec.Modes)
+	}
+	run := filepath.Join(Dir(), "p", "run.sh")
+	if st, err := os.Stat(run); err != nil || st.Mode()&0o100 == 0 {
+		t.Fatalf("installed %v: %v", st.Mode(), err)
+	}
+	if v := installed(t, r, "p"); v.Local != LocalClean {
+		t.Fatalf("as installed: %s %s", v.Local, v.LocalWhy)
+	}
+	if err := os.Chmod(run, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if v := installed(t, r, "p"); v.Local != LocalChanged || v.LocalWhy != "run.sh mode was changed" {
+		t.Errorf("made not to run: %s %q", v.Local, v.LocalWhy)
+	}
+	// A receipt of before modes: the pinned commit tells.
+	editReceipt(t, "p", func(m map[string]any) { delete(m, "modes") })
+	if old, ok := ReadReceipt("p"); !ok || old.Modes != nil {
+		t.Fatalf("the receipt without modes: %+v %v", old, ok)
+	}
+	if v := installed(t, r, "p"); v.Local != LocalChanged || v.LocalWhy != "run.sh mode was changed" {
+		t.Errorf("of an old receipt, made not to run: %s %q", v.Local, v.LocalWhy)
+	}
+	if err := os.Chmod(run, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if v := installed(t, r, "p"); v.Local != LocalClean {
+		t.Errorf("of an old receipt, as installed: %s %q", v.Local, v.LocalWhy)
 	}
 }

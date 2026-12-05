@@ -288,11 +288,16 @@ func Remove(id string) (string, error) {
 	return toTrash(id)
 }
 
-// toTrash moves a plugin's folder to the trash; of a link, only the link.
+// toTrash moves a plugin's folder to the trash; of a link, only the link. The
+// trash is the GUI's own folder: one that is a link, or not a folder, takes
+// nothing.
 func toTrash(id string) (string, error) {
 	trash := filepath.Join(Dir(), ".trash")
-	if err := os.MkdirAll(trash, 0o755); err != nil {
+	if err := os.Mkdir(trash, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
 		return "", err
+	}
+	if st, err := os.Lstat(trash); err != nil || !st.IsDir() {
+		return "", fmt.Errorf("%s is not a folder (a link?): nothing was moved to it", trash)
 	}
 	to := filepath.Join(trash, id+"-"+time.Now().Format("20060102-150405.000"))
 	return to, os.Rename(filepath.Join(Dir(), id), to)

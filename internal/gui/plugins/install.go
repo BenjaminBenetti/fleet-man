@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -45,6 +46,9 @@ type Receipt struct {
 	InstalledAt   time.Time `json:"installedAt"`
 	// Files are the sha256 of each file installed, by its path.
 	Files map[string]string `json:"files"`
+	// Modes are the Git mode of each, "644" or "755"; none in a receipt
+	// written before they were.
+	Modes map[string]string `json:"modes,omitempty"`
 	// Previous is what this replaced, kept in Trash.
 	Previous *Previous `json:"previous,omitempty"`
 }
@@ -59,21 +63,29 @@ type Previous struct {
 // ReadReceipt is where the plugin id came from; false of one not installed from
 // a registry.
 func ReadReceipt(id string) (Receipt, bool) {
+	r, _, ok := readReceipt(id)
+	return r, ok
+}
+
+// readReceipt is ReadReceipt, with a digest of the receipt as it is on disk:
+// of this install, its source and its files, and of no other.
+func readReceipt(id string) (Receipt, string, bool) {
 	if ValidID(id) != nil {
-		return Receipt{}, false
+		return Receipt{}, "", false
 	}
 	raw, err := os.ReadFile(receiptPath(id))
 	if err != nil {
-		return Receipt{}, false
+		return Receipt{}, "", false
 	}
 	var r Receipt
 	if json.Unmarshal(raw, &r) != nil || r.Plugin != id || r.Registry == "" || r.Files == nil || !objectID.MatchString(r.Commit) || r.Content == "" {
-		return Receipt{}, false
+		return Receipt{}, "", false
 	}
 	if _, err := parseSemver(r.Version); err != nil {
-		return Receipt{}, false
+		return Receipt{}, "", false
 	}
-	return r, true
+	sum := sha256.Sum256(raw)
+	return r, hex.EncodeToString(sum[:]), true
 }
 
 func readReceipts() map[string]Receipt {
@@ -122,12 +134,16 @@ func (m *Manager) prune(id string) {
 const (
 	LocalClean   = "clean"
 	LocalChanged = "changed"
+	// LocalLink is a folder that is, or has in it, a link or a special file:
+	// Fleet replaces none of it.
 	LocalLink    = "link"
 	LocalMissing = "missing"
 )
 
-// localState is whether the plugin's folder is just what was installed.
-func localState(r Receipt) (string, string) {
+// localState is whether the plugin's folder is just what was installed. It
+// looks at all of it, for a link or a special file anywhere in it is never
+// replaced, whatever else changed.
+func localState(r Receipt, modes map[string]string) (string, string) {
 	dir := filepath.Join(Dir(), r.Plugin)
 	st, err := os.Lstat(dir)
 	switch {
@@ -141,7 +157,8 @@ func localState(r Receipt) (string, string) {
 		return LocalChanged, "it is not a folder"
 	}
 	seen := map[string]bool{}
-	why := ""
+	changed, special := "", ""
+	names := 0
 	err = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -151,29 +168,32 @@ func localState(r Receipt) (string, string) {
 		}
 		rel, _ := filepath.Rel(dir, p)
 		rel = filepath.ToSlash(rel)
+		if names++; names > 2*maxSharedFiles {
+			changed = "it has too many files"
+			return fs.SkipAll
+		}
+		if why := oddEntry(rel, d.Type()); why != "" {
+			special = why
+			return fs.SkipAll
+		}
+		if changed != "" {
+			// Changed already; what is left to find is a link.
+			return nil
+		}
 		if unshared(d.Name()) {
 			// Not installed, so added here; but for what Finder leaves.
-			if d.Name() == ".DS_Store" {
-				return nil
+			if d.Name() != ".DS_Store" {
+				changed = rel + " was added"
 			}
-			why = rel + " was added"
-			return fs.SkipAll
+			return nil
 		}
 		if d.IsDir() {
 			return nil
 		}
-		if !d.Type().IsRegular() {
-			why = rel + " is not a file"
-			return fs.SkipAll
-		}
 		want, ok := r.Files[rel]
 		if !ok {
-			why = rel + " was added"
-			return fs.SkipAll
-		}
-		if len(seen) >= maxSharedFiles {
-			why = "it has too many files"
-			return fs.SkipAll
+			changed = rel + " was added"
+			return nil
 		}
 		seen[rel] = true
 		got, err := fileSum(p)
@@ -181,16 +201,28 @@ func localState(r Receipt) (string, string) {
 			return err
 		}
 		if got != want {
-			why = rel + " was changed"
-			return fs.SkipAll
+			changed = rel + " was changed"
+			return nil
+		}
+		if mode, ok := modes[rel]; ok && execMatters {
+			info, err := d.Info()
+			if err != nil {
+				return err
+			}
+			// Git keeps whether a file runs, by its owner's bit.
+			if (info.Mode()&0o100 != 0) != (mode == "755") {
+				changed = rel + " mode was changed"
+			}
 		}
 		return nil
 	})
-	if err != nil {
+	switch {
+	case special != "":
+		return LocalLink, special
+	case err != nil:
 		return LocalChanged, err.Error()
-	}
-	if why != "" {
-		return LocalChanged, why
+	case changed != "":
+		return LocalChanged, changed
 	}
 	for rel := range r.Files {
 		if !seen[rel] {
@@ -198,6 +230,62 @@ func localState(r Receipt) (string, string) {
 		}
 	}
 	return LocalClean, ""
+}
+
+// execMatters is that a file's executable bit is the user's to change: not
+// on Windows, which has none.
+var execMatters = runtime.GOOS != "windows"
+
+// localState is localState of the modes rec installed its files with.
+func (r *Registries) localState(ctx context.Context, rec Receipt) (string, string) {
+	return localState(rec, r.modesOf(ctx, rec))
+}
+
+// modesOf is the Git mode of each file rec installed: of its receipt; or, of
+// one written before receipts had them, of the commit pinned for it in its
+// registry's cache; nil when neither is there to tell.
+func (r *Registries) modesOf(ctx context.Context, rec Receipt) map[string]string {
+	if rec.Modes != nil {
+		return rec.Modes
+	}
+	key := rec.Plugin + "@" + rec.Commit + ":" + rec.Content
+	r.mu.Lock()
+	m, ok := r.modes[key]
+	r.mu.Unlock()
+	if ok {
+		return m
+	}
+	reg, err := r.find(rec.Registry)
+	if err != nil || !sameSource(rec, reg) {
+		return nil
+	}
+	e, err := r.installedEntry(ctx, reg, rec)
+	if err != nil {
+		return nil
+	}
+	m = map[string]string{}
+	for _, f := range e.files {
+		m[pathOf(e.ID, f)] = fileMode(f.Mode)
+	}
+	r.mu.Lock()
+	if r.modes == nil {
+		r.modes = map[string]map[string]string{}
+	}
+	r.modes[key] = m
+	r.mu.Unlock()
+	return m
+}
+
+// oddEntry is why an entry of a plugin's folder is neither a folder nor a
+// plain file, "" if it is one.
+func oddEntry(rel string, t fs.FileMode) string {
+	switch {
+	case t.IsDir(), t.IsRegular():
+		return ""
+	case t&fs.ModeSymlink != 0:
+		return rel + " is a link"
+	}
+	return rel + " is not a file or folder"
 }
 
 func fileSum(p string) (string, error) {
@@ -277,9 +365,16 @@ func (r *Registries) Install(ctx context.Context, in Install) (Receipt, error) {
 
 // Update replaces a plugin installed from a registry with the version of it
 // that was found, of the registry it came from and no other.
-func (r *Registries) Update(ctx context.Context, id, commit, content string) (Receipt, error) {
+func (r *Registries) Update(ctx context.Context, id, commit, content string) (_ Receipt, err error) {
 	r.ops.Lock()
 	defer r.ops.Unlock()
+	// A refusal may be of a change the window was not told of: a hidden file
+	// is not watched. It is told now, so that it shows what to do instead.
+	defer func() {
+		if err != nil {
+			r.Publish()
+		}
+	}()
 	if err := ValidID(id); err != nil {
 		return Receipt{}, err
 	}
@@ -291,7 +386,7 @@ func (r *Registries) Update(ctx context.Context, id, commit, content string) (Re
 	if err != nil || !sameSource(old, reg) {
 		return Receipt{}, &Conflict{Why: removedSource(old)}
 	}
-	if state, why := localState(old); state != LocalClean {
+	if state, why := r.localState(ctx, old); state != LocalClean {
 		return Receipt{}, &Conflict{Why: localChanges(id, why)}
 	}
 	rec, err := r.put(ctx, reg, id, commit, content, &old)
@@ -358,7 +453,7 @@ func (r *Registries) put(ctx context.Context, reg Registry, id, commit, content 
 	}
 	defer os.RemoveAll(stage)
 	staged := filepath.Join(stage, id)
-	sums, err := unpackEntry(ctx, g, e, staged)
+	sums, modes, err := unpackEntry(ctx, g, e, staged)
 	if err != nil {
 		return Receipt{}, fmt.Errorf("%s: %w", id, err)
 	}
@@ -377,7 +472,7 @@ func (r *Registries) put(ctx context.Context, reg Registry, id, commit, content 
 	rec := Receipt{
 		Plugin: id, Registry: reg.ID, URL: reg.URL, Branch: reg.Branch, RegistryName: firstNonEmpty(cat.Name, reg.Name, reg.URL),
 		TrackedBranch: branch, Commit: commit, Tree: e.Tree, Content: e.Content, Version: e.Version, API: e.API,
-		InstalledAt: time.Now().UTC(), Files: sums,
+		InstalledAt: time.Now().UTC(), Files: sums, Modes: modes,
 	}
 	if old != nil {
 		rec.Previous = &Previous{Version: old.Version, Commit: old.Commit}
@@ -392,7 +487,7 @@ func (r *Registries) put(ctx context.Context, reg Registry, id, commit, content 
 		if !ok || cur.Commit != old.Commit || cur.Content != old.Content || !sameSource(cur, reg) {
 			return &Conflict{Why: fmt.Sprintf("%s changed during the update: try again", id)}
 		}
-		if state, why := localState(cur); state != LocalClean {
+		if state, why := r.localState(ctx, cur); state != LocalClean {
 			return &Conflict{Why: localChanges(id, why)}
 		}
 		return nil
@@ -403,7 +498,7 @@ func (r *Registries) put(ctx context.Context, reg Registry, id, commit, content 
 		}
 		return rec
 	}
-	if _, err := r.Manager.swap(id, staged, old != nil, still, note); err != nil {
+	if _, err := r.Manager.swap(swapPlan{id: id, staged: staged, replace: old != nil, still: still, note: note}); err != nil {
 		return Receipt{}, err
 	}
 	// Kept in the cache for as long as it is installed: discarding local
@@ -425,12 +520,13 @@ func firstNonEmpty(list ...string) string {
 }
 
 // unpackEntry writes a registry plugin's files to a folder, and answers with
-// the sha256 of each.
-func unpackEntry(ctx context.Context, g gitRepo, e *Entry, to string) (map[string]string, error) {
+// the sha256 and the Git mode of each.
+func unpackEntry(ctx context.Context, g gitRepo, e *Entry, to string) (map[string]string, map[string]string, error) {
 	if e.Files > maxSharedFiles || e.Size > maxShared {
-		return nil, tooMuch()
+		return nil, nil, tooMuch()
 	}
 	sums := map[string]string{}
+	modes := map[string]string{}
 	left := int64(maxShared)
 	err := g.readBlobs(ctx, e.files, func(f treeEntry, r io.Reader) error {
 		rel := pathOf(e.ID, f)
@@ -448,6 +544,7 @@ func unpackEntry(ctx context.Context, g gitRepo, e *Entry, to string) (map[strin
 		if fileMode(f.Mode) == "755" {
 			mode = 0o755
 		}
+		modes[rel] = fileMode(f.Mode)
 		w, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
 		if err != nil {
 			return err
@@ -464,51 +561,82 @@ func unpackEntry(ctx context.Context, g gitRepo, e *Entry, to string) (map[strin
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if sums[ManifestName] == "" {
-		return nil, fmt.Errorf("it has no %s", ManifestName)
+		return nil, nil, fmt.Errorf("it has no %s", ManifestName)
 	}
-	return sums, nil
+	return sums, modes, nil
 }
 
-// swap puts a staged plugin where it belongs, unseen by a look, with the
-// receipt note gives; the folder it replaces, which still must hold, goes to
-// the trash, which note is told of and swap answers. If any of it fails, all
-// of it is undone.
-func (m *Manager) swap(id, staged string, replace bool, still func() error, note func(trash string) Receipt) (string, error) {
+// swapPlan is how swap puts a staged plugin in place: still must hold before
+// anything moves; moved, if any, of the folder replaced once it is in the
+// trash; note gives the receipt, told where that folder went.
+type swapPlan struct {
+	id, staged string
+	replace    bool
+	still      func() error
+	moved      func(trash string) error
+	note       func(trash string) Receipt
+}
+
+// afterTrash runs once a replaced folder is in the trash: for tests.
+var afterTrash = func(string) {}
+
+// swap puts a staged plugin where it belongs, unseen by a look, with its
+// receipt; the folder it replaces goes to the trash, and the trash folder is
+// answered. If any of it fails, all of it is undone; and nothing is put where
+// something appeared meanwhile.
+func (m *Manager) swap(p swapPlan) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if err := still(); err != nil {
+	if err := p.still(); err != nil {
 		return "", err
 	}
+	id := p.id
 	dir := filepath.Join(Dir(), id)
 	old := ""
 	if _, err := os.Lstat(dir); err == nil {
-		if !replace {
+		if !p.replace {
 			return "", &Conflict{Why: fmt.Sprintf("a plugin %s appeared meanwhile", id)}
 		}
 		if old, err = toTrash(id); err != nil {
 			return "", err
 		}
-	} else if replace {
+		afterTrash(old)
+	} else if p.replace {
 		return "", &Conflict{Why: fmt.Sprintf("%s is gone meanwhile", id)}
 	}
 	restore := func() error {
 		if old == "" {
 			return nil
 		}
+		if _, err := os.Lstat(dir); !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("%s appeared meanwhile, so the folder it replaced stays in %s", id, old)
+		}
 		if err := os.Rename(old, dir); err != nil {
 			return fmt.Errorf("the plugin it replaced is in %s: %w", old, err)
 		}
 		return nil
 	}
-	if err := os.Rename(staged, dir); err != nil {
+	if p.moved != nil && old != "" {
+		if err := p.moved(old); err != nil {
+			return "", errors.Join(err, restore())
+		}
+	}
+	if _, err := os.Lstat(dir); !errors.Is(err, fs.ErrNotExist) {
+		err := &Conflict{Why: fmt.Sprintf("a folder %s appeared meanwhile: nothing was put in its place", id)}
+		if old != "" {
+			return "", fmt.Errorf("%w; the folder it replaced is in %s", err, old)
+		}
+		return "", err
+	}
+	if err := os.Rename(p.staged, dir); err != nil {
 		return "", errors.Join(err, restore())
 	}
-	if err := writeReceipt(note(old)); err != nil {
+	if err := writeReceipt(p.note(old)); err != nil {
 		// Back to the stage, which goes; and the old one back in place.
-		if undo := os.Rename(dir, staged); undo != nil {
+		if undo := os.Rename(dir, p.staged); undo != nil {
 			return "", errors.Join(err, undo)
 		}
 		return "", errors.Join(fmt.Errorf("could not note where %s came from: %w", id, err), restore())

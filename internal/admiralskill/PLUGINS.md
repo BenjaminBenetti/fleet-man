@@ -136,11 +136,13 @@ registry a plugin came from, and a registry that cannot be reached is shown as
 such, not as up to date. An update is one click, *Update to …* on the plugin's
 row, and only ever of the plugin's own registry: never of another with a plugin
 of the same id, nor of one that was removed or added again with another address.
-One the user changed, added a file to (a hidden one too), or made a link, is not
-replaced. Its row offers *Discard local changes* instead, after asking: that puts
-back exactly the version that was installed, from fleet's copy of its registry
-(never a newer one), and moves the changed folder to `.trash`; then it can be
-updated. An update or a discard keeps what the plugin keeps (`.data`) and moves
+One the user changed (a file's content, or on macOS and Linux whether it runs),
+added a file to (a hidden one too), or put a link or special file in, is not
+replaced. Its row offers *Discard local changes* instead, after asking, even with
+its `plugin.json` gone: that puts back exactly the version that was installed,
+from fleet's copy of its registry (never a newer one), and moves the changed
+folder to `.trash`; then it can be updated. A folder with a link or special file
+in it is never discarded: fix it by hand. An update or a discard keeps what the plugin keeps (`.data`) and moves
 the folder it replaces to `.trash`. To go back to a version before, delete the plugin and move its
 folder from `.trash` back to `~/.fleet/plugins/<id>`: it is a local plugin then.
 Removing a registry leaves its plugins installed, without updates. Deleting a

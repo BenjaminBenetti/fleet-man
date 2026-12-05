@@ -411,6 +411,10 @@ type Registries struct {
 	flights  map[string]*flight
 	failed   map[string]failure
 	catalogs map[string]*Catalog
+	// modes are of the files of installs whose receipts do not say.
+	modes map[string]map[string]string
+	// confirms are the discards a user is being asked to confirm.
+	confirms map[string]confirmation
 	checking bool
 	kicks    chan struct{}
 	// ops serializes what changes the plugins folder.

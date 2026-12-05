@@ -89,7 +89,7 @@ export const EMPTY: RegistrySnapshot = { registries: [], installed: {}, checking
 
 export const shortCommit = (c: string | undefined): string => (c ?? "").slice(0, 12);
 
-/** What discarding a plugin's local changes would put back; edits binds the confirmation. */
+/** What discarding a plugin's local changes would put back; token names it for the discard, once. */
 export interface LocalChanges {
   plugin: string;
   registryName: string;
@@ -98,7 +98,7 @@ export interface LocalChanges {
   commit: string;
   content: string;
   why: string;
-  edits: string;
+  token: string;
 }
 
 /** Where an installed plugin came from. */
@@ -128,7 +128,7 @@ export function updateView(v: InstalledView, checking: boolean): UpdateView {
   const there = u.state !== "removed";
   const edited = v.local !== "clean";
   const canDiscard = v.local === "changed" && there;
-  const why = v.local === "link" ? "Its folder is a link: Fleet does not replace it." : edited ? `Edited here: ${v.localWhy || "files changed"}.` : undefined;
+  const why = v.local === "link" ? `Fleet does not replace it: ${v.localWhy || "it has a link"}.` : edited ? `Edited here: ${v.localWhy || "files changed"}.` : undefined;
   const base = { canDiscard, update: "none" as const };
   if (u.state === "available") {
     const text = `Update available ${v.version} → ${u.version}`;
@@ -195,6 +195,17 @@ export function addressProblem(url: string): string {
   if (/^http:\/\//.test(u)) return "Use https://";
   if (/^(https|ssh|file):\/\//.test(u) || /^([\w.-]+@)?[\w.-]+:[^:]/.test(u)) return "";
   return "Use https://, ssh://, user@host:path or file:///path";
+}
+
+/**
+ * Plugins installed from a registry whose folder is there, changed, but that
+ * are not listed as plugins (their plugin.json is gone): Settings → Plugins
+ * still shows them, to discard the changes.
+ */
+export function unlisted(installed: Record<string, InstalledView>, listed: ReadonlySet<string>): InstalledView[] {
+  return Object.values(installed)
+    .filter((v) => !listed.has(v.plugin) && v.local === "changed")
+    .sort((a, b) => a.plugin.localeCompare(b.plugin));
 }
 
 /** Whether a registry's plugin matches a search: by name, id, description or author, ignoring case. */

@@ -161,7 +161,7 @@ func (r *Registries) Snapshot(ctx context.Context) RegistrySnapshot {
 	sort.SliceStable(snap.Registries, func(i, j int) bool { return snap.Registries[i].AddedAt.Before(snap.Registries[j].AddedAt) })
 	for id, rec := range readReceipts() {
 		v := InstalledView{Receipt: rec}
-		v.Local, v.LocalWhy = localState(rec)
+		v.Local, v.LocalWhy = r.localState(ctx, rec)
 		if v.Local == LocalMissing {
 			// What is left of a plugin removed by hand: a plugin of that id
 			// made later is the user's own.
@@ -169,7 +169,7 @@ func (r *Registries) Snapshot(ctx context.Context) RegistrySnapshot {
 			continue
 		}
 		// The window has no use for each file's digest.
-		v.Files = nil
+		v.Files, v.Modes = nil, nil
 		reg, ok := byID[rec.Registry]
 		if !ok || !sameSource(rec, reg) {
 			v.Update = UpdateStatus{State: UpdateRemoved}

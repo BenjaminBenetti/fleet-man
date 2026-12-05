@@ -10,12 +10,13 @@ import { Icon } from "../plugin/icon";
 import { openPane } from "../plugin/open";
 import { problemLine, problemText, reloadPlugin, turnPlugin, usePlugins, without, type PaneSpec, type PluginInfo } from "../plugin/store";
 import { useData } from "../store/data";
-import { checkForUpdates, loadRegistries } from "../store/registries";
+import { unlisted } from "../lib/registries";
+import { checkForUpdates, loadRegistries, useRegistries } from "../store/registries";
 import { attempt, notify, setPrefs, ui, usePref, useUI } from "../store/ui";
 import { Badge, Button, Empty, IconButton, Toggle } from "../ui/basic";
 import { confirm, Loading, openMenu } from "../ui/overlay";
 import { Section } from "./fleet";
-import { PluginOrigin, showRegistry } from "./registries";
+import { PluginOrigin, showRegistry, UnlistedRow } from "./registries";
 
 async function remove(p: PluginInfo): Promise<void> {
   if (!(await confirm({ title: `Delete ${p.name}`, body: `Delete the plugin ${p.id}? Its folder moves to ${p.dir.slice(0, -p.id.length)}.trash.`, confirm: "Delete", danger: true }))) return;
@@ -29,6 +30,8 @@ export function PluginsPage() {
   const agent = useData((s) => s.app?.agent);
   const home = useData((s) => s.app?.home);
   const { ready, dir, list, problem } = usePlugins();
+  const fromRegistries = useRegistries((s) => s.snap.installed);
+  const others = unlisted(fromRegistries, new Set(list.map((p) => p.id)));
   // Opening the page looks for updates of what came from registries, in the
   // background: once each time, however recent the last look was.
   useEffect(() => {
@@ -51,20 +54,21 @@ export function PluginsPage() {
       {problem && <p className="tone-text-danger selectable">{problem}</p>}
       {!ready ? (
         <Loading what="plugins" />
-      ) : list.length === 0 ? (
+      ) : list.length + others.length === 0 ? (
         <div className="section-body">
           <Empty icon={<Puzzle size={22} />} title="No plugins yet">
             Create pane starts your coding agent, which asks what you want to see and builds it.
           </Empty>
         </div>
       ) : (
-        <Section id="plugins" title={`Installed (${list.length})`} actions={
+        <Section id="plugins" title={`Installed (${list.length + others.length})`} actions={
           <>
             <Button size="sm" variant="ghost" icon={<Download size={13} />} onClick={() => void exportPlugins(list)}>Export all…</Button>
             <Button size="sm" variant="ghost" icon={<FolderOpen size={13} />} onClick={() => void host.openFolder(dir)}>Open folder</Button>
           </>
         }>
           {list.map((p) => <PluginRow key={p.id} p={p} agent={!!agent} />)}
+          {others.map((v) => <UnlistedRow key={v.plugin} v={v} />)}
         </Section>
       )}
     </>

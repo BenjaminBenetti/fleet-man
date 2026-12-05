@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addressProblem, entryView, matchesEntry, originOf, updateView, type InstalledView, type RegistryEntry, type RegistrySnapshot, type RegistryView } from "./registries";
+import { addressProblem, entryView, matchesEntry, originOf, unlisted, updateView, type InstalledView, type RegistryEntry, type RegistrySnapshot, type RegistryView } from "./registries";
 
 const regA: RegistryView = { id: "aaa", url: "https://example.com/a.git", name: "Team", addedAt: "", fetching: false, plugins: [] };
 const regB: RegistryView = { ...regA, id: "bbb", url: "https://example.com/b.git" };
@@ -26,7 +26,9 @@ describe("update", () => {
     expect(edited).toMatchObject({ update: "blocked", canDiscard: true });
     expect(edited.detail).toContain("index.tsx was changed");
     expect(edited.detail).toContain("Discard local changes");
-    expect(updateView(installed({ local: "link", update: { state: "available", version: "1.1.0" } }), false)).toMatchObject({ update: "blocked", canDiscard: false });
+    const link = updateView(installed({ local: "link", localWhy: "lib is a link", update: { state: "available", version: "1.1.0" } }), false);
+    expect(link).toMatchObject({ update: "blocked", canDiscard: false });
+    expect(link.detail).toBe("Fleet does not replace it: lib is a link.");
   });
   it("offers to discard local changes even without an update, but not of a removed registry", () => {
     expect(updateView(installed({ local: "changed", localWhy: "x was added" }), false)).toMatchObject({ text: "Local changes", canDiscard: true, update: "none" });
@@ -82,5 +84,12 @@ describe("search", () => {
   it("matches name, id, description and author, ignoring case and spaces", () => {
     for (const q of ["", "  ", "deploy", "BOARD", "deploy-board", "release", "platform team", " Deploy  status "]) expect(matchesEntry(e, q)).toBe(true);
     for (const q of ["hello", "deploy hello", "teams"]) expect(matchesEntry(e, q)).toBe(false);
+  });
+});
+
+describe("unlisted", () => {
+  it("shows a changed registry plugin the scan no longer lists, and nothing else", () => {
+    const all = { gone: installed({ plugin: "gone", local: "changed", localWhy: "plugin.json was removed" }), fine: installed({ plugin: "fine" }), linked: installed({ plugin: "linked", local: "link" }), shown: installed({ plugin: "shown", local: "changed" }) };
+    expect(unlisted(all, new Set(["shown"])).map((v) => v.plugin)).toEqual(["gone"]);
   });
 });

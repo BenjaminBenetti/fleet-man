@@ -305,7 +305,7 @@ export async function updatePlugin(v: InstalledView, name: string): Promise<void
 export async function discardChanges(v: InstalledView, name: string): Promise<void> {
   const c = await attempt(() => bridge().call<LocalChanges>("registries.changes", { plugin: v.plugin }), `Cannot discard changes to ${name}: `);
   if (!c || !(await confirmDiscard(c, name))) return;
-  const done = await attempt(() => bridge().call<{ version: string }>("registries.discard", { plugin: c.plugin, commit: c.commit, content: c.content, edits: c.edits }), `Could not discard changes to ${name}: `);
+  const done = await attempt(() => bridge().call<{ version: string }>("registries.discard", { plugin: c.plugin, token: c.token }), `Could not discard changes to ${name}: `);
   if (done) notify("success", `Restored ${name} ${done.version}. The edited copy is in .trash.`);
 }
 
@@ -340,6 +340,24 @@ function confirmDiscard(c: LocalChanges, name: string): Promise<boolean> {
 }
 
 // ---- on Settings → Plugins ---------------------------------------------------------------
+
+/** A plugin of a registry that is not listed as a plugin, as its plugin.json is gone: no panes, no switch, just its changes to discard. */
+export function UnlistedRow({ v }: { v: InstalledView }) {
+  return (
+    <div className="plugin-row">
+      <div className="plugin-icon"><Puzzle size={17} /></div>
+      <div className="grow">
+        <div className="setting-label">
+          {v.plugin}
+          <span className="faint">{v.version}</span>
+          <Badge tone="danger">not loaded</Badge>
+        </div>
+        <p className="field-hint">Fleet cannot load it as it is.</p>
+        <PluginOrigin id={v.plugin} name={v.plugin} />
+      </div>
+    </div>
+  );
+}
 
 /** Where an installed plugin came from, its update, and its local changes. */
 export function PluginOrigin({ id, name }: { id: string; name: string }) {

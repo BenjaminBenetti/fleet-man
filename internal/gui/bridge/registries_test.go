@@ -138,14 +138,14 @@ func TestRegistryMethods(t *testing.T) {
 		t.Fatal(werr)
 	}
 	var ch plugins.LocalChanges
-	if err := json.Unmarshal(raw, &ch); err != nil || ch.Version != "1.1.0" || ch.Edits == "" {
+	if err := json.Unmarshal(raw, &ch); err != nil || ch.Version != "1.1.0" || ch.Token == "" {
 		t.Fatalf("changes %s: %v", raw, err)
 	}
-	discard := map[string]any{"plugin": "hello", "commit": ch.Commit, "content": ch.Content, "edits": "stale"}
+	discard := map[string]any{"plugin": "hello", "token": "made-up"}
 	if _, werr := c.call("registries.discard", discard); werr == nil {
 		t.Error("discarded what was not confirmed")
 	}
-	discard["edits"] = ch.Edits
+	discard["token"] = ch.Token
 	if _, werr := c.call("registries.discard", discard); werr != nil {
 		t.Fatal(werr)
 	}

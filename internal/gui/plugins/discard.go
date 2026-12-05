@@ -2,6 +2,7 @@ package plugins
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 // A plugin installed from a registry and then changed by hand is not updated:
@@ -18,10 +20,15 @@ import (
 // was installed, of the commit its receipt names, from the registry's cache;
 // the changed folder goes to the trash, and the plugin's data, which is not in
 // its folder, stays. It installs nothing newer: that is an update, after.
+//
+// The user confirms what Changes found, and Discard does just that or
+// nothing: the same receipt, byte for byte (its source and this install of
+// it), the very folder (os.SameFile), and what is in it. Changes keeps these
+// under a token, which a discard takes once; a folder with a link or a special
+// file in it is never discarded.
 
 // LocalChanges is a plugin whose folder is not as it was installed, and what
-// discarding its changes would put back. Edits is a digest of the folder as it
-// is, which the discard must find unchanged: what the user confirmed.
+// discarding its changes would put back. Token names this, for Discard.
 type LocalChanges struct {
 	Plugin       string `json:"plugin"`
 	RegistryName string `json:"registryName"`
@@ -31,15 +38,13 @@ type LocalChanges struct {
 	Content      string `json:"content"`
 	// Why is the first change found, as the Plugins page tells it.
 	Why   string `json:"why"`
-	Edits string `json:"edits"`
+	Token string `json:"token"`
 }
 
-// Discard asks to discard a plugin's local changes, as they were confirmed.
+// Discard asks to discard a plugin's local changes, as Changes told of them.
 type Discard struct {
-	Plugin  string `json:"plugin"`
-	Commit  string `json:"commit"`
-	Content string `json:"content"`
-	Edits   string `json:"edits"`
+	Plugin string `json:"plugin"`
+	Token  string `json:"token"`
 }
 
 // Discarded is a plugin put back as it was installed; Trash has the folder
@@ -50,48 +55,96 @@ type Discarded struct {
 	Trash   string `json:"trash"`
 }
 
+// confirmation is what a user was asked to confirm the discard of.
+type confirmation struct {
+	plugin  string
+	receipt string
+	dir     fs.FileInfo
+	edits   string
+	at      time.Time
+}
+
+// confirmFor is how long a confirmation may take; confirmsKept, how many are
+// kept at once.
+const (
+	confirmFor   = 15 * time.Minute
+	confirmsKept = 32
+)
+
+func (r *Registries) remember(c confirmation) (string, error) {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	token := hex.EncodeToString(b)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.confirms == nil {
+		r.confirms = map[string]confirmation{}
+	}
+	oldest := ""
+	for k, v := range r.confirms {
+		if time.Since(v.at) > confirmFor {
+			delete(r.confirms, k)
+		} else if oldest == "" || v.at.Before(r.confirms[oldest].at) {
+			oldest = k
+		}
+	}
+	if len(r.confirms) >= confirmsKept {
+		delete(r.confirms, oldest)
+	}
+	r.confirms[token] = c
+	return token, nil
+}
+
+// take is the confirmation of token, once.
+func (r *Registries) take(token string) (confirmation, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	c, ok := r.confirms[token]
+	delete(r.confirms, token)
+	return c, ok && time.Since(c.at) <= confirmFor
+}
+
 // Changes is what discarding a plugin's local changes would do, or why it
 // cannot: it is of a registry that is still the user's, which has its version
 // in its cache, and its folder is one of plain files and folders that changed.
 func (r *Registries) Changes(ctx context.Context, id string) (LocalChanges, error) {
-	c, _, _, err := r.changes(ctx, id)
-	return c, err
-}
-
-func (r *Registries) changes(ctx context.Context, id string) (LocalChanges, Receipt, *Entry, error) {
 	if err := ValidID(id); err != nil {
-		return LocalChanges{}, Receipt{}, nil, err
+		return LocalChanges{}, err
 	}
-	rec, ok := ReadReceipt(id)
+	rec, sum, ok := readReceipt(id)
 	if !ok {
-		return LocalChanges{}, Receipt{}, nil, &Conflict{Why: fmt.Sprintf("%s is not from a registry", id)}
+		return LocalChanges{}, &Conflict{Why: fmt.Sprintf("%s is not from a registry", id)}
 	}
 	reg, err := r.find(rec.Registry)
 	if err != nil || !sameSource(rec, reg) {
-		return LocalChanges{}, Receipt{}, nil, &Conflict{Why: removedSource(rec) + ": its installed version cannot be restored"}
+		return LocalChanges{}, &Conflict{Why: removedSource(rec) + ": its installed version cannot be restored"}
 	}
-	state, why := localState(rec)
+	state, why := r.localState(ctx, rec)
 	switch state {
 	case LocalClean:
-		return LocalChanges{}, Receipt{}, nil, &Conflict{Why: fmt.Sprintf("%s has no local changes", id)}
+		return LocalChanges{}, &Conflict{Why: fmt.Sprintf("%s has no local changes", id)}
 	case LocalLink:
-		return LocalChanges{}, Receipt{}, nil, &Conflict{Why: fmt.Sprintf("%s: its folder is a link, which Fleet does not replace", id)}
+		return LocalChanges{}, &Conflict{Why: fmt.Sprintf("%s: %s, which Fleet does not replace", id, why)}
 	case LocalMissing:
-		return LocalChanges{}, Receipt{}, nil, &Conflict{Why: fmt.Sprintf("%s is gone", id)}
+		return LocalChanges{}, &Conflict{Why: fmt.Sprintf("%s is gone", id)}
 	}
-	edits, err := folderDigest(filepath.Join(Dir(), id))
+	dir, edits, err := folderState(filepath.Join(Dir(), id))
 	if err != nil {
-		return LocalChanges{}, Receipt{}, nil, fmt.Errorf("%s: %w", id, err)
+		return LocalChanges{}, fmt.Errorf("%s: %w", id, err)
 	}
-	e, err := r.installedEntry(ctx, reg, rec)
+	if _, err := r.installedEntry(ctx, reg, rec); err != nil {
+		return LocalChanges{}, err
+	}
+	token, err := r.remember(confirmation{plugin: id, receipt: sum, dir: dir, edits: edits, at: time.Now()})
 	if err != nil {
-		return LocalChanges{}, Receipt{}, nil, err
+		return LocalChanges{}, err
 	}
-	c := LocalChanges{
+	return LocalChanges{
 		Plugin: id, RegistryName: rec.RegistryName, URL: rec.URL, Version: rec.Version,
-		Commit: rec.Commit, Content: rec.Content, Why: why, Edits: edits,
-	}
-	return c, rec, e, nil
+		Commit: rec.Commit, Content: rec.Content, Why: why, Token: token,
+	}, nil
 }
 
 // installedEntry is the registry's plugin as rec installed it, from the cache:
@@ -109,28 +162,54 @@ func (r *Registries) installedEntry(ctx context.Context, reg Registry, rec Recei
 	return e, nil
 }
 
-// Discard puts a plugin back as it was installed, if its folder is as it was
+// Discard puts a plugin back as it was installed, if it is just as it was
 // when the user confirmed it.
-func (r *Registries) Discard(ctx context.Context, in Discard) (Discarded, error) {
+func (r *Registries) Discard(ctx context.Context, in Discard) (_ Discarded, err error) {
 	r.ops.Lock()
 	defer r.ops.Unlock()
-	cur, rec, e, err := r.changes(ctx, in.Plugin)
+	// What a refusal found, the window shows.
+	defer func() {
+		if err != nil {
+			r.Publish()
+		}
+	}()
+	id := in.Plugin
+	c, ok := r.take(in.Token)
+	if !ok || c.plugin != id {
+		return Discarded{}, &Conflict{Why: fmt.Sprintf("the confirmation to discard changes to %s expired: try again", id)}
+	}
+	stale := &Conflict{Why: fmt.Sprintf("%s changed since you confirmed: look again", id)}
+	// The receipt, the folder and what is in it are as confirmed: at path, the
+	// plugin's folder or where it was moved to.
+	check := func(path string) (Receipt, Registry, error) {
+		rec, sum, ok := readReceipt(id)
+		if !ok || sum != c.receipt {
+			return Receipt{}, Registry{}, stale
+		}
+		reg, err := r.find(rec.Registry)
+		if err != nil || !sameSource(rec, reg) {
+			return Receipt{}, Registry{}, stale
+		}
+		dir, edits, err := folderState(path)
+		if err != nil {
+			return Receipt{}, Registry{}, fmt.Errorf("%s: %w", id, err)
+		}
+		if !os.SameFile(dir, c.dir) || edits != c.edits {
+			return Receipt{}, Registry{}, stale
+		}
+		return rec, reg, nil
+	}
+	here := filepath.Join(Dir(), id)
+	rec, reg, err := check(here)
 	if err != nil {
 		return Discarded{}, err
 	}
-	id := in.Plugin
-	if cur.Commit != in.Commit || cur.Content != in.Content || in.Edits == "" || cur.Edits != in.Edits {
-		return Discarded{}, &Conflict{Why: fmt.Sprintf("%s changed since you confirmed: look again", id)}
-	}
-	reg, err := r.find(rec.Registry)
+	e, err := r.installedEntry(ctx, reg, rec)
 	if err != nil {
 		return Discarded{}, err
 	}
 	g, err := r.repo(reg)
 	if err != nil {
-		return Discarded{}, err
-	}
-	if err := os.MkdirAll(Dir(), 0o755); err != nil {
 		return Discarded{}, err
 	}
 	stage, err := os.MkdirTemp(Dir(), ".registry-")
@@ -139,29 +218,20 @@ func (r *Registries) Discard(ctx context.Context, in Discard) (Discarded, error)
 	}
 	defer os.RemoveAll(stage)
 	staged := filepath.Join(stage, id)
-	sums, err := unpackEntry(ctx, g, e, staged)
+	sums, _, err := unpackEntry(ctx, g, e, staged)
 	if err != nil {
 		return Discarded{}, fmt.Errorf("%s: %w", id, err)
 	}
 	if !maps.Equal(sums, rec.Files) {
 		return Discarded{}, fmt.Errorf("%s: what was restored is not what was installed", id)
 	}
-	// What the user confirmed may have changed meanwhile.
-	still := func() error {
-		now, ok := ReadReceipt(id)
-		if !ok || now.Commit != rec.Commit || now.Content != rec.Content || !sameSource(now, reg) {
-			return &Conflict{Why: fmt.Sprintf("%s changed since you confirmed: look again", id)}
-		}
-		edits, err := folderDigest(filepath.Join(Dir(), id))
-		if err != nil {
-			return fmt.Errorf("%s: %w", id, err)
-		}
-		if edits != in.Edits {
-			return &Conflict{Why: fmt.Sprintf("%s changed since you confirmed: look again", id)}
-		}
-		return nil
-	}
-	trash, err := r.Manager.swap(id, staged, true, still, func(string) Receipt { return rec })
+	trash, err := r.Manager.swap(swapPlan{
+		id: id, staged: staged, replace: true,
+		still: func() error { _, _, err := check(here); return err },
+		// What went to the trash is what was confirmed, or it goes back.
+		moved: func(trash string) error { _, _, err := check(trash); return err },
+		note:  func(string) Receipt { return rec },
+	})
 	if err != nil {
 		return Discarded{}, err
 	}
@@ -173,16 +243,17 @@ func (r *Registries) Discard(ctx context.Context, in Discard) (Discarded, error)
 	return Discarded{Plugin: id, Version: rec.Version, Trash: trash}, nil
 }
 
-// folderDigest is of a plugin's folder as it is: each name in it, its kind,
-// and of a file its content and whether it runs. It follows no link, and
-// gives up on a folder far larger than a plugin may be.
-func folderDigest(dir string) (string, error) {
+// folderState is a plugin's folder, the very one, and a digest of what is in
+// it: each name, whether a folder or a file, and of a file its content and
+// whether it runs. A link or a special file in it is an error: that folder is
+// not discarded. It gives up on one far larger than a plugin may be.
+func folderState(dir string) (fs.FileInfo, string, error) {
 	st, err := os.Lstat(dir)
 	if err != nil {
-		return "", err
+		return nil, "", err
 	}
 	if !st.IsDir() {
-		return "", errors.New("its folder is a link or not a folder")
+		return nil, "", errors.New("its folder is a link or not a folder")
 	}
 	h := sha256.New()
 	names := 0
@@ -196,41 +267,39 @@ func folderDigest(dir string) (string, error) {
 		}
 		rel, _ := filepath.Rel(dir, p)
 		rel = filepath.ToSlash(rel)
-		switch t := d.Type(); {
-		case t.IsDir():
-			fmt.Fprintf(h, "d %q\n", rel)
-		case t&fs.ModeSymlink != 0:
-			to, err := os.Readlink(p)
-			if err != nil {
-				return err
-			}
-			fmt.Fprintf(h, "l %q %q\n", rel, to)
-		case t.IsRegular():
-			info, err := d.Info()
-			if err != nil {
-				return err
-			}
-			if left -= info.Size(); left < 0 {
-				return errors.New("it is too large to check")
-			}
-			sum, err := sumOf(p, info)
-			if err != nil {
-				return err
-			}
-			fmt.Fprintf(h, "f %q %t %s\n", rel, info.Mode()&0o111 != 0, sum)
-		default:
-			fmt.Fprintf(h, "o %q %v\n", rel, t)
+		if why := oddEntry(rel, d.Type()); why != "" {
+			return errors.New(why)
 		}
+		if d.IsDir() {
+			fmt.Fprintf(h, "d %q\n", rel)
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if left -= info.Size(); left < 0 {
+			return errors.New("it is too large to check")
+		}
+		sum, err := sumOf(p, info)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(h, "f %q %t %s\n", rel, info.Mode()&0o100 != 0, sum)
 		return nil
 	})
 	if err != nil {
-		return "", err
+		return nil, "", err
 	}
-	return hex.EncodeToString(h.Sum(nil)), nil
+	// Still the folder that was read.
+	if now, err := os.Lstat(dir); err != nil || !os.SameFile(now, st) {
+		return nil, "", errors.New("its folder was replaced while it was read")
+	}
+	return st, hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// sumOf is the sha256 of the regular file at p that info describes; not of
-// what a link put there since would lead to.
+// sumOf is the sha256 of the regular file at p that info describes: it opens
+// p, and reads it only if what it opened is that file.
 func sumOf(p string, info fs.FileInfo) (string, error) {
 	f, err := os.Open(p)
 	if err != nil {
