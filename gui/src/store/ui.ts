@@ -5,6 +5,7 @@ import { bridge, errorText } from "../api/client";
 import { refKey, type Ref } from "../lib/instance";
 import { selectedRef, type Selection } from "../lib/selection";
 import type { ThemeSpec } from "../theme/types";
+import { withTabName } from "../dock/tabs";
 
 export { selectedRef, type Selection };
 
@@ -129,6 +130,9 @@ interface UI {
   activePanel?: string;
   /** Last group opened per instance. */
   lastGroup: Record<string, string>;
+  /** Names given to tabs by hand, by panel id. Never saved: Fleet forgets
+   * them when it quits. */
+  tabNames: Record<string, string>;
   activeDoc: Document;
 }
 
@@ -142,6 +146,7 @@ export const useUI = create<UI>(() => ({
   palette: false,
   openGroups: {},
   lastGroup: {},
+  tabNames: {},
   activeDoc: document,
 }));
 
@@ -149,6 +154,12 @@ const set = useUI.setState;
 export const ui = useUI.getState;
 
 export const usePref = <K extends keyof Prefs>(k: K): Prefs[K] => useUI((s) => s.prefs[k]);
+
+/** Shows tab id as name until Fleet quits; "" gives it its own title back. */
+export function renameTab(id: string, name: string): void {
+  if (!name.trim() && !(id in ui().tabNames)) return;
+  set((s) => ({ tabNames: withTabName(s.tabNames, id, name) }));
+}
 
 let seq = 0;
 

@@ -1957,6 +1957,106 @@ func (x *ResolveWorkflowQuestionReply) GetPane() string {
 	return ""
 }
 
+// Stops a running workflow run: its unfinished stages are cancelled, their
+// agents' sessions end and the run's instances are destroyed.
+type StopWorkflowRunRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Fleet         string                 `protobuf:"bytes,1,opt,name=fleet,proto3" json:"fleet,omitempty"`
+	RunId         string                 `protobuf:"bytes,2,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StopWorkflowRunRequest) Reset() {
+	*x = StopWorkflowRunRequest{}
+	mi := &file_control_proto_msgTypes[34]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StopWorkflowRunRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StopWorkflowRunRequest) ProtoMessage() {}
+
+func (x *StopWorkflowRunRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_control_proto_msgTypes[34]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StopWorkflowRunRequest.ProtoReflect.Descriptor instead.
+func (*StopWorkflowRunRequest) Descriptor() ([]byte, []int) {
+	return file_control_proto_rawDescGZIP(), []int{34}
+}
+
+func (x *StopWorkflowRunRequest) GetFleet() string {
+	if x != nil {
+		return x.Fleet
+	}
+	return ""
+}
+
+func (x *StopWorkflowRunRequest) GetRunId() string {
+	if x != nil {
+		return x.RunId
+	}
+	return ""
+}
+
+type StopWorkflowRunReply struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The run's status: "stopped", "stopping" while its daemon has yet to act
+	// on it, or how it had already ended.
+	Status        string `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StopWorkflowRunReply) Reset() {
+	*x = StopWorkflowRunReply{}
+	mi := &file_control_proto_msgTypes[35]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StopWorkflowRunReply) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StopWorkflowRunReply) ProtoMessage() {}
+
+func (x *StopWorkflowRunReply) ProtoReflect() protoreflect.Message {
+	mi := &file_control_proto_msgTypes[35]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StopWorkflowRunReply.ProtoReflect.Descriptor instead.
+func (*StopWorkflowRunReply) Descriptor() ([]byte, []int) {
+	return file_control_proto_rawDescGZIP(), []int{35}
+}
+
+func (x *StopWorkflowRunReply) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
 var File_control_proto protoreflect.FileDescriptor
 
 const file_control_proto_rawDesc = "" +
@@ -2086,7 +2186,12 @@ const file_control_proto_rawDesc = "" +
 	"\binstance\x18\x01 \x01(\tR\binstance\x12!\n" +
 	"\fcontainer_id\x18\x02 \x01(\tR\vcontainerId\x12\x18\n" +
 	"\asession\x18\x03 \x01(\tR\asession\x12\x12\n" +
-	"\x04pane\x18\x04 \x01(\tR\x04paneB:Z8github.com/BenjaminBenetti/fleet-man/fleetgrpc;fleetgrpcb\x06proto3"
+	"\x04pane\x18\x04 \x01(\tR\x04pane\"E\n" +
+	"\x16StopWorkflowRunRequest\x12\x14\n" +
+	"\x05fleet\x18\x01 \x01(\tR\x05fleet\x12\x15\n" +
+	"\x06run_id\x18\x02 \x01(\tR\x05runId\".\n" +
+	"\x14StopWorkflowRunReply\x12\x16\n" +
+	"\x06status\x18\x01 \x01(\tR\x06statusB:Z8github.com/BenjaminBenetti/fleet-man/fleetgrpc;fleetgrpcb\x06proto3"
 
 var (
 	file_control_proto_rawDescOnce sync.Once
@@ -2100,7 +2205,7 @@ func file_control_proto_rawDescGZIP() []byte {
 	return file_control_proto_rawDescData
 }
 
-var file_control_proto_msgTypes = make([]protoimpl.MessageInfo, 34)
+var file_control_proto_msgTypes = make([]protoimpl.MessageInfo, 36)
 var file_control_proto_goTypes = []any{
 	(*HelloRequest)(nil),                   // 0: fleetgrpc.HelloRequest
 	(*HelloReply)(nil),                     // 1: fleetgrpc.HelloReply
@@ -2136,23 +2241,25 @@ var file_control_proto_goTypes = []any{
 	(*ListWorkflowRunsReply)(nil),          // 31: fleetgrpc.ListWorkflowRunsReply
 	(*ResolveWorkflowQuestionRequest)(nil), // 32: fleetgrpc.ResolveWorkflowQuestionRequest
 	(*ResolveWorkflowQuestionReply)(nil),   // 33: fleetgrpc.ResolveWorkflowQuestionReply
-	(*timestamppb.Timestamp)(nil),          // 34: google.protobuf.Timestamp
-	(*State)(nil),                          // 35: fleetgrpc.State
-	(*InstanceRuntime)(nil),                // 36: fleetgrpc.InstanceRuntime
-	(*JobSummary)(nil),                     // 37: fleetgrpc.JobSummary
-	(*FleetSettings)(nil),                  // 38: fleetgrpc.FleetSettings
-	(*GroupLayout)(nil),                    // 39: fleetgrpc.GroupLayout
+	(*StopWorkflowRunRequest)(nil),         // 34: fleetgrpc.StopWorkflowRunRequest
+	(*StopWorkflowRunReply)(nil),           // 35: fleetgrpc.StopWorkflowRunReply
+	(*timestamppb.Timestamp)(nil),          // 36: google.protobuf.Timestamp
+	(*State)(nil),                          // 37: fleetgrpc.State
+	(*InstanceRuntime)(nil),                // 38: fleetgrpc.InstanceRuntime
+	(*JobSummary)(nil),                     // 39: fleetgrpc.JobSummary
+	(*FleetSettings)(nil),                  // 40: fleetgrpc.FleetSettings
+	(*GroupLayout)(nil),                    // 41: fleetgrpc.GroupLayout
 }
 var file_control_proto_depIdxs = []int32{
-	34, // 0: fleetgrpc.HelloReply.started_at:type_name -> google.protobuf.Timestamp
+	36, // 0: fleetgrpc.HelloReply.started_at:type_name -> google.protobuf.Timestamp
 	14, // 1: fleetgrpc.GetCacheUsageReply.caches:type_name -> fleetgrpc.CacheUsage
-	35, // 2: fleetgrpc.GetStateReply.state:type_name -> fleetgrpc.State
-	36, // 3: fleetgrpc.GetStateReply.runtime:type_name -> fleetgrpc.InstanceRuntime
-	37, // 4: fleetgrpc.GetStateReply.active_jobs:type_name -> fleetgrpc.JobSummary
-	38, // 5: fleetgrpc.SetFleetSettingsRequest.settings:type_name -> fleetgrpc.FleetSettings
-	38, // 6: fleetgrpc.SetFleetSettingsRequest.expected_settings:type_name -> fleetgrpc.FleetSettings
-	39, // 7: fleetgrpc.SetGroupLayoutRequest.layout:type_name -> fleetgrpc.GroupLayout
-	35, // 8: fleetgrpc.MutationReply.state:type_name -> fleetgrpc.State
+	37, // 2: fleetgrpc.GetStateReply.state:type_name -> fleetgrpc.State
+	38, // 3: fleetgrpc.GetStateReply.runtime:type_name -> fleetgrpc.InstanceRuntime
+	39, // 4: fleetgrpc.GetStateReply.active_jobs:type_name -> fleetgrpc.JobSummary
+	40, // 5: fleetgrpc.SetFleetSettingsRequest.settings:type_name -> fleetgrpc.FleetSettings
+	40, // 6: fleetgrpc.SetFleetSettingsRequest.expected_settings:type_name -> fleetgrpc.FleetSettings
+	41, // 7: fleetgrpc.SetGroupLayoutRequest.layout:type_name -> fleetgrpc.GroupLayout
+	37, // 8: fleetgrpc.MutationReply.state:type_name -> fleetgrpc.State
 	30, // 9: fleetgrpc.ListWorkflowRunsReply.runs:type_name -> fleetgrpc.WorkflowRunSummary
 	10, // [10:10] is the sub-list for method output_type
 	10, // [10:10] is the sub-list for method input_type
@@ -2177,7 +2284,7 @@ func file_control_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_control_proto_rawDesc), len(file_control_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   34,
+			NumMessages:   36,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

@@ -133,6 +133,7 @@ service FleetService {
   rpc GetWorkflowRun(GetWorkflowRunRequest) returns (stream GetWorkflowRunReply);
   rpc ListWorkflowRuns(ListWorkflowRunsRequest) returns (ListWorkflowRunsReply);
   rpc ResolveWorkflowQuestion(ResolveWorkflowQuestionRequest) returns (ResolveWorkflowQuestionReply);
+  rpc StopWorkflowRun(StopWorkflowRunRequest) returns (StopWorkflowRunReply);
 
   // GetAutomationStatus is the automation scheduler's view of a fleet's
   // agents (every fleet's when fleet is empty), as Watch pushes it

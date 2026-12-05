@@ -79,6 +79,19 @@ func newWorkflowCmd() *cobra.Command {
 		return nil
 	}}
 	run.Flags().StringVar(&file, "input", "", "JSON file containing the trigger payload")
+	cmd.AddCommand(&cobra.Command{Use: "stop <fleet> <run-id>", Short: "Stop a run: cancel its stages and destroy its instances", Args: cobra.ExactArgs(2), RunE: func(cmd *cobra.Command, args []string) error {
+		conn, err := fleetclient.Dial(cmd.Context())
+		if err != nil {
+			return err
+		}
+		defer conn.Close()
+		res, err := conn.Service().StopWorkflowRun(cmd.Context(), &fleetgrpc.StopWorkflowRunRequest{Fleet: args[0], RunId: args[1]})
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(cmd.OutOrStdout(), res.GetStatus())
+		return nil
+	}})
 	cmd.AddCommand(run, &cobra.Command{Use: "inspect <fleet> <run-id>", Short: "Show visit inputs, decisions, results, and pending prerequisites", Args: cobra.ExactArgs(2), RunE: func(cmd *cobra.Command, args []string) error {
 		conn, err := fleetclient.Dial(cmd.Context())
 		if err != nil {

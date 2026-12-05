@@ -67,6 +67,9 @@ type visitShare struct {
 }
 
 func (s *service) advanceWorkflow(r *workflowRun) (bool, error) {
+	if err := stopRequested(r); err != nil {
+		return false, err
+	}
 	s.noteWorkflowRun(r)
 	if err := s.notifyStages(r); err != nil {
 		return false, err

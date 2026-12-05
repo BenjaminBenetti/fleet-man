@@ -697,7 +697,8 @@ export interface Run {
   workflow: string;
   trigger?: string;
   prompt?: string;
-  status: "running" | Outcome;
+  /** "stopped" when someone stopped it (StopWorkflowRun). */
+  status: "running" | Outcome | "stopped";
   started: string;
   finished?: string;
   round: number;

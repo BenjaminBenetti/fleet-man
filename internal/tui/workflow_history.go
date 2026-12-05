@@ -19,6 +19,15 @@ type workflowHistory struct {
 	runs                     []*fleetgrpc.WorkflowRunSummary
 	selection, scroll        int
 	lines                    []string
+	// status is the open run's; confirmStop: S was pressed once.
+	status      string
+	confirmStop bool
+}
+
+// workflowStopMsg is the reply to stopping run id.
+type workflowStopMsg struct {
+	fleet, name, id, status string
+	err                     error
 }
 type workflowHistoryMsg struct {
 	fleet, name, id string
@@ -50,9 +59,37 @@ func (h workflowHistory) fetch() tea.Cmd {
 	}
 }
 
+// stop stops the open run. The daemon waits a little for the run's actor, so
+// it gets longer than a mutation.
+func (h workflowHistory) stop() tea.Cmd {
+	return func() tea.Msg {
+		m := workflowStopMsg{fleet: h.fleet, name: h.name, id: h.id}
+		ctx, cancel := context.WithTimeout(context.Background(), 3*mutationTimeout)
+		defer cancel()
+		conn, err := dialMutation(ctx)
+		if err == nil {
+			var res *fleetgrpc.StopWorkflowRunReply
+			res, err = conn.Service().StopWorkflowRun(ctx, &fleetgrpc.StopWorkflowRunRequest{Fleet: h.fleet, RunId: h.id})
+			m.status = res.GetStatus()
+		}
+		m.err = err
+		return m
+	}
+}
+
 func (p *fleetPage) updateWorkflowHistory(m *model, msg tea.Msg) tea.Cmd {
 	h := &p.workflowEditor.history
 	switch msg := msg.(type) {
+	case workflowStopMsg:
+		if msg.id != h.id || msg.fleet != h.fleet || msg.name != h.name {
+			return nil
+		}
+		if msg.err != nil {
+			h.message = "Stop: " + msg.err.Error()
+			return nil
+		}
+		h.message = "Run " + msg.status
+		return h.fetch()
 	case workflowHistoryMsg:
 		if msg.id != h.id || msg.fleet != h.fleet || msg.name != h.name {
 			return nil
@@ -65,16 +102,34 @@ func (p *fleetPage) updateWorkflowHistory(m *model, msg tea.Msg) tea.Cmd {
 		h.runs = msg.runs
 		if h.id != "" {
 			h.lines, h.message = workflowRunLines(msg.data)
+			h.status = workflowRunStatus(msg.data)
 			h.scroll = min(h.scroll, max(0, len(h.lines)-1))
 		}
 		h.selection = min(h.selection, max(0, len(h.runs)-1))
 	case tea.KeyMsg:
+		// S asks first; any other key keeps the run going.
+		if h.confirmStop {
+			h.confirmStop = false
+			if msg.String() == "S" {
+				h.message = "Stopping…"
+				return h.stop()
+			}
+			h.message = ""
+			if msg.String() == "esc" || msg.String() == "q" {
+				return nil
+			}
+		}
 		switch msg.String() {
+		case "S":
+			if h.id != "" && h.status == "running" {
+				h.confirmStop = true
+				h.message = "Stop this run? Its unfinished stages are cancelled and its instances destroyed, with any work in them that was not pushed. S again to stop, esc to keep it."
+			}
 		case "esc", "q":
 			if h.id == "" {
 				h.open = false
 			} else {
-				h.id = ""
+				h.id, h.status = "", ""
 				h.scroll = 0
 				return h.fetch()
 			}
@@ -83,7 +138,7 @@ func (p *fleetPage) updateWorkflowHistory(m *model, msg tea.Msg) tea.Cmd {
 		case "enter":
 			if h.id == "" && len(h.runs) > 0 {
 				h.id = h.runs[h.selection].RunId
-				h.lines = nil
+				h.lines, h.status = nil, ""
 				return h.fetch()
 			}
 		case "j", "down":
@@ -101,6 +156,13 @@ func (p *fleetPage) updateWorkflowHistory(m *model, msg tea.Msg) tea.Cmd {
 		}
 	}
 	return nil
+}
+
+// workflowRunStatus is a run snapshot's status.
+func workflowRunStatus(data []byte) string {
+	var r struct{ Status string }
+	_ = json.Unmarshal(data, &r)
+	return r.Status
 }
 
 func workflowRunLines(data []byte) ([]string, string) {
@@ -163,7 +225,11 @@ func workflowRunLines(data []byte) ([]string, string) {
 
 func (h workflowHistory) draw(p *workflowPanel) {
 	p.line(dialogTitle.Render("Runs  /  " + h.name))
-	p.buttons(workflowButton{"Back", "esc"}, workflowButton{"Refresh", "r"}, workflowButton{"↑", "k"}, workflowButton{"↓", "j"})
+	buttons := []workflowButton{{"Back", "esc"}, {"Refresh", "r"}, {"↑", "k"}, {"↓", "j"}}
+	if h.id != "" && h.status == "running" {
+		buttons = append(buttons, workflowButton{"Stop", "S"})
+	}
+	p.buttons(buttons...)
 	if h.message != "" {
 		p.line(messageStyle.PaddingTop(0).Render(h.message))
 	}
