@@ -1,0 +1,209 @@
+/* ===========================================
+   The pane
+   =========================================== */
+
+.fidget {
+  height: 100%;
+  min-height: 250px;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  container-type: inline-size;
+}
+
+/* ===========================================
+   Toolbar: colour and arms
+   =========================================== */
+
+.fidget-toolbar {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 10px 12px 6px;
+}
+
+.fidget-toolbar-end {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.fidget-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.fidget-swatch {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--fidget-swatch);
+  cursor: pointer;
+  /* A gap and a ring around the chosen one, without moving its neighbours. */
+  box-shadow: 0 0 0 2px var(--bg), 0 0 0 3px transparent;
+  transition: transform 0.12s var(--ease);
+}
+
+.fidget-swatch:hover {
+  transform: scale(1.14);
+}
+
+.fidget-swatch.is-on {
+  box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--fidget-swatch);
+}
+
+.fidget-swatch:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+}
+
+/* ===========================================
+   Stage: the picture
+   =========================================== */
+
+.fidget-stage {
+  position: relative;
+  flex: 1;
+  min-height: 140px;
+  /* A pool of light on the table, which the spinner's shadow falls into. */
+  background: radial-gradient(ellipse 62% 58% at 50% 54%, color-mix(in srgb, var(--text) 7%, transparent), transparent 72%);
+}
+
+.fidget-stage.is-broken {
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: none;
+}
+
+.fidget-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  outline: none;
+  touch-action: none;
+  cursor: default;
+}
+
+.fidget-canvas[data-zone="rotor"] { cursor: grab; }
+.fidget-canvas[data-zone="hub"] { cursor: pointer; }
+.fidget-canvas[data-mode="spin"] { cursor: grabbing; }
+.fidget-canvas[data-mode="orbit"] { cursor: move; }
+
+.fidget-canvas:focus-visible {
+  outline: 2px solid var(--accent-border);
+  outline-offset: -4px;
+  border-radius: var(--r-lg);
+}
+
+.fidget-hint {
+  position: absolute;
+  left: 50%;
+  bottom: 10px;
+  transform: translateX(-50%);
+  max-width: calc(100% - 24px);
+  padding: 4px 12px;
+  border: 1px solid var(--border-soft);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
+  pointer-events: none;
+  animation: fidget-hint 2.4s var(--ease) infinite;
+}
+
+@keyframes fidget-hint {
+  50% { transform: translateX(-50%) translateY(-3px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fidget-hint { animation: none; }
+  .fidget-swatch { transition: none; }
+}
+
+/* ===========================================
+   Readout: speed, records and buttons
+   =========================================== */
+
+.fidget-hud {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px 14px;
+  padding: 6px 14px 12px;
+}
+
+.fidget-readout {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.fidget-speed {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  color: var(--text-strong);
+  transition: color 0.3s var(--ease);
+}
+
+.fidget-speed.is-still {
+  color: var(--faint);
+}
+
+.fidget-rpm {
+  font-size: 30px;
+  font-weight: 650;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.fidget-unit {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.fidget-records {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 6px;
+  font-size: 11.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.fidget-records > span + span::before {
+  content: "·";
+  margin-right: 6px;
+  color: var(--faint);
+}
+
+.fidget-actions {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}
+
+/* In a narrow sidebar the big number makes room. */
+@container (max-width: 250px) {
+  .fidget-rpm { font-size: 24px; }
+  .fidget-toolbar { padding: 8px 10px 4px; }
+  .fidget-hud { padding: 4px 10px 10px; }
+}

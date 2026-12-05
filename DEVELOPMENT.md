@@ -179,6 +179,12 @@ is `gui/src/panels/registries.tsx`. Their tests make Git repositories in tempora
 folders and fetch them over `file://`: nothing of the network or of the user's
 own home is used.
 
+This repository is a registry too: `.fleet/registry.json`, and the plugins it
+offers in `.fleet/plugins`. A change to one reaches users once it is merged into
+`main`, and only with a higher `version` in its `plugin.json`. Check one by
+copying its folder into `~/.fleet/plugins` of a throwaway `HOME` and running
+`fleet gui plugin check --types` there.
+
 ## Integration tests
 
 `integration/run.sh` drives the real binary against real devcontainers and runs
