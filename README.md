@@ -1,6 +1,6 @@
 # Fleet GUI plugin registries – screenshot walkthrough
 
-**[PR #308](https://github.com/BenjaminBenetti/fleet-man/pull/308) · [`4dd600b2`](https://github.com/BenjaminBenetti/fleet-man/commit/4dd600b2e4e211d38f342c44fed1e341395c3bbf)** · Production Fleet GUI renderer, driven with local Git repositories and synthetic example plugins. These views are from the same build as the PR, not design mockups.
+**[PR #308](https://github.com/BenjaminBenetti/fleet-man/pull/308) · [`4dd600b2`](https://github.com/BenjaminBenetti/fleet-man/commit/4dd600b2e4e211d38f342c44fed1e341395c3bbf)** · Production Fleet GUI renderer, driven with local Git repositories and synthetic example plugins. Captured in headless Chromium with Fleet’s real registry bridge and a fixture daemon, not a packaged Electron window. Plugins are switched off for the walkthrough; the registry actions and status labels are real.
 
 ## Find and add registries
 
@@ -40,6 +40,12 @@ Each source shows its address, plugin count, installed count where applicable, a
 
 [![Registry list](screens/12-registries-list.png)](screens/12-registries-list.png)
 
+### 26 · Open registries from the command palette
+
+Search for Plugin Registries and press Enter on Settings: Plugin Registries to open the page.
+
+[![Open registries from the command palette](screens/26-command-palette.png)](screens/26-command-palette.png)
+
 ## Browse and install
 
 ### 06 · Registry catalog
@@ -78,6 +84,12 @@ A file directly under the plugins directory is flagged as not a folder and canno
 
 [![A non-plugin entry](screens/11-catalog-empty.png)](screens/11-catalog-empty.png)
 
+### 25 · A registry with no plugins
+
+The source was fetched successfully, but it publishes no plugin folders.
+
+[![A registry with no plugins](screens/25-catalog-empty.png)](screens/25-catalog-empty.png)
+
 ## Installed plugins and updates
 
 ### 13 · Installed origins
@@ -109,3 +121,49 @@ Hello Pane shows the newly installed version and revision, and returns to Up to 
 When index.tsx has changed, Fleet explains why it did not update and withholds the Update button.
 
 [![Local edits are protected](screens/17-plugins-local-edit-guard.png)](screens/17-plugins-local-edit-guard.png)
+
+## Offline registries and removal
+
+### 18 · Failed refresh, cached catalog
+
+The fixture source was taken offline. The error appears above the last successfully fetched catalog.
+
+[![Failed refresh, cached catalog](screens/18-catalog-fetch-failed.png)](screens/18-catalog-fetch-failed.png)
+
+### 19 · Updates could not be checked
+
+Standup Timer says “Could not check for updates” rather than “Up to date” when its source is unavailable.
+
+[![Updates could not be checked](screens/19-plugins-check-failed.png)](screens/19-plugins-check-failed.png)
+
+### 20 · A failed fetch in the registry list
+
+The error badge is attached to Team B; the other sources remain available.
+
+[![A failed fetch in the registry list](screens/20-registries-list-fetch-error.png)](screens/20-registries-list-fetch-error.png)
+
+### 21 · Remove a registry
+
+The confirmation explains that installed plugins stay, but this source will no longer supply updates.
+
+[![Remove a registry](screens/21-remove-registry-confirm.png)](screens/21-remove-registry-confirm.png)
+
+### 22 · Installed origin after removal
+
+Standup Timer stays installed and keeps its source label. The label is marked “removed” and Fleet no longer offers updates.
+
+[![Installed origin after removal](screens/22-plugins-registry-removed.png)](screens/22-plugins-registry-removed.png)
+
+## Other update and ownership states
+
+### 23 · Other reasons Fleet will not update
+
+The installed rows distinguish changed content without a version bump, an older published version, a plugin no longer offered, an incompatible API, and an invalid version.
+
+[![Other reasons Fleet will not update](screens/23-plugins-edge-states.png)](screens/23-plugins-edge-states.png)
+
+### 24 · Conflict with a local plugin
+
+My Notes already exists as a local plugin. The registry catalog explains the conflict instead of offering to overwrite it.
+
+[![Conflict with a local plugin](screens/24-catalog-edge-states.png)](screens/24-catalog-edge-states.png)
