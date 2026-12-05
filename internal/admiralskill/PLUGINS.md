@@ -111,6 +111,10 @@ README.md, src/, …      anything else; fleet does not look at it
 - Fleet fetches only the branch's last commit, but all of that commit: in a large
   repository, a registry is as slow to fetch as its files are many.
 
+Fleet's own repository is a registry, *Fleet*:
+`https://github.com/BenjaminBenetti/fleet-man.git`, with its plugins in
+[`.fleet/plugins`](https://github.com/BenjaminBenetti/fleet-man/tree/main/.fleet/plugins).
+
 To publish, merge into the branch the registry follows, its default branch unless
 a user chose another; no tag, zip or index is needed. Raise the plugin's own
 `version` with every change to its folder: a change under the same version is not

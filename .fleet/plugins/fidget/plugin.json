@@ -1,0 +1,19 @@
+{
+  "name": "Fidget",
+  "description": "A 3D fidget spinner to flick while the agents work",
+  "version": "0.1.0",
+  "icon": "fan",
+  "api": 1,
+  "main": "index.tsx",
+  "panes": [
+    {
+      "id": "main",
+      "title": "Fidget",
+      "description": "A fidget spinner to play with",
+      "of": "app",
+      "place": "right",
+      "width": 380,
+      "keep": true
+    }
+  ]
+}

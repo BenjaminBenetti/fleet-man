@@ -299,6 +299,16 @@ npm packages it uses but no hidden files, and nothing that the plugin stored.
 *Import…* also takes other zip files with plugins in them, such as GitHub's of a
 repository. A plugin that it replaces moves to `~/.fleet/plugins/.trash`.
 
+A plugin registry is a Git repository that offers plugins: a `.fleet/registry.json`
+and a folder of `.fleet/plugins` for each. *Settings → Plugin Registries* adds one
+by its address and installs its plugins; *Settings → Plugins* then shows an update
+of one when its registry has a newer version, to install with a click. Fleet's own
+repository is one, `https://github.com/BenjaminBenetti/fleet-man.git`, with
+*Feature Manifests* (Markdown descriptions of features, each reconciled by running
+its fleet's workflow with it) and *Fidget* (a fidget spinner to flick while the
+agents work). The [guide](internal/admiralskill/PLUGINS.md#plugin-registries) says
+how to publish one.
+
 ```bash
 fleet gui plugin new my-pane        # a pane that works, to start from
 fleet gui plugin check --types      # what is wrong with the plugins

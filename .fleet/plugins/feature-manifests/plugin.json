@@ -1,0 +1,17 @@
+{
+  "name": "Feature Manifests",
+  "description": "A library of feature manifests: each describes a feature's desired state in Markdown, and reconciling it runs its fleet's workflow with the manifest as input",
+  "version": "0.2.0",
+  "icon": "scroll-text",
+  "api": 1,
+  "main": "index.tsx",
+  "panes": [
+    {
+      "id": "main",
+      "title": "Feature manifests",
+      "description": "Write feature manifests and reconcile them with a workflow",
+      "of": "app",
+      "place": "main"
+    }
+  ]
+}

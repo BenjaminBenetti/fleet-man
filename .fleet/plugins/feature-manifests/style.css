@@ -1,0 +1,88 @@
+/* ===========================================
+   Layout
+   =========================================== */
+
+.feature-manifests { height: 100%; container: feature-manifests / inline-size; }
+/* The library's width is the dragged one (--fm-list-w), kept between its
+   minimum and what leaves the open manifest its own; the pane sets all three. */
+.feature-manifests .fm-body {
+  --fm-list-at: clamp(var(--fm-list-min), var(--fm-list-w), calc(100% - var(--fm-main-min)));
+  position: relative;
+  height: 100%;
+  display: grid;
+  grid-template-columns: var(--fm-list-at) minmax(0, 1fr);
+}
+.feature-manifests .fm-main { min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--bg); }
+
+/* ===========================================
+   Resize handle: the library's right border
+   =========================================== */
+
+.feature-manifests .fm-resize { position: absolute; z-index: 2; top: 0; bottom: 0; left: var(--fm-list-at); width: 8px; margin-left: -4px; cursor: col-resize; touch-action: none; outline: none; }
+.feature-manifests .fm-resize::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; background: transparent; transition: background 120ms var(--ease); }
+.feature-manifests .fm-resize:hover::after { background: var(--accent); transition-delay: 150ms; }
+.feature-manifests .fm-resize.is-dragging::after,
+.feature-manifests .fm-resize:focus-visible::after { background: var(--accent); transition-delay: 0s; }
+
+/* ===========================================
+   Library
+   =========================================== */
+
+.feature-manifests .fm-list { display: flex; flex-direction: column; min-width: 0; min-height: 0; border-right: 1px solid var(--border-soft); background: var(--panel); }
+.feature-manifests .fm-list-head { display: flex; align-items: center; gap: 8px; padding: 10px 10px 8px 14px; color: var(--text-strong); }
+.feature-manifests .fm-mark { flex: none; color: var(--accent-text); }
+.feature-manifests .fm-filter { padding: 0 10px 8px; }
+.feature-manifests .fm-groups { flex: 1; min-height: 0; overflow: auto; padding: 0 6px 12px; }
+.feature-manifests .fm-groups .empty { height: auto; padding: 32px 12px; }
+.feature-manifests .fm-fleet { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.feature-manifests .fm-wf { max-width: 150px; min-width: 0; }
+.feature-manifests .fm-row { display: flex; align-items: center; gap: 2px; height: var(--row); padding-right: 4px; border-radius: var(--r-sm); color: var(--text); }
+.feature-manifests .fm-row:hover { background: var(--hover-soft); }
+.feature-manifests .fm-row.is-on { background: var(--accent-soft); color: var(--accent-text); }
+.feature-manifests .fm-row-open { flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; gap: 8px; padding: 0 4px 0 10px; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.feature-manifests .fm-row-reconcile { flex: none; opacity: 0; transition: opacity 120ms var(--ease); }
+.feature-manifests .fm-row:hover .fm-row-reconcile,
+.feature-manifests .fm-row:focus-within .fm-row-reconcile,
+.feature-manifests .fm-row.is-on .fm-row-reconcile,
+.feature-manifests .fm-row.is-busy .fm-row-reconcile { opacity: 1; }
+.feature-manifests .fm-never { flex: none; width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--faint); }
+.feature-manifests .fm-when { flex: none; font-size: 12px; }
+.feature-manifests .fm-none { margin: 0; padding: 6px 10px; font-size: 12px; }
+
+/* ===========================================
+   Editor
+   =========================================== */
+
+.feature-manifests .fm-editor { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; }
+.feature-manifests .fm-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.feature-manifests .fm-back { display: none; }
+.feature-manifests .fm-title { flex: 1 1 200px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.feature-manifests .fm-title b { font-size: 15px; color: var(--text-strong); }
+.feature-manifests .fm-title .faint { font-size: 12px; }
+.feature-manifests .fm-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.feature-manifests .fm-doc { flex: 1; min-height: 140px; display: flex; flex-direction: column; }
+.feature-manifests .fm-text { flex: 1; min-height: 0; height: auto; resize: none; font-size: 13px; line-height: 1.55; }
+.feature-manifests .fm-preview { flex: 1; min-height: 0; overflow: auto; padding: 12px 16px; border: 1px solid var(--border-soft); border-radius: var(--r); background: var(--card); }
+
+/* ===========================================
+   Reconcile history
+   =========================================== */
+
+.feature-manifests .fm-history { flex: none; max-height: 38%; overflow: auto; border-top: 1px solid var(--border-soft); padding-top: 6px; }
+.feature-manifests .fm-run { width: 100%; display: flex; align-items: center; gap: 8px; min-height: var(--row); padding: 0 8px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.feature-manifests .fm-run:hover { background: var(--hover-soft); }
+.feature-manifests .fm-dur { flex: none; font-size: 12px; }
+
+/* ===========================================
+   Narrow: the library or the manifest, not both
+   =========================================== */
+
+@container feature-manifests (max-width: 620px) {
+  .feature-manifests .fm-body { grid-template-columns: minmax(0, 1fr); }
+  .feature-manifests .fm-body.has-selection .fm-list { display: none; }
+  .feature-manifests .fm-body:not(.has-selection) .fm-main { display: none; }
+  .feature-manifests .fm-list { border-right: 0; }
+  .feature-manifests .fm-resize { display: none; }
+  .feature-manifests .fm-back { display: inline-flex; }
+  .feature-manifests .fm-dur { display: none; }
+}
