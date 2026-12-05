@@ -48,7 +48,10 @@ a:hover { text-decoration: underline; }
 .mono { font-family: var(--mono); font-size: 0.93em; }
 .muted { color: var(--muted); }
 .faint { color: var(--faint); }
-.selectable, .selectable * { user-select: text; cursor: text; }
+/* Text that can be selected shows the I-beam, but what can be clicked in it
+ * keeps its hand: no specificity. React Flow marks its nodes and edges
+ * "selectable" too, meaning they can be clicked, so they are left out. */
+:where(.selectable, .selectable *):not(:where(.react-flow, .react-flow *)) { user-select: text; cursor: text; }
 .grow { flex: 1; min-width: 0; }
 .spacer { flex: 1; }
 .row { display: flex; align-items: center; gap: 8px; min-width: 0; }

@@ -58,7 +58,7 @@ export function Kbd({ children }: { children: ReactNode }) {
 
 export function Card({ title, icon, actions, children, className, style, onClick }: { title?: ReactNode; icon?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string; style?: CSSProperties; onClick?: () => void }) {
   return (
-    <section className={cx("card", className)} style={style} onClick={onClick}>
+    <section className={cx("card", onClick && "is-clickable", className)} style={style} onClick={onClick}>
       {title !== undefined && (
         <header className="card-head">
           {icon}

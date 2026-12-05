@@ -3,7 +3,7 @@
 // back is an arc underneath.
 import {
   Background, BackgroundVariant, BaseEdge, Controls, EdgeLabelRenderer, getBezierPath, Handle, MarkerType, MiniMap, Position, ReactFlow, ReactFlowProvider,
-  useNodesInitialized, useNodesState, useReactFlow, useUpdateNodeInternals, type Connection, type Edge, type EdgeProps, type Node, type NodeProps,
+  useConnection, useNodesInitialized, useNodesState, useReactFlow, useUpdateNodeInternals, type Connection, type Edge, type EdgeProps, type Node, type NodeProps,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { ArrowRight, Bell, Bot, CornerDownLeft, FileText, Flag, GitFork, Hand, Plus, Split, SquareTerminal, Zap } from "lucide-react";
@@ -179,7 +179,8 @@ const StageNode = memo(function StageNode({ data, selected }: NodeProps<Node<Sta
       )}
       <Handle type="source" position={Position.Right} id="out" isConnectable={data.editable} data-tip={data.editable ? "Drag to a stage that should get this result" : undefined} />
       {!notify && <Handle type="source" position={Position.Bottom} id="loop" isConnectable={data.editable} className="wf-loop" style={{ left: "68%" }} data-tip={data.editable ? "Drag to an earlier stage to loop back" : undefined} />}
-      <Handle type="target" position={Position.Bottom} id="back" isConnectable={data.editable} className="wf-back" style={{ left: "32%" }} />
+      {/* Never shown, so a way back only ends here. */}
+      <Handle type="target" position={Position.Bottom} id="back" isConnectable={data.editable} isConnectableStart={false} className="wf-back" style={{ left: "32%" }} />
     </div>
   );
 });
@@ -247,7 +248,7 @@ const DecisionNode = memo(function DecisionNode({ id, data, selected }: NodeProp
   useEffect(() => update(id), [ports, data.editable, !!data.adding, renaming]);
   return (
     <div className={cx("wf-node wf-decision", selected && "is-selected", data.dim && "is-dim", data.chosen !== undefined && "is-decided")}>
-      <Handle type="target" position={Position.Left} id="in" isConnectableStart={false} isConnectableEnd={data.editable} />
+      <Handle type="target" position={Position.Left} id="in" isConnectable={data.editable} isConnectableStart={false} />
       <div className="wf-head">
         <span className="wf-mark"><Split size={14} /></span>
         <span className="grow">
@@ -293,11 +294,11 @@ const DecisionNode = memo(function DecisionNode({ id, data, selected }: NodeProp
   );
 });
 
-const TriggerNode = memo(function TriggerNode() {
+const TriggerNode = memo(function TriggerNode({ isConnectable }: NodeProps) {
   return (
     <div className="wf-trigger">
       <Zap size={13} /> Trigger payload
-      <Handle type="source" position={Position.Right} id="out" />
+      <Handle type="source" position={Position.Right} id="out" isConnectable={isConnectable} />
     </div>
   );
 });
@@ -444,7 +445,17 @@ function Canvas(p: GraphProps) {
   }, [p.workflow, p.positions, p.selected, p.states, p.decided, p.pickable, p.newCase, auto, editable]);
   const [nodes, setNodes, onNodesChange] = useNodesState(built);
   useEffect(() => setNodes((old) => built.map((n) => ({ ...n, measured: old.find((o) => o.id === n.id)?.measured }))), [built]);
-  const edges = useMemo(() => buildEdges(p.workflow, p.decided), [p.workflow, p.decided]);
+  // An edge that does nothing when clicked shows no hand.
+  const clickable = !!(p.onEdge || p.onEdgeMenu);
+  const edges = useMemo(() => buildEdges(p.workflow, p.decided).map((e) => ({ ...e, selectable: clickable })), [p.workflow, p.decided, clickable]);
+  // While a link is drawn the pointer is the port's crosshair everywhere, the
+  // panels beside the canvas too.
+  const linking = useConnection((c) => c.inProgress);
+  useEffect(() => {
+    const root = wrap.current?.ownerDocument.documentElement;
+    root?.classList.toggle("wf-linking", linking);
+    return () => root?.classList.remove("wf-linking");
+  }, [linking]);
   const count = Object.keys(p.workflow.stages).length + Object.keys(p.workflow.decisions).length;
   const ready = useNodesInitialized();
   // The whole graph shows until the user moves the view.

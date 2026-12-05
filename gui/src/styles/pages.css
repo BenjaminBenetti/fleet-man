@@ -63,7 +63,7 @@
 .meter.is-full > span { background: var(--danger); }
 .layout-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; }
 .layout-list:empty { display: none; }
-.layout-item { padding: 8px 8px 6px; border: 1px solid var(--border-soft); border-radius: var(--r); background: var(--bg); display: flex; flex-direction: column; gap: 7px; min-width: 0; }
+.layout-item { padding: 8px 8px 6px; border: 1px solid var(--border-soft); border-radius: var(--r); background: var(--bg); display: flex; flex-direction: column; gap: 7px; min-width: 0; cursor: pointer; }
 .layout-item:hover { border-color: var(--border-strong); }
 .layout-item.is-drop { border-color: var(--accent); }
 .layout-item .icon-btn { opacity: 0; }
@@ -191,7 +191,7 @@
 .wf-canvas .react-flow__controls { border-radius: 9px; overflow: hidden; box-shadow: none; border: 1px solid var(--border-soft); }
 .wf-canvas .react-flow__arrowhead polyline { stroke: var(--border-strong); fill: var(--border-strong); }
 .wf-canvas .react-flow__edge-path { stroke-width: 1.6; }
-.wf-canvas .react-flow__edge:hover .react-flow__edge-path { stroke: var(--accent); }
+.wf-canvas .react-flow__edge.selectable:hover .react-flow__edge-path { stroke: var(--accent); }
 .wf-edge-loop .react-flow__edge-path { stroke: var(--warning) !important; stroke-dasharray: 6 4; }
 .wf-edge-previous .react-flow__edge-path { stroke: var(--info) !important; stroke-dasharray: 3 4; }
 .wf-canvas .react-flow__edgelabel-renderer { z-index: 1500; }
@@ -201,13 +201,13 @@
 .wf-label.is-previous { color: var(--info); }
 .wf-label.is-case { color: var(--accent-text); border-color: color-mix(in srgb, var(--accent) 40%, var(--border-soft)); font-family: var(--mono); }
 .wf-label.is-decides { font-family: var(--mono); }
-/* React Flow marks nodes "selectable", which is also the app's class for text
-   that can be selected: a drag from a port would select the nodes' text. */
-.wf-canvas .react-flow__node.selectable, .wf-canvas .react-flow__node.selectable :not(input, textarea, .react-flow__handle) { user-select: none; }
-.wf-canvas .react-flow__node.selectable :not(input, textarea, .react-flow__handle) { cursor: inherit; }
 .wf-node { width: 220px; border: 1.5px solid var(--border); border-radius: 13px; background: var(--card); font-size: 12.5px; transition: border-color 0.12s, opacity 0.12s; }
+/* React Flow's own cursors are in a layer, so these win over them. */
 .wf-canvas .react-flow__node-stage { cursor: pointer; }
-.wf-canvas .react-flow__node-stage.dragging { cursor: grabbing; }
+.wf-canvas .react-flow__node.dragging { cursor: grabbing; }
+/* While a link is drawn, the crosshair of the port it started from, wherever
+   the pointer goes. */
+.wf-linking *, .wf-linking .react-flow__pane::before { cursor: crosshair !important; }
 .wf-node:hover { border-color: var(--border-strong); }
 .wf-node.is-selected { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent); }
 .wf-node.is-dim { opacity: 0.35; }
@@ -262,7 +262,7 @@
 .wf-canvas .react-flow__handle { width: 11px; height: 11px; background: var(--card); border: 2px solid var(--border-strong); transition: background 0.12s, border-color 0.12s; }
 .wf-canvas .react-flow__handle.connectable:hover, .wf-canvas .react-flow__handle.connectingto { background: var(--accent); border-color: var(--accent); }
 .wf-canvas .wf-loop, .wf-canvas .wf-back { border-color: color-mix(in srgb, var(--warning) 60%, var(--border)); width: 9px; height: 9px; opacity: 0; }
-.wf-node:hover .wf-loop, .react-flow__handle.connecting.wf-loop { opacity: 1; }
+.wf-node:hover .wf-loop, .react-flow__handle.connectingfrom.wf-loop { opacity: 1; }
 .wf-canvas:not(:has(.connectable)) .react-flow__handle { opacity: 0; }
 .wf-rule { display: flex; flex-direction: column; gap: 8px; padding: 9px 8px 10px 11px; border: 1px solid var(--border-soft); border-left: 3px solid var(--border); border-radius: 10px; background: var(--card); }
 .wf-rule.is-loop, .wf-rule.is-needs_attention { border-left-color: var(--warning); }
