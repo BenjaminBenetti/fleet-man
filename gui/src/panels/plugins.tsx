@@ -1,5 +1,6 @@
 // The settings page of the user's plugins.
-import { Bot, Download, FolderOpen, MoreHorizontal, Pencil, Plus, Puzzle, RotateCw, Trash2, Upload, Wrench } from "lucide-react";
+import { Bot, Download, FolderOpen, Library, MoreHorizontal, Pencil, Puzzle, RotateCw, Trash2, Upload, Wrench } from "lucide-react";
+import { useEffect } from "react";
 import { bridge } from "../api/client";
 import { copyText, host } from "../api/host";
 import { exportPlugins, importPlugins } from "../dialogs/sharePlugins";
@@ -7,25 +8,15 @@ import { closePanels } from "../dock/dock";
 import { createPane, editPlugin, fixPlugin, NO_AGENT } from "../plugin/agent";
 import { Icon } from "../plugin/icon";
 import { openPane } from "../plugin/open";
-import { idProblem, problemLine, problemText, reloadPlugin, turnPlugin, usePlugins, without, type PaneSpec, type PluginInfo } from "../plugin/store";
+import { problemLine, problemText, reloadPlugin, turnPlugin, usePlugins, without, type PaneSpec, type PluginInfo } from "../plugin/store";
 import { useData } from "../store/data";
+import { unlisted } from "../lib/registries";
+import { checkForUpdates, loadRegistries, useRegistries } from "../store/registries";
 import { attempt, notify, setPrefs, ui, usePref, useUI } from "../store/ui";
 import { Badge, Button, Empty, IconButton, Toggle } from "../ui/basic";
-import { confirm, Loading, openMenu, prompt } from "../ui/overlay";
+import { confirm, Loading, openMenu } from "../ui/overlay";
 import { Section } from "./fleet";
-
-async function fromTemplate(): Promise<void> {
-  const id = await prompt({
-    title: "New plugin",
-    label: "Id",
-    placeholder: "my-pane",
-    hint: "The folder's name. It starts as a small pane that works.",
-    submit: "Create",
-    validate: (v) => idProblem(v.trim()),
-    run: (v) => bridge().call("plugins.new", { id: v.trim() }),
-  });
-  if (id) notify("success", `Created ${usePlugins.getState().dir}/${id.trim()}`);
-}
+import { PluginOrigin, showRegistry, UnlistedRow } from "./registries";
 
 async function remove(p: PluginInfo): Promise<void> {
   if (!(await confirm({ title: `Delete ${p.name}`, body: `Delete the plugin ${p.id}? Its folder moves to ${p.dir.slice(0, -p.id.length)}.trash.`, confirm: "Delete", danger: true }))) return;
@@ -39,6 +30,14 @@ export function PluginsPage() {
   const agent = useData((s) => s.app?.agent);
   const home = useData((s) => s.app?.home);
   const { ready, dir, list, problem } = usePlugins();
+  const fromRegistries = useRegistries((s) => s.snap.installed);
+  const others = unlisted(fromRegistries, new Set(list.map((p) => p.id)));
+  // Opening the page looks for updates of what came from registries, in the
+  // background: once each time, however recent the last look was.
+  useEffect(() => {
+    loadRegistries();
+    checkForUpdates();
+  }, []);
   return (
     <>
       <div className="plugin-hero">
@@ -48,27 +47,28 @@ export function PluginsPage() {
         </div>
         <div className="row wrap">
           <Button icon={<Upload size={14} />} onClick={() => void importPlugins()}>Import…</Button>
-          <Button icon={<Plus size={14} />} onClick={() => void fromTemplate()}>From template</Button>
+          <Button icon={<Library size={14} />} tip="Install plugins from Git repositories" onClick={() => showRegistry()}>Registries…</Button>
           <Button variant="primary" icon={<Bot size={14} />} disabled={!agent} tip={agent ? `Starts ${agent} with the Fleet Admiral skill, to build it with you` : NO_AGENT} onClick={createPane}>Create pane</Button>
         </div>
       </div>
       {problem && <p className="tone-text-danger selectable">{problem}</p>}
       {!ready ? (
         <Loading what="plugins" />
-      ) : list.length === 0 ? (
+      ) : list.length + others.length === 0 ? (
         <div className="section-body">
           <Empty icon={<Puzzle size={22} />} title="No plugins yet">
             Create pane starts your coding agent, which asks what you want to see and builds it.
           </Empty>
         </div>
       ) : (
-        <Section id="plugins" title={`Installed (${list.length})`} actions={
+        <Section id="plugins" title={`Installed (${list.length + others.length})`} actions={
           <>
             <Button size="sm" variant="ghost" icon={<Download size={13} />} onClick={() => void exportPlugins(list)}>Export all…</Button>
             <Button size="sm" variant="ghost" icon={<FolderOpen size={13} />} onClick={() => void host.openFolder(dir)}>Open folder</Button>
           </>
         }>
           {list.map((p) => <PluginRow key={p.id} p={p} agent={!!agent} />)}
+          {others.map((v) => <UnlistedRow key={v.plugin} v={v} />)}
         </Section>
       )}
     </>
@@ -92,6 +92,7 @@ function PluginRow({ p, agent }: { p: PluginInfo; agent: boolean }) {
           <Badge tone={tone}>{word}</Badge>
         </div>
         <p className="field-hint">{[p.description, p.author && `by ${p.author}`].filter(Boolean).join(" · ") || p.id}</p>
+        <PluginOrigin id={p.id} name={p.name} />
         {!off && (bad || p.warnings.length > 0) && <pre className={bad ? "plugin-problems selectable is-bad" : "plugin-problems selectable"}>{bad ? problemText(p) : p.warnings.map(problemLine).join("\n")}</pre>}
         <div className="row wrap">
           {p.panes.map((x) => <OpenButton key={x.id} p={p} x={x} off={off || !loaded} only={p.panes.length === 1} />)}

@@ -354,6 +354,7 @@ func (b *Bridge) registerPlugins() {
 			return nil, err
 		}
 		b.svc.plugins.Look()
+		b.svc.registries.Publish()
 		return map[string]string{"trash": to}, nil
 	})
 	b.on("plugins.export", func(_ *Call, raw json.RawMessage) (any, error) {
@@ -381,7 +382,10 @@ func (b *Bridge) registerPlugins() {
 		if err := bind(raw, &p); err != nil {
 			return nil, err
 		}
-		return nil, b.svc.plugins.Import(p.Path, p.Picks)
+		err := b.svc.plugins.Import(p.Path, p.Picks)
+		// What it replaced may have been of a registry.
+		b.svc.registries.Publish()
+		return nil, err
 	})
 	b.on("plugins.stored", func(_ *Call, raw json.RawMessage) (any, error) {
 		var p struct{ ID string }

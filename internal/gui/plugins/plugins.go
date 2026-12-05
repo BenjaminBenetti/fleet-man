@@ -196,7 +196,7 @@ func parse(id string, raw []byte, err error) Plugin {
 		m.API = APIVersion
 	}
 	if m.API > APIVersion {
-		fail("it needs version %d of the plugin API; this fleet has %d", m.API, APIVersion)
+		fail("%s", apiProblem(m.API))
 	}
 	if !filepath.IsLocal(filepath.FromSlash(m.Main)) {
 		fail("main %q is outside the plugin's folder", m.Main)
@@ -239,6 +239,11 @@ func parse(id string, raw []byte, err error) Plugin {
 	return p
 }
 
+// apiProblem is what is wrong with a plugin for a newer API.
+func apiProblem(api int) string {
+	return fmt.Sprintf("it needs version %d of the plugin API; this fleet has %d", api, APIVersion)
+}
+
 // jsonProblem places a JSON error in its file.
 func jsonProblem(raw []byte, err error) Problem {
 	p := Problem{File: ManifestName, Line: 1, Text: err.Error()}
@@ -276,17 +281,23 @@ func Remove(id string) (string, error) {
 	}
 	_ = os.Remove(statusPath(id))
 	_ = os.RemoveAll(filepath.Join(buildDir(), id))
+	forget(id)
 	if st.Mode()&fs.ModeSymlink != 0 {
 		return "", os.Remove(dir)
 	}
 	return toTrash(id)
 }
 
-// toTrash moves a plugin's folder to the trash; of a link, only the link.
+// toTrash moves a plugin's folder to the trash; of a link, only the link. The
+// trash is the GUI's own folder: one that is a link, or not a folder, takes
+// nothing.
 func toTrash(id string) (string, error) {
 	trash := filepath.Join(Dir(), ".trash")
-	if err := os.MkdirAll(trash, 0o755); err != nil {
+	if err := os.Mkdir(trash, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
 		return "", err
+	}
+	if st, err := os.Lstat(trash); err != nil || !st.IsDir() {
+		return "", fmt.Errorf("%s is not a folder (a link?): nothing was moved to it", trash)
 	}
 	to := filepath.Join(trash, id+"-"+time.Now().Format("20060102-150405.000"))
 	return to, os.Rename(filepath.Join(Dir(), id), to)

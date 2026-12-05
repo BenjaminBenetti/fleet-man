@@ -11,4 +11,5 @@ func (b *Bridge) register() {
 	b.registerAutomation()
 	b.registerSystem()
 	b.registerPlugins()
+	b.registerRegistries()
 }

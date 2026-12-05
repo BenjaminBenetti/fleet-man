@@ -40,6 +40,7 @@ and every type it uses (`{"name": "GetState"}`).
   .status/my-pane.json   the last build, what the window made of it, what it threw
   .data/my-pane.json     what it keeps (useStored)
   .trash/             deleted and replaced plugins
+~/.fleet/gui/registries/   plugin registries, and where installed ones came from
 ```
 
 Plugins are on the machine the GUI runs on, whichever daemon it is connected to.
@@ -74,6 +75,79 @@ live, so a pane that is being worked on is open in front of them.
 use; `--theme light`, `--theme dark` (or a theme's id), `--width` and `--height` (up to the
 panel's own) show it otherwise while it is taken. For a state that is not there,
 such as a merged pull request, render made-up data until it looks right.
+
+## Plugin registries
+
+A registry is any Git repository, of any name and on any host, that offers
+plugins to install. It says so with a `.fleet/registry.json` at its top, and has
+each plugin in a folder of `.fleet/plugins`, just as it would be in
+`~/.fleet/plugins`. The rest of the repository is whatever it is: a team's plugins
+can live beside their product's code.
+
+```
+.fleet/
+  registry.json         {"formatVersion": 1, "name": "Team Fleet Plugins", "description": "…"}
+  plugins/
+    branches/           a plugin; the folder's name is its id
+      plugin.json       name, version and api are required here
+      index.tsx
+      …
+README.md, src/, …      anything else; fleet does not look at it
+```
+
+- `formatVersion` is 1; a registry of another is refused. `name` is what users
+  see, not what identifies it: that is its Git address and branch.
+- Only folders directly in `.fleet/plugins` are plugins. A registry's
+  `plugin.json` must have `name`, a [SemVer](https://semver.org) `version` such as
+  `1.4.0` or `2.0.0-beta.1`, and `api`. One with an `api` newer than the GUI's is
+  listed as needing a newer Fleet; one that is broken is listed with why, and
+  neither can be installed.
+- A plugin is installed as it is in its folder: files only, no names that start
+  with a dot, no links and no submodules (a plugin with one cannot be installed),
+  64 MB and 20,000 files at most. Nothing is fetched for it and no script runs:
+  ship what it needs, `node_modules` packages included, in its folder. Its
+  `plugin.json` is 64 KB at most, with a name of 100 characters, a description
+  of 1,000 and 32 panes at most.
+- Fleet fetches only the branch's last commit, but all of that commit: in a large
+  repository, a registry is as slow to fetch as its files are many.
+
+To publish, merge into the branch the registry follows, its default branch unless
+a user chose another; no tag, zip or index is needed. Raise the plugin's own
+`version` with every change to its folder: a change under the same version is not
+offered as an update, nor is a lower version. A commit that changes nothing in a
+plugin's folder is no update of it. To try one before it is merged, copy its
+folder into `~/.fleet/plugins` or check it with `fleet gui plugin check`.
+
+*Settings → Plugin Registries* adds a registry by its address: `https://…`,
+`ssh://…`, `git@host:path` or, of one on this machine, `file:///path`. Fleet uses
+the machine's own `git`, so a private one signs in with the user's SSH key or
+credential helper; an address with a token or password in it is refused. It
+fetches the branch's last commit into `~/.fleet/gui/registries` and reads it there
+without checking it out, so nothing of the repository runs. A registry lists its
+plugins with their version, API and whether they are installed from it; Install
+installs exactly the commit that was shown; a search box filters them by name,
+id, description or author. The first install from a registry asks to trust it: a
+plugin runs with all the rights of the GUI, and there is no sandbox.
+
+What came from a registry says so in *Settings → Plugins*, with a link to it;
+the rest are local plugins, which fleet never updates. While the GUI runs it looks
+for updates every four hours and whenever that page opens: one fetch of each
+registry a plugin came from, and a registry that cannot be reached is shown as
+such, not as up to date. An update is one click, *Update to …* on the plugin's
+row, and only ever of the plugin's own registry: never of another with a plugin
+of the same id, nor of one that was removed or added again with another address.
+One the user changed (a file's content, or on macOS and Linux whether it runs),
+added a file to (a hidden one too), or put a link or special file in, is not
+replaced. Its row offers *Discard local changes* instead, after asking, even with
+its `plugin.json` gone: that puts back exactly the version that was installed,
+from fleet's copy of its registry (never a newer one), and moves the changed
+folder to `.trash`; then it can be updated. A folder with a link or special file
+in it is never discarded: fix it by hand. An update or a discard keeps what the plugin keeps (`.data`) and moves
+the folder it replaces to `.trash`. To go back to a version before, delete the plugin and move its
+folder from `.trash` back to `~/.fleet/plugins/<id>`: it is a local plugin then.
+Removing a registry leaves its plugins installed, without updates. Deleting a
+plugin, or importing one of the same id from a zip file, makes fleet forget where
+it came from.
 
 ## plugin.json
 
