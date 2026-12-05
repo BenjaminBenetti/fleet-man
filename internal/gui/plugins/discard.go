@@ -109,10 +109,18 @@ func (r *Registries) take(token string) (confirmation, bool) {
 // Changes is what discarding a plugin's local changes would do, or why it
 // cannot: it is of a registry that is still the user's, which has its version
 // in its cache, and its folder is one of plain files and folders that changed.
-func (r *Registries) Changes(ctx context.Context, id string) (LocalChanges, error) {
+func (r *Registries) Changes(ctx context.Context, id string) (_ LocalChanges, err error) {
 	if err := ValidID(id); err != nil {
 		return LocalChanges{}, err
 	}
+	// What a refusal found, the window shows: a row may offer this for a
+	// change since undone, of a file the window is not told of.
+	defer func() {
+		var c *Conflict
+		if errors.As(err, &c) {
+			r.Publish()
+		}
+	}()
 	rec, sum, ok := readReceipt(id)
 	if !ok {
 		return LocalChanges{}, &Conflict{Why: fmt.Sprintf("%s is not from a registry", id)}

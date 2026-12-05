@@ -1281,6 +1281,16 @@ func TestRefusalIsPublished(t *testing.T) {
 	if got := last.Installed["p"]; got.Local != LocalChanged || got.LocalWhy != ".env was added" {
 		t.Errorf("told %+v", got)
 	}
+	// Undone, unseen: asking to discard it tells the window it is clean.
+	if err := os.Remove(filepath.Join(Dir(), "p", ".env")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Changes(t.Context(), "p"); !isConflict(err) {
+		t.Fatalf("offered to discard nothing: %v", err)
+	}
+	if got := last.Installed["p"]; got.Local != LocalClean || got.Update.State != "available" {
+		t.Errorf("after the refused discard, told %+v", got)
+	}
 }
 
 // Whether a file runs is a change, where it can be one: of a new install, by
