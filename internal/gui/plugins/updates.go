@@ -93,13 +93,13 @@ type UpdateStatus struct {
 // status compares an installed plugin with what its registry offers.
 func status(rec Receipt, cat *Catalog) UpdateStatus {
 	if cat == nil {
-		return UpdateStatus{State: UpdateUnknown, Message: "its registry was not fetched yet"}
+		return UpdateStatus{State: UpdateUnknown}
 	}
 	s := UpdateStatus{Commit: cat.Commit}
 	e := cat.find(rec.Plugin)
 	switch {
 	case e == nil:
-		s.State, s.Message = UpdateMissing, "its registry no longer offers it"
+		s.State = UpdateMissing
 	case e.Content == rec.Content:
 		s.State, s.Version, s.API = UpdateCurrent, rec.Version, rec.API
 	case e.State == EntryInvalid:
@@ -108,9 +108,9 @@ func status(rec Receipt, cat *Catalog) UpdateStatus {
 		s.Version, s.API, s.Content = e.Version, e.API, e.Content
 		switch c := compareSemver(e.Version, rec.Version); {
 		case c == 0:
-			s.State, s.Message = UpdateUnversioned, fmt.Sprintf("it changed in its registry, still as %s: its publisher must raise the version", e.Version)
+			s.State, s.Message = UpdateUnversioned, fmt.Sprintf("changed in the registry but still %s", e.Version)
 		case c < 0:
-			s.State, s.Message = UpdateOlder, fmt.Sprintf("its registry has %s, older than the installed %s", e.Version, rec.Version)
+			s.State = UpdateOlder
 		case e.State == EntryIncompatible:
 			s.State, s.Message = UpdateIncompatible, e.Problem
 		default:
@@ -172,7 +172,7 @@ func (r *Registries) Snapshot(ctx context.Context) RegistrySnapshot {
 		v.Files = nil
 		reg, ok := byID[rec.Registry]
 		if !ok || !sameSource(rec, reg) {
-			v.Update = UpdateStatus{State: UpdateRemoved, Message: fmt.Sprintf("it came from %s (%s), which is not one of your registries", rec.RegistryName, rec.URL)}
+			v.Update = UpdateStatus{State: UpdateRemoved}
 		} else {
 			v.Update = status(rec, cats[reg.ID])
 			if t, ok := readTip(reg.ID); ok {

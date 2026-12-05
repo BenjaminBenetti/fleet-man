@@ -879,3 +879,218 @@ func TestUpdateRechecks(t *testing.T) {
 		t.Error("a broken receipt is listed")
 	}
 }
+
+// cacheGit runs git in a registry's cache.
+func cacheGit(t *testing.T, regID string, args ...string) error {
+	t.Helper()
+	return exec.Command("git", append([]string{"--git-dir=" + cacheDir(regID)}, args...)...).Run()
+}
+
+func TestDiscardLocalChanges(t *testing.T) {
+	gitHome(t)
+	a := newSource(t, "main")
+	a.commit(merge(map[string]string{".fleet/registry.json": registryJSON("Team A")}, plugin("p", "P", "1.0.0", 1, "v1"), plugin("q", "Q", "1.0.0", 1, "q1")))
+	b := newSource(t, "main")
+	b.commit(merge(map[string]string{".fleet/registry.json": registryJSON("Team B")}, plugin("p", "P", "5.0.0", 1, "b5"), plugin("s", "S", "1.0.0", 1, "s1")))
+	r := newRegistries()
+	va := add(t, r, a, "")
+	vb := add(t, r, b, "")
+	first := install(t, r, va, "p")
+	install(t, r, va, "q")
+	install(t, r, vb, "s")
+	pdir := filepath.Join(Dir(), "p")
+	data := filepath.Join(Dir(), ".data", "p.json")
+	if err := os.MkdirAll(filepath.Dir(data), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(data, []byte(`{"notes":1}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Changes(t.Context(), "p"); !isConflict(err) {
+		t.Errorf("a clean plugin has changes to discard: %v", err)
+	}
+
+	// A newer version, and the plugin edited: no update, and no look changes it.
+	a.commit(plugin("p", "P", "1.1.0", 1, "v2"))
+	write := func(name, body string) {
+		t.Helper()
+		p := filepath.Join(pdir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("index.tsx", "edited")
+	write("plugin.json", "{ not json")
+	write(".env", "TOKEN=1")
+	write("extra/notes.txt", "mine")
+	r.Check(t.Context())
+	v := installed(t, r, "p")
+	if v.Local != LocalChanged || v.Update.State != UpdateAvailable || v.Update.Version != "1.1.0" {
+		t.Fatalf("edited, with 1.1.0 out: %s %+v", v.Local, v.Update)
+	}
+	if _, err := r.Update(t.Context(), "p", v.Update.Commit, v.Update.Content); !isConflict(err) {
+		t.Errorf("updated over local changes: %v", err)
+	}
+	if readFile(t, filepath.Join(pdir, "index.tsx")) != "edited" {
+		t.Fatal("a look or an update changed the edited plugin")
+	}
+
+	// What is shown to confirm; a change after it is not discarded unseen.
+	c, err := r.Changes(t.Context(), "p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Version != "1.0.0" || c.Commit != first.Commit || c.Content != first.Content || c.RegistryName != "Team A" || c.Why == "" || c.Edits == "" {
+		t.Errorf("changes: %+v", c)
+	}
+	write("index.tsx", "edited twice")
+	if _, err := r.Discard(t.Context(), Discard{Plugin: "p", Commit: c.Commit, Content: c.Content, Edits: c.Edits}); !isConflict(err) {
+		t.Errorf("discarded what changed after the confirmation: %v", err)
+	}
+	for _, bad := range []Discard{{Plugin: "p", Commit: c.Commit, Content: c.Content}, {Plugin: "p", Commit: v.Update.Commit, Content: v.Update.Content, Edits: c.Edits}} {
+		if _, err := r.Discard(t.Context(), bad); err == nil {
+			t.Errorf("discarded with %+v", bad)
+		}
+	}
+	if readFile(t, filepath.Join(pdir, "index.tsx")) != "edited twice" {
+		t.Fatal("a refused discard changed the plugin")
+	}
+	if rec, _ := ReadReceipt("p"); rec.Commit != first.Commit || rec.Version != "1.0.0" {
+		t.Fatalf("a refused discard changed the receipt: %+v", rec)
+	}
+
+	// An edit while the discard waits to be put in place.
+	c, err = r.Changes(t.Context(), "p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Manager.mu.Lock()
+	done := make(chan error, 1)
+	go func() {
+		_, err := r.Discard(t.Context(), Discard{Plugin: "p", Commit: c.Commit, Content: c.Content, Edits: c.Edits})
+		done <- err
+	}()
+	time.Sleep(300 * time.Millisecond)
+	write("index.tsx", "edited meanwhile")
+	r.Manager.mu.Unlock()
+	if err := <-done; !isConflict(err) {
+		t.Errorf("discarded over an edit made meanwhile: %v", err)
+	}
+	if readFile(t, filepath.Join(pdir, "index.tsx")) != "edited meanwhile" {
+		t.Fatal("the edit made meanwhile is gone")
+	}
+
+	// Confirmed: back to 1.0.0 of Team A, though its branch has 1.1.0 and Team
+	// B a 5.0.0 of that id; from the cache, cleaned meanwhile.
+	if err := cacheGit(t, va.ID, "gc", "--quiet", "--prune=now"); err != nil {
+		t.Fatal(err)
+	}
+	c, err = r.Changes(t.Context(), "p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fetches := r.fetches.Load()
+	d, err := r.Discard(t.Context(), Discard{Plugin: "p", Commit: c.Commit, Content: c.Content, Edits: c.Edits})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.fetches.Load() != fetches {
+		t.Error("discarding fetched")
+	}
+	if d.Version != "1.0.0" || readFile(t, filepath.Join(pdir, "index.tsx")) != "v1" || readFile(t, filepath.Join(pdir, "plugin.json")) != manifest("P", "1.0.0", 1) {
+		t.Errorf("discarded to %+v: %q", d, readFile(t, filepath.Join(pdir, "index.tsx")))
+	}
+	for _, gone := range []string{".env", "extra"} {
+		if _, err := os.Lstat(filepath.Join(pdir, gone)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s is left: %v", gone, err)
+		}
+	}
+	if readFile(t, filepath.Join(d.Trash, "index.tsx")) != "edited meanwhile" || readFile(t, filepath.Join(d.Trash, "extra", "notes.txt")) != "mine" {
+		t.Error("the edited copy is not in the trash")
+	}
+	if readFile(t, data) != `{"notes":1}` {
+		t.Error("the plugin's data is gone")
+	}
+	rec, _ := ReadReceipt("p")
+	if rec.Commit != first.Commit || rec.Content != first.Content || rec.Version != "1.0.0" || rec.URL != a.url || rec.Previous != nil || !rec.InstalledAt.Equal(first.InstalledAt) {
+		t.Errorf("receipt after the discard: %+v", rec)
+	}
+	v = installed(t, r, "p")
+	if v.Local != LocalClean || v.Update.State != UpdateAvailable || v.Update.Version != "1.1.0" {
+		t.Fatalf("after the discard: %s %+v", v.Local, v.Update)
+	}
+
+	// Then the update, as ever: Team A's 1.1.0.
+	if _, err := r.Update(t.Context(), "p", v.Update.Commit, v.Update.Content); err != nil {
+		t.Fatal(err)
+	}
+	if rec, _ := ReadReceipt("p"); rec.Version != "1.1.0" || rec.URL != a.url || readFile(t, filepath.Join(pdir, "index.tsx")) != "v2" || readFile(t, data) != `{"notes":1}` {
+		t.Errorf("updated to %+v", rec)
+	}
+
+	// Never of a link, a plugin of the user's own, or one whose registry was
+	// removed; nor when the installed version is no longer in the cache.
+	other := t.TempDir()
+	if err := os.WriteFile(filepath.Join(other, "plugin.json"), []byte(manifest("Q", "1.0.0", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	qdir := filepath.Join(Dir(), "q")
+	if err := os.Rename(qdir, qdir+".real"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(other, qdir); err != nil {
+		t.Skip("no symlinks here")
+	}
+	if _, err := r.Changes(t.Context(), "q"); !isConflict(err) {
+		t.Errorf("a linked folder has changes to discard: %v", err)
+	}
+	if err := os.Remove(qdir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(qdir+".real", qdir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(qdir, "index.tsx"), []byte("q edited"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := cacheGit(t, va.ID, "update-ref", "-d", installedRef("q")); err != nil {
+		t.Fatal(err)
+	}
+	if err := cacheGit(t, va.ID, "gc", "--quiet", "--prune=now"); err != nil {
+		t.Fatal(err)
+	}
+	if cacheGit(t, va.ID, "cat-file", "-e", first.Commit+"^{commit}") == nil {
+		t.Fatal("the cache still has the first commit")
+	}
+	if _, err := r.Changes(t.Context(), "q"); err == nil || !strings.Contains(err.Error(), "no longer in Fleet's copy") {
+		t.Errorf("q without its version in the cache: %v", err)
+	}
+	if readFile(t, filepath.Join(qdir, "index.tsx")) != "q edited" {
+		t.Error("q was changed")
+	}
+	mine := filepath.Join(Dir(), "mine")
+	if err := os.MkdirAll(mine, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(mine, "plugin.json"), []byte(manifest("Mine", "1.0.0", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Changes(t.Context(), "mine"); !isConflict(err) {
+		t.Errorf("a plugin of the user's own: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(Dir(), "s", "index.tsx"), []byte("s edited"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Remove(vb.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Changes(t.Context(), "s"); !isConflict(err) {
+		t.Errorf("of a removed registry: %v", err)
+	}
+	if _, err := r.Changes(t.Context(), "../p"); err == nil {
+		t.Error("took a path for an id")
+	}
+}

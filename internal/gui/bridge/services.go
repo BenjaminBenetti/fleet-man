@@ -58,7 +58,13 @@ func newServices(b *Bridge) *services {
 	s.agent = newAgentProvider(b, ctx)
 	s.armada = newArmada(b)
 	s.prefs = newPrefs(b)
-	s.plugins = &plugins.Manager{Logf: b.logf, Changed: func(p plugins.Snapshot) { b.Retain("plugins", p) }}
+	s.plugins = &plugins.Manager{Logf: b.logf, Changed: func(p plugins.Snapshot) {
+		b.Retain("plugins", p)
+		// A plugin changed on disk may no longer be as it was installed.
+		if reg := s.registries; reg != nil {
+			go reg.Publish()
+		}
+	}}
 	s.registries = &plugins.Registries{Manager: s.plugins, Logf: b.logf, Changed: func(r plugins.RegistrySnapshot) { b.Retain("registries", r) }}
 	return s
 }

@@ -1,12 +1,12 @@
 // Settings → Plugin Registries: Git repositories that offer plugins, what each
 // offers, and installing one of them. What was installed is on Settings →
 // Plugins, with where it came from and its updates.
-import { ArrowLeft, ChevronRight, CircleArrowUp, Download, GitBranch, Library, Plus, Puzzle, RefreshCw, ShieldAlert, Trash2 } from "lucide-react";
+import { ArrowLeft, ChevronRight, CircleArrowUp, Download, GitBranch, Library, Plus, Puzzle, RefreshCw, Search, ShieldAlert, Trash2, TriangleAlert, Undo2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { bridge, errorText } from "../api/client";
 import { openSettings } from "../dock/open";
 import { ago, bytes } from "../lib/instance";
-import { addressProblem, entryView, shortCommit, updateView, type InstalledView, type RegistryEntry, type RegistryView } from "../lib/registries";
+import { addressProblem, entryView, matchesEntry, shortCommit, updateView, type InstalledView, type LocalChanges, type RegistryEntry, type RegistryView } from "../lib/registries";
 import { Icon } from "../plugin/icon";
 import { imported, usePlugins, without } from "../plugin/store";
 import { loadRegistries, useRegistries } from "../store/registries";
@@ -25,16 +25,14 @@ export function RegistriesPage() {
   const { ready, snap, open } = useRegistries();
   useEffect(loadRegistries, []);
   const shown = open ? snap.registries.find((r) => r.id === open) : undefined;
-  if (shown) return <Catalog reg={shown} />;
+  // Keyed: another registry starts with its own search.
+  if (shown) return <Catalog key={shown.id} reg={shown} />;
   return (
     <>
       <div className="plugin-hero">
         <div className="grow">
           <h2>Plugin Registries</h2>
-          <p className="muted">
-            Git repositories that offer plugins in <span className="mono">.fleet/plugins</span>. Fleet lists what one offers and installs a plugin when you ask; it looks for updates of
-            those every four hours and when you open Plugins, and never installs one by itself.
-          </p>
+          <p className="muted">Git repositories that publish Fleet plugins.</p>
         </div>
         <div className="row wrap">
           <Button icon={<Puzzle size={14} />} onClick={() => openSettings("plugins")}>Installed plugins</Button>
@@ -47,7 +45,7 @@ export function RegistriesPage() {
       ) : snap.registries.length === 0 ? (
         <div className="section-body">
           <Empty icon={<Library size={22} />} title="No registries yet" actions={<Button variant="primary" icon={<Plus size={14} />} onClick={() => void addRegistry()}>Add registry…</Button>}>
-            Add one by the Git address of a repository that has a <span className="mono">.fleet/registry.json</span>, such as your team's.
+            Add one by its Git address.
           </Empty>
         </div>
       ) : (
@@ -109,7 +107,7 @@ function AddDialog({ onClose }: { onClose: () => void }) {
   };
   return (
     <Dialog
-      title="Add a plugin registry"
+      title="Add registry"
       icon={<Library size={18} />}
       onClose={onClose}
       onSubmit={() => void submit()}
@@ -120,13 +118,12 @@ function AddDialog({ onClose }: { onClose: () => void }) {
         </>
       }
     >
-      <Field label="Git address" error={problem} hint="https://…, ssh://…, git@host:team/plugins.git, or file:///path for one on this machine. Sign-in is git's own: an SSH key or its credential helper, never a token in the address.">
+      <Field label="Git address" error={problem} hint="HTTPS, SSH or file:/// address. Git handles sign-in; no tokens.">
         <Input data-autofocus value={url} placeholder="https://git.example.com/team/fleet-plugins.git" maxLength={2048} onValue={(v) => (setUrl(v), setProblem(""))} />
       </Field>
-      <Field label="Branch" hint="The repository's default branch unless given. A registry publishes what is merged into it.">
-        <Input value={branch} placeholder="default branch" maxLength={200} onValue={setBranch} />
+      <Field label="Branch (optional)">
+        <Input value={branch} placeholder="Default branch" maxLength={200} onValue={setBranch} />
       </Field>
-      <p className="field-hint">Adding it fetches its list of plugins. Nothing of it runs, and nothing is installed until you ask.</p>
     </Dialog>
   );
 }
@@ -135,6 +132,9 @@ function AddDialog({ onClose }: { onClose: () => void }) {
 
 function Catalog({ reg }: { reg: RegistryView }) {
   const [busy, setBusy] = useState(false);
+  const [query, setQuery] = useState("");
+  const shown = reg.plugins.filter((e) => matchesEntry(e, query));
+  const filtered = query.trim() !== "";
   const back = () => useRegistries.setState({ open: undefined });
   const refresh = async () => {
     setBusy(true);
@@ -144,7 +144,7 @@ function Catalog({ reg }: { reg: RegistryView }) {
   const remove = async () => {
     const ok = await confirm({
       title: `Remove ${reg.name || reg.url}`,
-      body: "Fleet forgets this registry and what it fetched of it. Plugins installed from it stay as they are, and no longer update.",
+      body: "Plugins installed from it stay, but get no more updates.",
       confirm: "Remove",
       danger: true,
     });
@@ -167,20 +167,55 @@ function Catalog({ reg }: { reg: RegistryView }) {
           <IconButton tip="Remove registry" icon={<Trash2 size={15} />} onClick={() => void remove()} />
         </div>
       </div>
-      {reg.error && <Callout tone="danger" title={`Could not fetch it ${ago(reg.errorAt)}`}><span className="selectable">{reg.error}</span>{reg.commit && <> What is listed is of {ago(reg.fetchedAt)}.</>}</Callout>}
+      {reg.error && <Callout tone="danger" title={`Fetch failed ${ago(reg.errorAt)}`}><span className="selectable">{reg.error}</span>{reg.commit && <> Showing the list from {ago(reg.fetchedAt)}.</>}</Callout>}
       <KeyValue
         rows={[
           ["Source", <Copyable text={reg.url} what="Address" />],
           ["Branch", <span className="mono"><GitBranch size={12} /> {reg.trackedBranch || reg.branch || "—"}{reg.branch ? "" : " (default)"}</span>],
           ["Commit", reg.commit ? <span className="mono selectable" title={reg.commit}>{shortCommit(reg.commit)}</span> : "not fetched"],
           ["Fetched", reg.fetchedAt ? ago(reg.fetchedAt) : "never"],
-          ["Trust", reg.trusted ? "You install plugins from it" : "Asked for at the first install"],
+          ["Trust", reg.trusted ? "Trusted" : "Asked at first install"],
         ]}
       />
-      <Section id="registry-plugins" title={`Plugins (${reg.plugins.length})`}>
-        {reg.plugins.length === 0 ? <p className="muted">It offers none: its <span className="mono">.fleet/plugins</span> has no plugin folder.</p> : reg.plugins.map((e) => <EntryRow key={e.id} reg={reg} e={e} />)}
+      <Section
+        id="registry-plugins"
+        title={filtered ? `Plugins (${shown.length} of ${reg.plugins.length})` : `Plugins (${reg.plugins.length})`}
+        actions={reg.plugins.length > 0 && <SearchBox label={`Search ${reg.name || "this registry"}`} value={query} onValue={setQuery} />}
+      >
+        {reg.plugins.length === 0 ? (
+          <p className="muted">No plugins yet.</p>
+        ) : shown.length === 0 ? (
+          <p className="muted registry-no-match">
+            No plugins match “{query.trim()}”. <button type="button" className="link" onClick={() => setQuery("")}>Clear search</button>
+          </p>
+        ) : (
+          shown.map((e) => <EntryRow key={e.id} reg={reg} e={e} />)
+        )}
       </Section>
     </>
+  );
+}
+
+/** Filters a registry's plugins as one types; Escape or the button clears it. */
+function SearchBox({ label, value, onValue }: { label: string; value: string; onValue: (v: string) => void }) {
+  return (
+    <span className="search-box registry-search" role="search">
+      <Search size={14} />
+      <Input
+        aria-label={label}
+        placeholder="Search plugins"
+        value={value}
+        maxLength={200}
+        onValue={onValue}
+        onKeyDown={(e) => {
+          if (e.key === "Escape" && value) {
+            e.stopPropagation();
+            onValue("");
+          }
+        }}
+      />
+      {value && <IconButton size="sm" tip="Clear search" icon={<X size={13} />} onClick={() => onValue("")} />}
+    </span>
   );
 }
 
@@ -203,7 +238,7 @@ function EntryRow({ reg, e }: { reg: RegistryView; e: RegistryEntry }) {
         <div className="setting-label">
           {e.name}
           {e.version && <span className="faint">{e.version}</span>}
-          <Badge tone={v.tone}>{v.text}</Badge>
+          <Badge tone={v.tone} tip={v.state === "edited" ? "Discard local changes on Plugins to update" : undefined}>{v.text}</Badge>
         </div>
         <p className="field-hint">{[e.description, e.author && `by ${e.author}`].filter(Boolean).join(" · ") || e.id}</p>
         {e.problem && <p className={e.state === "invalid" ? "field-hint tone-text-danger selectable" : "field-hint selectable"}>{e.problem}</p>}
@@ -213,17 +248,18 @@ function EntryRow({ reg, e }: { reg: RegistryView; e: RegistryEntry }) {
               ["Id", <span className="mono selectable">{e.id}</span>],
               ["Folder", <span className="mono selectable">.fleet/plugins/{e.id}</span>],
               ["Version", e.version || "—"],
-              ["Plugin API", e.api ? `${e.api}${e.state === "incompatible" ? " (this Fleet runs an older one)" : ""}` : "—"],
+              ["Plugin API", e.api ? `${e.api}${e.state === "incompatible" ? " (needs a newer Fleet)" : ""}` : "—"],
               !!e.panes?.length && ["Panes", e.panes.map((p) => p.title).join(", ")],
               ["Files", `${e.files} · ${bytes(e.size)}`],
               ["Revision", <span className="mono selectable" title={reg.commit}>{shortCommit(reg.commit)}{e.tree ? ` · tree ${shortCommit(e.tree)}` : ""}</span>],
-              mine && ["Installed", mine.registry === reg.id ? `${mine.version} from ${shortCommit(mine.commit)}, ${ago(mine.installedAt)}` : `from ${mine.registryName} (${mine.url})`],
+              mine && ["Installed", mine.registry === reg.id ? `${mine.version} at ${shortCommit(mine.commit)}, ${ago(mine.installedAt)}` : `From ${mine.registryName} (${mine.url})`],
             ]}
           />
         )}
         <div className="row wrap">
           {v.canInstall && <Button size="sm" variant="primary" icon={<Download size={13} />} busy={busy} onClick={() => void run(() => installEntry(reg, e))}>Install</Button>}
           {v.state === "update" && mine && <Button size="sm" variant="primary" icon={<CircleArrowUp size={13} />} busy={busy} onClick={() => void run(() => updatePlugin(mine, e.name))}>Update to {e.version}</Button>}
+          {v.state === "edited" && mine?.local === "changed" && <Button size="sm" variant="ghost" icon={<Undo2 size={13} />} onClick={() => void discardChanges(mine, e.name)}>Discard local changes</Button>}
           <Button size="sm" variant="ghost" onClick={() => setOpen(!open)}>{open ? "Hide details" : "Details"}</Button>
         </div>
       </div>
@@ -239,8 +275,8 @@ async function installEntry(reg: RegistryView, e: RegistryEntry): Promise<void> 
       title: `Install from ${reg.name}?`,
       body: (
         <>
-          <p><ShieldAlert size={14} /> A plugin runs as a part of the Fleet GUI, with all that it can do: your files, your fleets and instances, the network. There is no sandbox.</p>
-          <p>Install from <b>{reg.name}</b> (<span className="mono">{reg.url}</span>) only if you trust who publishes to it. Fleet asks once for each registry; updates are still yours to click.</p>
+          <p><ShieldAlert size={14} /> Plugins are not sandboxed: they get the app's full access to your files, fleets and network.</p>
+          <p>Source: <b>{reg.name}</b> <span className="mono">{reg.url}</span>. Fleet asks once per registry.</p>
         </>
       ),
       confirm: "Trust and install",
@@ -262,9 +298,50 @@ export async function updatePlugin(v: InstalledView, name: string): Promise<void
   if (ok) notify("success", `Updated ${name} to ${v.update.version}`);
 }
 
+/**
+ * Puts a plugin back as it was installed, once the user confirms what they
+ * were shown: the backend refuses if the plugin changed since.
+ */
+export async function discardChanges(v: InstalledView, name: string): Promise<void> {
+  const c = await attempt(() => bridge().call<LocalChanges>("registries.changes", { plugin: v.plugin }), `Cannot discard changes to ${name}: `);
+  if (!c || !(await confirmDiscard(c, name))) return;
+  const done = await attempt(() => bridge().call<{ version: string }>("registries.discard", { plugin: c.plugin, commit: c.commit, content: c.content, edits: c.edits }), `Could not discard changes to ${name}: `);
+  if (done) notify("success", `Restored ${name} ${done.version}. The edited copy is in .trash.`);
+}
+
+/** Asks before discarding: neither Enter nor a click beside it confirms. */
+function confirmDiscard(c: LocalChanges, name: string): Promise<boolean> {
+  return new Promise((resolve) =>
+    openDialog((close) => {
+      const done = (ok: boolean) => (close(), resolve(ok));
+      return (
+        <Dialog
+          title={`Discard local changes to ${name}?`}
+          size="sm"
+          tone="danger"
+          icon={<TriangleAlert size={18} />}
+          deliberate
+          onClose={() => done(false)}
+          footer={
+            <>
+              <Button variant="ghost" onClick={() => done(false)}>Cancel</Button>
+              <Button variant="danger" onClick={() => done(true)}>Discard changes</Button>
+            </>
+          }
+        >
+          <div className="prose">
+            <p>Restores {name} {c.version} as installed from <b>{c.registryName}</b>. Your edits are replaced ({c.why}); the edited copy goes to .trash.</p>
+            <p>Plugin data is kept. No newer version is installed.</p>
+          </div>
+        </Dialog>
+      );
+    }),
+  );
+}
+
 // ---- on Settings → Plugins ---------------------------------------------------------------
 
-/** Where an installed plugin came from, and its update. */
+/** Where an installed plugin came from, its update, and its local changes. */
 export function PluginOrigin({ id, name }: { id: string; name: string }) {
   const ready = useRegistries((s) => s.ready);
   const v = useRegistries((s) => s.snap.installed[id]);
@@ -272,7 +349,7 @@ export function PluginOrigin({ id, name }: { id: string; name: string }) {
   const [busy, setBusy] = useState(false);
   // Until the bridge tells, where it came from is not known.
   if (!ready) return null;
-  if (!v) return <p className="field-hint plugin-origin" data-tip="Made on this machine, or imported from a zip file: Fleet does not update it">Local plugin</p>;
+  if (!v) return <p className="field-hint plugin-origin" data-tip="Not from a registry: no updates">Local plugin</p>;
   const there = v.update.state !== "removed";
   const u = updateView(v, checking);
   return (
@@ -287,12 +364,23 @@ export function PluginOrigin({ id, name }: { id: string; name: string }) {
         <span className="faint"> · {v.version} at {shortCommit(v.commit)}</span>
       </p>
       <div className="row wrap">
-        <Badge tone={u.tone} tip={u.detail}>{u.text}</Badge>
-        {u.canUpdate && (
-          <Button size="sm" variant="primary" icon={<CircleArrowUp size={13} />} busy={busy} onClick={() => void (setBusy(true), updatePlugin(v, name).finally(() => setBusy(false)))}>Update</Button>
+        <Badge tone={u.tone}>{u.text}</Badge>
+        {u.update !== "none" && (
+          <Button
+            size="sm"
+            variant="primary"
+            icon={<CircleArrowUp size={13} />}
+            busy={busy}
+            disabled={u.update === "blocked"}
+            tip={u.update === "blocked" ? "Discard local changes first" : undefined}
+            onClick={() => void (setBusy(true), updatePlugin(v, name).finally(() => setBusy(false)))}
+          >
+            Update to {v.update.version}
+          </Button>
         )}
+        {u.canDiscard && <Button size="sm" variant="ghost" icon={<Undo2 size={13} />} onClick={() => void discardChanges(v, name)}>Discard local changes</Button>}
       </div>
-      {u.detail && !u.canUpdate && u.tone !== "success" && <p className="field-hint selectable">{u.detail}</p>}
+      {u.detail && <p className="field-hint selectable">{u.detail}</p>}
     </div>
   );
 }

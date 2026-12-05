@@ -89,6 +89,18 @@ export const EMPTY: RegistrySnapshot = { registries: [], installed: {}, checking
 
 export const shortCommit = (c: string | undefined): string => (c ?? "").slice(0, 12);
 
+/** What discarding a plugin's local changes would put back; edits binds the confirmation. */
+export interface LocalChanges {
+  plugin: string;
+  registryName: string;
+  url: string;
+  version: string;
+  commit: string;
+  content: string;
+  why: string;
+  edits: string;
+}
+
 /** Where an installed plugin came from. */
 export type Origin =
   | { kind: "local" }
@@ -105,42 +117,50 @@ export interface UpdateView {
   tone: Tone;
   text: string;
   detail?: string;
-  /** One click updates it. */
-  canUpdate: boolean;
+  /** "ready" is one click; "blocked" is an update that local changes hold back. */
+  update: "ready" | "blocked" | "none";
+  /** Its local changes can be discarded: back to the version installed. */
+  canDiscard: boolean;
 }
 
 export function updateView(v: InstalledView, checking: boolean): UpdateView {
   const u = v.update;
-  const to = u.version ? `${v.version} → ${u.version}` : "";
+  const there = u.state !== "removed";
+  const edited = v.local !== "clean";
+  const canDiscard = v.local === "changed" && there;
+  const why = v.local === "link" ? "Its folder is a link: Fleet does not replace it." : edited ? `Edited here: ${v.localWhy || "files changed"}.` : undefined;
+  const base = { canDiscard, update: "none" as const };
   if (u.state === "available") {
-    if (v.local !== "clean") return { tone: "warning", text: `Update available ${to}`, detail: `Not updated: ${v.localWhy || "it changed here"} since it was installed. Delete it and install it again to take the new version, or keep it as it is.`, canUpdate: false };
-    return { tone: "warning", text: `Update available ${to}`, detail: u.error ? `The last check failed (${u.error}); this update is of the one before.` : undefined, canUpdate: true };
+    const text = `Update available ${v.version} → ${u.version}`;
+    if (edited) return { ...base, tone: "warning", text, detail: canDiscard ? `${why} Discard local changes to update.` : why, update: "blocked" };
+    return { ...base, tone: "warning", text, detail: u.error ? `Last check failed: ${u.error}` : undefined, update: "ready" };
   }
-  if (u.error) return { tone: "danger", text: "Could not check for updates", detail: u.error, canUpdate: false };
-  if (checking && u.state !== "removed") return { tone: "neutral", text: "Checking for updates…", canUpdate: false };
+  const also = (detail?: string) => [detail, why].filter(Boolean).join(" ") || undefined;
+  if (u.error) return { ...base, tone: "danger", text: "Could not check for updates", detail: also(u.error) };
+  if (checking && there) return { ...base, tone: "neutral", text: "Checking for updates…", detail: why };
   switch (u.state) {
     case "current":
-      return { tone: "success", text: "Up to date", canUpdate: false };
+      return edited ? { ...base, tone: "warning", text: "Local changes", detail: why } : { ...base, tone: "success", text: "Up to date" };
     case "incompatible":
-      return { tone: "warning", text: `${u.version} needs a newer Fleet`, detail: u.message, canUpdate: false };
+      return { ...base, tone: "warning", text: `${u.version} needs a newer Fleet`, detail: also(u.message) };
     case "unversioned":
-      return { tone: "warning", text: "Changed without a new version", detail: u.message, canUpdate: false };
+      return { ...base, tone: "warning", text: "Changed without a new version", detail: also(u.message) };
     case "older":
-      return { tone: "neutral", text: `Registry has an older version (${u.version})`, detail: u.message, canUpdate: false };
+      return { ...base, tone: "neutral", text: `Registry has older ${u.version}`, detail: why };
     case "missing":
-      return { tone: "warning", text: "No longer in its registry", detail: u.message, canUpdate: false };
+      return { ...base, tone: "warning", text: "No longer in its registry", detail: why };
     case "invalid":
-      return { tone: "danger", text: "Its registry's version is broken", detail: u.message, canUpdate: false };
+      return { ...base, tone: "danger", text: "Registry version is broken", detail: also(u.message) };
     case "removed":
-      return { tone: "neutral", text: "Registry removed: no updates", detail: u.message, canUpdate: false };
+      return { ...base, tone: "neutral", text: "Registry removed: no updates", detail: why };
     default:
-      return { tone: "neutral", text: "Not checked yet", detail: u.message, canUpdate: false };
+      return { ...base, tone: "neutral", text: "Not checked yet", detail: why };
   }
 }
 
 /** What a registry's plugin is to this machine. */
 export interface EntryView {
-  state: "available" | "installed" | "update" | "other-registry" | "local" | "incompatible" | "invalid";
+  state: "available" | "installed" | "update" | "edited" | "other-registry" | "local" | "incompatible" | "invalid";
   tone: Tone;
   text: string;
   canInstall: boolean;
@@ -153,11 +173,13 @@ export interface EntryView {
 export function entryView(e: RegistryEntry, reg: RegistryView, snap: RegistrySnapshot, localIds: ReadonlySet<string>): EntryView {
   const mine = snap.installed[e.id];
   if (mine && mine.registry === reg.id && mine.url === reg.url) {
-    if (mine.update.state === "available" && mine.update.content === e.content) return { state: "update", tone: "warning", text: `Installed ${mine.version} · update ${e.version}`, canInstall: false };
+    // An update over local changes would fail: they are discarded first, on Plugins.
+    if (mine.local !== "clean") return { state: "edited", tone: "warning", text: `Installed ${mine.version} · edited`, canInstall: false };
+    if (mine.update.state === "available" && mine.update.content === e.content) return { state: "update", tone: "warning", text: `Update ${mine.version} → ${e.version}`, canInstall: false };
     return { state: "installed", tone: "success", text: `Installed ${mine.version}`, canInstall: false };
   }
-  if (mine) return { state: "other-registry", tone: "neutral", text: `A plugin "${e.id}" is installed from ${mine.registryName}`, canInstall: false };
-  if (localIds.has(e.id)) return { state: "local", tone: "neutral", text: `A plugin "${e.id}" of your own is installed`, canInstall: false };
+  if (mine) return { state: "other-registry", tone: "neutral", text: `Installed from ${mine.registryName}`, canInstall: false };
+  if (localIds.has(e.id)) return { state: "local", tone: "neutral", text: "Local plugin has this id", canInstall: false };
   if (e.state === "incompatible") return { state: "incompatible", tone: "warning", text: "Needs a newer Fleet", canInstall: false };
   if (e.state === "invalid") return { state: "invalid", tone: "danger", text: "Cannot be installed", canInstall: false };
   return { state: "available", tone: "info", text: "Available", canInstall: true };
@@ -166,11 +188,19 @@ export function entryView(e: RegistryEntry, reg: RegistryView, snap: RegistrySna
 /** Why an address cannot be a registry's, "" when it may be; the bridge checks it again. */
 export function addressProblem(url: string): string {
   const u = url.trim();
-  if (!u) return "Enter the repository's Git address";
-  if (/\s/.test(u)) return "An address has no spaces";
-  if (u.startsWith("-") || u.includes("::")) return "Not a Git address Fleet takes";
-  if (/^https:\/\/[^/]*@/.test(u)) return "Leave the user name or token out: git's credential helper signs in";
+  if (!u) return "Enter a Git address";
+  if (/\s/.test(u)) return "No spaces";
+  if (u.startsWith("-") || u.includes("::")) return "Not a supported Git address";
+  if (/^https:\/\/[^/]*@/.test(u)) return "Remove the user name or token: git signs in";
   if (/^http:\/\//.test(u)) return "Use https://";
   if (/^(https|ssh|file):\/\//.test(u) || /^([\w.-]+@)?[\w.-]+:[^:]/.test(u)) return "";
-  return "Use https://…, ssh://…, user@host:path or file:///path";
+  return "Use https://, ssh://, user@host:path or file:///path";
+}
+
+/** Whether a registry's plugin matches a search: by name, id, description or author, ignoring case. */
+export function matchesEntry(e: RegistryEntry, query: string): boolean {
+  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return true;
+  const text = [e.name, e.id, e.description, e.author].filter(Boolean).join(" ").toLowerCase();
+  return words.every((w) => text.includes(w));
 }

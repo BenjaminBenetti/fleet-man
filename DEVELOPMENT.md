@@ -165,13 +165,15 @@ meaning while `APIVersion` in `internal/gui/plugins` is the same, and is in the
 guide, `internal/admiralskill/PLUGINS.md` (a test checks). The rest of `gui/src`
 can be imported too, without that promise.
 
-Plugin registries (`registry.go`, `gitsource.go`, `install.go`, `updates.go` in
+Plugin registries (`registry.go`, `gitsource.go`, `install.go`, `updates.go`, `discard.go` in
 `internal/gui/plugins`) are Git repositories with a `.fleet/registry.json`. The
 host's `git` fetches each into a bare cache in `~/.fleet/gui/registries/cache`,
 run by argv with only the source's transport allowed, no hooks and no checkout;
 the catalog is read by object. An install stages the plugin's files in a hidden
 folder of `~/.fleet/plugins`, swaps it in under the manager's lock and writes a
-receipt to `~/.fleet/gui/registries/installed`, undoing all of it on failure. The
+receipt to `~/.fleet/gui/registries/installed`, undoing all of it on failure;
+the installed commit stays pinned in the cache, which is what discarding local
+changes puts back, after checking the folder is as the user confirmed. The
 bridge's `registries.*` methods drive it and push `registries`; the window's side
 is `gui/src/panels/registries.tsx`. Their tests make Git repositories in temporary
 folders and fetch them over `file://`: nothing of the network or of the user's

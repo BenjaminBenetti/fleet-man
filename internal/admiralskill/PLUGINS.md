@@ -125,19 +125,23 @@ credential helper; an address with a token or password in it is refused. It
 fetches the branch's last commit into `~/.fleet/gui/registries` and reads it there
 without checking it out, so nothing of the repository runs. A registry lists its
 plugins with their version, API and whether they are installed from it; Install
-installs exactly the commit that was shown. The first install from a registry
-asks to trust it: a plugin runs with all the rights of the GUI, and there is no
-sandbox.
+installs exactly the commit that was shown; a search box filters them by name,
+id, description or author. The first install from a registry asks to trust it: a
+plugin runs with all the rights of the GUI, and there is no sandbox.
 
 What came from a registry says so in *Settings → Plugins*, with a link to it;
 the rest are local plugins, which fleet never updates. While the GUI runs it looks
 for updates every four hours and whenever that page opens: one fetch of each
 registry a plugin came from, and a registry that cannot be reached is shown as
-such, not as up to date. An update is one click, and only ever of the plugin's
-own registry: never of another with a plugin of the same id, nor of one that was
-removed or added again with another address. One the user changed, added a file
-to (a hidden one too), or made a link, is not replaced. An update keeps what the plugin keeps (`.data`) and moves
-the version before to `.trash`. To go back to it, delete the plugin and move its
+such, not as up to date. An update is one click, *Update to …* on the plugin's
+row, and only ever of the plugin's own registry: never of another with a plugin
+of the same id, nor of one that was removed or added again with another address.
+One the user changed, added a file to (a hidden one too), or made a link, is not
+replaced. Its row offers *Discard local changes* instead, after asking: that puts
+back exactly the version that was installed, from fleet's copy of its registry
+(never a newer one), and moves the changed folder to `.trash`; then it can be
+updated. An update or a discard keeps what the plugin keeps (`.data`) and moves
+the folder it replaces to `.trash`. To go back to a version before, delete the plugin and move its
 folder from `.trash` back to `~/.fleet/plugins/<id>`: it is a local plugin then.
 Removing a registry leaves its plugins installed, without updates. Deleting a
 plugin, or importing one of the same id from a zip file, makes fleet forget where

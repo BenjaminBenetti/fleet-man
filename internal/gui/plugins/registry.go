@@ -125,7 +125,7 @@ func parseRegistryInfo(raw []byte) (RegistryInfo, error) {
 	case info.FormatVersion == 0:
 		return info, fmt.Errorf("%s has no formatVersion", registryFile)
 	case info.FormatVersion != RegistryFormat:
-		return info, fmt.Errorf("%s is of format %d, which this fleet does not read (it reads %d)", registryFile, info.FormatVersion, RegistryFormat)
+		return info, fmt.Errorf("unsupported registry format %d in %s (this Fleet reads %d)", info.FormatVersion, registryFile, RegistryFormat)
 	case strings.TrimSpace(info.Name) == "":
 		return info, fmt.Errorf("%s has no name", registryFile)
 	case len(info.Name) > 100 || len(info.Description) > 2000:
@@ -252,7 +252,7 @@ func readCatalog(ctx context.Context, g gitRepo, commit string) (*Catalog, error
 		}
 	}
 	if info == nil || info.Type != "blob" || fileMode(info.Mode) == "" {
-		return nil, fmt.Errorf("this is not a Fleet plugin registry: it has no %s", registryFile)
+		return nil, fmt.Errorf("not a Fleet plugin registry: no %s", registryFile)
 	}
 	if info.Size > maxRegistryFile {
 		return nil, fmt.Errorf("%s is too large", registryFile)
@@ -643,6 +643,7 @@ func (r *Registries) fetchNow(ctx context.Context, reg Registry) error {
 	if err := g.pin(ctx, "refs/fleet/tip", commit); err != nil {
 		return err
 	}
+	r.pinInstalled(ctx, g, reg)
 	now := time.Now().UTC()
 	next := tip{Commit: commit, Branch: branch, FetchedAt: now, CleanedAt: now}
 	if before, ok := readTip(reg.ID); ok && now.Sub(before.CleanedAt) < cleanEvery {
@@ -676,6 +677,40 @@ func (r *Registries) fetchNow(ctx context.Context, reg Registry) error {
 		})
 	}
 	return nil
+}
+
+// installedRefs pin, in a registry's cache, the commit each plugin installed
+// from it is of, so that cleaning the cache keeps what discarding local
+// changes restores.
+const installedRefs = "refs/fleet/installed/"
+
+func installedRef(id string) string { return installedRefs + id }
+
+// pinInstalled pins the commits of the plugins installed from reg, and no
+// others: of plugins installed before pins were, too.
+func (r *Registries) pinInstalled(ctx context.Context, g gitRepo, reg Registry) {
+	want := map[string]string{}
+	for id, rec := range readReceipts() {
+		if sameSource(rec, reg) {
+			want[id] = rec.Commit
+		}
+	}
+	if out, err := g.run(ctx, gitReadTimeout, nil, "for-each-ref", "--format=%(refname)", installedRefs); err == nil {
+		for _, ref := range strings.Fields(string(out)) {
+			if _, ok := want[strings.TrimPrefix(ref, installedRefs)]; !ok {
+				if _, err := g.run(ctx, gitReadTimeout, nil, "update-ref", "-d", ref); err != nil {
+					r.logf("gui: registry %s: %v", reg.ID, err)
+				}
+			}
+		}
+	}
+	for id, commit := range want {
+		if _, err := g.commit(ctx, commit); err == nil {
+			if err := g.pin(ctx, installedRef(id), commit); err != nil {
+				r.logf("gui: registry %s: %v", reg.ID, err)
+			}
+		}
+	}
 }
 
 // catalog is what a registry offered when it was fetched last, nil if it never
@@ -718,10 +753,10 @@ func (r *Registries) catalogAt(ctx context.Context, reg Registry, commit string)
 		return nil, g, fmt.Errorf("%q is not a commit id", commit)
 	}
 	if _, err := os.Stat(g.dir); err != nil {
-		return nil, g, errors.New("nothing was fetched of this registry: refresh it")
+		return nil, g, errors.New("not fetched yet: refresh it")
 	}
 	if _, err := g.commit(ctx, commit); err != nil {
-		return nil, g, errors.New("that version of the registry is no longer here: refresh it and look again")
+		return nil, g, errors.New("that version of the registry is gone: refresh and try again")
 	}
 	if cat := r.catalog(ctx, reg); cat != nil && cat.Commit == commit {
 		return cat, g, nil

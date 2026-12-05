@@ -136,7 +136,7 @@ func localState(r Receipt) (string, string) {
 	case err != nil:
 		return LocalChanged, err.Error()
 	case st.Mode()&fs.ModeSymlink != 0:
-		return LocalLink, "its folder is a link to one elsewhere"
+		return LocalLink, "its folder is a link"
 	case !st.IsDir():
 		return LocalChanged, "it is not a folder"
 	}
@@ -244,16 +244,16 @@ func (r *Registries) Install(ctx context.Context, in Install) (Receipt, error) {
 		return Receipt{}, err
 	}
 	if !reg.Trusted && !in.Trust {
-		return Receipt{}, fmt.Errorf("installing from %s needs your trust first: its plugins run with all the rights of the GUI", label(reg))
+		return Receipt{}, fmt.Errorf("trust %s first: its plugins get the app's full access", label(reg))
 	}
 	dir := filepath.Join(Dir(), in.Plugin)
 	if _, err := os.Lstat(dir); err == nil {
 		if old, ok := ReadReceipt(in.Plugin); ok && sameSource(old, reg) {
-			return Receipt{}, &Conflict{Why: fmt.Sprintf("%s is installed from this registry already", in.Plugin)}
+			return Receipt{}, &Conflict{Why: fmt.Sprintf("%s is already installed from this registry", in.Plugin)}
 		} else if ok {
-			return Receipt{}, &Conflict{Why: fmt.Sprintf("a plugin %s is installed from another registry, %s: remove it first", in.Plugin, old.RegistryName)}
+			return Receipt{}, &Conflict{Why: fmt.Sprintf("%s is already installed from %s: delete it first", in.Plugin, old.RegistryName)}
 		}
-		return Receipt{}, &Conflict{Why: fmt.Sprintf("a plugin %s is in %s already, which is not from this registry: remove or rename it first", in.Plugin, Dir())}
+		return Receipt{}, &Conflict{Why: fmt.Sprintf("a local plugin %s exists: delete or rename it first", in.Plugin)}
 	}
 	rec, err := r.put(ctx, reg, in.Plugin, in.Commit, in.Content, nil)
 	if err != nil {
@@ -289,10 +289,10 @@ func (r *Registries) Update(ctx context.Context, id, commit, content string) (Re
 	}
 	reg, err := r.find(old.Registry)
 	if err != nil || !sameSource(old, reg) {
-		return Receipt{}, &Conflict{Why: fmt.Sprintf("%s came from %s (%s), which is not one of your registries any more", id, old.RegistryName, old.URL)}
+		return Receipt{}, &Conflict{Why: removedSource(old)}
 	}
 	if state, why := localState(old); state != LocalClean {
-		return Receipt{}, &Conflict{Why: fmt.Sprintf("%s was not updated: %s since it was installed. Remove it, or keep it as it is", id, why)}
+		return Receipt{}, &Conflict{Why: localChanges(id, why)}
 	}
 	rec, err := r.put(ctx, reg, id, commit, content, &old)
 	if err != nil {
@@ -300,6 +300,14 @@ func (r *Registries) Update(ctx context.Context, id, commit, content string) (Re
 	}
 	r.Publish()
 	return rec, nil
+}
+
+func removedSource(rec Receipt) string {
+	return fmt.Sprintf("%s came from %s (%s), which was removed", rec.Plugin, rec.RegistryName, rec.URL)
+}
+
+func localChanges(id, why string) string {
+	return fmt.Sprintf("%s has local changes (%s): discard them first", id, why)
 }
 
 func sameSource(rec Receipt, reg Registry) bool {
@@ -324,7 +332,7 @@ func (r *Registries) put(ctx context.Context, reg Registry, id, commit, content 
 	case e == nil:
 		return Receipt{}, fmt.Errorf("%s does not offer %s at %s", label(reg), id, shortCommit(commit))
 	case e.Content != content:
-		return Receipt{}, fmt.Errorf("%s changed since it was shown: refresh it and look again", id)
+		return Receipt{}, fmt.Errorf("%s changed since it was shown: refresh and try again", id)
 	case e.State == EntryIncompatible:
 		return Receipt{}, fmt.Errorf("%s %s: %s", id, e.Version, e.Problem)
 	case e.State != EntryOK:
@@ -335,9 +343,9 @@ func (r *Registries) put(ctx context.Context, reg Registry, id, commit, content 
 		case old.Content == e.Content:
 			return Receipt{}, fmt.Errorf("%s %s is installed already", id, e.Version)
 		case c == 0:
-			return Receipt{}, fmt.Errorf("%s changed in %s without a new version (%s): it is not an update until its publisher raises the version", id, label(reg), e.Version)
+			return Receipt{}, fmt.Errorf("%s changed in %s but kept version %s: not an update", id, label(reg), e.Version)
 		case c < 0:
-			return Receipt{}, fmt.Errorf("%s offers %s %s, older than the installed %s: that is not an update", label(reg), id, e.Version, old.Version)
+			return Receipt{}, fmt.Errorf("%s %s in %s is older than the installed %s", id, e.Version, label(reg), old.Version)
 		}
 	}
 	if err := os.MkdirAll(Dir(), 0o755); err != nil {
@@ -382,15 +390,26 @@ func (r *Registries) put(ctx context.Context, reg Registry, id, commit, content 
 		}
 		cur, ok := ReadReceipt(id)
 		if !ok || cur.Commit != old.Commit || cur.Content != old.Content || !sameSource(cur, reg) {
-			return &Conflict{Why: fmt.Sprintf("%s changed while it was being updated: look again", id)}
+			return &Conflict{Why: fmt.Sprintf("%s changed during the update: try again", id)}
 		}
 		if state, why := localState(cur); state != LocalClean {
-			return &Conflict{Why: fmt.Sprintf("%s was not updated: %s since it was installed", id, why)}
+			return &Conflict{Why: localChanges(id, why)}
 		}
 		return nil
 	}
-	if err := r.Manager.swap(id, staged, still, &rec); err != nil {
+	note := func(trash string) Receipt {
+		if rec.Previous != nil {
+			rec.Previous.Trash = trash
+		}
+		return rec
+	}
+	if _, err := r.Manager.swap(id, staged, old != nil, still, note); err != nil {
 		return Receipt{}, err
+	}
+	// Kept in the cache for as long as it is installed: discarding local
+	// changes puts back just this.
+	if err := g.pin(ctx, installedRef(id), commit); err != nil {
+		r.logf("gui: registry %s: %v", reg.ID, err)
 	}
 	r.Manager.Look()
 	return rec, nil
@@ -453,30 +472,27 @@ func unpackEntry(ctx context.Context, g gitRepo, e *Entry, to string) (map[strin
 	return sums, nil
 }
 
-// swap puts a staged plugin where it belongs, unseen by a look, with its
-// receipt; the folder it replaces, which still must hold, goes to the trash.
-// If any of it fails, all of it is undone.
-func (m *Manager) swap(id, staged string, still func() error, rec *Receipt) error {
+// swap puts a staged plugin where it belongs, unseen by a look, with the
+// receipt note gives; the folder it replaces, which still must hold, goes to
+// the trash, which note is told of and swap answers. If any of it fails, all
+// of it is undone.
+func (m *Manager) swap(id, staged string, replace bool, still func() error, note func(trash string) Receipt) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	replace := rec.Previous != nil
 	if err := still(); err != nil {
-		return err
+		return "", err
 	}
 	dir := filepath.Join(Dir(), id)
 	old := ""
 	if _, err := os.Lstat(dir); err == nil {
 		if !replace {
-			return &Conflict{Why: fmt.Sprintf("a plugin %s appeared meanwhile", id)}
+			return "", &Conflict{Why: fmt.Sprintf("a plugin %s appeared meanwhile", id)}
 		}
 		if old, err = toTrash(id); err != nil {
-			return err
-		}
-		if rec.Previous != nil {
-			rec.Previous.Trash = old
+			return "", err
 		}
 	} else if replace {
-		return &Conflict{Why: fmt.Sprintf("%s is gone meanwhile", id)}
+		return "", &Conflict{Why: fmt.Sprintf("%s is gone meanwhile", id)}
 	}
 	restore := func() error {
 		if old == "" {
@@ -488,14 +504,14 @@ func (m *Manager) swap(id, staged string, still func() error, rec *Receipt) erro
 		return nil
 	}
 	if err := os.Rename(staged, dir); err != nil {
-		return errors.Join(err, restore())
+		return "", errors.Join(err, restore())
 	}
-	if err := writeReceipt(*rec); err != nil {
+	if err := writeReceipt(note(old)); err != nil {
 		// Back to the stage, which goes; and the old one back in place.
 		if undo := os.Rename(dir, staged); undo != nil {
-			return errors.Join(err, undo)
+			return "", errors.Join(err, undo)
 		}
-		return errors.Join(fmt.Errorf("could not note where %s came from: %w", id, err), restore())
+		return "", errors.Join(fmt.Errorf("could not note where %s came from: %w", id, err), restore())
 	}
-	return nil
+	return old, nil
 }

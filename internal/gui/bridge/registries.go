@@ -57,4 +57,21 @@ func (b *Bridge) registerRegistries() {
 		}
 		return r().Update(c.ctx, p.Plugin, p.Commit, p.Content)
 	})
+	// changes is what discarding a plugin's local changes would put back,
+	// asked for before the user confirms; discard does it, if the plugin is
+	// still as it was then.
+	b.on("registries.changes", func(c *Call, raw json.RawMessage) (any, error) {
+		var p struct{ Plugin string }
+		if err := bind(raw, &p); err != nil {
+			return nil, err
+		}
+		return r().Changes(c.ctx, p.Plugin)
+	})
+	b.on("registries.discard", func(c *Call, raw json.RawMessage) (any, error) {
+		var p plugins.Discard
+		if err := bind(raw, &p); err != nil {
+			return nil, err
+		}
+		return r().Discard(c.ctx, p)
+	})
 }

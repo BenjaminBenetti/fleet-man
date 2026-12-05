@@ -128,6 +128,31 @@ func TestRegistryMethods(t *testing.T) {
 		t.Error(werr)
 	}
 
+	// Edited by hand: discarding the edit, as confirmed, puts back 1.1.0.
+	index, _ := filepath.Abs(filepath.Join(plugins.Dir(), "hello", "index.tsx"))
+	if err := os.WriteFile(index, []byte("edited"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	raw, werr := c.call("registries.changes", map[string]any{"plugin": "hello"})
+	if werr != nil {
+		t.Fatal(werr)
+	}
+	var ch plugins.LocalChanges
+	if err := json.Unmarshal(raw, &ch); err != nil || ch.Version != "1.1.0" || ch.Edits == "" {
+		t.Fatalf("changes %s: %v", raw, err)
+	}
+	discard := map[string]any{"plugin": "hello", "commit": ch.Commit, "content": ch.Content, "edits": "stale"}
+	if _, werr := c.call("registries.discard", discard); werr == nil {
+		t.Error("discarded what was not confirmed")
+	}
+	discard["edits"] = ch.Edits
+	if _, werr := c.call("registries.discard", discard); werr != nil {
+		t.Fatal(werr)
+	}
+	if b, _ := os.ReadFile(index); string(b) != "export default () => 'two';" {
+		t.Errorf("after the discard: %q", b)
+	}
+
 	// Deleted in Settings → Plugins: it is no longer of the registry.
 	if _, werr := c.call("plugins.remove", map[string]any{"id": "hello"}); werr != nil {
 		t.Fatal(werr)

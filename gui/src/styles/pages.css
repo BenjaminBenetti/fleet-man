@@ -372,3 +372,7 @@
 .wf-placeholders { display: flex; flex-wrap: wrap; gap: 4px; }
 .wf-placeholders button { padding: 1px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--card); color: var(--accent-text); font: 11px var(--mono); cursor: pointer; }
 .wf-placeholders button:hover { background: var(--accent-soft); }
+#registry-plugins > header { flex-wrap: wrap; align-items: center; }
+.registry-search { flex: 1 1 200px; max-width: 280px; }
+.registry-search .input { height: 30px; padding-right: 30px; }
+.registry-search .icon-btn { position: absolute; right: 3px; }
