@@ -346,8 +346,8 @@ are in `proto.gen.ts` and exported from `"fleet"` (`Fleet`, `Instance`,
 
 Actions ask what they have to and report by themselves, as the app's menus do:
 `openInstance(ref, at?)`, `startInstance`, `stopInstance`, `toggleInstance`, `rebuildInstance`, `cloneInstance`,
-`deleteInstance`, `editInstance`, `tagInstance`, `newInstance(fleet)`, `newSession(ref)`, `plainShell`, `openEditor`,
-`openBrowser`, `openTerminal`, `openPr(ref, pr?)`, `shipPr(ref, pr?)` (which ask for one of several), `showLogs`, `portForward`, `copyIn(ref, paths)`; sessions by
+`deleteInstance`, `editInstance`, `tagInstance`, `newInstance(fleet)`, `newSession(ref)`, `plainShell`, `openEditor` (VS Code
+in a panel), `openDesktopEditor` (the desktop's VS Code), `openBrowser`, `openTerminal`, `openPr(ref, pr?)`, `shipPr(ref, pr?)` (which ask for one of several), `showLogs`, `portForward`, `copyIn(ref, paths)`; sessions by
 `groupsOf(ref)`, `openSessionGroup(ref, group)`, `createSession`, `killSession`; panels by `openDashboard`,
 `openExplorer`, `openInspector`, `openActivity(o?, tab?)` (`tab` is `"jobs"`, `"runs"` or `"messages"`), `openPorts`, `openSettings`, `openFleet`, `openAutomation`,
 `openWorkflow`, `openRuns`. `instanceMenu(ref)`, `fleetMenu(fleet)` and `sessionMenu(ref, group)`

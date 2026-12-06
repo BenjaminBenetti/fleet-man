@@ -638,3 +638,38 @@ message PrepareBrowserRequest {
 message PrepareBrowserReply {
   string initial_url = 1;
 }
+
+message PrepareCodeServerRequest {
+  string fleet = 1;
+  string instance = 2;
+}
+
+message PrepareCodeServerEvent {
+  oneof kind {
+    CodeServerStep step = 1;
+    // ready is the stream's last event.
+    CodeServerReady ready = 2;
+  }
+}
+
+// CodeServerStep is what PrepareCodeServer is doing.
+message CodeServerStep {
+  // text says it ("Downloading VS Code 4.149.0").
+  string text = 1;
+  // done and total count the bytes of a step that moves some (total 0 when
+  // unknown); both 0 for one that does not.
+  int64 done = 2;
+  int64 total = 3;
+}
+
+// CodeServerReady is where the instance's code-server listens.
+message CodeServerReady {
+  // port is its port inside the instance, reached through Forward.
+  int32 port = 1;
+  // session is the value of the code-server-session cookie it accepts.
+  string session = 2;
+  // folder is the instance's workspace folder.
+  string folder = 3;
+  // version is code-server's.
+  string version = 4;
+}

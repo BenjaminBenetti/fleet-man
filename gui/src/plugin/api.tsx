@@ -53,7 +53,7 @@ export {
 } from "../lib/instance";
 export { agentState, InstanceDot, useAgentState } from "./agentState";
 export {
-  cloneInstance, copyIn, deleteInstance, editInstance, newInstance, newSession, openBrowser, openEditor, openInstance, openPr, openTerminal, plainShell, portForward, rebuildInstance, shipPr, showLogs, startInstance, stopInstance, tagInstance,
+  cloneInstance, copyIn, deleteInstance, editInstance, newInstance, newSession, openBrowser, openDesktopEditor, openEditor, openInstance, openPr, openTerminal, plainShell, portForward, rebuildInstance, shipPr, showLogs, startInstance, stopInstance, tagInstance,
   toggleInstance,
 } from "../actions/instances";
 export { createSession, groupsOf, killSession, openSessionGroup } from "../actions/sessions";

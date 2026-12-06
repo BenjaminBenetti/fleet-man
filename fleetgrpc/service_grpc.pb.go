@@ -89,6 +89,7 @@ const (
 	FleetService_GetCoderTemplateParams_FullMethodName  = "/fleetgrpc.FleetService/GetCoderTemplateParams"
 	FleetService_GetBrowserConfig_FullMethodName        = "/fleetgrpc.FleetService/GetBrowserConfig"
 	FleetService_PrepareBrowser_FullMethodName          = "/fleetgrpc.FleetService/PrepareBrowser"
+	FleetService_PrepareCodeServer_FullMethodName       = "/fleetgrpc.FleetService/PrepareCodeServer"
 )
 
 // FleetServiceClient is the client API for FleetService service.
@@ -277,6 +278,12 @@ type FleetServiceClient interface {
 	// ---- Browser (container-side half of the host browser feature) ----
 	GetBrowserConfig(ctx context.Context, in *GetBrowserConfigRequest, opts ...grpc.CallOption) (*GetBrowserConfigReply, error)
 	PrepareBrowser(ctx context.Context, in *PrepareBrowserRequest, opts ...grpc.CallOption) (*PrepareBrowserReply, error)
+	// ---- Code server (VS Code in the GUI's editor panels) ----
+	// PrepareCodeServer readies code-server, VS Code for the web, in the
+	// instance: it copies the pinned release in when the instance has none
+	// (from the daemon host's cache, which downloads it once), starts it unless
+	// it runs, and ends with where it listens. Steps under way come first.
+	PrepareCodeServer(ctx context.Context, in *PrepareCodeServerRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[PrepareCodeServerEvent], error)
 }
 
 type fleetServiceClient struct {
@@ -1119,6 +1126,25 @@ func (c *fleetServiceClient) PrepareBrowser(ctx context.Context, in *PrepareBrow
 	return out, nil
 }
 
+func (c *fleetServiceClient) PrepareCodeServer(ctx context.Context, in *PrepareCodeServerRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[PrepareCodeServerEvent], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &FleetService_ServiceDesc.Streams[20], FleetService_PrepareCodeServer_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[PrepareCodeServerRequest, PrepareCodeServerEvent]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type FleetService_PrepareCodeServerClient = grpc.ServerStreamingClient[PrepareCodeServerEvent]
+
 // FleetServiceServer is the server API for FleetService service.
 // All implementations must embed UnimplementedFleetServiceServer
 // for forward compatibility.
@@ -1305,6 +1331,12 @@ type FleetServiceServer interface {
 	// ---- Browser (container-side half of the host browser feature) ----
 	GetBrowserConfig(context.Context, *GetBrowserConfigRequest) (*GetBrowserConfigReply, error)
 	PrepareBrowser(context.Context, *PrepareBrowserRequest) (*PrepareBrowserReply, error)
+	// ---- Code server (VS Code in the GUI's editor panels) ----
+	// PrepareCodeServer readies code-server, VS Code for the web, in the
+	// instance: it copies the pinned release in when the instance has none
+	// (from the daemon host's cache, which downloads it once), starts it unless
+	// it runs, and ends with where it listens. Steps under way come first.
+	PrepareCodeServer(*PrepareCodeServerRequest, grpc.ServerStreamingServer[PrepareCodeServerEvent]) error
 	mustEmbedUnimplementedFleetServiceServer()
 }
 
@@ -1524,6 +1556,9 @@ func (UnimplementedFleetServiceServer) GetBrowserConfig(context.Context, *GetBro
 }
 func (UnimplementedFleetServiceServer) PrepareBrowser(context.Context, *PrepareBrowserRequest) (*PrepareBrowserReply, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method PrepareBrowser not implemented")
+}
+func (UnimplementedFleetServiceServer) PrepareCodeServer(*PrepareCodeServerRequest, grpc.ServerStreamingServer[PrepareCodeServerEvent]) error {
+	return status.Errorf(codes.Unimplemented, "method PrepareCodeServer not implemented")
 }
 func (UnimplementedFleetServiceServer) mustEmbedUnimplementedFleetServiceServer() {}
 func (UnimplementedFleetServiceServer) testEmbeddedByValue()                      {}
@@ -2634,6 +2669,17 @@ func _FleetService_PrepareBrowser_Handler(srv interface{}, ctx context.Context, 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _FleetService_PrepareCodeServer_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(PrepareCodeServerRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(FleetServiceServer).PrepareCodeServer(m, &grpc.GenericServerStream[PrepareCodeServerRequest, PrepareCodeServerEvent]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type FleetService_PrepareCodeServerServer = grpc.ServerStreamingServer[PrepareCodeServerEvent]
+
 // FleetService_ServiceDesc is the grpc.ServiceDesc for FleetService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -2948,6 +2994,11 @@ var FleetService_ServiceDesc = grpc.ServiceDesc{
 		{
 			StreamName:    "LoginKubeCluster",
 			Handler:       _FleetService_LoginKubeCluster_Handler,
+			ServerStreams: true,
+		},
+		{
+			StreamName:    "PrepareCodeServer",
+			Handler:       _FleetService_PrepareCodeServer_Handler,
 			ServerStreams: true,
 		},
 	},

@@ -3735,6 +3735,278 @@ func (x *PrepareBrowserReply) GetInitialUrl() string {
 	return ""
 }
 
+type PrepareCodeServerRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Fleet         string                 `protobuf:"bytes,1,opt,name=fleet,proto3" json:"fleet,omitempty"`
+	Instance      string                 `protobuf:"bytes,2,opt,name=instance,proto3" json:"instance,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PrepareCodeServerRequest) Reset() {
+	*x = PrepareCodeServerRequest{}
+	mi := &file_exec_proto_msgTypes[52]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PrepareCodeServerRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PrepareCodeServerRequest) ProtoMessage() {}
+
+func (x *PrepareCodeServerRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_exec_proto_msgTypes[52]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PrepareCodeServerRequest.ProtoReflect.Descriptor instead.
+func (*PrepareCodeServerRequest) Descriptor() ([]byte, []int) {
+	return file_exec_proto_rawDescGZIP(), []int{52}
+}
+
+func (x *PrepareCodeServerRequest) GetFleet() string {
+	if x != nil {
+		return x.Fleet
+	}
+	return ""
+}
+
+func (x *PrepareCodeServerRequest) GetInstance() string {
+	if x != nil {
+		return x.Instance
+	}
+	return ""
+}
+
+type PrepareCodeServerEvent struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Kind:
+	//
+	//	*PrepareCodeServerEvent_Step
+	//	*PrepareCodeServerEvent_Ready
+	Kind          isPrepareCodeServerEvent_Kind `protobuf_oneof:"kind"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PrepareCodeServerEvent) Reset() {
+	*x = PrepareCodeServerEvent{}
+	mi := &file_exec_proto_msgTypes[53]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PrepareCodeServerEvent) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PrepareCodeServerEvent) ProtoMessage() {}
+
+func (x *PrepareCodeServerEvent) ProtoReflect() protoreflect.Message {
+	mi := &file_exec_proto_msgTypes[53]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PrepareCodeServerEvent.ProtoReflect.Descriptor instead.
+func (*PrepareCodeServerEvent) Descriptor() ([]byte, []int) {
+	return file_exec_proto_rawDescGZIP(), []int{53}
+}
+
+func (x *PrepareCodeServerEvent) GetKind() isPrepareCodeServerEvent_Kind {
+	if x != nil {
+		return x.Kind
+	}
+	return nil
+}
+
+func (x *PrepareCodeServerEvent) GetStep() *CodeServerStep {
+	if x != nil {
+		if x, ok := x.Kind.(*PrepareCodeServerEvent_Step); ok {
+			return x.Step
+		}
+	}
+	return nil
+}
+
+func (x *PrepareCodeServerEvent) GetReady() *CodeServerReady {
+	if x != nil {
+		if x, ok := x.Kind.(*PrepareCodeServerEvent_Ready); ok {
+			return x.Ready
+		}
+	}
+	return nil
+}
+
+type isPrepareCodeServerEvent_Kind interface {
+	isPrepareCodeServerEvent_Kind()
+}
+
+type PrepareCodeServerEvent_Step struct {
+	Step *CodeServerStep `protobuf:"bytes,1,opt,name=step,proto3,oneof"`
+}
+
+type PrepareCodeServerEvent_Ready struct {
+	// ready is the stream's last event.
+	Ready *CodeServerReady `protobuf:"bytes,2,opt,name=ready,proto3,oneof"`
+}
+
+func (*PrepareCodeServerEvent_Step) isPrepareCodeServerEvent_Kind() {}
+
+func (*PrepareCodeServerEvent_Ready) isPrepareCodeServerEvent_Kind() {}
+
+// CodeServerStep is what PrepareCodeServer is doing.
+type CodeServerStep struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// text says it ("Downloading VS Code 4.149.0").
+	Text string `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
+	// done and total count the bytes of a step that moves some (total 0 when
+	// unknown); both 0 for one that does not.
+	Done          int64 `protobuf:"varint,2,opt,name=done,proto3" json:"done,omitempty"`
+	Total         int64 `protobuf:"varint,3,opt,name=total,proto3" json:"total,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CodeServerStep) Reset() {
+	*x = CodeServerStep{}
+	mi := &file_exec_proto_msgTypes[54]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CodeServerStep) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CodeServerStep) ProtoMessage() {}
+
+func (x *CodeServerStep) ProtoReflect() protoreflect.Message {
+	mi := &file_exec_proto_msgTypes[54]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CodeServerStep.ProtoReflect.Descriptor instead.
+func (*CodeServerStep) Descriptor() ([]byte, []int) {
+	return file_exec_proto_rawDescGZIP(), []int{54}
+}
+
+func (x *CodeServerStep) GetText() string {
+	if x != nil {
+		return x.Text
+	}
+	return ""
+}
+
+func (x *CodeServerStep) GetDone() int64 {
+	if x != nil {
+		return x.Done
+	}
+	return 0
+}
+
+func (x *CodeServerStep) GetTotal() int64 {
+	if x != nil {
+		return x.Total
+	}
+	return 0
+}
+
+// CodeServerReady is where the instance's code-server listens.
+type CodeServerReady struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// port is its port inside the instance, reached through Forward.
+	Port int32 `protobuf:"varint,1,opt,name=port,proto3" json:"port,omitempty"`
+	// session is the value of the code-server-session cookie it accepts.
+	Session string `protobuf:"bytes,2,opt,name=session,proto3" json:"session,omitempty"`
+	// folder is the instance's workspace folder.
+	Folder string `protobuf:"bytes,3,opt,name=folder,proto3" json:"folder,omitempty"`
+	// version is code-server's.
+	Version       string `protobuf:"bytes,4,opt,name=version,proto3" json:"version,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CodeServerReady) Reset() {
+	*x = CodeServerReady{}
+	mi := &file_exec_proto_msgTypes[55]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CodeServerReady) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CodeServerReady) ProtoMessage() {}
+
+func (x *CodeServerReady) ProtoReflect() protoreflect.Message {
+	mi := &file_exec_proto_msgTypes[55]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CodeServerReady.ProtoReflect.Descriptor instead.
+func (*CodeServerReady) Descriptor() ([]byte, []int) {
+	return file_exec_proto_rawDescGZIP(), []int{55}
+}
+
+func (x *CodeServerReady) GetPort() int32 {
+	if x != nil {
+		return x.Port
+	}
+	return 0
+}
+
+func (x *CodeServerReady) GetSession() string {
+	if x != nil {
+		return x.Session
+	}
+	return ""
+}
+
+func (x *CodeServerReady) GetFolder() string {
+	if x != nil {
+		return x.Folder
+	}
+	return ""
+}
+
+func (x *CodeServerReady) GetVersion() string {
+	if x != nil {
+		return x.Version
+	}
+	return ""
+}
+
 var File_exec_proto protoreflect.FileDescriptor
 
 const file_exec_proto_rawDesc = "" +
@@ -3971,7 +4243,23 @@ const file_exec_proto_rawDesc = "" +
 	"\v_target_url\"6\n" +
 	"\x13PrepareBrowserReply\x12\x1f\n" +
 	"\vinitial_url\x18\x01 \x01(\tR\n" +
-	"initialUrl*\xcb\x01\n" +
+	"initialUrl\"L\n" +
+	"\x18PrepareCodeServerRequest\x12\x14\n" +
+	"\x05fleet\x18\x01 \x01(\tR\x05fleet\x12\x1a\n" +
+	"\binstance\x18\x02 \x01(\tR\binstance\"\x85\x01\n" +
+	"\x16PrepareCodeServerEvent\x12/\n" +
+	"\x04step\x18\x01 \x01(\v2\x19.fleetgrpc.CodeServerStepH\x00R\x04step\x122\n" +
+	"\x05ready\x18\x02 \x01(\v2\x1a.fleetgrpc.CodeServerReadyH\x00R\x05readyB\x06\n" +
+	"\x04kind\"N\n" +
+	"\x0eCodeServerStep\x12\x12\n" +
+	"\x04text\x18\x01 \x01(\tR\x04text\x12\x12\n" +
+	"\x04done\x18\x02 \x01(\x03R\x04done\x12\x14\n" +
+	"\x05total\x18\x03 \x01(\x03R\x05total\"q\n" +
+	"\x0fCodeServerReady\x12\x12\n" +
+	"\x04port\x18\x01 \x01(\x05R\x04port\x12\x18\n" +
+	"\asession\x18\x02 \x01(\tR\asession\x12\x16\n" +
+	"\x06folder\x18\x03 \x01(\tR\x06folder\x12\x18\n" +
+	"\aversion\x18\x04 \x01(\tR\aversion*\xcb\x01\n" +
 	"\x10EditorLaunchMode\x12\"\n" +
 	"\x1eEDITOR_LAUNCH_MODE_UNSPECIFIED\x10\x00\x12'\n" +
 	"#EDITOR_LAUNCH_MODE_DEVCONTAINER_URI\x10\x01\x12 \n" +
@@ -3992,7 +4280,7 @@ func file_exec_proto_rawDescGZIP() []byte {
 }
 
 var file_exec_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_exec_proto_msgTypes = make([]protoimpl.MessageInfo, 55)
+var file_exec_proto_msgTypes = make([]protoimpl.MessageInfo, 59)
 var file_exec_proto_goTypes = []any{
 	(EditorLaunchMode)(0),                 // 0: fleetgrpc.EditorLaunchMode
 	(*ExecIn)(nil),                        // 1: fleetgrpc.ExecIn
@@ -4047,21 +4335,25 @@ var file_exec_proto_goTypes = []any{
 	(*GetBrowserConfigReply)(nil),         // 50: fleetgrpc.GetBrowserConfigReply
 	(*PrepareBrowserRequest)(nil),         // 51: fleetgrpc.PrepareBrowserRequest
 	(*PrepareBrowserReply)(nil),           // 52: fleetgrpc.PrepareBrowserReply
-	nil,                                   // 53: fleetgrpc.ExecStart.EnvEntry
-	nil,                                   // 54: fleetgrpc.PodExecStart.EnvEntry
-	nil,                                   // 55: fleetgrpc.ResolveExecCommandReply.EnvEntry
-	(*timestamppb.Timestamp)(nil),         // 56: google.protobuf.Timestamp
-	(*MicSettings)(nil),                   // 57: fleetgrpc.MicSettings
+	(*PrepareCodeServerRequest)(nil),      // 53: fleetgrpc.PrepareCodeServerRequest
+	(*PrepareCodeServerEvent)(nil),        // 54: fleetgrpc.PrepareCodeServerEvent
+	(*CodeServerStep)(nil),                // 55: fleetgrpc.CodeServerStep
+	(*CodeServerReady)(nil),               // 56: fleetgrpc.CodeServerReady
+	nil,                                   // 57: fleetgrpc.ExecStart.EnvEntry
+	nil,                                   // 58: fleetgrpc.PodExecStart.EnvEntry
+	nil,                                   // 59: fleetgrpc.ResolveExecCommandReply.EnvEntry
+	(*timestamppb.Timestamp)(nil),         // 60: google.protobuf.Timestamp
+	(*MicSettings)(nil),                   // 61: fleetgrpc.MicSettings
 }
 var file_exec_proto_depIdxs = []int32{
 	2,  // 0: fleetgrpc.ExecIn.start:type_name -> fleetgrpc.ExecStart
 	4,  // 1: fleetgrpc.ExecIn.resize:type_name -> fleetgrpc.ExecResize
 	3,  // 2: fleetgrpc.ExecIn.pod_start:type_name -> fleetgrpc.PodExecStart
-	53, // 3: fleetgrpc.ExecStart.env:type_name -> fleetgrpc.ExecStart.EnvEntry
-	54, // 4: fleetgrpc.PodExecStart.env:type_name -> fleetgrpc.PodExecStart.EnvEntry
+	57, // 3: fleetgrpc.ExecStart.env:type_name -> fleetgrpc.ExecStart.EnvEntry
+	58, // 4: fleetgrpc.PodExecStart.env:type_name -> fleetgrpc.PodExecStart.EnvEntry
 	6,  // 5: fleetgrpc.ExecOut.exit:type_name -> fleetgrpc.ExecExit
-	55, // 6: fleetgrpc.ResolveExecCommandReply.env:type_name -> fleetgrpc.ResolveExecCommandReply.EnvEntry
-	56, // 7: fleetgrpc.LogLine.at:type_name -> google.protobuf.Timestamp
+	59, // 6: fleetgrpc.ResolveExecCommandReply.env:type_name -> fleetgrpc.ResolveExecCommandReply.EnvEntry
+	60, // 7: fleetgrpc.LogLine.at:type_name -> google.protobuf.Timestamp
 	12, // 8: fleetgrpc.ForwardChunk.open:type_name -> fleetgrpc.ForwardOpen
 	14, // 9: fleetgrpc.MicUp.open:type_name -> fleetgrpc.MicOpen
 	16, // 10: fleetgrpc.MicUp.devices:type_name -> fleetgrpc.MicDeviceList
@@ -4070,7 +4362,7 @@ var file_exec_proto_depIdxs = []int32{
 	18, // 13: fleetgrpc.MicDown.list_devices:type_name -> fleetgrpc.MicListDevices
 	15, // 14: fleetgrpc.MicSource.devices:type_name -> fleetgrpc.MicDevice
 	20, // 15: fleetgrpc.MicSources.sources:type_name -> fleetgrpc.MicSource
-	57, // 16: fleetgrpc.MicSources.settings:type_name -> fleetgrpc.MicSettings
+	61, // 16: fleetgrpc.MicSources.settings:type_name -> fleetgrpc.MicSettings
 	21, // 17: fleetgrpc.ListMicSourcesReply.sources:type_name -> fleetgrpc.MicSources
 	25, // 18: fleetgrpc.SSHAgentUp.hello:type_name -> fleetgrpc.SSHAgentHello
 	26, // 19: fleetgrpc.SSHAgentUp.ready:type_name -> fleetgrpc.SSHAgentReady
@@ -4086,11 +4378,13 @@ var file_exec_proto_depIdxs = []int32{
 	38, // 29: fleetgrpc.CopyIntoChunk.open:type_name -> fleetgrpc.CopyIntoOpen
 	0,  // 30: fleetgrpc.ResolveEditorLaunchReply.mode:type_name -> fleetgrpc.EditorLaunchMode
 	47, // 31: fleetgrpc.GetCoderTemplateParamsReply.parameters:type_name -> fleetgrpc.CoderRichParameter
-	32, // [32:32] is the sub-list for method output_type
-	32, // [32:32] is the sub-list for method input_type
-	32, // [32:32] is the sub-list for extension type_name
-	32, // [32:32] is the sub-list for extension extendee
-	0,  // [0:32] is the sub-list for field type_name
+	55, // 32: fleetgrpc.PrepareCodeServerEvent.step:type_name -> fleetgrpc.CodeServerStep
+	56, // 33: fleetgrpc.PrepareCodeServerEvent.ready:type_name -> fleetgrpc.CodeServerReady
+	34, // [34:34] is the sub-list for method output_type
+	34, // [34:34] is the sub-list for method input_type
+	34, // [34:34] is the sub-list for extension type_name
+	34, // [34:34] is the sub-list for extension extendee
+	0,  // [0:34] is the sub-list for field type_name
 }
 
 func init() { file_exec_proto_init() }
@@ -4148,13 +4442,17 @@ func file_exec_proto_init() {
 		(*CopyIntoChunk_Data)(nil),
 	}
 	file_exec_proto_msgTypes[50].OneofWrappers = []any{}
+	file_exec_proto_msgTypes[53].OneofWrappers = []any{
+		(*PrepareCodeServerEvent_Step)(nil),
+		(*PrepareCodeServerEvent_Ready)(nil),
+	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_exec_proto_rawDesc), len(file_exec_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   55,
+			NumMessages:   59,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

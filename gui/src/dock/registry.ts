@@ -10,6 +10,7 @@ import { AutomationPanel, TriggerLogsPanel } from "../panels/automation";
 import { RunsPanel } from "../panels/runs";
 import { WorkflowPanel } from "../panels/workflow";
 import { PluginPanel } from "../plugin/panel";
+import { EditorPanel } from "../panels/editor";
 
 /** Every kind of dock panel. */
 export const PANELS: Record<PanelKind, ComponentType<never>> = {
@@ -24,6 +25,7 @@ export const PANELS: Record<PanelKind, ComponentType<never>> = {
   shell: ShellPanel as ComponentType<never>,
   local: LocalPanel as ComponentType<never>,
   logs: LogsPanel as ComponentType<never>,
+  editor: EditorPanel as ComponentType<never>,
   triggerLogs: TriggerLogsPanel as ComponentType<never>,
   fleet: FleetPanel as ComponentType<never>,
   automation: AutomationPanel as ComponentType<never>,

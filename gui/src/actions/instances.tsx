@@ -2,7 +2,7 @@
 import { bridge, BridgeError, errorText, rpc } from "../api/client";
 import type { Fleet, Instance, InstanceStatus, PrRef } from "../api/proto.gen";
 import { closePanels, openPanel, type OpenOptions } from "../dock/dock";
-import { openLogs, openShell } from "../dock/open";
+import { openEditorPanel, openLogs, openShell } from "../dock/open";
 import { EditorConsentDialog } from "../dialogs/editor";
 import { CloneDialog, EditInstanceDialog, NewInstanceDialog, TagDialog } from "../dialogs/instance";
 import { CodespacesDialog, KubeRecoveryDialog } from "../dialogs/recovery";
@@ -76,7 +76,7 @@ export async function deleteInstances(refs: Ref[]): Promise<void> {
 async function destroy(r: Ref): Promise<void> {
   markOptimistic(r, "INSTANCE_STATUS_DELETING");
   void bridge().call("forward.removeAll", r).catch(() => undefined);
-  closePanels((kind, p) => ["group", "shell", "logs"].includes(kind) && p["fleet"] === r.fleet && p["instance"] === r.instance);
+  closePanels((kind, p) => ["group", "shell", "logs", "editor"].includes(kind) && p["fleet"] === r.fleet && p["instance"] === r.instance);
   try {
     const res = await startJob("DestroyInstance", { fleet: r.fleet, instance: r.instance }, `Delete ${refKey(r)}`, r).done;
     notify(res.warnings.length ? "warning" : "success", withWarnings(`Removed ${refKey(r)}`, res.warnings));
@@ -271,7 +271,15 @@ export function plainShell(r: Ref): void {
 
 export const showLogs = (r: Ref) => void openLogs(r);
 
+/** Opens VS Code on the instance in a panel. A promise as it always was, for
+ * plugins that wait for it. */
 export async function openEditor(r: Ref): Promise<void> {
+  if (!isRunning(found(r))) return notify("warning", "Instance must be running to open VS Code");
+  openEditorPanel(r);
+}
+
+/** Opens the instance in the desktop's VS Code, as the TUI does. */
+export async function openDesktopEditor(r: Ref): Promise<void> {
   const i = found(r);
   if (!i) return;
   notify("info", `Opening VS Code for ${displayName(i)}…`);

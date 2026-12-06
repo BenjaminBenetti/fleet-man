@@ -20,6 +20,8 @@ export interface PanelParams {
   shell: Ref & { n: number; question?: ResolveWorkflowQuestionReply & { questionId: string; runId: string; workflow: string; stage: string; round: number } };
   local: { kind: string; arg?: string; title: string; n: number };
   logs: Ref;
+  /** VS Code in the instance; `n` tells panels of one instance apart. */
+  editor: Ref & { n: number };
   triggerLogs: { fleet: string; trigger: string };
   fleet: { fleet: string; section?: string };
   automation: { fleet: string; pick?: { kind: "trigger" | "agent"; name: string; at: number } };
@@ -228,7 +230,7 @@ export function openPanel<K extends PanelKind>(kind: K, params: PanelParams[K], 
     tabComponent: "tab",
     title,
     params: params as Record<string, unknown>,
-    renderer: opts.keep || kind === "group" || kind === "shell" || kind === "local" || kind === "workflow" ? "always" : "onlyWhenVisible",
+    renderer: opts.keep || kind === "group" || kind === "shell" || kind === "local" || kind === "workflow" || kind === "editor" ? "always" : "onlyWhenVisible",
     minimumWidth: 160,
     minimumHeight: 80,
     inactive: opts.inactive,
@@ -303,7 +305,7 @@ export function dockPanel(p: IDockviewPanel): void {
 // ---- layouts -------------------------------------------------------------------
 
 /** Panels that belong to the daemon the GUI is on. */
-const OF_DAEMON: PanelKind[] = ["group", "shell", "logs", "triggerLogs", "fleet", "automation", "workflow", "runs"];
+const OF_DAEMON: PanelKind[] = ["group", "shell", "logs", "editor", "triggerLogs", "fleet", "automation", "workflow", "runs"];
 const ofDaemon = (kind: PanelKind, params: Record<string, unknown>) => OF_DAEMON.includes(kind) || (kind === "plugin" && !!params["fleet"]);
 
 /** The daemon whose arrangement the dock holds. */

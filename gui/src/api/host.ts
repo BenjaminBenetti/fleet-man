@@ -6,6 +6,9 @@ export interface Host {
   zoom(factor: number): Promise<void>;
   theme(t: { dark: boolean; bg: string }): Promise<void>;
   openExternal(url: string): Promise<void>;
+  /** Lets the page of an editor panel's VS Code, at origin, use the clipboard.
+   * Not in a browser, which has no desktop. */
+  allowFrame?(origin: string): Promise<void>;
   showItem(path: string): Promise<void>;
   writeClipboard(text: string, selection?: boolean): Promise<void>;
   readClipboard(selection?: boolean): Promise<string>;

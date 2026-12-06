@@ -27,6 +27,8 @@ export const openRuns = (fleet: string, workflow: string, run?: string) => openP
 export const openLogs = (r: Ref, o?: OpenOptions) => openPanel("logs", { fleet: r.fleet, instance: r.instance }, `${r.instance} logs`, o);
 export const openTriggerLogs = (fleet: string, trigger: string) => openPanel("triggerLogs", { fleet, trigger }, `${trigger} events`);
 export const openShell = (r: Ref, o?: OpenOptions) => openPanel("shell", { fleet: r.fleet, instance: r.instance, n: ++n }, `${r.instance} shell`, o);
+/** Opens VS Code on the instance in a panel of its own, beside any it has. */
+export const openEditorPanel = (r: Ref, o?: OpenOptions) => openPanel("editor", { fleet: r.fleet, instance: r.instance, n: ++n }, `${r.instance} VS Code`, o);
 
 /** Opens the terminal with this outstanding question, or its run if it ended. */
 export async function openQuestion(fleet: string, workflow: string, runId: string, stage: string, round: number, questionId: string): Promise<void> {
