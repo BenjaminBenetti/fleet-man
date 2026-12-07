@@ -2,7 +2,7 @@
 
 Fleet manages coding agents in isolated devcontainers from a desktop GUI, TUI, or CLI. The `fleet-admiral` skill, added to Claude Code on install, helps coordinate parallel development.
 
-![Fleet dashboard showing six instances across two fleets, with two agents working and two waiting](docs/gui/dashboard.png)
+![Two Fleet terminals show a station report and decoder tests above a wide telemetry replay terminal, with the fleet Inspector on the right](docs/gui/terminals.png)
 
 ## What problem does `fleet` solve? 
 
