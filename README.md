@@ -1,11 +1,12 @@
 # fleet-man
 
-A CLI/TUI tool for managing fleets of agents each inside there own isolated devcontainers. This tool enables hugly parallel development, especially if you utilize the `fleet-admiral` skill (auto added to your claude code on install). 
+Fleet manages coding agents in isolated devcontainers from a desktop GUI, TUI, or CLI. The `fleet-admiral` skill, added to Claude Code on install, helps coordinate parallel development.
 
-![fleet-man close up](fleet-closeup.png)
----
-![fleet-man screenshot](fleet-showcase.png)
+![Fleet Explorer on the left, two terminals running a station report and decoder tests above a wide telemetry replay terminal, and Inspector on the right](docs/gui/terminals.png)
 
+## Customize Anything
+
+![A fluffy 3D cat in a local Fleet plugin, docked between Explorer and Inspector](docs/gui/cloud-cat.webp)
 
 ## What problem does `fleet` solve? 
 
@@ -220,6 +221,8 @@ initial user prompt. An explicit launch command takes precedence.
 
 Open **Automation → workflows** to build a graph in the right pane, or apply its YAML with `fleet workflow apply`. Click a stage’s **[+]** and its destination, or drag between them. Fleet uses the source stage’s name as the input key. Click that key on the receiving stage to rename it. **Decision** adds finish or loop-back rules. Stages that read the trigger payload start together, several agents can consume the same output, a join waits for every named input, and a decision can send feedback to an earlier stage for a bounded number of revisions. Start runs manually or from an existing trigger with `--workflow`. Inspect the saved inputs, outputs, and decisions using `fleet workflow inspect` or **H** in the graph editor, and stop a run with `fleet workflow stop`, **Stop** in the GUI or **S** in the TUI. In the desktop GUI, a **decision node** routes on any field of an agent's result to one of several stages, a finish, or a bounded return, and tells that agent each choice and what it does; each stage can also carry **instructions** of its own, apart from its agent's system prompt. The GUI editor also adds agents in a dialog over the graph, and assigns or adds the workflow's triggers, which are saved with it. A run's stages share **one instance**, each in a tmux session of its own, so they start without waiting for a new instance and work in the same workspace; turn **Single instance** off (`instance_per_stage: true`) to give each stage its own. A workflow's **memory limit** (`memory_limit_gb`, none by default) makes new runs, and stages that need a new instance, wait while its own active runs use more memory than it allows. Each stage may take 12 hours unless the workflow sets a **stage timeout** of its own (`stage_timeout_minutes`). A **Notify** stage sends you a desktop notification, often on one case of a decision; the GUI's bell counts the ones you have not read and opens the runs that sent them. [Where stages run](docs/workflows/instances.md) · [Notify stages](docs/workflows/notify.md) · [Decisions and stage instructions](docs/workflows/decisions.md) · [Agents and triggers from the editor](docs/workflows/editor-agents-triggers.md) · [TUI walkthrough with screenshots](docs/workflows/walkthrough.md) · [Runnable workflow examples](plan/examples/README.md)
 
+![The pull request workflow runs Inspect and Verify in parallel, then routes the verdict to approval or revision](docs/gui/workflow.png)
+
 ## TUI Keybindings
 
 | Key | Action |
@@ -249,7 +252,7 @@ instances and their sessions, automation and workflows, port forwards, clusters,
 the armada and every setting. It talks to the same daemon, so a TUI and a GUI
 can be open side by side, and sessions and their pane layouts are shared.
 
-![Terminals docked above the workflow editor](docs/gui/workspace.png)
+![VS Code and a terminal docked side by side in Fleet, with the nightly report’s Python source, output, and passing tests](docs/gui/workspace.png)
 
 - **Docking.** Every view is a panel: drag its tab to split, stack or float it,
   or pop it out into a window of its own. Arrangements are kept per daemon, and
