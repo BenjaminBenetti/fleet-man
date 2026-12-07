@@ -7,23 +7,24 @@ import (
 	"strings"
 
 	"github.com/BenjaminBenetti/fleet-man/internal/backend"
+	"github.com/BenjaminBenetti/fleet-man/internal/claudequestion"
 )
 
 // ===========================================
 // ClaudeProvisioner
 // ===========================================
 //
-// ClaudeProvisioner installs the two pieces of in-container state
+// ClaudeProvisioner installs the in-container files
 // fleet-man needs to read Claude Code's run state from hooks:
 //
 //   1. The state-writing shell script at FleetManHookCommand,
 //      copied from ClaudeHookScript bytes embedded in the binary
 //      and made executable.
 //
-//   2. Hook entries in ~/.claude/settings.json that point at that
-//      script for every event we care about, merged into the
-//      user's existing settings via the safe-edit logic in
-//      claude_settings.go.
+//   2. Hook entries merged into ~/.claude/settings.json.
+//   3. A user-scope plugin for Interrupt. Claude loads it from the
+//      skills directory, including when different CLI versions share
+//      ~/.claude or a user updates Claude between Fleet polls.
 //
 // Idempotent: re-running Provision against a fully-provisioned
 // container produces the same end state. The hook script is
@@ -80,8 +81,11 @@ func (p *ClaudeProvisioner) Provision() error {
 	if err := p.injectSettings(home, scriptPath); err != nil {
 		return fmt.Errorf("edit settings.json: %w", err)
 	}
-	// Publish the migration marker only once both the script and settings
-	// are in place. An interrupted upgrade is retried by the capture poll.
+	if _, err := p.exec.Run([]string{"sh", "-c", installClaudeInterruptPlugin, "sh", string(claudeInterruptPlugin)}, nil); err != nil {
+		return fmt.Errorf("install Interrupt plugin: %w", err)
+	}
+	// Publish the migration marker only once all hook files are in place.
+	// An interrupted upgrade is retried by the capture poll.
 	// Check the actual in-instance command: create's binary staging is
 	// best-effort, and an older binary cannot consume question events.
 	// No stdin transport is needed for this empty marker.
@@ -169,11 +173,38 @@ func (p *ClaudeProvisioner) writeSettings(settingsPath string, content []byte) e
 	return p.exec.CopyFile(bytes.NewReader(content), settingsPath, 0o644)
 }
 
+// The skills directory can be shared across instances and can already contain
+// a user's skill or plugin of the same name. Publish the complete directory
+// without replacing any existing path. If a peer wins the rename, check what
+// it installed. The small manifest travels in argv even on stdin-less backends.
+const installClaudeInterruptPlugin = `set -eu
+skills="$HOME/.claude/skills"
+dest="$skills/fleet-interrupt"
+manifest=".claude-plugin/plugin.json"
+if [ ! -e "$dest" ] && [ ! -L "$dest" ]; then
+  mkdir -p "$skills"
+  stage=$(mktemp -d "$skills/.fleet-interrupt.XXXXXXXX")
+  trap 'rm -rf "$stage"' EXIT
+  plugin="$stage/fleet-interrupt"
+  mkdir -p "$plugin/.claude-plugin"
+  printf '%s' "$1" > "$plugin/$manifest"
+  chmod 755 "$plugin" "$plugin/.claude-plugin"
+  chmod 644 "$plugin/$manifest"
+  mv -n "$plugin" "$skills/" || [ -e "$dest" ] || [ -L "$dest" ]
+fi
+if [ ! -L "$dest" ] && [ ! -L "$dest/.claude-plugin" ] && [ ! -L "$dest/$manifest" ] &&
+   [ -f "$dest/$manifest" ] && printf '%s' "$1" | cmp -s - "$dest/$manifest"; then
+  exit 0
+fi
+printf 'Refusing to replace the existing skill or plugin at %s\n' "$dest" >&2
+exit 1`
+
 // Keep this marker in the instance, including when a home directory is shared.
 // Remove a previous marker on failed staging so the next capture repairs it.
 const markClaudeQuestionHooks = `dir="${FLEET_MAN_STATE_DIR:-/tmp/fleet-man}"
-if /usr/bin/fleet claude-question-hook verify </dev/null >/dev/null 2>&1; then
-  mkdir -p "$dir" && touch "$dir/claude-questions-v1"
+marker="` + claudequestion.HookInstallMarker + `"
+if installed=$(/usr/bin/fleet claude-question-hook verify </dev/null 2>/dev/null) && [ "$installed" = "$marker" ]; then
+  mkdir -p "$dir" && touch "$dir/$marker"
 else
-  rm -f "$dir/claude-questions-v1"
+  rm -f "$dir/$marker"
 fi`

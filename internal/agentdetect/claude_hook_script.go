@@ -23,6 +23,12 @@ import _ "embed"
 //go:embed claude_hook_script.sh
 var ClaudeHookScript []byte
 
+// Older Claude Code versions ignore unknown plugin hooks. The same event in
+// settings.json opens a warning dialog on every interactive launch.
+//
+//go:embed claude_interrupt_plugin.json
+var claudeInterruptPlugin []byte
+
 // ===========================================
 // Container-side paths
 // ===========================================

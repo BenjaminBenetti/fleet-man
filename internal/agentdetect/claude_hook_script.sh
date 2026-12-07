@@ -1,8 +1,8 @@
 #!/bin/sh
 # fleet-man-state-hook — Claude Code lifecycle event handler.
 #
-# Invoked by Claude Code via the hook entries fleet-man installs in
-# ~/.claude/settings.json. Writes a single-line "<state> <unix-secs>"
+# Invoked by Claude Code via Fleet's settings hooks and Interrupt plugin.
+# Writes a single-line "<state> <unix-secs>"
 # file that the host reads back via `docker exec cat` to derive the
 # activity tracker's per-container view of Claude's run state.
 #
@@ -31,7 +31,7 @@ case "$EVENT" in
   PostToolUseFailure|PermissionDenied)
     question_hook
     exit 0 ;;
-  UserPromptSubmit|Notification|Stop|StopFailure|SessionEnd|PostToolBatch)
+  UserPromptSubmit|Notification|Stop|Interrupt|StopFailure|SessionEnd|PostToolBatch)
     # Shell glob only. No extra process or JSON decoding in ordinary turns.
     set -- "$STATE_DIR"/claude-questions/live-*
     if [ -f "$1" ]; then question_hook; else cat >/dev/null; fi ;;
@@ -40,7 +40,7 @@ esac
 
 case "$EVENT" in
   UserPromptSubmit|PreToolUse|PostToolUse) STATE="working" ;;
-  Notification|Stop)                      STATE="waiting" ;;
+  Notification|Stop|Interrupt)            STATE="waiting" ;;
   StopFailure|SessionEnd|PostToolBatch)    exit 0 ;;
   *)                                      STATE="unknown" ;;
 esac

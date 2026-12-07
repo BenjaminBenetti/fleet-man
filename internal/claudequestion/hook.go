@@ -188,7 +188,7 @@ func Record(event string, input io.Reader) {
 				finish(digest(owner, call.ID))
 			}
 		}
-	case "UserPromptSubmit", "Notification", "Stop", "StopFailure", "SessionEnd":
+	case "UserPromptSubmit", "Notification", "Stop", "Interrupt", "StopFailure", "SessionEnd":
 		files, _ := filepath.Glob(filepath.Join(dir, "live-*"))
 		for _, file := range files {
 			b, err := os.ReadFile(file)
@@ -197,14 +197,14 @@ func Record(event string, input io.Reader) {
 				continue
 			}
 			if e.Prompt != "" && e.Event != "SessionEnd" {
-				// Stop belongs to the prompt that ended; a new prompt
+				// A turn-ending event belongs to its prompt; a new prompt
 				// clears only previous turns. Repeated callbacks are safe.
 				same := fields[6] == prompt
 				if same == (e.Event == "UserPromptSubmit") {
 					continue
 				}
 			}
-			if e.Prompt != "" && (e.Event == "UserPromptSubmit" || e.Event == "Stop" || e.Event == "StopFailure") {
+			if e.Prompt != "" && (e.Event == "UserPromptSubmit" || e.Event == "Stop" || e.Event == "Interrupt" || e.Event == "StopFailure") {
 				rememberLine(turns, "ended "+digest(owner, fields[6]))
 			}
 			finish(strings.TrimPrefix(filepath.Base(file), "live-"))

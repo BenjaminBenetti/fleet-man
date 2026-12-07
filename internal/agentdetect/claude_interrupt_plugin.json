@@ -1,0 +1,16 @@
+{
+  "name": "fleet-interrupt",
+  "description": "Reports interrupted Claude Code turns to Fleet.",
+  "hooks": {
+    "Interrupt": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "hook=\"$HOME/.fleet/scripts/claude-state-hook.sh\"; if [ -x \"$hook\" ]; then exec \"$hook\" Interrupt; fi"
+          }
+        ]
+      }
+    ]
+  }
+}
