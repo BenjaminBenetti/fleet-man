@@ -271,6 +271,14 @@ can be open side by side, and sessions and their pane layouts are shared.
 - **Keys.** `Ctrl+Shift+P` opens the command palette, which finds every
   instance, session and action. The explorer takes the TUI's keys. `Ctrl+/` lists
   them all.
+- **VS Code in a panel.** *VS Code* (`c`) opens VS Code for the web
+  ([code-server](https://github.com/coder/code-server)) on the instance's folder
+  in a panel, as many as you like. The daemon downloads the pinned release once
+  (about 250 MB, checked against its checksum) to `~/.fleet/cache/code-server`
+  and copies it into each instance, whose settings and extensions are its own.
+  It needs a glibc image (not Alpine) and stops after 15 idle minutes, starting
+  again on the next use. *VS Code (desktop)* opens the desktop app, as the TUI
+  does.
 - **Your own panes.** [Plugins](#gui-plugins) add panes that use the app's own
   components and data.
 

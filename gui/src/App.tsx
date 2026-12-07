@@ -101,7 +101,7 @@ function closeGone(): void {
   const fleets = data().state?.fleets ?? {};
   closePanels((kind, p) => {
     const fleet = p["fleet"] as string | undefined;
-    if (!fleet || !["group", "shell", "logs", "fleet", "automation", "workflow", "runs", "plugin"].includes(kind)) return false;
+    if (!fleet || !["group", "shell", "logs", "editor", "fleet", "automation", "workflow", "runs", "plugin"].includes(kind)) return false;
     if (!fleets[fleet]) return true;
     const inst = p["instance"] as string | undefined;
     return !!inst && !fleets[fleet].instances.some((i) => i.name === inst);

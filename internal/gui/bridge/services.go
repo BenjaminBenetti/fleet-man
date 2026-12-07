@@ -27,14 +27,16 @@ type services struct {
 
 	forwards *portforward.Manager
 	browsers *browsers
-	copies   *copies
-	hostKeys *hostKeys
-	audio    *audio
-	agent    *agentProvider
-	armada   *armada
-	prefs    *prefs
-	plugins  *plugins.Manager
-	stored   plugins.Store
+	// codeServers are the proxies of the editor panels' VS Code.
+	codeServers *codeServers
+	copies      *copies
+	hostKeys    *hostKeys
+	audio       *audio
+	agent       *agentProvider
+	armada      *armada
+	prefs       *prefs
+	plugins     *plugins.Manager
+	stored      plugins.Store
 	// registries offer plugins to install, and updates of those installed.
 	registries *plugins.Registries
 
@@ -52,6 +54,7 @@ func newServices(b *Bridge) *services {
 	ctx, cancel := context.WithCancel(b.ctx)
 	s := &services{b: b, ctx: ctx, end: cancel, forwards: portforward.NewManager()}
 	s.browsers = newBrowsers(b, s)
+	s.codeServers = newCodeServers(s)
 	s.copies = newCopies(b)
 	s.hostKeys = newHostKeys(b)
 	s.audio = newAudio(b, ctx)
@@ -84,6 +87,7 @@ func (s *services) stop() {
 	s.cfgMu.Unlock()
 	s.reloads.Wait()
 	s.forwards.Shutdown()
+	s.codeServers.drop()
 	s.audio.wait(2 * time.Second)
 }
 
@@ -120,6 +124,7 @@ func (s *services) switched() {
 	s.forwards.Shutdown()
 	s.pushForwards()
 	s.browsers.reset()
+	s.codeServers.drop()
 	s.cfgMu.Lock()
 	s.config, s.outputRev = nil, 0
 	s.cfgMu.Unlock()

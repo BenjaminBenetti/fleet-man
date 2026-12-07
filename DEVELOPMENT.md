@@ -129,7 +129,9 @@ FLEET_GUI_APP=$PWD/gui/dist FLEET_ELECTRON=$PWD/gui/node_modules/.bin/electron g
 ```
 
 The Electron version is in `gui/package.json` and, with the checksums of its
-downloads, in `internal/gui/electron`; a test keeps the two equal.
+downloads, in `internal/gui/electron`; a test keeps the two equal. The editor
+panels' code-server release is pinned, with its checksums, in
+`internal/codeserver`.
 
 ### The renderer in a browser
 

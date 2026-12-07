@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld("fleetHost", {
   zoom: (factor: number) => ipcRenderer.invoke("zoom", factor),
   theme: (t: { dark: boolean; bg: string }) => ipcRenderer.invoke("theme", t),
   openExternal: (url: string) => ipcRenderer.invoke("open-external", url),
+  allowFrame: (origin: string) => ipcRenderer.invoke("allow-frame", origin),
   showItem: (path: string) => ipcRenderer.invoke("show-item", path),
   writeClipboard: (text: string, selection = false) => ipcRenderer.invoke("clipboard-write", text, selection),
   readClipboard: (selection = false) => ipcRenderer.invoke("clipboard-read", selection),

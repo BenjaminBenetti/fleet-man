@@ -8,6 +8,7 @@ func (b *Bridge) register() {
 	b.onStream("pty.local", b.ptyLocal)
 	b.registerSessions()
 	b.registerTmux()
+	b.registerCodeServer()
 	b.registerAutomation()
 	b.registerSystem()
 	b.registerPlugins()

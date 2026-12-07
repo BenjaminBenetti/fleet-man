@@ -119,7 +119,7 @@ function InstanceInspector({ r }: { r: Ref }) {
       <div className="action-grid">
         <Action icon={<SquareTerminal size={15} />} label="Shell" run={() => openInstance(r)} />
         <Action icon={running ? <Square size={15} /> : <Play size={15} />} label={running ? "Stop" : "Start"} disabled={isBusy(i)} run={() => toggleInstance(r)} />
-        <Action icon={<Code2 size={15} />} label="VS Code" run={() => void openEditor(r)} />
+        <Action icon={<Code2 size={15} />} label="VS Code" disabled={!running} run={() => void openEditor(r)} />
         <Action icon={<Globe size={15} />} label="Browser" disabled={!running} run={() => void openBrowser(r)} />
         <Action icon={<FileText size={15} />} label="Logs" run={() => showLogs(r)} />
         <Action icon={<Network size={15} />} label="Ports" disabled={!running} run={() => portForward(r)} />
@@ -332,7 +332,7 @@ function InstanceCard({ r, showFleet }: { r: Ref; showFleet?: boolean }) {
       <footer className="row">
         <Button size="sm" variant="soft" icon={<SquareTerminal size={13} />} onClick={(e) => (e.stopPropagation(), openInstance(r))}>Shell</Button>
         <IconButton size="sm" tip={isRunning(i) ? "Stop" : "Start"} icon={isRunning(i) ? <Square size={13} /> : <Play size={13} />} disabled={isBusy(i)} onClick={(e) => (e.stopPropagation(), toggleInstance(r))} />
-        <IconButton size="sm" tip="VS Code" icon={<Code2 size={13} />} onClick={(e) => (e.stopPropagation(), void openEditor(r))} />
+        <IconButton size="sm" tip="VS Code" icon={<Code2 size={13} />} disabled={!isRunning(i)} onClick={(e) => (e.stopPropagation(), void openEditor(r))} />
         <IconButton size="sm" tip="Browser" icon={<Globe size={13} />} disabled={!isRunning(i)} onClick={(e) => (e.stopPropagation(), void openBrowser(r))} />
         <span className="spacer" />
         <IconButton size="sm" tip="More" icon={<span>⋯</span>} onClick={(e) => openMenu(e.currentTarget, instanceMenu(r))} />

@@ -219,6 +219,19 @@ handle("theme", (_win, t: { dark: boolean; bg: string }) => {
   for (const w of BrowserWindow.getAllWindows()) w.setBackgroundColor(t.bg);
 });
 handle("open-external", (_win, url: string) => external(url));
+/** The origins of the editor panels' VS Code (the bridge's proxies): their
+ * pages use the clipboard as ours do. */
+const editors = new Set<string>();
+handle("allow-frame", (_win, origin: string) => {
+  if (/^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(origin)) editors.add(origin);
+});
+function editor(url: string): boolean {
+  try {
+    return editors.has(new URL(url).origin);
+  } catch {
+    return false;
+  }
+}
 handle("open-folder", async (_win, path: string) => {
   if (statSync(path, { throwIfNoEntry: false })?.isDirectory()) await shell.openPath(path);
 });
@@ -368,7 +381,10 @@ app.on("window-all-closed", () => app.quit());
 void app.whenReady().then(() => {
   protocol.handle("fleet-gui", serveRenderer);
   session.defaultSession.setPermissionRequestHandler((_wc, permission, done, details) =>
-    done(ours(details.requestingUrl) && (permission === "notifications" || permission === "clipboard-sanitized-write" || permission === "clipboard-read" || permission === "fullscreen")),
+    done(
+      (ours(details.requestingUrl) && (permission === "notifications" || permission === "clipboard-sanitized-write" || permission === "clipboard-read" || permission === "fullscreen")) ||
+        (editor(details.requestingUrl) && (permission === "clipboard-sanitized-write" || permission === "clipboard-read" || permission === "fullscreen")),
+    ),
   );
   buildMenu();
   createMain();

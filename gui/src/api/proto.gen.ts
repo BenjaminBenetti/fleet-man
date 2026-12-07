@@ -269,6 +269,19 @@ export interface CloneInstanceRequest {
   branchOverride?: string;
 }
 
+export interface CodeServerReady {
+  port: number;
+  session: string;
+  folder: string;
+  version: string;
+}
+
+export interface CodeServerStep {
+  text: string;
+  done: string;
+  total: string;
+}
+
 export interface CoderParameter {
   name: string;
   value: string;
@@ -1384,6 +1397,16 @@ export interface PrepareBrowserRequest {
   targetUrl?: string;
 }
 
+export interface PrepareCodeServerEvent {
+  step?: CodeServerStep;
+  ready?: CodeServerReady;
+}
+
+export interface PrepareCodeServerRequest {
+  fleet: string;
+  instance: string;
+}
+
 export interface PruneKubeClusterReply {
   owner: string;
   leaseHeld: boolean;
@@ -1949,5 +1972,6 @@ export interface ServerStreamMethods {
   CopyFile: { req: CopyFileRequest; res: CopyFileChunk };
   TestKubeCluster: { req: TestKubeClusterRequest; res: TestKubeClusterEvent };
   LoginKubeCluster: { req: LoginKubeClusterRequest; res: LoginKubeClusterEvent };
+  PrepareCodeServer: { req: PrepareCodeServerRequest; res: PrepareCodeServerEvent };
 }
 

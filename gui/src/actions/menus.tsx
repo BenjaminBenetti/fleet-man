@@ -13,7 +13,7 @@ import { newFleet } from "../dialogs/newFleet";
 import { confirm, prompt, type MenuItem } from "../ui/overlay";
 import { bridge } from "../api/client";
 import {
-  cloneInstance, copyIn, deleteFleet, deleteInstances, editInstance, needsRecovery, newInstance, newSession, openBrowser, openEditor, openInstance, openPr, openTerminal, plainShell, portForward, quickSession, rebuildInstance, refresh,
+  cloneInstance, copyIn, deleteFleet, deleteInstances, editInstance, needsRecovery, newInstance, newSession, openBrowser, openDesktopEditor, openEditor, openInstance, openPr, openTerminal, plainShell, portForward, quickSession, rebuildInstance, refresh,
   setColor, shipPr, showLogs, startInstance, stopInstance, tagInstance, toggleInstance,
 } from "./instances";
 import { deleteGroup, groupIsOpen, groupsOf, openSessionGroup, renameGroup } from "./sessions";
@@ -68,7 +68,8 @@ export function instanceMenu(r: Ref, refs = targetsOf(r)): MenuItem[] {
     { label: "Rebuild", icon: <Hammer size={14} />, hint: "R", run: () => void rebuildInstance(r) },
     { label: "Clone…", icon: <Copy size={14} />, hint: "C", run: () => cloneInstance(r) },
     { separator: true },
-    { label: "VS Code", icon: <Code2 size={14} />, hint: "c", run: () => void openEditor(r) },
+    { label: "VS Code", icon: <Code2 size={14} />, hint: "c", ...off("The instance is not running"), run: () => void openEditor(r) },
+    { label: "VS Code (desktop)", icon: <ExternalLink size={14} />, run: () => void openDesktopEditor(r) },
     { label: "Browser", icon: <Globe size={14} />, hint: "b", ...off("The instance is not running"), run: () => void openBrowser(r) },
     { label: "Port forwards…", icon: <Network size={14} />, hint: "p", ...off("The instance is not running"), run: () => portForward(r) },
     { label: "Plain shell", icon: <Terminal size={14} />, ...off("The instance is not running"), run: () => plainShell(r) },

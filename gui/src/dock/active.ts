@@ -110,8 +110,20 @@ export function trackPanels(win: Window): void {
     true,
   );
   win.addEventListener("focusin", (e) => focused(e.target), true);
+  // A frame of another site (VS Code) keeps the user's clicks to itself; the
+  // bridge's editor page says when it gets one.
+  win.addEventListener("message", (e: MessageEvent<unknown>) => {
+    if ((e.data as { fleet?: unknown } | null)?.fleet !== "editor-click" || !e.source) return;
+    const frame = [...doc.querySelectorAll("iframe")].find((f) => f.contentWindow === e.source);
+    const p = frame && panelAt(frame);
+    if (p) enter(p, true);
+  });
   win.addEventListener("focus", (e) => {
     if (e.target !== win) return;
+    // The page does not know which frame has the focus (it can name one the
+    // focus left for another), and the window gets the focus as it moves
+    // between frames: going by it would pass the focus back and forth.
+    if (doc.activeElement instanceof HTMLIFrameElement) return;
     const own = dockApi()?.groups.filter((g) => g.element.ownerDocument === doc) ?? [];
     // A window of one group is that group, whatever has the focus in it.
     focused(doc.activeElement !== doc.body || own.length !== 1 ? doc.activeElement : (own[0]!.activePanel?.view.content.element ?? null));

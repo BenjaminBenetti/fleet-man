@@ -230,4 +230,11 @@ service FleetService {
   // ---- Browser (container-side half of the host browser feature) ----
   rpc GetBrowserConfig(GetBrowserConfigRequest) returns (GetBrowserConfigReply);
   rpc PrepareBrowser(PrepareBrowserRequest) returns (PrepareBrowserReply);
+
+  // ---- Code server (VS Code in the GUI's editor panels) ----
+  // PrepareCodeServer readies code-server, VS Code for the web, in the
+  // instance: it copies the pinned release in when the instance has none
+  // (from the daemon host's cache, which downloads it once), starts it unless
+  // it runs, and ends with where it listens. Steps under way come first.
+  rpc PrepareCodeServer(PrepareCodeServerRequest) returns (stream PrepareCodeServerEvent);
 }
