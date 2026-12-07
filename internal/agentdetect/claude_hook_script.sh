@@ -1,8 +1,8 @@
 #!/bin/sh
 # fleet-man-state-hook — Claude Code lifecycle event handler.
 #
-# Invoked by Claude Code via the hook entries fleet-man installs in
-# ~/.claude/settings.json. Writes a single-line "<state> <unix-secs>"
+# Invoked by Claude Code via Fleet's settings hooks and Interrupt plugin.
+# Writes a single-line "<state> <unix-secs>"
 # file that the host reads back via `docker exec cat` to derive the
 # activity tracker's per-container view of Claude's run state.
 #

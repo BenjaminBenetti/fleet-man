@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -68,7 +69,6 @@ var fleetManManagedEvents = []string{
 	"PostToolUse",
 	"Notification",
 	"Stop",
-	"Interrupt",
 	"StopFailure",
 	"SessionEnd",
 	"PostToolUseFailure",
@@ -126,6 +126,7 @@ func InjectFleetManHooks(current []byte, scriptPath string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	removeSharedInterruptHook(hooks, scriptPath)
 
 	for _, event := range fleetManManagedEvents {
 		if err := upsertEvent(hooks, event, scriptPath); err != nil {
@@ -160,6 +161,43 @@ func getOrCreateHooksMap(root map[string]any) (map[string]any, error) {
 		return nil, fmt.Errorf(`"hooks" must be a JSON object, got %T`, raw)
 	}
 	return hooks, nil
+}
+
+// removeSharedInterruptHook migrates the registration older Fleet builds wrote
+// to shared settings. Older Claude versions open a warning dialog on every
+// launch for an unknown event, even though the other hooks still work.
+func removeSharedInterruptHook(hooks map[string]any, scriptPath string) {
+	groups, _ := hooks["Interrupt"].([]any)
+	if len(groups) == 0 {
+		return
+	}
+	remaining := slices.DeleteFunc(groups, func(raw any) bool {
+		group, _ := raw.(map[string]any)
+		commands, _ := group["hooks"].([]any)
+		keep := slices.DeleteFunc(commands, func(raw any) bool {
+			hook, _ := raw.(map[string]any)
+			command, _ := hook["command"].(string)
+			if hook["type"] != "command" {
+				return false
+			}
+			if command == scriptPath+" Interrupt" {
+				return true
+			}
+			args := strings.Fields(command)
+			return len(args) == 2 && isFleetManCommand(args[0]) && args[1] == "Interrupt"
+		})
+		if len(commands) == len(keep) {
+			return false
+		}
+		group["hooks"] = keep
+		// Only the wildcard group with these two fields was installed by Fleet.
+		return len(keep) == 0 && len(group) == 2 && group["matcher"] == "*"
+	})
+	if len(remaining) == 0 {
+		delete(hooks, "Interrupt")
+	} else {
+		hooks["Interrupt"] = remaining
+	}
 }
 
 // upsertEvent reconciles the Fleet commands inside hooks[event].

@@ -5,6 +5,8 @@ import (
 	"encoding/base64"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -50,7 +52,7 @@ type fakeExec struct {
 // Run satisfies ContainerExecutor.
 func (f *fakeExec) Run(args []string, stdin []byte) ([]byte, error) {
 	f.calls = append(f.calls, fakeCall{args: append([]string(nil), args...), stdin: append([]byte(nil), stdin...)})
-	if len(args) == 3 && args[2] == markClaudeQuestionHooks {
+	if len(args) >= 3 && (args[2] == markClaudeQuestionHooks || args[2] == installClaudeInterruptPlugin) {
 		return nil, nil
 	}
 	if len(f.calls) > len(f.responses) {
@@ -84,6 +86,8 @@ func callKind(call fakeCall) string {
 	switch {
 	case body == markClaudeQuestionHooks:
 		return "mark-question-hooks"
+	case body == installClaudeInterruptPlugin:
+		return "install-interrupt-plugin"
 	case strings.Contains(body, "echo") && strings.Contains(body, "$HOME"):
 		return "query-home"
 	case strings.Contains(body, "if [ -f") && strings.Contains(body, "settings.json"):
@@ -143,18 +147,88 @@ func TestProvision_UpgradesInterruptHooks(t *testing.T) {
 		}
 	}
 
-	// A previously healthy installation has no Interrupt registration.
-	run(`mkdir -p "$FLEET_MAN_STATE_DIR" && touch "$FLEET_MAN_STATE_DIR/claude-questions-v1"`)
+	// Existing instances may have either the original question hooks or
+	// Interrupt in shared settings from the first version of this fix.
+	run(`mkdir -p "$FLEET_MAN_STATE_DIR" && touch "$FLEET_MAN_STATE_DIR/claude-questions-v1" "$FLEET_MAN_STATE_DIR/claude-questions-v2"`)
 	checkRepair("missing")
-	if err := NewClaudeProvisioner(executor).Provision(); err != nil {
+	// If writing the plugin fails after settings were migrated, the next
+	// poll must retry the installation.
+	run(`mkdir -p "$HOME/.claude" && touch "$HOME/.claude/skills"`)
+	provisioner := NewClaudeProvisioner(executor)
+	if err := provisioner.Provision(); err == nil || !strings.Contains(err.Error(), "install Interrupt plugin") {
+		t.Fatalf("want plugin installation error, got %v", err)
+	}
+	checkRepair("missing")
+	run(`rm "$HOME/.claude/skills"`)
+	if err := provisioner.Provision(); err != nil {
 		t.Fatal(err)
 	}
 	checkRepair("current")
 
-	// The previous reporter exits successfully for "verify" with no output.
-	// Keep retrying if the updated settings landed but binary staging failed.
-	run(strings.Replace(markClaudeQuestionHooks, "/usr/bin/fleet claude-question-hook verify", "true", 1))
+	// Keep retrying if an old reporter remains after binary staging failed.
+	run(strings.Replace(markClaudeQuestionHooks, "/usr/bin/fleet claude-question-hook verify", "echo claude-questions-v2", 1))
 	checkRepair("missing")
+}
+
+func TestProvision_InterruptPluginPreservesUserFiles(t *testing.T) {
+	for _, existing := range []string{"SKILL.md", ".claude-plugin/plugin.json"} {
+		t.Run(existing, func(t *testing.T) {
+			home := t.TempDir()
+			dir := filepath.Join(home, ".claude/skills/fleet-interrupt")
+			userFile := filepath.Join(dir, existing)
+			if err := os.MkdirAll(filepath.Dir(userFile), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(userFile, []byte("user content"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := NewClaudeProvisioner(&localExecutor{home: home}).Provision(); err == nil || !strings.Contains(err.Error(), dir) {
+				t.Fatalf("want a conflict naming %s, got %v", dir, err)
+			}
+			data, err := os.ReadFile(userFile)
+			if err != nil || string(data) != "user content" {
+				t.Fatalf("existing %s changed: %q (%v)", existing, data, err)
+			}
+			files, err := os.ReadDir(dir)
+			if err != nil || len(files) != 1 {
+				t.Fatalf("wrote into user skill: %v (%v)", files, err)
+			}
+		})
+	}
+}
+
+func TestProvision_InterruptPluginConcurrentInstall(t *testing.T) {
+	home := t.TempDir()
+	p := NewClaudeProvisioner(&localExecutor{home: home})
+	const installers = 4
+	errs := make(chan error, installers)
+	for range installers {
+		go func() { errs <- p.Provision() }()
+	}
+	for range installers {
+		if err := <-errs; err != nil {
+			t.Error(err)
+		}
+	}
+	if t.Failed() {
+		return
+	}
+	manifest := filepath.Join(home, testInterruptManifestPath)
+	before, err := os.Stat(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Provision(); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.Stat(manifest)
+	if err != nil || !os.SameFile(before, after) {
+		t.Fatalf("repeat provisioning replaced the manifest: %v", err)
+	}
+	files, err := os.ReadDir(filepath.Join(home, ".claude/skills"))
+	if err != nil || len(files) != 1 || files[0].Name() != "fleet-interrupt" {
+		t.Fatalf("unexpected skills after provisioning: %v (%v)", files, err)
+	}
 }
 
 // ===========================================
@@ -177,11 +251,11 @@ func TestProvision_FreshContainer(t *testing.T) {
 		t.Fatalf("Provision: %v", err)
 	}
 
-	// Settings use CopyFile. The small installation marker takes no stdin.
-	if len(exec.calls) != 4 {
-		t.Fatalf("expected 4 exec calls, got %d", len(exec.calls))
+	// Settings use CopyFile. The plugin and installation marker take no stdin.
+	if len(exec.calls) != 5 {
+		t.Fatalf("expected 5 exec calls, got %d", len(exec.calls))
 	}
-	wantKinds := []string{"query-home", "drop-script", "read-settings", "mark-question-hooks"}
+	wantKinds := []string{"query-home", "drop-script", "read-settings", "install-interrupt-plugin", "mark-question-hooks"}
 	for i, want := range wantKinds {
 		if got := callKind(exec.calls[i]); got != want {
 			t.Errorf("call %d kind = %q, want %q", i, got, want)

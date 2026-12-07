@@ -84,11 +84,7 @@ func TestQuestionLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	script := filepath.Join(home, FleetManScriptSuffix)
-	settings, err := os.ReadFile(filepath.Join(home, settingsSuffix))
-	if err != nil {
-		t.Fatal(err)
-	}
-	groups := hooksMap(t, parseRoot(t, settings))
+	groups := provisionedClaudeHooks(t, home)
 	executable, _ := os.Executable()
 	shim := filepath.Join(home, "fleet-fixture")
 	if err := os.WriteFile(shim, []byte("#!/bin/sh\nexport FLEET_QUESTION_FIXTURE_EVENT=\"$2\"\nexec "+backend.ShellQuote(executable)+" -test.run='^TestQuestionHelperProcess$'\n"), 0755); err != nil {
@@ -135,13 +131,13 @@ func TestQuestionLifecycle(t *testing.T) {
 		}
 		for _, entry := range eventGroups(t, groups, event) {
 			group := entry.(map[string]any)
-			matcher := group["matcher"].(string)
-			if matcher != "*" && !regexp.MustCompile(matcher).MatchString(tool) {
+			matcher, _ := group["matcher"].(string)
+			if matcher != "" && matcher != "*" && !regexp.MustCompile(matcher).MatchString(tool) {
 				continue
 			}
 			for _, h := range group["hooks"].([]any) {
 				command := h.(map[string]any)["command"].(string)
-				_, err := fmt.Fprintf(stdin, "printf %%s %s | TMUX_PANE=%s %s\n", backend.ShellQuote(string(data)), backend.ShellQuote(pane), command)
+				_, err := fmt.Fprintf(stdin, "printf %%s %s | TMUX_PANE=%s sh -c %s\n", backend.ShellQuote(string(data)), backend.ShellQuote(pane), backend.ShellQuote(command))
 				if err != nil {
 					t.Fatal(err)
 				}

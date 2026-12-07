@@ -214,6 +214,50 @@ func TestInjectFleetManHooks_PreservesUnrelatedEvents(t *testing.T) {
 	}
 }
 
+func TestInjectFleetManHooks_RemovesOnlyFleetInterrupt(t *testing.T) {
+	const owned = `{"type":"command","command":"/root/` + FleetManScriptSuffix + ` Interrupt"}`
+	const ownedGroup = `{"matcher":"*","hooks":[` + owned + `]}`
+	const foreign = `{"type":"command","command":"/bin/log-interrupt","timeout":1}`
+	const foreignGroup = `{"matcher":"person","hooks":[` + foreign + `]}`
+	const mixed = `{"matcher":"*","custom":1,"hooks":[` + owned + `,` + foreign + `]}`
+	const cleaned = `{"matcher":"*","custom":1,"hooks":[` + foreign + `]}`
+	tests := []struct{ name, original, want string }{
+		{"fresh settings", `{}`, `{}`},
+		{"all Fleet", `{"Interrupt":[` + ownedGroup + `,` + ownedGroup + `]}`, `{}`},
+		{"mixed with user hooks", `{"Interrupt":[` + foreignGroup + `,` + mixed + `,` + ownedGroup + `]}`,
+			`{"Interrupt":[` + foreignGroup + `,` + cleaned + `]}`},
+		{"group metadata", `{"Interrupt":[{"matcher":"*","custom":true,"hooks":[` + owned + `]}]}`,
+			`{"Interrupt":[{"matcher":"*","custom":true,"hooks":[]}]}`},
+		{"user empty list", `{"Interrupt":[]}`, `{"Interrupt":[]}`},
+		{"user empty group", `{"Interrupt":[{},` + ownedGroup + `]}`, `{"Interrupt":[{}]}`},
+		{"unrecognized shape", `{"Interrupt":{"custom":true}}`, `{"Interrupt":{"custom":true}}`},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			out := mustInject(t, []byte(`{"hooks":`+tc.original+`}`))
+			hooks := hooksMap(t, parseRoot(t, out))
+			want, wantPresent := parseRoot(t, []byte(tc.want))["Interrupt"]
+			if got, present := hooks["Interrupt"]; present != wantPresent || !reflect.DeepEqual(got, want) {
+				t.Fatalf("Interrupt after migration = %#v (present %t), want %#v (present %t)", got, present, want, wantPresent)
+			}
+			if string(mustInject(t, out)) != string(out) {
+				t.Fatal("second migration changed settings")
+			}
+		})
+	}
+	t.Run("home with spaces", func(t *testing.T) {
+		const script = "/home/Fleet User/" + FleetManScriptSuffix
+		settings := []byte(`{"hooks":{"Interrupt":[{"matcher":"*","hooks":[{"type":"command","command":"` + script + ` Interrupt"}]}]}}`)
+		out, err := InjectFleetManHooks(settings, script)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, present := hooksMap(t, parseRoot(t, out))["Interrupt"]; present {
+			t.Fatal("old Fleet Interrupt entry survived migration")
+		}
+	})
+}
+
 // TestInjectFleetManHooks_AppendsAlongsideForeignEntries verifies
 // that when the user already has hook entries for an event we
 // manage, our entry is appended without disturbing theirs.

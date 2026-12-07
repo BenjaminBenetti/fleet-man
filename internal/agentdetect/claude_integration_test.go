@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BenjaminBenetti/fleet-man/internal/atomicfile"
 	"github.com/BenjaminBenetti/fleet-man/internal/backend"
 	"github.com/BenjaminBenetti/fleet-man/internal/claudequestion"
 )
@@ -27,6 +28,32 @@ import (
 // differs.
 type localExecutor struct {
 	home string
+}
+
+const testInterruptManifestPath = ".claude/skills/fleet-interrupt/.claude-plugin/plugin.json"
+
+// Read the hooks Claude would discover in a freshly provisioned home.
+func provisionedClaudeHooks(t *testing.T, home string) map[string]any {
+	t.Helper()
+	readHooks := func(path string) map[string]any {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join(home, path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return hooksMap(t, parseRoot(t, data))
+	}
+	settings := readHooks(settingsSuffix)
+	if _, ok := settings["Interrupt"]; ok {
+		t.Fatal("Interrupt in user settings would warn on Claude versions before 2.1.335")
+	}
+	plugin := readHooks(testInterruptManifestPath)
+	groups := eventGroups(t, plugin, "Interrupt")
+	if len(plugin) != 1 || len(groups) != 1 {
+		t.Fatalf("want only the Interrupt hook in the plugin, got %#v", plugin)
+	}
+	settings["Interrupt"] = groups
+	return settings
 }
 
 // Run satisfies ContainerExecutor.
@@ -65,7 +92,7 @@ func (l *localExecutor) CopyFile(src io.Reader, remotePath string, mode int) err
 	if err := os.MkdirAll(filepath.Dir(remotePath), 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(remotePath, data, os.FileMode(mode))
+	return atomicfile.Write(remotePath, data, os.FileMode(mode))
 }
 
 // ===========================================
@@ -187,11 +214,7 @@ func TestEndToEnd_LifecycleTransitions(t *testing.T) {
 	if err := NewClaudeProvisioner(&localExecutor{home: home}).Provision(); err != nil {
 		t.Fatalf("Provision: %v", err)
 	}
-	settings, err := os.ReadFile(filepath.Join(home, settingsSuffix))
-	if err != nil {
-		t.Fatal(err)
-	}
-	hooks := hooksMap(t, parseRoot(t, settings))
+	hooks := provisionedClaudeHooks(t, home)
 	detector := NewClaudeHookDetector()
 	stateAfter := func(event string) State {
 		t.Helper()
@@ -199,7 +222,7 @@ func TestEndToEnd_LifecycleTransitions(t *testing.T) {
 		group := eventGroups(t, hooks, event)[0].(map[string]any)
 		hook := group["hooks"].([]any)[0].(map[string]any)
 		cmd := exec.Command("sh", "-c", hook["command"].(string))
-		cmd.Env = append(os.Environ(), "FLEET_MAN_STATE_DIR="+stateDir)
+		cmd.Env = append(os.Environ(), "HOME="+home, "FLEET_MAN_STATE_DIR="+stateDir)
 		cmd.Stdin = strings.NewReader(`{"hook_event_name":"` + event + `"}`)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("run registered %s command: %v: %s", event, err, out)
@@ -223,6 +246,14 @@ func TestEndToEnd_LifecycleTransitions(t *testing.T) {
 	}
 	if got := stateAfter("Interrupt"); got != StateWaiting {
 		t.Errorf("after Interrupt: got %d, want StateWaiting", got)
+	}
+	// A machine reading the shared plugin may have no Fleet hook installed.
+	group := eventGroups(t, hooks, "Interrupt")[0].(map[string]any)
+	hook := group["hooks"].([]any)[0].(map[string]any)
+	cmd := exec.Command("sh", "-c", hook["command"].(string))
+	cmd.Env = append(os.Environ(), "HOME="+t.TempDir(), "FLEET_MAN_STATE_DIR="+t.TempDir())
+	if out, err := cmd.CombinedOutput(); err != nil || len(out) != 0 {
+		t.Fatalf("Interrupt outside Fleet: %q (%v)", out, err)
 	}
 
 	// Conversation turn 2: user submits again, Claude pauses for
