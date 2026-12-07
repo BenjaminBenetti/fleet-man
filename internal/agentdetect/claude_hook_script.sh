@@ -31,7 +31,7 @@ case "$EVENT" in
   PostToolUseFailure|PermissionDenied)
     question_hook
     exit 0 ;;
-  UserPromptSubmit|Notification|Stop|StopFailure|SessionEnd|PostToolBatch)
+  UserPromptSubmit|Notification|Stop|Interrupt|StopFailure|SessionEnd|PostToolBatch)
     # Shell glob only. No extra process or JSON decoding in ordinary turns.
     set -- "$STATE_DIR"/claude-questions/live-*
     if [ -f "$1" ]; then question_hook; else cat >/dev/null; fi ;;
@@ -40,7 +40,7 @@ esac
 
 case "$EVENT" in
   UserPromptSubmit|PreToolUse|PostToolUse) STATE="working" ;;
-  Notification|Stop)                      STATE="waiting" ;;
+  Notification|Stop|Interrupt)            STATE="waiting" ;;
   StopFailure|SessionEnd|PostToolBatch)    exit 0 ;;
   *)                                      STATE="unknown" ;;
 esac

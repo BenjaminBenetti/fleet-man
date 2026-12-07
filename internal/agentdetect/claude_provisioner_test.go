@@ -7,6 +7,8 @@ import (
 	"io"
 	"strings"
 	"testing"
+
+	"github.com/BenjaminBenetti/fleet-man/internal/claudequestion"
 )
 
 // ===========================================
@@ -122,6 +124,38 @@ func inlineWritten(call fakeCall) []byte {
 // homeStdout is the canned response to the queryHome call — used by
 // every happy-path test so the resolved script path is predictable.
 const homeStdout = "/home/test\n"
+
+func TestProvision_UpgradesInterruptHooks(t *testing.T) {
+	executor := &localExecutor{home: t.TempDir()}
+	run := func(script string) string {
+		t.Helper()
+		out, err := executor.Run([]string{"sh", "-c", script}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	checkRepair := func(want string) {
+		t.Helper()
+		probe := (claudequestion.Source{}).MissingHookScript()
+		if got := run("if " + probe + "; then echo missing; else echo current; fi"); got != want {
+			t.Fatalf("hook installation = %s, want %s", got, want)
+		}
+	}
+
+	// A previously healthy installation has no Interrupt registration.
+	run(`mkdir -p "$FLEET_MAN_STATE_DIR" && touch "$FLEET_MAN_STATE_DIR/claude-questions-v1"`)
+	checkRepair("missing")
+	if err := NewClaudeProvisioner(executor).Provision(); err != nil {
+		t.Fatal(err)
+	}
+	checkRepair("current")
+
+	// The previous reporter exits successfully for "verify" with no output.
+	// Keep retrying if the updated settings landed but binary staging failed.
+	run(strings.Replace(markClaudeQuestionHooks, "/usr/bin/fleet claude-question-hook verify", "true", 1))
+	checkRepair("missing")
+}
 
 // ===========================================
 // Provisioning happy paths

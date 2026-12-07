@@ -247,6 +247,15 @@ func TestQuestionLifecycle(t *testing.T) {
 	expect("left", 7, 0)
 	fire("PreToolUse", "s2", "turn4", ask, "dead", rightPane)
 	last := expect("right", 2, 1)[1]
+	// Interrupt closes only its own prompt, even with another session waiting.
+	fire("PreToolUse", "s1", "cancelled", ask, "interrupted", leftPane)
+	fire("Interrupt", "s1", "later-turn", "", "", leftPane)
+	expect("left", 8, 1)
+	fire("Interrupt", "s1", "cancelled", "", "", leftPane)
+	expect("left", 8, 0)
+	fire("PreToolUse", "s1", "cancelled", ask, "late", leftPane)
+	expect("left", 8, 0)
+	expect("right", 2, 1)
 	tmux("kill-session", "-t", "=right")
 	tmux("new-session", "-d", "-s", "right", "sleep 120")
 	expect("right", 2, 0)

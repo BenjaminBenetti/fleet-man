@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/BenjaminBenetti/fleet-man/internal/backend"
+	"github.com/BenjaminBenetti/fleet-man/internal/claudequestion"
 )
 
 // ===========================================
@@ -172,8 +173,9 @@ func (p *ClaudeProvisioner) writeSettings(settingsPath string, content []byte) e
 // Keep this marker in the instance, including when a home directory is shared.
 // Remove a previous marker on failed staging so the next capture repairs it.
 const markClaudeQuestionHooks = `dir="${FLEET_MAN_STATE_DIR:-/tmp/fleet-man}"
-if /usr/bin/fleet claude-question-hook verify </dev/null >/dev/null 2>&1; then
-  mkdir -p "$dir" && touch "$dir/claude-questions-v1"
+marker="` + claudequestion.HookInstallMarker + `"
+if installed=$(/usr/bin/fleet claude-question-hook verify </dev/null 2>/dev/null) && [ "$installed" = "$marker" ]; then
+  mkdir -p "$dir" && touch "$dir/$marker"
 else
-  rm -f "$dir/claude-questions-v1"
+  rm -f "$dir/$marker"
 fi`

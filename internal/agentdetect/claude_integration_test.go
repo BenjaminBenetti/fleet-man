@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/BenjaminBenetti/fleet-man/internal/backend"
+	"github.com/BenjaminBenetti/fleet-man/internal/claudequestion"
 )
 
 // ===========================================
@@ -36,7 +37,7 @@ func (l *localExecutor) Run(args []string, stdin []byte) ([]byte, error) {
 	if len(args) == 3 && args[2] == markClaudeQuestionHooks {
 		// Provisioning tests have a synthetic staged binary and private
 		// instance state. Never probe a host installation.
-		args = []string{"sh", "-c", strings.Replace(markClaudeQuestionHooks, "/usr/bin/fleet claude-question-hook verify", "true", 1)}
+		args = []string{"sh", "-c", strings.Replace(markClaudeQuestionHooks, "/usr/bin/fleet claude-question-hook verify", "echo "+claudequestion.HookInstallMarker, 1)}
 	}
 	cmd := exec.Command(args[0], args[1:]...)
 	cmd.Env = append(os.Environ(), "HOME="+l.home, "FLEET_MAN_STATE_DIR="+filepath.Join(l.home, "state"))
@@ -173,11 +174,8 @@ func TestEndToEnd_ClaudeStateDetection(t *testing.T) {
 	}
 }
 
-// TestEndToEnd_LifecycleTransitions simulates a realistic Claude
-// session — UserPromptSubmit → tool calls → Stop, then a second
-// turn — and asserts the detector tracks the transitions in real
-// time. This is the closest test to "watch fleet-man's TUI report
-// the right state as a real conversation happens".
+// TestEndToEnd_LifecycleTransitions runs the provisioned commands for a tool
+// call interrupted by the user, followed by a turn that completes normally.
 func TestEndToEnd_LifecycleTransitions(t *testing.T) {
 	if _, err := exec.LookPath("sh"); err != nil {
 		t.Skipf("sh not available: %v", err)
@@ -189,11 +187,23 @@ func TestEndToEnd_LifecycleTransitions(t *testing.T) {
 	if err := NewClaudeProvisioner(&localExecutor{home: home}).Provision(); err != nil {
 		t.Fatalf("Provision: %v", err)
 	}
-	scriptPath := filepath.Join(home, FleetManScriptSuffix)
-
+	settings, err := os.ReadFile(filepath.Join(home, settingsSuffix))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hooks := hooksMap(t, parseRoot(t, settings))
 	detector := NewClaudeHookDetector()
 	stateAfter := func(event string) State {
-		fireHookAsClaude(t, scriptPath, stateDir, event)
+		t.Helper()
+		// Dispatch the wildcard command that provisioning registered for this event.
+		group := eventGroups(t, hooks, event)[0].(map[string]any)
+		hook := group["hooks"].([]any)[0].(map[string]any)
+		cmd := exec.Command("sh", "-c", hook["command"].(string))
+		cmd.Env = append(os.Environ(), "FLEET_MAN_STATE_DIR="+stateDir)
+		cmd.Stdin = strings.NewReader(`{"hook_event_name":"` + event + `"}`)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("run registered %s command: %v: %s", event, err, out)
+		}
 		content, err := os.ReadFile(filepath.Join(stateDir, "claude-state"))
 		if err != nil {
 			t.Fatalf("read state file after %s: %v", event, err)
@@ -204,18 +214,15 @@ func TestEndToEnd_LifecycleTransitions(t *testing.T) {
 		}, time.Now())
 	}
 
-	// Conversation turn 1: user submits, Claude runs tools, finishes.
+	// Conversation turn 1: the user interrupts a tool before PostToolUse or Stop.
 	if got := stateAfter("UserPromptSubmit"); got != StateWorking {
 		t.Errorf("after UserPromptSubmit: got %d, want StateWorking", got)
 	}
 	if got := stateAfter("PreToolUse"); got != StateWorking {
 		t.Errorf("after PreToolUse: got %d, want StateWorking", got)
 	}
-	if got := stateAfter("PostToolUse"); got != StateWorking {
-		t.Errorf("after PostToolUse: got %d, want StateWorking", got)
-	}
-	if got := stateAfter("Stop"); got != StateWaiting {
-		t.Errorf("after Stop: got %d, want StateWaiting", got)
+	if got := stateAfter("Interrupt"); got != StateWaiting {
+		t.Errorf("after Interrupt: got %d, want StateWaiting", got)
 	}
 
 	// Conversation turn 2: user submits again, Claude pauses for

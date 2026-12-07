@@ -14,8 +14,12 @@ type Source struct{}
 func (Source) ID() string              { return "claude" }
 func (Source) LegacyID(id string) bool { return questionID.MatchString(id) }
 
+// HookInstallMarker identifies the settings, script and reporter installed
+// together. Bump it when running instances need the hook installer to run again.
+const HookInstallMarker = "claude-questions-v2"
+
 func (Source) MissingHookScript() string {
-	return `[ ! -f "${FLEET_MAN_STATE_DIR:-/tmp/fleet-man}/claude-questions-v1" ]`
+	return `[ ! -f "${FLEET_MAN_STATE_DIR:-/tmp/fleet-man}/` + HookInstallMarker + `" ]`
 }
 
 const questionProbe = `fleet_question_live() (

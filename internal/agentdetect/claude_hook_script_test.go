@@ -33,6 +33,7 @@ func TestClaudeHookScript_RunnableEndToEnd(t *testing.T) {
 		{"PostToolUse", true, StateWorking},
 		{"Notification", true, StateWaiting},
 		{"Stop", true, StateWaiting},
+		{"Interrupt", true, StateWaiting},
 		{"SomeUnknownEvent", false, StateNotRunning},
 	}
 

@@ -11,9 +11,8 @@ import (
 // ===========================================
 
 // ClaudeHookDetector derives Claude Code's run state from the state
-// file the in-container fleet-man-state-hook script writes on every
-// hook event we register (UserPromptSubmit, PreToolUse, PostToolUse,
-// Notification, Stop).
+// file the in-container fleet-man-state-hook script writes when Claude
+// starts work, needs attention, or ends a turn (including an interrupt).
 //
 // Stateless by design: every Detect call inspects only the latest
 // state-file contents from the capture. The hook script is the

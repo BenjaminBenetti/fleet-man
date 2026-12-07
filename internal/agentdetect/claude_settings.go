@@ -12,9 +12,8 @@ import (
 // ===========================================
 //
 // fleet-man detects Claude Code's run state by installing hooks into the
-// container's ~/.claude/settings.json that fire on lifecycle events
-// (UserPromptSubmit, PreToolUse, PostToolUse, Notification, Stop) and
-// write a single-line state file the host then reads.
+// container's ~/.claude/settings.json. The hooks report activity and
+// questions through files the host reads.
 //
 // settings.json is a user file that may contain unrelated keys, the
 // user's own hooks, plugin hooks, organization policy, or future fields
@@ -69,6 +68,7 @@ var fleetManManagedEvents = []string{
 	"PostToolUse",
 	"Notification",
 	"Stop",
+	"Interrupt",
 	"StopFailure",
 	"SessionEnd",
 	"PostToolUseFailure",
