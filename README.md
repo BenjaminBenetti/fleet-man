@@ -4,6 +4,10 @@ Fleet manages coding agents in isolated devcontainers from a desktop GUI, TUI, o
 
 ![Fleet Explorer on the left, two terminals running a station report and decoder tests above a wide telemetry replay terminal, and Inspector on the right](docs/gui/terminals.png)
 
+## Customize Anything
+
+![A fluffy 3D cat in a local Fleet plugin, docked between Explorer and Inspector](docs/gui/cloud-cat.webp)
+
 ## What problem does `fleet` solve? 
 
 I made this tool to solve my own problem, and hopefully yours as well. 
