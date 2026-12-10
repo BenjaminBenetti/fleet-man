@@ -102,6 +102,36 @@ export function initialPicks(p: ImportPlan, agents: string[], triggers: string[]
   return out;
 }
 
+/** What the dialog says of one of the file's agents: how it compares with
+ * the fleet's, then what the pick does with it. */
+export function agentStatus(a: AgentPlan, k: AgentPick): string {
+  const fact = !a.agent
+    ? "The file does not define it."
+    : a.same === a.name
+      ? "You have this agent."
+      : a.same
+        ? `Your agent “${a.same}” is the same.`
+        : a.named
+          ? `Your agent of this name has another ${a.differs.join(" and ")}.`
+          : "You don't have it.";
+  const name = k.create.trim();
+  const does =
+    k.run === ADD
+      ? name
+        ? `The file's is added as “${name}”.`
+        : "The file's is added."
+      : !k.run
+        ? "Choose one of your agents to run its stages."
+        : k.run === a.same
+          ? "It runs its stages."
+          : k.run === a.name
+            ? a.agent
+              ? "Yours runs its stages, unless you add the file's under another name."
+              : "Yours runs its stages."
+            : `Your “${k.run}” runs its stages.`;
+  return `${fact} ${does}`;
+}
+
 /** The fleet as the dialog checks the picks against it, as it is now. */
 export interface Here {
   workflows: string[];
@@ -176,7 +206,7 @@ export function summary(r: ImportResult): string {
   const off = r.triggers.filter((t) => !t.added).map((t) => t.name);
   const parts = [
     added.length && `added ${added.length === 1 ? "agent" : "agents"} ${list(added)}`,
-    used.length && `ran it with your ${used.length === 1 ? "agent" : "agents"} ${list(used)}`,
+    used.length && `used your ${used.length === 1 ? "agent" : "agents"} ${list(used)}`,
     on.length && `added ${on.length === 1 ? "trigger" : "triggers"} ${list(on)}`,
     off.length && `left out ${off.length === 1 ? "trigger" : "triggers"} ${list(off)}`,
   ].filter(Boolean);

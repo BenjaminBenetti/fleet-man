@@ -159,17 +159,7 @@ function ImportDialog({ fleet, path, plan, onClose }: { fleet: string; path: str
 function AgentRow({ a, pick, error, mine, missing, label, onPick }: { a: wi.AgentPlan; pick: wi.AgentPick; error?: string; mine: string[]; missing: boolean; label: string; onPick: (p: Partial<wi.AgentPick>) => void }) {
   const adding = pick.run === wi.ADD;
   const [badge, tone] = !a.agent ? ["not in the file", "warning"] as const : a.same ? ["you have it", "success"] as const : a.named ? ["name taken", "warning"] as const : ["new", "accent"] as const;
-  const status = !a.agent
-    ? a.named
-      ? "The file does not define it: your agent of this name runs its stages."
-      : "The file does not define it, and you have no agent of this name."
-    : a.same === a.name
-      ? "You have this agent: yours runs its stages."
-      : a.same
-        ? `Your agent “${a.same}” is the same: it runs its stages.`
-        : a.named
-          ? `Your agent of this name has another ${a.differs.join(" and ")}: it runs its stages, unless you add the file's under another name.`
-          : "You don't have it: it is added.";
+  const status = wi.agentStatus(a, pick);
   const options: Option[] = [
     ...(a.agent ? [{ value: wi.ADD, label: a.named || a.same ? "A new agent, the file's" : `A new agent, “${a.name}”` }] : []),
     ...(!pick.run ? [{ value: "", label: "Choose one of your agents…", disabled: true }] : []),

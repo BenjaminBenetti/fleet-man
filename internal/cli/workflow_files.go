@@ -18,6 +18,7 @@ func newWorkflowExportCmd() *cobra.Command {
 		Long:  "Write a workflow, the agents its stages run and the triggers that start it,\nas YAML for fleet workflow import.",
 		Args:  cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			cmd.SilenceUsage = true
 			s, err := loadAutomation(cmd.Context(), args[0])
 			if err != nil {
 				return err
@@ -60,6 +61,7 @@ triggers are added paused. The flags choose otherwise; names are the file's.`,
 			"  fleet workflow import prod triage.fleet-workflow.yaml --use reader=my-reader --skip-trigger nightly",
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			cmd.SilenceUsage = true // its errors say what is wrong
 			data, err := readWorkflowFile(cmd.InOrStdin(), args[1])
 			if err != nil {
 				return err

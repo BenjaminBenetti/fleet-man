@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Agent, Trigger } from "../api/proto.gen";
 import * as wf from "./workflow";
-import { ADD, choices, exportFileName, freeName, initialPicks, problems, ready, summary, type Here, type ImportPlan } from "./workflowImport";
+import { ADD, agentStatus, choices, exportFileName, freeName, initialPicks, problems, ready, summary, type AgentPlan, type Here, type ImportPlan } from "./workflowImport";
 
 const trigger = (p: Partial<Trigger>): Trigger => ({ name: "", type: "schedule", agentNames: [], prompt: "", cron: "", webhookName: "", filterType: "", regex: "", jsonPath: "", jsonValue: "", disabled: false, script: "", workflow: "", ...p });
 const agent = (p: Partial<Agent>): Agent => ({ name: "", command: "true", systemPrompt: "", backend: "BACKEND_TYPE_DEVCONTAINER", kubeCluster: "", ...p }) as Agent;
@@ -57,6 +57,17 @@ describe("workflow import", () => {
     expect(problems(plan, k, here).agents.checker).toBe('The file does not define "checker": choose one of your agents');
   });
 
+  it("says what the agent choice does", () => {
+    const [reader, writer, checker] = plan.agents as [AgentPlan, AgentPlan, AgentPlan];
+    const digest: AgentPlan = { ...reader, name: "digest", same: "summarizer" };
+    expect(agentStatus(reader, { run: ADD, create: "reader" })).toBe("You don't have it. The file's is added as “reader”.");
+    expect(agentStatus(reader, { run: "mine", create: "reader" })).toBe("You don't have it. Your “mine” runs its stages.");
+    expect(agentStatus(writer, { run: "writer", create: "writer-2" })).toBe("Your agent of this name has another system prompt. Yours runs its stages, unless you add the file's under another name.");
+    expect(agentStatus(writer, { run: ADD, create: " writer-2 " })).toBe("Your agent of this name has another system prompt. The file's is added as “writer-2”.");
+    expect(agentStatus(digest, { run: "summarizer", create: "digest" })).toBe("Your agent “summarizer” is the same. It runs its stages.");
+    expect(agentStatus(checker, { run: "", create: "checker" })).toBe("The file does not define it. Choose one of your agents to run its stages.");
+  });
+
   it("sends what was chosen", () => {
     const k = initialPicks(plan, here.agents, here.triggers);
     k.agents.checker!.run = "mine";
@@ -76,7 +87,7 @@ describe("workflow import", () => {
       replaced: false,
       agents: [{ name: "reader", as: "reader", added: true }, { name: "writer", as: "writer", added: false }, { name: "checker", as: "mine", added: false }],
       triggers: [{ name: "nightly", as: "nightly", added: true }, { name: "queue", as: "queue", added: true, paused: true }, { name: "hourly", added: false, same: "hourly" }],
-    })).toBe("Imported triage: added agent reader; ran it with your agents writer, mine for checker; added triggers nightly, queue (paused); left out trigger hourly");
+    })).toBe("Imported triage: added agent reader; used your agents writer, mine for checker; added triggers nightly, queue (paused); left out trigger hourly");
     expect(summary({ workflow: "t", replaced: true, agents: [], triggers: [] })).toBe("Replaced t");
   });
 
