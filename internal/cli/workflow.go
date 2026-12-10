@@ -31,6 +31,7 @@ func newWorkflowCmd() *cobra.Command {
 		}
 		return err
 	}})
+	cmd.AddCommand(newWorkflowExportCmd(), newWorkflowImportCmd())
 	cmd.AddCommand(&cobra.Command{Use: "list <fleet>", Short: "List workflow definitions", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		s, err := loadAutomation(cmd.Context(), args[0])
 		if err != nil {

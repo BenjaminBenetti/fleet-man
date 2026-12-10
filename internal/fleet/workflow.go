@@ -189,6 +189,9 @@ func (l *ReturnLimit) UnmarshalYAML(node *yaml.Node) error {
 
 func ParseWorkflow(data []byte) (Workflow, error) {
 	var w Workflow
+	if exportKind(data) == WorkflowExportKind {
+		return w, errIsExport
+	}
 	d := yaml.NewDecoder(bytes.NewReader(data))
 	d.KnownFields(true)
 	if err := d.Decode(&w); err != nil {

@@ -2,6 +2,7 @@
 import { Activity, Anchor, AppWindow, Bug, Columns2, FileText, FolderTree, Info, Keyboard, LayoutDashboard, LayoutTemplate, Network, Palette, Plus, Puzzle, RefreshCw, RotateCw, Rows2, Save, Settings, SquareTerminal, Stethoscope, Trash2, Upload, Workflow, X, ZoomIn } from "lucide-react";
 import type { ReactNode } from "react";
 import { bridge } from "./api/client";
+import { importWorkflow } from "./dialogs/workflowFiles";
 import { mac } from "./api/host";
 import { cycleGroups } from "./actions/sessions";
 import { newInstance, newSession, refresh, toggleInstance, stopInstance, startInstance } from "./actions/instances";
@@ -113,6 +114,7 @@ export function commands(): Command[] {
     fleet && { id: "fleet.settings", here: true, title: `${fleet}: settings`, group: "Fleets", run: () => void openFleet(fleet) },
     fleet && { id: "fleet.automation", here: true, title: `${fleet}: automation`, group: "Fleets", run: () => void openAutomation(fleet) },
     fleet && { id: "workflow.new", here: true, title: `${fleet}: new workflow`, group: "Fleets", icon: <Workflow size={14} />, run: () => void openWorkflow(fleet, "", "New workflow") },
+    fleet && { id: "workflow.import", here: true, title: `${fleet}: import workflow…`, group: "Fleets", icon: <Upload size={14} />, words: "agents triggers yaml file", run: () => void importWorkflow(fleet) },
     { id: "refresh", title: "Refresh", group: "Fleets", icon: <RefreshCw size={14} />, keys: "F5", run: () => void refresh() },
     { id: "start.all", title: "Start every stopped instance", group: "Fleets", run: () => each(isStopped, (x) => void startInstance(x)) },
     { id: "stop.all", title: "Stop every running instance…", group: "Fleets", run: () => void confirm({ title: "Stop all", body: "Stop every running instance of every fleet?", confirm: "Stop" }).then((ok) => ok && each(isRunning, (x) => void stopInstance(x))) },
