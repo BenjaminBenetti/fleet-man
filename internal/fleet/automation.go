@@ -91,7 +91,7 @@ const (
 type Agent struct {
 	// Name is the user-chosen label, unique within a fleet's agent list and
 	// referenced by triggers.
-	Name string `json:"name"`
+	Name string `json:"name" yaml:"name"`
 
 	// Command is the shell command that starts the agent, run in a fresh tmux
 	// session (so the user can open it in the TUI and watch the agent work). It
@@ -101,20 +101,20 @@ type Agent struct {
 	// back to DefaultAgentCommand at normalization time. The agent's instance is
 	// torn down after the agent goes inactive for longer than the automation idle
 	// timeout.
-	Command string `json:"command,omitempty"`
+	Command string `json:"command,omitempty" yaml:"command,omitempty"`
 
 	// SystemPrompt steers the agent; it is injected into the ${SYS_PROMPT}
 	// placeholder of Command.
-	SystemPrompt string `json:"systemPrompt,omitempty"`
+	SystemPrompt string `json:"systemPrompt,omitempty" yaml:"system_prompt,omitempty"`
 
 	// Backend is the env backend the agent's instance is provisioned on, the
 	// same set offered when creating an instance. Empty falls back to
 	// BackendDevcontainer.
-	Backend BackendType `json:"backend,omitempty"`
+	Backend BackendType `json:"backend,omitempty" yaml:"backend,omitempty"`
 
 	// KubeCluster is the cluster connection (KubeCluster.ID) a Kubernetes
 	// agent's instances are created on; empty for every other backend.
-	KubeCluster string `json:"kube_cluster,omitempty"`
+	KubeCluster string `json:"kube_cluster,omitempty" yaml:"kube_cluster,omitempty"`
 }
 
 // Trigger is an automation trigger: it activates one or more Agents with a
@@ -122,55 +122,57 @@ type Agent struct {
 // probe) is met.
 type Trigger struct {
 	// Name is the user-chosen label, unique within a fleet's trigger list.
-	Name string `json:"name"`
+	Name string `json:"name" yaml:"name"`
 
 	// Type is the trigger category (schedule, webhook, or bash). Fields below are
 	// interpreted per type (struct composition via a flat record).
-	Type TriggerType `json:"type"`
+	Type TriggerType `json:"type" yaml:"type"`
 
-	// Workflow is the named workflow this trigger starts.
-	Workflow string `json:"workflow,omitempty"`
+	// Workflow is the named workflow this trigger starts. A workflow export
+	// (WorkflowExport) leaves it and AgentNames out of its YAML: the triggers
+	// in it start the workflow in it.
+	Workflow string `json:"workflow,omitempty" yaml:"-"`
 	// AgentNames are the direct targets when Workflow is empty.
-	AgentNames []string `json:"agentNames,omitempty"`
+	AgentNames []string `json:"agentNames,omitempty" yaml:"-"`
 
 	// Prompt is fed to the activated agents (into ${PROMPT}).
-	Prompt string `json:"prompt,omitempty"`
+	Prompt string `json:"prompt,omitempty" yaml:"prompt,omitempty"`
 
 	// Cron is the schedule expression (TriggerSchedule and TriggerBash): a
 	// standard 5-field cron pattern. For a bash trigger it is when the Script is
 	// polled, not when the agents fire — they fire only if the Script exits 0.
-	Cron string `json:"cron,omitempty"`
+	Cron string `json:"cron,omitempty" yaml:"cron,omitempty"`
 
 	// Script is the bash command a TriggerBash trigger runs each time its Cron is
 	// due (TriggerBash only). A zero exit fires the agents and the command's
 	// stdout becomes the event payload; a non-zero exit fires nothing. Runs on
 	// the fleet host (see TriggerBash).
-	Script string `json:"script,omitempty"`
+	Script string `json:"script,omitempty" yaml:"script,omitempty"`
 
 	// WebhookName is appended to the fleet gateway's webhook URL for this
 	// trigger (TriggerWebhook only).
-	WebhookName string `json:"webhookName,omitempty"`
+	WebhookName string `json:"webhookName,omitempty" yaml:"webhook_name,omitempty"`
 
 	// FilterType selects regex vs json-path filtering (TriggerWebhook only).
-	FilterType WebhookFilterType `json:"filterType,omitempty"`
+	FilterType WebhookFilterType `json:"filterType,omitempty" yaml:"filter_type,omitempty"`
 
 	// Regex filters incoming events when FilterType is regex: the event fires
 	// the agents when the expression matches.
-	Regex string `json:"regex,omitempty"`
+	Regex string `json:"regex,omitempty" yaml:"regex,omitempty"`
 
 	// JSONPath selects the value compared against JSONValue when FilterType is
 	// json-path.
-	JSONPath string `json:"jsonPath,omitempty"`
+	JSONPath string `json:"jsonPath,omitempty" yaml:"json_path,omitempty"`
 
 	// JSONValue is the value the JSONPath selection must equal to fire.
-	JSONValue string `json:"jsonValue,omitempty"`
+	JSONValue string `json:"jsonValue,omitempty" yaml:"json_value,omitempty"`
 
 	// Disabled, when true, stops the trigger from firing: the scheduler skips it
 	// (dueCronTriggers) and webhook delivery ignores it (collectWebhookFires), but
 	// the definition is kept so it can be re-enabled. Defaults to false so a
 	// freshly-created trigger — and every trigger persisted before this field
 	// existed — fires as before.
-	Disabled bool `json:"disabled,omitempty"`
+	Disabled bool `json:"disabled,omitempty" yaml:"disabled,omitempty"`
 }
 
 // NormalizeAgent validates a single agent and returns its canonical form: the

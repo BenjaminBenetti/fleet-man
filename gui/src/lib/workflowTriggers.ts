@@ -65,10 +65,10 @@ export function assignable(triggers: Trigger[], stored: string | undefined, link
 }
 
 /** What assigning a stored trigger to the workflow does, to confirm it. */
-export function retargetText(t: Trigger, workflow: string): string {
+export function retargetText(t: Trigger, workflow: string, until = "you save the workflow"): string {
   const what = t.workflow ? `A trigger starts one workflow: assigned to ${workflow}, it no longer starts "${t.workflow}".` : `Assigned to ${workflow}, it starts that instead, and no longer starts ${t.agentNames.length === 1 ? "that agent" : "those agents"}.`;
   const kept = `Its ${t.type === "webhook" ? "webhook and filter" : t.type === "bash" ? "schedule and script" : "schedule"}, prompt${t.disabled ? ", paused state" : ", enabled state"} and name stay as they are.`;
-  return `"${t.name}" starts ${targetText(t)}. ${what} ${kept} Nothing changes in the fleet until you save the workflow.`;
+  return `"${t.name}" starts ${targetText(t)}. ${what} ${kept} Nothing changes in the fleet until ${until}.`;
 }
 
 /** The links with l added: a trigger is linked once. */

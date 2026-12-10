@@ -2,11 +2,12 @@
 // dragging, decisions route on a stage's result, and the side panel edits what
 // the selected stage reads and is told, or the selected decision's cases.
 import type { IDockviewPanelProps } from "dockview-react";
-import { Bell, Bot, Code2, Crosshair, FileText, GitFork, History, LayoutGrid, Play, Plus, Redo2, RotateCcw, Save, Split, Trash2, Undo2, X, Zap } from "lucide-react";
+import { Bell, Bot, Code2, Crosshair, Download, FileText, GitFork, History, LayoutGrid, Play, Plus, Redo2, RotateCcw, Save, Split, Trash2, Undo2, X, Zap } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { bridge, errorText } from "../api/client";
 import type { Agent, MutationReply, Workflow, WorkflowBack, WorkflowCase } from "../api/proto.gen";
 import { agentDialogs, deleteItem } from "../actions/automation";
+import { exportWorkflow } from "../dialogs/workflowFiles";
 import { closeGuards } from "../dock/dock";
 import { openRuns, openWorkflow } from "../dock/open";
 import { withWarnings } from "../lib/instance";
@@ -610,6 +611,7 @@ export function WorkflowPanel({ params, api }: IDockviewPanelProps<{ fleet: stri
         <IconButton size="sm" tip="Undo (Ctrl+Z)" icon={<Undo2 size={14} />} disabled={!past.length} onClick={undo} />
         <IconButton size="sm" tip="Redo (Ctrl+Shift+Z)" icon={<Redo2 size={14} />} disabled={!future.length} onClick={redo} />
         <IconButton size="sm" tip="Arrange automatically" icon={<LayoutGrid size={14} />} onClick={() => setPrefs({ workflowPositions: { ...ui().prefs.workflowPositions, [posKey]: {} } })} />
+        <IconButton size="sm" tip={!base ? "Export: save it first" : dirty ? "Export the saved workflow, with the agents it runs and the triggers that start it" : "Export, with the agents it runs and the triggers that start it"} data-export-workflow icon={<Download size={14} />} disabled={!base} onClick={() => base && void exportWorkflow(f.name, base.name)} />
         <IconButton size="sm" tip="Edit as YAML" icon={<Code2 size={14} />} onClick={() => openDialog((close) => <YamlDialog w={draft} fixedName={base?.name} onApply={(next) => (apply(() => next), setSelected(next.entryStage))} onClose={close} />)} />
         <label className="wf-toggle" data-tip={single ? "A run creates one instance and runs every stage there, each in a session of its own" : "Each stage runs in an instance of its own"}>
           <Toggle label="Single instance" checked={single} onChange={setSingle} />

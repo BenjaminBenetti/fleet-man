@@ -1,13 +1,14 @@
 // A fleet's automation: triggers start agents or workflows. Dropping an agent
 // on a trigger makes the trigger start it.
 import type { IDockviewPanelProps } from "dockview-react";
-import { Bot, CalendarClock, Copy, ExternalLink, GripVertical, History, KeyRound, Plus, RefreshCw, ScrollText, Terminal, Trash2, Webhook, Workflow as WorkflowIcon } from "lucide-react";
+import { Bot, CalendarClock, Copy, ExternalLink, GripVertical, History, KeyRound, Plus, RefreshCw, ScrollText, Terminal, Trash2, Upload, Webhook, Workflow as WorkflowIcon } from "lucide-react";
 import { useEffect, useMemo, useReducer, useRef, useState, type ReactNode, type RefObject } from "react";
 import { bridge, BridgeError, errorText, rpc } from "../api/client";
 import { copyText } from "../api/host";
 import type { Agent, DeployTargetOption, Fleet, ListDeployTargetsReply, MutationReply, Trigger } from "../api/proto.gen";
 import { addAgentToTrigger, deleteItem, itemKey, itemMenu, logIn, orderItems, setTriggerDisabled } from "../actions/automation";
 import { BackendIcon } from "../dialogs/instance";
+import { importWorkflow } from "../dialogs/workflowFiles";
 import { closeGuards, type CloseGuard } from "../dock/dock";
 import { openRuns, openTriggerLogs, openWorkflow } from "../dock/open";
 import { agentRefs, agentStatus, agentTarget, nextFires, oneLineCommand, parseEvents, triggerSummary, TRIGGER_TYPES } from "../lib/automation";
@@ -62,7 +63,7 @@ export function AutomationPanel({ params, api }: IDockviewPanelProps<{ fleet: st
           {agents.map((a) => <AgentCard key={a.name} f={f} a={a} on={pick?.kind === "agent" && pick.name === a.name} onPick={() => open("agent", a.name)} />)}
           {agents.length === 0 && <p className="muted">None yet. An agent is a command that runs in an instance of its own.</p>}
         </Column>
-        <Column title="Workflows" hint="…or run these" icon={<WorkflowIcon size={14} />} count={workflows.length} onAdd={() => openWorkflow(f.name, "", "New workflow")} extra={<IconButton size="sm" tip="All runs" icon={<History size={14} />} onClick={() => openRuns(f.name, "")} />}>
+        <Column title="Workflows" hint="…or run these" icon={<WorkflowIcon size={14} />} count={workflows.length} onAdd={() => openWorkflow(f.name, "", "New workflow")} extra={<><IconButton size="sm" tip="Import a workflow, with its agents and triggers, from a file" data-import-workflow icon={<Upload size={14} />} onClick={() => void importWorkflow(f.name)} /><IconButton size="sm" tip="All runs" icon={<History size={14} />} onClick={() => openRuns(f.name, "")} /></>}>
           {workflows.map((w) => <WorkflowCard key={w.name} f={f} name={w.name} stages={Object.keys(w.stages).length} />)}
           {workflows.length === 0 && <p className="muted">None yet. A workflow passes results from one agent to the next.</p>}
         </Column>

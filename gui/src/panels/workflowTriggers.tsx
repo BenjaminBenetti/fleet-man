@@ -14,8 +14,8 @@ import { Badge, Button, cx, IconButton } from "../ui/basic";
 import { confirm, openMenu, type MenuItem } from "../ui/overlay";
 import { TriggerDialog } from "./automation";
 
-const TYPES: Record<string, string> = { schedule: "Schedule", webhook: "Webhook", bash: "Script" };
-const typeIcon = (t: string) => (t === "webhook" ? <Webhook size={14} /> : t === "bash" ? <Terminal size={14} /> : <CalendarClock size={14} />);
+export const TYPES: Record<string, string> = { schedule: "Schedule", webhook: "Webhook", bash: "Script" };
+export const typeIcon = (t: string) => (t === "webhook" ? <Webhook size={14} /> : t === "bash" ? <Terminal size={14} /> : <CalendarClock size={14} />);
 
 interface Props {
   f: Fleet;
@@ -29,26 +29,28 @@ interface Props {
   /** The links as they are now, for what a dialog does once it is answered. */
   current: () => wt.TriggerLink[];
   say: (text: string, bad?: boolean) => void;
+  /** In the import dialog: the user's own triggers, added with the import. */
+  importing?: boolean;
 }
 
-export function WorkflowTriggers({ f, stored, name, links, onLinks, current, say }: Props) {
+export function WorkflowTriggers({ f, stored, name, links, onLinks, current, say, importing }: Props) {
   const [open, setOpen] = useState(true);
   const triggers = f.settings?.triggers ?? [];
   const rows = wt.triggerRows(triggers, stored, links);
   const pending = rows.filter((r) => r.pending).length;
   const it = name ? `"${name}"` : "this workflow";
   const only = { name, label: `${name || "This workflow"}${stored ? "" : " (not saved yet)"}` };
-  const later = "Pending: it is saved with the workflow, and nothing changes in the fleet until then.";
+  const later = importing ? "Pending: it is added with the workflow when you import it, and nothing changes in the fleet until then." : "Pending: it is saved with the workflow, and nothing changes in the fleet until then.";
   // What the fleet has now: a dialog may be answered after it changed.
   const fresh = (trigger: string) => data().state?.fleets[f.name]?.settings?.triggers.find((t) => t.name === trigger);
 
   const assign = async (t: Trigger) => {
-    if (!(await confirm({ title: `Assign "${t.name}" to ${it}?`, body: wt.retargetText(t, it), confirm: "Assign" }))) return say(`Nothing was assigned: "${t.name}" still starts ${wt.targetText(t)}`);
+    if (!(await confirm({ title: `Assign "${t.name}" to ${it}?`, body: wt.retargetText(t, it, importing ? "you import it" : undefined), confirm: "Assign" }))) return say(`Nothing was assigned: "${t.name}" still starts ${wt.targetText(t)}`);
     const now = fresh(t.name);
     if (!now) return say(`"${t.name}" was deleted meanwhile: nothing was assigned`, true);
     if (!wt.startsSame(now, t)) return say(`"${t.name}" now starts ${wt.targetText(now)}: nothing was assigned, choose it again`, true);
     onLinks((l) => wt.addLink(l, { attach: t.name, was: now }));
-    say(`"${t.name}" starts ${it} once you save it`);
+    say(`"${t.name}" starts ${it} once you ${importing ? "import" : "save"} it`);
   };
   const askAssign = (e: MouseEvent<HTMLElement>) => {
     const options = wt.assignable(triggers, stored, current());
@@ -64,7 +66,7 @@ export function WorkflowTriggers({ f, stored, name, links, onLinks, current, say
     if (clash) throw new Error(clash);
     const checked = await bridge().call<Trigger>("trigger.check", { fleet: f.name, item: { ...t, workflow: "", agentNames: [] } });
     onLinks((l) => (replacing ? wt.replaceLink(l, replacing, { create: checked }) : wt.addLink(l, { create: checked })));
-    say(`${replacing ? "Changed" : "Added"} trigger "${checked.name}": it is saved with the workflow`);
+    say(`${replacing ? "Changed" : "Added"} trigger "${checked.name}": it is ${importing ? "added" : "saved"} with the workflow`);
   };
   const add = () => openDialog((close) => <TriggerDialog fleet={f.name} name="" subtitle={`It starts ${it}. ${later}`} only={only} stage={(t) => keep(t)} onClose={close} />);
   const edit = (r: wt.TriggerRow) =>
@@ -93,11 +95,11 @@ export function WorkflowTriggers({ f, stored, name, links, onLinks, current, say
   };
 
   return (
-    <section className="wf-triggers" data-triggers aria-label="Triggers">
+    <section className={cx("wf-triggers", importing && "is-import")} data-triggers aria-label={importing ? "Your triggers" : "Triggers"}>
       <header>
         <button type="button" className="wf-triggers-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
           {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-          <b>Triggers</b>
+          <b>{importing ? "Your triggers" : "Triggers"}</b>
           <Badge tone={rows.length ? "accent" : "neutral"}><span data-trigger-count>{rows.length}</span></Badge>
         </button>
         <span className="spacer" />
@@ -106,7 +108,7 @@ export function WorkflowTriggers({ f, stored, name, links, onLinks, current, say
       </header>
       {open && (
         <>
-          {rows.length === 0 && <p className="muted">No trigger starts this workflow yet. Assign one of the fleet's, or add one that fires on a schedule, a webhook or when a script succeeds.</p>}
+          {rows.length === 0 && <p className="muted">{importing ? "Hook in triggers of your own: assign one of the fleet's, or add one that fires on a schedule, a webhook or when a script succeeds. They start it once it is imported." : "No trigger starts this workflow yet. Assign one of the fleet's, or add one that fires on a schedule, a webhook or when a script succeeds."}</p>}
           <ul>
             {rows.map((r) => {
               const type = r.trigger.type || "schedule";
@@ -116,7 +118,7 @@ export function WorkflowTriggers({ f, stored, name, links, onLinks, current, say
                   <div className="grow">
                     <b className="truncate">{r.name}</b>
                     <span className="muted mono truncate">{TYPES[type] ?? type} · {triggerSummary(r.trigger)}</span>
-                    {r.was && <span className="faint truncate">until saved: starts {r.was}</span>}
+                    {r.was && <span className="faint truncate">until {importing ? "imported" : "saved"}: starts {r.was}</span>}
                     {r.problem && <span className="field-error">{r.problem}</span>}
                   </div>
                   <span className="wf-trigger-state">
@@ -128,7 +130,7 @@ export function WorkflowTriggers({ f, stored, name, links, onLinks, current, say
               );
             })}
           </ul>
-          {pending > 0 && <p className="faint wf-triggers-note">{pending === 1 ? "1 change is" : `${pending} changes are`} pending: Save saves {pending === 1 ? "it" : "them"} with the workflow, or nothing. Until then nothing changes in the fleet.</p>}
+          {pending > 0 && <p className="faint wf-triggers-note">{pending === 1 ? "1 change is" : `${pending} changes are`} pending: {importing ? "Import adds" : "Save saves"} {pending === 1 ? "it" : "them"} with the workflow, or nothing. Until then nothing changes in the fleet.</p>}
         </>
       )}
     </section>

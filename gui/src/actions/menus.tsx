@@ -1,6 +1,6 @@
 // Context menus, and the keys that run the same actions (the TUI's).
 import { editItem, itemKey } from "./automation";
-import { ClipboardCopy, Code2, Copy, ExternalLink, FileText, FolderInput, Globe, GitPullRequest, Hammer, Network, Palette, Pencil, Play, Plus, Rocket, Settings2, Square, SquareTerminal, Tag, Terminal, Trash2, Zap, Crosshair, Columns2, AppWindow } from "lucide-react";
+import { ClipboardCopy, Code2, Copy, ExternalLink, FileText, FolderInput, Globe, GitPullRequest, Hammer, Network, Palette, Pencil, Play, Plus, Rocket, Settings2, Square, SquareTerminal, Tag, Terminal, Trash2, Zap, Crosshair, Columns2, AppWindow, Upload } from "lucide-react";
 import type { KeyboardEvent } from "react";
 import { copyText, host } from "../api/host";
 import type { Fleet } from "../api/proto.gen";
@@ -10,6 +10,7 @@ import { groupLabel, type SessionGroup } from "../lib/sessions";
 import { currentInstance, data, instanceIn } from "../store/data";
 import { attempt, notify, setPrefs, ui, useUI, type Selection } from "../store/ui";
 import { newFleet } from "../dialogs/newFleet";
+import { importWorkflow } from "../dialogs/workflowFiles";
 import { confirm, prompt, type MenuItem } from "../ui/overlay";
 import { bridge } from "../api/client";
 import {
@@ -139,6 +140,7 @@ export function fleetMenu(f: Fleet): MenuItem[] {
     { label: auto ? "Show instances" : "Show automations", icon: <Zap size={14} />, hint: "m", run: () => toggleAuto(f.name) },
     { label: "Automation panel", icon: <Zap size={14} />, run: () => openAutomation(f.name) },
     { label: "New workflow", run: () => openWorkflow(f.name, "", `new-${Date.now().toString(36)}`) },
+    { label: "Import workflow…", icon: <Upload size={14} />, run: () => void importWorkflow(f.name) },
     { label: focused ? "Show all fleets" : "Focus on this fleet", icon: <Crosshair size={14} />, hint: "f", run: () => toggleFocus(f.name) },
     ...withSeparator(paneItems("fleet", { fleet: f.name })),
     { separator: true },
