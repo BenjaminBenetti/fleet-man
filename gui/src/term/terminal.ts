@@ -192,18 +192,20 @@ export class FleetTerminal {
     if (!this.stream) this.connect();
   }
 
-  /** Tells xterm.js of the window the terminal is now in. It keeps the window
-   * and the document it was opened in; open, again, moves it to the new window,
-   * but xterm.js 6.0 still listens for the rest of a drag it reports to the
-   * program (tmux's selection, which copies) in the first document: in another
-   * window the program would get the press alone, and the next drag in the
-   * first window would go to this terminal. Later versions listen in the
-   * element's own document; this one is told by its field. */
+  /** Tells xterm.js of the document the terminal is now in. xterm.js 6.0
+   * listens for the rest of a drag it reports to the program (tmux's selection,
+   * which copies) in the document it was opened in: in another window the
+   * program would get the press alone, and the next drag in the first window
+   * would go to this terminal. Later versions listen in the element's own
+   * document; this one is told by its field. It is not opened again, which
+   * would move it to the new window as well: xterm.js asks its window for the
+   * frames it paints in, and one asked of a window that then closes never
+   * comes, after which the terminal paints no more. The main window, which it
+   * keeps, outlives the others. */
   private adopt(): void {
     const doc = this.element.ownerDocument;
     if (!this.opened || this.home === doc) return;
     this.home = doc;
-    this.term.open(this.element);
     const core = (this.term as unknown as { _core?: { _document?: Document } })._core;
     if (core && "_document" in core) core._document = doc;
   }
