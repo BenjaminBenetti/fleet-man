@@ -69,7 +69,7 @@ func definitions() []Dependency {
 			Name:        "docker",
 			Binary:      "docker",
 			Required:    true,
-			InstallURL:  "https://docs.docker.com/engine/install/",
+			InstallURL:  dockerInstallURL(runtime.GOOS),
 			Description: "Runs the containers fleet's instances live in.",
 		},
 		{
@@ -215,12 +215,21 @@ func dockerGroup() groupState {
 	return groupNotInSession
 }
 
+// dockerInstallURL is where Docker installs from: Docker Desktop on macOS,
+// the engine elsewhere.
+func dockerInstallURL(goos string) string {
+	if goos == "darwin" {
+		return "https://docs.docker.com/desktop/setup/install/mac-install/"
+	}
+	return "https://docs.docker.com/engine/install/"
+}
+
 func dockerProblemText(out string, timedOut bool, goos string, group groupState) string {
 	lower := strings.ToLower(out)
 	switch {
 	case timedOut:
 		return "Installed, but its daemon doesn't answer."
-	case strings.Contains(lower, "permission denied"):
+	case strings.Contains(lower, "permission denied") && goos != "darwin":
 		if group == groupNotInSession {
 			return "Installed. Log out and back in so your new docker group membership applies."
 		}

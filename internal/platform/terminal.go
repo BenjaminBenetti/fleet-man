@@ -46,14 +46,21 @@ var lookPath = exec.LookPath
 
 // TerminalCommand returns the command that opens a new terminal window on
 // the desktop running argv: Terminal on macOS, on Linux the desktop's own
-// terminal, else the first one found.
+// terminal, else the first one found. On macOS it writes argv to a .command
+// file for Terminal to open, which the file removes as it runs.
 func TerminalCommand(argv []string) (*exec.Cmd, error) {
 	if len(argv) == 0 {
 		return nil, errors.New("no command to run in a terminal")
 	}
 	switch runtime.GOOS {
 	case "darwin":
-		return exec.Command("osascript", macTerminalScript(argv)...), nil
+		// Opening a file, rather than scripting Terminal, asks for no
+		// permission to control it.
+		path, err := commandFile(argv)
+		if err != nil {
+			return nil, err
+		}
+		return exec.Command("open", "-a", "Terminal", path), nil
 	case "linux":
 		order := linuxTerminalOrder(os.Getenv("XDG_CURRENT_DESKTOP"))
 		tried := make([]string, 0, len(order))
@@ -75,11 +82,27 @@ func OpenTerminal(argv []string) error {
 	if err != nil {
 		return err
 	}
+	if runtime.GOOS == "darwin" {
+		// open returns once Terminal has the file, saying why it can't.
+		if out, err := cmd.CombinedOutput(); err != nil {
+			_ = os.Remove(cmd.Args[len(cmd.Args)-1])
+			return fmt.Errorf("macOS Terminal didn't open: %s", firstLine(string(out), err))
+		}
+		return nil
+	}
 	if err := cmd.Start(); err != nil {
 		return err
 	}
 	go func() { _ = cmd.Wait() }()
 	return nil
+}
+
+// firstLine is out's first line, else err's text.
+func firstLine(out string, err error) string {
+	if line, _, _ := strings.Cut(strings.TrimSpace(out), "\n"); line != "" {
+		return line
+	}
+	return err.Error()
 }
 
 // linuxTerminalOrder puts the desktop's own terminals first.
@@ -101,22 +124,22 @@ func linuxTerminalOrder(desktop string) []linuxTerminal {
 	return append(first, rest...)
 }
 
-// macTerminalScript is osascript's arguments: Terminal opens a window and
-// runs argv, quoted for the shell, in it.
-func macTerminalScript(argv []string) []string {
+// commandFile writes a script that removes itself and runs argv, for
+// Terminal to open: it runs a .command file in a new window.
+func commandFile(argv []string) (string, error) {
 	quoted := make([]string, len(argv))
 	for i, a := range argv {
 		quoted[i] = shellquote.Single(a)
 	}
-	return []string{
-		"-e", `tell application "Terminal"`,
-		"-e", "activate",
-		"-e", "do script " + appleScriptString(strings.Join(quoted, " ")),
-		"-e", "end tell",
+	f, err := os.CreateTemp("", "fleet-*.command")
+	if err != nil {
+		return "", err
 	}
-}
-
-// appleScriptString is s as an AppleScript string literal.
-func appleScriptString(s string) string {
-	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`, "\r", `\r`, "\t", `\t`).Replace(s) + `"`
+	_, werr := f.WriteString("#!/bin/sh\nrm -f \"$0\"\nexec " + strings.Join(quoted, " ") + "\n")
+	cerr := f.Close()
+	if err := errors.Join(werr, cerr, os.Chmod(f.Name(), 0o700)); err != nil {
+		_ = os.Remove(f.Name())
+		return "", err
+	}
+	return f.Name(), nil
 }

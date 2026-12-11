@@ -118,6 +118,7 @@ func TestDockerProblemText(t *testing.T) {
 		{"socket denied, joined later", "permission denied while trying to connect to the Docker daemon socket at unix:///var/run/docker.sock", false, "linux", groupNotInSession, "Log out and back in"},
 		{"socket denied, not a member", "Got permission denied while trying to connect", false, "linux", groupNotMember, "join the docker group"},
 		{"daemon down", "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?", false, "linux", groupMember, "systemctl enable --now docker"},
+		{"desktop socket denied", "permission denied while trying to connect to the Docker daemon socket", false, "darwin", groupNotMember, "not working: permission denied"},
 		{"desktop down", "Cannot connect to the Docker daemon at unix:///Users/me/.docker/run/docker.sock. Is the docker daemon running?", false, "darwin", groupNotMember, "Docker Desktop isn't running"},
 		{"hangs", "", true, "linux", groupMember, "doesn't answer"},
 		{"else", "error during connect: something odd\nmore", false, "linux", groupMember, "not working: error during connect: something odd"},
@@ -151,5 +152,14 @@ func TestDevcontainerProblemRunsTheCLIOnceUntilItChanges(t *testing.T) {
 	write("#!/bin/sh\necho 0.92.0\n")
 	if got := devcontainerProblem(cli); got != "" {
 		t.Errorf("working CLI: %q", got)
+	}
+}
+
+func TestDockerInstallsFromDesktopOnMacOS(t *testing.T) {
+	if got := dockerInstallURL("darwin"); !strings.Contains(got, "desktop") {
+		t.Errorf("macOS: %s", got)
+	}
+	if got := dockerInstallURL("linux"); !strings.Contains(got, "engine") {
+		t.Errorf("Linux: %s", got)
 	}
 }

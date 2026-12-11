@@ -2,7 +2,9 @@ package platform
 
 import (
 	"errors"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -67,19 +69,28 @@ func TestTerminalCommandPassesTheCommandAsArguments(t *testing.T) {
 	}
 }
 
-func TestMacTerminalScriptQuotesForShellAndAppleScript(t *testing.T) {
-	args := macTerminalScript([]string{"/bin/sh", "-c", `echo "it's" \ok`})
-	if len(args) != 8 || args[1] != `tell application "Terminal"` || args[7] != "end tell" {
-		t.Fatalf("args %q", args)
+func TestCommandFileRunsTheCommandAndGoes(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	out := filepath.Join(t.TempDir(), "args")
+	path, err := commandFile([]string{"/bin/sh", "-c", `printf '%s\n' "$@" > "$0"`, out, `it's "quoted" \ ok`, "two words"})
+	if err != nil {
+		t.Fatal(err)
 	}
-	// The shell sees: '/bin/sh' '-c' 'echo "it'\''s" \ok'; AppleScript
-	// escapes its quotes and backslashes.
-	want := `do script "'/bin/sh' '-c' 'echo \"it'\\''s\" \\ok'"`
-	if args[5] != want {
-		t.Errorf("do script:\n got %s\nwant %s", args[5], want)
+	if !strings.HasSuffix(path, ".command") {
+		t.Errorf("Terminal opens .command files, not %s", path)
 	}
-	if got := appleScriptString("a\nb"); got != `"a\nb"` {
-		t.Errorf("newline: %s", got)
+	if fi, err := os.Stat(path); err != nil || fi.Mode().Perm() != 0o700 {
+		t.Fatalf("file %v %v", fi, err)
+	}
+	// Terminal runs it by its path; sh stands in.
+	if b, err := exec.Command(path).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, b)
+	}
+	if got, _ := os.ReadFile(out); string(got) != "it's \"quoted\" \\ ok\ntwo words\n" {
+		t.Errorf("argv came through as %q", got)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("the file stayed: %v", err)
 	}
 }
 
