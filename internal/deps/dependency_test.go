@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/BenjaminBenetti/fleet-man/internal/platform"
 )
 
 // fakeBin puts executables named names on a PATH of their own.
@@ -44,8 +46,39 @@ func TestCheckListsRequiredToolsFirst(t *testing.T) {
 			t.Errorf("%s required = %v, want %v", id, required[id], want)
 		}
 	}
-	if runtime.GOOS == "linux" && !slices.Contains(ids, IDXclip) && !slices.Contains(ids, IDWindowsClipboard) {
+	if runtime.GOOS == "linux" && !slices.Contains(ids, IDXclip) && !slices.Contains(ids, IDWlClipboard) && !slices.Contains(ids, IDWindowsClipboard) {
 		t.Errorf("no clipboard tool on Linux: %v", ids)
+	}
+}
+
+func TestClipboardFollowsTheDisplay(t *testing.T) {
+	if runtime.GOOS != "linux" || platform.IsWSL() {
+		t.Skip("Linux's clipboard tools")
+	}
+	names := func(d platform.Display) (ids []string) {
+		for _, c := range clipboardFor(d) {
+			ids = append(ids, c.ID)
+		}
+		return ids
+	}
+	for d, want := range map[platform.Display][]string{
+		platform.DisplayWayland: {IDWlClipboard},
+		platform.DisplayX11:     {IDXclip},
+		platform.DisplayUnknown: {IDWlClipboard, IDXclip},
+	} {
+		if got := names(d); !slices.Equal(got, want) {
+			t.Errorf("%q: %v, want %v", d, got, want)
+		}
+	}
+	// Either can be installed, whichever the session lists.
+	t.Setenv("WAYLAND_DISPLAY", "wayland-0")
+	if _, ok := lookup(IDXclip); !ok {
+		t.Error("xclip unknown in a Wayland session")
+	}
+	for _, tool := range CheckTools() {
+		if tool.ID == IDXclip {
+			t.Error("Settings lists xclip in a Wayland session")
+		}
 	}
 }
 

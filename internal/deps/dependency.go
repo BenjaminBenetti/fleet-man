@@ -104,7 +104,11 @@ func definitions() []Dependency {
 
 // clipboardDeps are the copy/paste tools of the terminal UI: Windows' own
 // inside WSL, wl-clipboard or xclip on other Linux. macOS has pbcopy.
-func clipboardDeps() []Dependency {
+func clipboardDeps() []Dependency { return clipboardFor(platform.DisplayServer()) }
+
+// clipboardFor is clipboardDeps in a session of display: on Linux, the tool
+// the terminal UI uses there (tui/clipboard.go); both when there's no telling.
+func clipboardFor(display platform.Display) []Dependency {
 	switch {
 	case platform.IsWSL():
 		return []Dependency{{
@@ -114,22 +118,27 @@ func clipboardDeps() []Dependency {
 			Description: "Copy/paste support through the Windows clipboard when running inside WSL.",
 		}}
 	case runtime.GOOS == "linux":
-		return []Dependency{
-			{
-				ID:          IDWlClipboard,
-				Name:        "wl-clipboard",
-				Binary:      "wl-copy",
-				InstallURL:  wlClipboardInstallURL(),
-				Description: "Copy/paste support on Wayland (only one of wl-clipboard or xclip needed).",
-			},
-			{
-				ID:          IDXclip,
-				Name:        "xclip",
-				Binary:      "xclip",
-				InstallURL:  "https://github.com/astrand/xclip",
-				Description: "Copy/paste support on X11 (only one of wl-copy or xclip needed).",
-			},
+		wl := Dependency{
+			ID:          IDWlClipboard,
+			Name:        "wl-clipboard",
+			Binary:      "wl-copy",
+			InstallURL:  wlClipboardInstallURL(),
+			Description: "Copy/paste support on Wayland.",
 		}
+		x := Dependency{
+			ID:          IDXclip,
+			Name:        "xclip",
+			Binary:      "xclip",
+			InstallURL:  "https://github.com/astrand/xclip",
+			Description: "Copy/paste support on X11.",
+		}
+		switch display {
+		case platform.DisplayWayland:
+			return []Dependency{wl}
+		case platform.DisplayX11:
+			return []Dependency{x}
+		}
+		return []Dependency{wl, x}
 	}
 	return nil
 }

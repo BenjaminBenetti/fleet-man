@@ -134,14 +134,14 @@ type rootCall struct {
 	args   []string
 }
 
-// stubInstall stubs root and the terminal: root answers with rootErr.
-func stubInstall(t *testing.T, rootErr error) (*[]rootCall, *[][]string) {
+// stubInstall stubs root: it answers with rootErr. Install must never open
+// a terminal window of its own.
+func stubInstall(t *testing.T, rootErr error) *[]rootCall {
 	t.Helper()
 	if runtime.GOOS != "linux" {
 		t.Skip("Install installs on Linux only")
 	}
 	var calls []rootCall
-	var terminals [][]string
 	oldRoot, oldTerm := runAsRoot, openTerminal
 	runAsRoot = func(_ context.Context, script string, args []string, out io.Writer) error {
 		calls = append(calls, rootCall{script, args})
@@ -149,66 +149,96 @@ func stubInstall(t *testing.T, rootErr error) (*[]rootCall, *[][]string) {
 		return rootErr
 	}
 	openTerminal = func(argv []string) error {
-		terminals = append(terminals, argv)
+		t.Errorf("Install opened a terminal window: %q", argv)
 		return nil
 	}
 	t.Cleanup(func() { runAsRoot, openTerminal = oldRoot, oldTerm })
-	return &calls, &terminals
+	return &calls
 }
 
 func TestInstallRunsThePackageScriptAsRoot(t *testing.T) {
-	calls, terminals := stubInstall(t, nil)
+	calls := stubInstall(t, nil)
 	stubSystem(t, "ID=fedora", "dnf")
 	res, err := Install(context.Background(), IDTmux, io.Discard)
-	if err != nil || res.Terminal {
+	if err != nil || res.Terminal != nil {
 		t.Fatalf("Install: %+v %v", res, err)
 	}
 	if len(*calls) != 1 || !strings.Contains((*calls)[0].script, "dnf install -y tmux") || len((*calls)[0].args) != 1 {
 		t.Errorf("root ran %+v", *calls)
 	}
-	if len(*terminals) != 0 {
-		t.Errorf("opened a terminal: %v", *terminals)
-	}
 }
 
-func TestInstallFallsBackToATerminalWithoutAPrompt(t *testing.T) {
-	_, terminals := stubInstall(t, ErrNoPrompt)
+func TestInstallLeavesATerminalCommandWithoutAPrompt(t *testing.T) {
+	stubInstall(t, ErrNoPrompt)
 	stubSystem(t, "ID=ubuntu\nID_LIKE=debian", "apt-get")
 	res, err := Install(context.Background(), IDGH, io.Discard)
-	if err != nil || !res.Terminal {
+	if err != nil || res.Terminal == nil {
 		t.Fatalf("Install: %+v %v", res, err)
 	}
-	if len(*terminals) != 1 || len((*terminals)[0]) != 2 || (*terminals)[0][0] != "/bin/sh" {
-		t.Fatalf("terminal argv %v", *terminals)
+	term := res.Terminal
+	t.Cleanup(func() { _ = os.RemoveAll(term.Dir) })
+	if len(term.Argv) != 2 || term.Argv[0] != "/bin/sh" || filepath.Dir(term.Argv[1]) != term.Dir {
+		t.Fatalf("argv %q, dir %s", term.Argv, term.Dir)
 	}
-	runSh := (*terminals)[0][1]
-	dir := filepath.Dir(runSh)
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	run, err := os.ReadFile(runSh)
+	run, err := os.ReadFile(term.Argv[1])
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"sudo /bin/sh '" + filepath.Join(dir, "install.sh") + "'", "rm -rf '" + dir + "'", "read -r _"} {
-		if !strings.Contains(string(run), want) {
-			t.Errorf("run.sh lacks %q:\n%s", want, run)
-		}
+	if want := "sudo /bin/sh '" + filepath.Join(term.Dir, "install.sh") + "'"; !strings.Contains(string(run), want) {
+		t.Errorf("run.sh lacks %q:\n%s", want, run)
 	}
-	if out, err := exec.Command("sh", "-n", runSh).CombinedOutput(); err != nil {
-		t.Errorf("run.sh: %v %s", err, out)
+	if strings.Contains(string(run), "read ") {
+		t.Errorf("run.sh waits for Enter:\n%s", run)
 	}
-	if script, _ := os.ReadFile(filepath.Join(dir, "install.sh")); !strings.Contains(string(script), "apt-get install -y gh") {
+	if script, _ := os.ReadFile(filepath.Join(term.Dir, "install.sh")); !strings.Contains(string(script), "apt-get install -y gh") {
 		t.Errorf("install.sh:\n%s", script)
 	}
 }
 
+// TestSudoScriptEndsWithTheInstallsStatus runs the terminal's script with a
+// sudo that runs its command as it is.
+func TestSudoScriptEndsWithTheInstallsStatus(t *testing.T) {
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "sudo"), []byte("#!/bin/sh\nexec \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		script string
+		code   int
+		says   string
+	}{
+		{`[ "$1" = me ] && echo installing`, 0, "tool is installed."},
+		{"exit 3", 3, "The install failed"},
+	} {
+		dir := t.TempDir()
+		argv, err := sudoScript(dir, "tool", c.script, []string{"me"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(argv[0], argv[1:]...)
+		cmd.Env = append(os.Environ(), "PATH="+bin+":/usr/bin:/bin")
+		out, err := cmd.CombinedOutput()
+		code := 0
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			code = exit.ExitCode()
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		if code != c.code || !strings.Contains(string(out), c.says) {
+			t.Errorf("%q: exit %d, want %d; said:\n%s", c.script, code, c.code, out)
+		}
+		if _, err := os.Stat(dir); !os.IsNotExist(err) {
+			t.Errorf("%q: left %s: %v", c.script, dir, err)
+		}
+	}
+}
+
 func TestInstallKeepsOtherFailures(t *testing.T) {
-	_, terminals := stubInstall(t, ErrCancelled)
+	stubInstall(t, ErrCancelled)
 	stubSystem(t, "ID=arch", "pacman")
 	if _, err := Install(context.Background(), IDTmux, io.Discard); !errors.Is(err, ErrCancelled) {
 		t.Errorf("Install: %v", err)
-	}
-	if len(*terminals) != 0 {
-		t.Errorf("opened a terminal: %v", *terminals)
 	}
 }
 
@@ -227,7 +257,7 @@ func TestInstallFetchesNodeWhenThereIsNone(t *testing.T) {
 	if runtime.GOARCH != "amd64" {
 		t.Skip("the stub release is amd64's")
 	}
-	calls, _ := stubInstall(t, nil)
+	calls := stubInstall(t, nil)
 	stubSystem(t, "ID=ubuntu\nID_LIKE=debian", "apt-get")
 	sum := sha256.Sum256([]byte("tarball"))
 	serveNode(t, "tarball", hex.EncodeToString(sum[:]))

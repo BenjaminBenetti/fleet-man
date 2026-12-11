@@ -152,14 +152,23 @@ var ErrCancelled = errors.New("the password prompt was dismissed")
 
 // Result says how an install went on.
 type Result struct {
-	// Terminal: with no password prompt at hand, the install went on in a
-	// terminal window, where sudo asks. It may still be running.
-	Terminal bool
+	// Terminal, when set, is what's left to do: with no password prompt at
+	// hand, the install goes on in a terminal, where sudo asks.
+	Terminal *TerminalInstall
+}
+
+// TerminalInstall is an install left to run in a terminal.
+type TerminalInstall struct {
+	// Argv runs the install with sudo; it ends with the install's status
+	// and removes Dir.
+	Argv []string
+	// Dir holds its files: remove it when Argv will never run.
+	Dir string
 }
 
 // Install installs tool id on this machine, writing what it runs to out.
 // It asks for root with pkexec, the desktop's own password prompt; where
-// none can be shown, it opens a terminal running sudo instead.
+// none can be shown, it leaves a command that runs sudo in a terminal.
 func Install(ctx context.Context, id string, out io.Writer) (Result, error) {
 	d, ok := lookup(id)
 	if !ok {
@@ -211,17 +220,19 @@ func Install(ctx context.Context, id string, out io.Writer) (Result, error) {
 	if !errors.Is(err, ErrNoPrompt) {
 		return Result{}, err
 	}
-	fmt.Fprintf(out, "No password prompt here: continuing in a terminal window, where sudo asks for your password.\n")
-	if err := inTerminal(dir, d.Name, script, args); err != nil {
+	fmt.Fprintf(out, "No password prompt here: sudo asks for your password in the terminal.\n")
+	argv, err := sudoScript(dir, d.Name, script, args)
+	if err != nil {
 		return Result{}, err
 	}
 	keep = true // the terminal's script removes it
-	return Result{Terminal: true}, nil
+	return Result{Terminal: &TerminalInstall{Argv: argv, Dir: dir}}, nil
 }
 
 // lookup finds tool id among those Check reports.
 func lookup(id string) (Dependency, bool) {
-	for _, d := range append(definitions(), clipboardDeps()...) {
+	// Every clipboard tool, whichever this session lists.
+	for _, d := range append(definitions(), clipboardFor(platform.DisplayUnknown)...) {
 		if d.ID == id {
 			return d, true
 		}
@@ -276,38 +287,36 @@ func runStreaming(ctx context.Context, argv []string, out io.Writer) error {
 	return cmd.Run()
 }
 
-// inTerminal writes script to dir and opens a terminal window that runs it
-// with sudo, then removes dir.
-func inTerminal(dir, name, script string, args []string) error {
+// sudoScript writes script to dir with a script that runs it with sudo, for
+// a terminal, and gives the command that runs that.
+func sudoScript(dir, name, script string, args []string) ([]string, error) {
 	installSh := filepath.Join(dir, "install.sh")
 	if err := os.WriteFile(installSh, []byte(script), 0o600); err != nil {
-		return err
+		return nil, err
 	}
 	quoted := make([]string, len(args))
 	for i, a := range args {
 		quoted[i] = shellquote.Single(a)
 	}
 	run := fmt.Sprintf(`#!/bin/sh
+trap 'rm -rf %[5]s' EXIT
+trap 'exit 129' HUP INT TERM
 echo %[1]s
 echo
 if sudo /bin/sh %[2]s %[3]s; then
   echo
   echo %[4]s
 else
+  status=$?
   echo
   echo 'The install failed: see above.'
+  exit "$status"
 fi
-rm -rf %[5]s
-printf 'Press Enter to close this window. '
-read -r _
 `, shellquote.Single("fleet is installing "+name+". sudo asks for your password."), shellquote.Single(installSh),
-		strings.Join(quoted, " "), shellquote.Single(name+" is installed. Fleet's welcome window updates by itself."), shellquote.Single(dir))
+		strings.Join(quoted, " "), shellquote.Single(name+" is installed."), shellquote.Single(dir))
 	runSh := filepath.Join(dir, "run.sh")
 	if err := os.WriteFile(runSh, []byte(run), 0o700); err != nil {
-		return err
+		return nil, err
 	}
-	return openTerminal([]string{"/bin/sh", runSh})
+	return []string{"/bin/sh", runSh}, nil
 }
-
-// openTerminal is platform.OpenTerminal; a seam for tests.
-var openTerminal = platform.OpenTerminal

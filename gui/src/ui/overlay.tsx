@@ -31,6 +31,8 @@ export interface DialogProps {
   flush?: boolean;
   /** Asks for a decision that neither enter nor a click beside it may make. */
   deliberate?: boolean;
+  /** A panel shown beside the dialog, such as a terminal of its work. */
+  aside?: ReactNode;
 }
 
 /** Gives the focus back, unless a panel was opened meanwhile. */
@@ -41,7 +43,7 @@ function focusBack(before: HTMLElement | null): () => void {
   };
 }
 
-export function Dialog({ title, subtitle, icon, size = "md", onClose, onSubmit, footer, children, tone, className, flush, deliberate }: DialogProps) {
+export function Dialog({ title, subtitle, icon, size = "md", onClose, onSubmit, footer, children, tone, className, flush, deliberate, aside }: DialogProps) {
   const ref = useRef<HTMLFormElement>(null);
   useEffect(() => {
     const el = ref.current;
@@ -74,8 +76,7 @@ export function Dialog({ title, subtitle, icon, size = "md", onClose, onSubmit, 
       }
     }
   };
-  return (
-    <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && !deliberate && onClose?.()}>
+  const box = (
       <form
         ref={ref}
         tabIndex={-1}
@@ -102,6 +103,17 @@ export function Dialog({ title, subtitle, icon, size = "md", onClose, onSubmit, 
         {/* Enter in a field submits only through a submit button. */}
         {onSubmit && <button type="submit" hidden />}
       </form>
+  );
+  return (
+    <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && !deliberate && onClose?.()}>
+      {aside ? (
+        <div className="dialog-pair">
+          {box}
+          <aside className="dialog-aside">{aside}</aside>
+        </div>
+      ) : (
+        box
+      )}
     </div>
   );
 }

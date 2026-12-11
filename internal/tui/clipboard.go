@@ -2,7 +2,6 @@ package tui
 
 import (
 	"context"
-	"os"
 	"os/exec"
 	"runtime"
 	"strings"
@@ -61,7 +60,7 @@ const clipboardRetryDelay = time.Second
 // the primary selection (middle-click). On macOS, only pbcopy is
 // returned because there is no primary selection concept.
 func clipboardCmds() [][]string {
-	return clipboardCmdsFor(runtime.GOOS, os.Getenv("WAYLAND_DISPLAY") != "", platform.IsWSL())
+	return clipboardCmdsFor(runtime.GOOS, platform.DisplayServer() == platform.DisplayWayland, platform.IsWSL())
 }
 
 func clipboardCmdsFor(goos string, hasWayland, isWSL bool) [][]string {

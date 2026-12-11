@@ -198,8 +198,38 @@ var (
 	aiInstall  = deps.AIInstall
 )
 
+// waitingInstall is an install of tool id left for a terminal.
+type waitingInstall struct {
+	id string
+	*deps.TerminalInstall
+}
+
+// leaveInstall keeps tool id's install for the deps-install local command,
+// in place of one never run.
+func (b *Bridge) leaveInstall(id string, t *deps.TerminalInstall) {
+	b.waitingMu.Lock()
+	defer b.waitingMu.Unlock()
+	if b.waiting != nil {
+		_ = os.RemoveAll(b.waiting.Dir)
+	}
+	b.waiting = &waitingInstall{id: id, TerminalInstall: t}
+}
+
+// takeInstall gives the command of tool id's install left for a terminal,
+// once.
+func (b *Bridge) takeInstall(id string) (*exec.Cmd, error) {
+	b.waitingMu.Lock()
+	defer b.waitingMu.Unlock()
+	w := b.waiting
+	if w == nil || w.id != id {
+		return nil, fmt.Errorf("no install of %s is waiting: install it again", id)
+	}
+	b.waiting = nil
+	return exec.Command(w.Argv[0], w.Argv[1:]...), nil
+}
+
 // installEvent is one event of deps.install: a line it ran or printed, or
-// that it went on in a terminal window.
+// that it goes on in a terminal (the deps-install local command).
 type installEvent struct {
 	Line     string `json:"line,omitempty"`
 	Terminal bool   `json:"terminal,omitempty"`
@@ -373,7 +403,8 @@ func (b *Bridge) registerSystem() {
 			b.logf("install %s: %v", p.ID, err)
 			return err
 		}
-		if res.Terminal {
+		if res.Terminal != nil {
+			b.leaveInstall(p.ID, res.Terminal)
 			_ = c.Emit(installEvent{Terminal: true})
 		}
 		return nil

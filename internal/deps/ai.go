@@ -39,6 +39,9 @@ func CanAIInstall(id string) bool {
 	return ok
 }
 
+// openTerminal is platform.OpenTerminal; a seam for tests.
+var openTerminal = platform.OpenTerminal
+
 // ClaudePath finds Claude Code: on the PATH, or where its installer puts it.
 func ClaudePath() (string, bool) {
 	if path, err := exec.LookPath("claude"); err == nil {

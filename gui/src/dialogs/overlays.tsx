@@ -4,8 +4,10 @@ import { createPortal } from "react-dom";
 import { bridge, errorText } from "../api/client";
 import { host } from "../api/host";
 import { leave } from "../dock/dock";
+import { openLocal } from "../dock/open";
+import { LocalCommand } from "../panels/simple";
 import { useData, type CopyRequest, type HostKeyPrompt } from "../store/data";
-import { aiInstallTool, installTool, requirementsMet, useInstalls } from "../lib/installs";
+import { aiInstallTool, installTool, requirementsMet, terminalEnded, useInstalls, type InstallTerminal } from "../lib/installs";
 import { attempt, notify, setPrefs, usePref, useUI } from "../store/ui";
 import { Badge, Button, KeyValue, Spinner } from "../ui/basic";
 import { Dialog, Loading } from "../ui/overlay";
@@ -138,7 +140,16 @@ function FirstRun() {
   // Whether a required tool was missing when the dialog opened: fleetd
   // started before it was put there (or before a docker group membership).
   const fixed = useRef<boolean>(undefined);
+  const terminal = useInstalls((s) => s.terminal);
   useEffect(() => void setPrefs({ welcomePending: true }), []);
+  // Installs that need a terminal run beside this dialog.
+  useEffect(() => {
+    useInstalls.setState({ side: true });
+    return () => {
+      if (useInstalls.getState().terminal) terminalEnded(true);
+      useInstalls.setState({ side: false });
+    };
+  }, []);
   useEffect(() => {
     let alive = true;
     let busy = false;
@@ -172,9 +183,10 @@ function FirstRun() {
   return (
     <Dialog
       title="Welcome to fleet"
-      subtitle="Fleet needs the required tools on this machine. The list updates as you install them."
+      subtitle="Fleet requires these dependencies"
       size="lg"
       onSubmit={start}
+      aside={terminal && <InstallAside t={terminal} />}
       footer={
         <>
           {deps && !ready && <span className="muted">Install the required tools to continue</span>}
@@ -187,8 +199,22 @@ function FirstRun() {
       {!deps && <Loading what="Checking…" />}
       {deps?.map((d) => <DepRow key={d.name} d={d} />)}
       <p className="muted">Kubernetes clusters connect in Settings → Kubernetes, and need docker and the devcontainer CLI where fleetd runs.</p>
-      <p className="muted">The clipboard tools serve the terminal UI; this window doesn't need them.</p>
+      <p className="muted">Clipboard support is for the terminal UI; this window doesn't need it.</p>
     </Dialog>
+  );
+}
+
+/** The terminal where an install goes on, sudo asking for the password. */
+function InstallAside({ t }: { t: InstallTerminal }) {
+  return (
+    <>
+      <header className="dialog-head">
+        <div className="grow">
+          <h2>Install {t.name}</h2>
+        </div>
+      </header>
+      <LocalCommand key={t.n} kind="deps-install" arg={t.id} onDone={() => terminalEnded(false)} onClose={() => terminalEnded(true)} />
+    </>
   );
 }
 
@@ -197,7 +223,6 @@ export function DepRow({ d }: { d: Dep }) {
   const running = useInstalls((s) => s.running);
   const lines = useInstalls((s) => (d.id && s.output?.id === d.id ? s.output.lines : undefined));
   const failed = useInstalls((s) => (d.id ? s.failed[d.id] : undefined));
-  const inTerminal = useInstalls((s) => (d.id ? s.inTerminal[d.id] : false));
   const busy = !!d.id && running === d.id;
   const icon = d.found ? (
     <CheckCircle2 size={16} className="tone-text-success" />
@@ -209,10 +234,12 @@ export function DepRow({ d }: { d: Dep }) {
     <CircleX size={16} className={d.required ? "tone-text-danger" : "faint"} />
   );
   const install = () => {
-    if (d.install && d.id) void installTool(d.id);
+    if (d.install && d.id) void installTool(d.id, d.name, (id, done) => openLocal("deps-install", `Install ${d.name}`, id, done));
     else void host.openExternal(d.installUrl);
   };
-  const shown = !d.found && (busy || !!failed) ? lines?.slice(-6) : undefined;
+  // Once the terminal beside the dialog has it, the terminal shows its output.
+  const beside = useInstalls((s) => !!d.id && s.terminal?.id === d.id);
+  const shown = !d.found && !beside && (busy || !!failed) ? lines?.slice(-6) : undefined;
   return (
     <div className="dep">
       {icon}
@@ -224,7 +251,6 @@ export function DepRow({ d }: { d: Dep }) {
         </div>
         {d.description && <p className="muted">{d.description}</p>}
         {!d.found && d.problem && <p className="tone-text-warning">{d.problem}</p>}
-        {!d.found && inTerminal && !busy && <p className="muted">Finish in the terminal window that opened; this list updates by itself.</p>}
         {!d.found && failed && <p className="tone-text-danger">{failed}</p>}
         {shown && shown.length > 0 && <pre className="dep-output selectable">{shown.join("\n")}</pre>}
       </div>

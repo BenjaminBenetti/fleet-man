@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -59,7 +60,7 @@ func TestDepsInstallStreamsItsOutput(t *testing.T) {
 		close(started)
 		<-release
 		fmt.Fprintf(out, "$ install %s\nok\n", id)
-		return deps.Result{Terminal: true}, nil
+		return deps.Result{Terminal: &deps.TerminalInstall{Argv: []string{"/bin/sh", "-c", "echo sudo asks"}, Dir: t.TempDir()}}, nil
 	}
 	t.Cleanup(func() { installDep = old })
 
@@ -81,6 +82,34 @@ func TestDepsInstallStreamsItsOutput(t *testing.T) {
 
 	if _, failure := installFrames(t, c, c.start("deps.install", map[string]string{"id": "bad"})); failure == nil || !strings.Contains(failure.Message, "Unable to locate") {
 		t.Errorf("a failing install: %+v", failure)
+	}
+
+	// The terminal's local command takes what the install left, once.
+	if _, err := localCommands["deps-install"](b, context.Background(), "gh"); err == nil {
+		t.Error("ran an install of gh that none left")
+	}
+	cmd, err := localCommands["deps-install"](b, context.Background(), "tmux")
+	if err != nil || !slices.Equal(cmd.Args, []string{"/bin/sh", "-c", "echo sudo asks"}) {
+		t.Fatalf("deps-install: %v %v", cmd, err)
+	}
+	if _, err := localCommands["deps-install"](b, context.Background(), "tmux"); err == nil {
+		t.Error("ran the install twice")
+	}
+}
+
+func TestALaterTerminalInstallDropsTheUnrunOne(t *testing.T) {
+	b := &Bridge{}
+	first := t.TempDir()
+	b.leaveInstall("tmux", &deps.TerminalInstall{Argv: []string{"true"}, Dir: first})
+	b.leaveInstall("gh", &deps.TerminalInstall{Argv: []string{"true"}, Dir: t.TempDir()})
+	if _, err := os.Stat(first); !os.IsNotExist(err) {
+		t.Errorf("kept the unrun install's files: %v", err)
+	}
+	if _, err := b.takeInstall("tmux"); err == nil {
+		t.Error("ran the dropped install")
+	}
+	if _, err := b.takeInstall("gh"); err != nil {
+		t.Error(err)
 	}
 }
 
