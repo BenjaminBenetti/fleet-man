@@ -165,6 +165,14 @@ back and after that window closed, and reads that display's clipboard. CI runs i
 only in a throwaway container, such as one of `mcr.microsoft.com/playwright`
 with `xvfb openbox xdotool xclip x11-utils tmux` and Electron added.
 
+It uses only what it starts, and stops when it cannot tell that it is: an X
+server that picks a free display and lets in only the cookie made for it, the
+debuggers its own Electron says it listens on (both on port 0, loopback), a
+private tmux server, and a private folder and environment it removes at the end.
+The bridge runs only the attach to the demo's sessions and the few tmux commands
+of a terminal's life; anything else is refused. `--out` must be new or empty, and
+gets only `results.json` and pictures of the app's windows.
+
 ### Plugins
 
 `internal/gui/plugins` watches `~/.fleet/plugins`, bundles each plugin with

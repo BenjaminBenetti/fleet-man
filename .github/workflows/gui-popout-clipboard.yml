@@ -43,9 +43,14 @@ jobs:
       - name: The same with copy on select off
         if: success() || failure()
         run: node gui/scripts/popout-clipboard/drive.mjs --dist gui/dist --bridge "$RUNNER_TEMP/bridge.test" --electron gui/node_modules/electron/dist/electron --out "$RUNNER_TEMP/proof/off" --copy-on-select off
+      # Only the results and the pictures of the app's windows, all made-up
+      # content: the logs, with the bridge's and debuggers' addresses, stay in
+      # the run's private folder, which it removes.
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: popout-clipboard
-          path: ${{ runner.temp }}/proof
+          path: |
+            ${{ runner.temp }}/proof/*/results.json
+            ${{ runner.temp }}/proof/*/*.png
           if-no-files-found: warn

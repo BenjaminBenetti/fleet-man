@@ -42,6 +42,53 @@ type fakeDaemon struct {
 	// exec answers Exec: what the command prints and its exit code.
 	exec            func(argv []string) (string, int)
 	resolveQuestion func(*fleetgrpc.ResolveWorkflowQuestionRequest) *fleetgrpc.ResolveWorkflowQuestionReply
+	// resolveExec answers ResolveExecCommand and saveLayout takes
+	// SetGroupLayout. Only a demo sets them; without them the daemon does not
+	// implement those, as the generated default does.
+	resolveExec func(*fleetgrpc.ResolveExecCommandRequest) (*fleetgrpc.ResolveExecCommandReply, error)
+	saveLayout  func(*fleetgrpc.SetGroupLayoutRequest)
+}
+
+func (d *fakeDaemon) ResolveExecCommand(ctx context.Context, req *fleetgrpc.ResolveExecCommandRequest) (*fleetgrpc.ResolveExecCommandReply, error) {
+	d.mu.Lock()
+	resolve := d.resolveExec
+	d.mu.Unlock()
+	if resolve == nil {
+		return d.UnimplementedFleetServiceServer.ResolveExecCommand(ctx, req)
+	}
+	return resolve(req)
+}
+
+func (d *fakeDaemon) SetGroupLayout(ctx context.Context, req *fleetgrpc.SetGroupLayoutRequest) (*fleetgrpc.MutationReply, error) {
+	d.mu.Lock()
+	save := d.saveLayout
+	d.mu.Unlock()
+	if save == nil {
+		return d.UnimplementedFleetServiceServer.SetGroupLayout(ctx, req)
+	}
+	save(req)
+	return &fleetgrpc.MutationReply{}, nil
+}
+
+// The fake runs nothing of this machine's, and keeps no layout, unless a demo
+// asks it to.
+func TestFakeDaemonResolvesNoCommandUnlessADemoAsks(t *testing.T) {
+	startDaemon(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	conn, err := fleetclient.DialLocal(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_, err = conn.Service().ResolveExecCommand(ctx, &fleetgrpc.ResolveExecCommandRequest{Fleet: "alpha", Instance: "box", Argv: []string{"sh", "-c", "true"}, Attach: true})
+	if status.Code(err) != codes.Unimplemented {
+		t.Fatalf("ResolveExecCommand: %v, want Unimplemented", err)
+	}
+	_, err = conn.Service().SetGroupLayout(ctx, &fleetgrpc.SetGroupLayoutRequest{})
+	if status.Code(err) != codes.Unimplemented {
+		t.Fatalf("SetGroupLayout: %v, want Unimplemented", err)
+	}
 }
 
 func (d *fakeDaemon) Hello(context.Context, *fleetgrpc.HelloRequest) (*fleetgrpc.HelloReply, error) {
