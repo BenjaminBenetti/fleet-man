@@ -1,6 +1,9 @@
 /* Frame */
 .app { display: flex; flex-direction: column; height: 100%; background: var(--panel); }
-.app-main { flex: 1; min-height: 0; padding: 0 6px; }
+/* Clips, and never scrolls: dockview parks an always-rendered panel that has not
+   been shown yet below the dock, and a focus inside it (VS Code's, a terminal's)
+   would otherwise scroll the whole window up, out of reach, titlebar and all. */
+.app-main { flex: 1; min-height: 0; padding: 0 6px; overflow: clip; }
 .titlebar { display: flex; align-items: center; gap: 4px; height: 42px; padding: 0 8px 0 14px; flex: none; -webkit-app-region: drag; }
 .titlebar.is-mac { padding-left: 84px; }
 .titlebar > * { -webkit-app-region: no-drag; }
