@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -16,8 +17,10 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
+	"github.com/BenjaminBenetti/fleet-man/internal/configutil"
 	"github.com/BenjaminBenetti/fleet-man/internal/dotfiles"
-	"github.com/BenjaminBenetti/fleet-man/internal/shellquote"
+	"github.com/BenjaminBenetti/fleet-man/internal/protoconv"
+	"github.com/BenjaminBenetti/fleet-man/internal/tui"
 )
 
 // The terminal demo is the bridge over a fake daemon whose one instance,
@@ -31,7 +34,7 @@ import (
 //	                              written to ws, and the demo ends when done
 //	                              appears; a prefs.json there is the GUI's
 //	                              preferences
-//	FLEET_GUI_TERM_DEMO_SESSIONS  the tmux sessions box has, comma-separated
+//	FLEET_GUI_TERM_DEMO_SESSIONS  the demo sessions to expose (box~g1,box~g2)
 //
 // Of what the bridge asks the instance to run, only the attach to those
 // sessions and the few tmux commands of a terminal's life are run; anything
@@ -40,9 +43,6 @@ const (
 	envTermDemo         = "FLEET_GUI_TERM_DEMO"
 	envTermDemoSessions = "FLEET_GUI_TERM_DEMO_SESSIONS"
 )
-
-// What announced puts before the command it is given.
-const announcePrefix = `printf '\033]5379;fleet-pid=%s\007' "$$"; `
 
 var hangUpScript = regexp.MustCompile(`^kill -HUP ([0-9]+) 2>/dev/null$`)
 
@@ -103,23 +103,75 @@ func ppidOf(pid int) int {
 	return ppid
 }
 
-// demoResolve runs, as it is, fleet's attach to one of the demo's sessions,
-// and nothing else.
-func demoResolve(t *testing.T, sessions []string) func(*fleetgrpc.ResolveExecCommandRequest) (*fleetgrpc.ResolveExecCommandReply, error) {
+// Only the dimensions come from the requested script. All other inputs to the
+// attach command come from the fixture, including its original config.
+var demoGeometry = regexp.MustCompile(`stty cols ([1-9][0-9]{0,4}) rows ([1-9][0-9]{0,4}) `)
+
+func demoAttachArgv(argv []string, conf *configutil.Config, sessions []string) []string {
+	if len(argv) != 3 {
+		return nil
+	}
+	m := demoGeometry.FindStringSubmatch(argv[2])
+	if m == nil {
+		return nil
+	}
+	cols, errC := strconv.ParseUint(m[1], 10, 16)
+	rows, errR := strconv.ParseUint(m[2], 10, 16)
+	if errC != nil || errR != nil {
+		return nil
+	}
+	for _, s := range sessions {
+		if s != "box~g1" && s != "box~g2" {
+			continue
+		}
+		for _, images := range []bool{false, true} {
+			want := announced(tui.ShellCommandForGUISession(conf, s, int(cols), int(rows), images))
+			if slices.Equal(argv, want) {
+				return want
+			}
+		}
+	}
+	return nil
+}
+
+func demoResolve(cfg *fleetgrpc.Config, sessions []string) func(*fleetgrpc.ResolveExecCommandRequest) (*fleetgrpc.ResolveExecCommandReply, error) {
+	conf := protoconv.ConfigFromProto(cfg, configutil.DefaultConfig())
 	return func(req *fleetgrpc.ResolveExecCommandRequest) (*fleetgrpc.ResolveExecCommandReply, error) {
-		argv := req.GetArgv()
-		if req.GetFleet() == "alpha" && req.GetInstance() == "box" && len(argv) == 3 && argv[0] == "sh" && argv[1] == "-c" &&
-			strings.HasPrefix(argv[2], announcePrefix) && strings.Contains(argv[2], "exec tmux -u") {
-			if _, err := exec.LookPath("tmux"); err == nil {
-				for _, s := range sessions {
-					if strings.Contains(argv[2], " new-session -A -s "+shellquote.Single(s)+" ") {
-						return &fleetgrpc.ResolveExecCommandReply{Argv: argv}, nil
-					}
+		if req.GetFleet() == "alpha" && req.GetInstance() == "box" && req.GetAttach() {
+			if argv := demoAttachArgv(req.GetArgv(), conf, sessions); argv != nil {
+				if _, err := exec.LookPath("tmux"); err == nil {
+					return &fleetgrpc.ResolveExecCommandReply{Argv: argv}, nil
 				}
 			}
 		}
-		t.Logf("demo: refused to resolve %q", argv)
 		return nil, status.Error(codes.PermissionDenied, "the terminal demo runs only the attach to its own sessions")
+	}
+}
+
+func TestDemoAttachArgv(t *testing.T) {
+	conf := configutil.DefaultConfig()
+	sessions := []string{"box~g1"}
+	attach := func(session string, cols int, images bool) []string {
+		return announced(tui.ShellCommandForGUISession(conf, session, cols, 42, images))
+	}
+	for _, images := range []bool{false, true} {
+		argv := attach("box~g1", 110, images)
+		got := demoAttachArgv(argv, conf, sessions)
+		if !slices.Equal(got, argv) || &got[0] == &argv[0] {
+			t.Fatalf("expected a regenerated attach (images=%t)", images)
+		}
+	}
+	modified := attach("box~g1", 110, false)
+	modified[2] += " "
+	for name, argv := range map[string][]string{
+		"other command":  {"sh", "-c", "true"},
+		"changed script": modified,
+		"other session":  attach("box~g2", 110, false),
+		"oversize":       attach("box~g1", 65536, true),
+	} {
+		if demoAttachArgv(argv, conf, sessions) != nil {
+			t.Errorf("accepted %s", name)
+		}
 	}
 }
 
@@ -152,7 +204,7 @@ func TestTerminalDemo(t *testing.T) {
 	d.mu.Lock()
 	d.state.Fleets["alpha"].Instances = []*fleetgrpc.Instance{{Name: box, Status: running, ContainerId: &box, Backend: fleetgrpc.BackendType_BACKEND_TYPE_DEVCONTAINER}}
 	d.exec = demoExec(t)
-	d.resolveExec = demoResolve(t, sessions)
+	d.resolveExec = demoResolve(d.config, sessions)
 	d.saveLayout = func(*fleetgrpc.SetGroupLayoutRequest) {}
 	d.mu.Unlock()
 	rt := &fleetgrpc.InstanceRuntime{Fleet: "alpha", Instance: box, LiveStatus: fleetgrpc.LiveContainerStatus_LIVE_CONTAINER_STATUS_RUNNING}
