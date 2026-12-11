@@ -18,9 +18,14 @@ func TestDeployTargetOptionRoundTripAllFields(t *testing.T) {
 	requireEqual(t, DeployTargetOptionsFromProto(DeployTargetOptionsToProto(in)), in)
 }
 
+// Every field of a host tool survives the wire, except ID and TerminalUI,
+// which never travel: they serve this machine's own list (the GUI's
+// installs), not the tools on fleetd's host.
 func TestHostToolRoundTripAllFields(t *testing.T) {
 	in := []deps.ToolStatus{filled[deps.ToolStatus](t)}
-	requireEqual(t, HostToolsFromProto(HostToolsToProto(in)), in)
+	want := []deps.ToolStatus{in[0]}
+	want[0].ID, want[0].TerminalUI = "", false
+	requireEqual(t, HostToolsFromProto(HostToolsToProto(in)), want)
 }
 
 // The zero target is "unspecified": it travels as an absent message, and an
@@ -63,7 +68,8 @@ func TestDeployTargetWirePlacement(t *testing.T) {
 }
 
 func TestHostToolWirePlacement(t *testing.T) {
-	pinArity[deps.ToolStatus](t, 5)
+	// 5 on the wire, and ID and TerminalUI, which stay local.
+	pinArity[deps.ToolStatus](t, 7)
 
 	out := HostToolsToProto([]deps.ToolStatus{{Name: "n", Binary: "b", Description: "d", InstallURL: "u", Found: true}})
 	if len(out) != 1 {
