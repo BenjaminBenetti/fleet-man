@@ -9,6 +9,7 @@ import { patchConfig } from "../actions/settings";
 import { restartDaemon } from "../commands";
 import { showKeys } from "../dialogs/keys";
 import { DepRow, type Dep } from "../dialogs/overlays";
+import { useInstalls } from "../lib/installs";
 import { pickTheme, ThemePreview } from "../dialogs/themes";
 import { openLocal } from "../dock/open";
 import { audioNote, micChoices, micLabel, micStatusText, outputChoices, outputLabel, outputRoute, SEP } from "../lib/audio";
@@ -540,6 +541,7 @@ function Tools() {
   const clusters = useData((s) => s.clusters);
   const gen = useData((s) => s.conn?.gen);
   const remote = useData((s) => !!s.conn?.remote);
+  const installed = useInstalls((s) => s.finished);
   const load = () => {
     setProblem("");
     bridge().call<Dep[]>("deps.tools").then(setLocal, () => setLocal([]));
@@ -551,7 +553,7 @@ function Tools() {
       (e: unknown) => setProblem(`fleetd tools: ${(e as { code?: string }).code === "Unimplemented" ? "this fleetd is too old to report its tools" : `could not ask fleetd: ${errorText(e)}`}`),
     );
   };
-  useEffect(load, [gen]);
+  useEffect(load, [gen, installed]);
   const wanted = useMemo(() => (clusters ?? []).map((c) => `${c.cluster?.id}|${c.cluster?.context}|${c.cluster?.kubeconfigPaths.join(":")}|${c.state}`).join(), [clusters]);
   useEffect(() => {
     let alive = true;
@@ -570,7 +572,7 @@ function Tools() {
           const s = st.state.replace("KUBE_CLUSTER_STATE_", "");
           const found = s === "PLUGIN_MISSING" ? false : ["UNSPECIFIED", "CHECKING", "CONTEXT_MISSING"].includes(s) ? !ctx.pluginMissing : true;
           const base = ctx.plugin.split("/").pop() ?? ctx.plugin;
-          out.push({ name: base, description: `Logs in to ☸ ${st.cluster?.displayName || st.cluster?.id}.`, found, required: false, installUrl: PLUGIN_PAGES[base.toLowerCase()] ?? "https://kubernetes.io/docs/reference/access-authn-authz/authentication/#client-go-credential-plugins" });
+          out.push({ name: base, description: `Logs in to ☸ ${st.cluster?.displayName || st.cluster?.id}.`, found, installUrl: PLUGIN_PAGES[base.toLowerCase()] ?? "https://kubernetes.io/docs/reference/access-authn-authz/authentication/#client-go-credential-plugins" });
         }
       }
       if (alive) setPlugins(out);
@@ -583,13 +585,13 @@ function Tools() {
   return (
     <>
       <Section id="tools-local" title="This machine" actions={<Button size="sm" variant="ghost" onClick={load}>Check again</Button>}>
-        {local ? local.map((d) => <DepRow key={d.name} d={{ ...d, required: true }} />) : <Loading what="Checking…" />}
+        {local ? local.map((d) => <DepRow key={d.name} d={d} />) : <Loading what="Checking…" />}
       </Section>
       <Section id="tools-daemon" title={where[0]!.toUpperCase() + where.slice(1)}>
         {!daemon && !problem && <Loading what="checking the tools where fleetd runs…" />}
         {problem && <p className="tone-text-warning">{problem}</p>}
-        {daemon?.hostTools.map((t) => <DepRow key={t.name} d={{ ...t, required: true }} />)}
-        {plugins.map((p) => <DepRow key={p.name + p.description} d={{ ...p, required: true }} />)}
+        {daemon?.hostTools.map((t) => <DepRow key={t.name} d={t} />)}
+        {plugins.map((p) => <DepRow key={p.name + p.description} d={p} />)}
       </Section>
     </>
   );

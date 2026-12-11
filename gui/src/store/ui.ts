@@ -56,6 +56,8 @@ export interface Prefs {
   automationMode: Record<string, boolean>;
   /** The first-run check was read. */
   welcomed: boolean;
+  /** The first-run check was shown and not yet closed: it comes back. */
+  welcomePending: boolean;
   workflowPositions: Record<string, Record<string, { x: number; y: number }>>;
   /** Plugins that are turned off. */
   pluginsOff: Record<string, boolean>;
@@ -99,6 +101,7 @@ export const DEFAULT_PREFS: Prefs = {
   collapsedFleets: {},
   automationMode: {},
   welcomed: false,
+  welcomePending: false,
   workflowPositions: {},
   pluginsOff: {},
 };

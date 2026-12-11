@@ -1,12 +1,13 @@
-import { CheckCircle2, CircleX, Download, KeyRound, Sparkles, TriangleAlert } from "lucide-react";
-import { useEffect, useState } from "react";
+import { CheckCircle2, CircleX, Download, KeyRound, Sparkles, TriangleAlert, WandSparkles } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { bridge, errorText } from "../api/client";
 import { host } from "../api/host";
 import { leave } from "../dock/dock";
 import { useData, type CopyRequest, type HostKeyPrompt } from "../store/data";
+import { aiInstallTool, installTool, requirementsMet, useInstalls } from "../lib/installs";
 import { attempt, notify, setPrefs, usePref, useUI } from "../store/ui";
-import { Badge, Button, KeyValue } from "../ui/basic";
+import { Badge, Button, KeyValue, Spinner } from "../ui/basic";
 import { Dialog, Loading } from "../ui/overlay";
 import { Markdown } from "../ui/Markdown";
 
@@ -17,9 +18,10 @@ export function Overlays() {
   const copies = useData((s) => s.copyRequests);
   const app = useData((s) => s.app);
   const welcomed = usePref("welcomed");
+  const welcoming = usePref("welcomePending");
   const doc = useUI((s) => s.activeDoc);
   let body;
-  if (app?.firstRun && !welcomed) body = <FirstRun onDone={() => setPrefs({ welcomed: true })} />;
+  if ((app?.firstRun || welcoming) && !welcomed) body = <FirstRun />;
   else if (notes) body = <ReleaseNotes version={notes.version} body={notes.body} />;
   else if (key) body = <HostKey key={key.id} p={key} />;
   else if (copies[0]) body = <CopyConfirm key={copies[0].id} r={copies[0]} more={copies.length - 1} />;
@@ -106,52 +108,143 @@ function CopyConfirm({ r, more }: { r: CopyRequest; more: number }) {
 }
 
 export interface Dep {
+  /** Set for a tool of this machine that the bridge can install (deps.install). */
+  id?: string;
   name: string;
   description: string;
   found: boolean;
-  required: boolean;
+  /** true shows a "required" chip, false an "optional" one. */
+  required?: boolean;
   installUrl: string;
+  /** Why a tool that is installed doesn't work yet. */
+  problem?: string;
+  /** What Install runs here; without it, Install opens installUrl. */
+  install?: string;
+  /** Claude Code is here to install it (deps.ai). */
+  ai?: boolean;
 }
 
-/** The first run: what this machine has of what fleet uses. */
-function FirstRun({ onDone }: { onDone: () => void }) {
+const RECHECK_MS = 2000;
+
+/**
+ * The first run: what this machine has of what fleet uses, checked again
+ * every few seconds. Only "Start Using Fleet" closes it, once the required
+ * tools work; until then it comes back with each start of the GUI.
+ */
+function FirstRun() {
   const [deps, setDeps] = useState<Dep[]>();
-  useEffect(() => void attempt(async () => setDeps(await bridge().call("deps.check"))), []);
+  const finished = useInstalls((s) => s.finished);
+  const remote = useData((s) => !!s.conn?.remote);
+  // Whether a required tool was missing when the dialog opened: fleetd
+  // started before it was put there (or before a docker group membership).
+  const fixed = useRef<boolean>(undefined);
+  useEffect(() => void setPrefs({ welcomePending: true }), []);
+  useEffect(() => {
+    let alive = true;
+    let busy = false;
+    const check = async () => {
+      if (busy) return;
+      busy = true;
+      try {
+        const now = await bridge().call<Dep[]>("deps.check");
+        if (!alive) return;
+        fixed.current ??= !requirementsMet(now);
+        setDeps(now);
+      } catch {
+        // The next round asks again.
+      } finally {
+        busy = false;
+      }
+    };
+    void check();
+    const timer = setInterval(() => void check(), RECHECK_MS);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, [finished]);
+  const ready = requirementsMet(deps);
+  const start = () => {
+    if (!ready) return;
+    setPrefs({ welcomed: true, welcomePending: false });
+    if (fixed.current && !remote) void bridge().call("daemon.restart").catch((e: unknown) => notify("error", `Could not restart fleetd: ${errorText(e)}`));
+  };
   return (
     <Dialog
       title="Welcome to fleet"
-      subtitle="What this machine has of what fleet uses"
+      subtitle="Fleet needs the required tools on this machine. The list updates as you install them."
       size="lg"
-      onClose={onDone}
-      onSubmit={onDone}
+      onSubmit={start}
       footer={
         <>
+          {deps && !ready && <span className="muted">Install the required tools to continue</span>}
+          <span className="spacer" />
           <Button variant="ghost" onClick={() => void leave(() => void bridge().call("app.quit"))}>Quit</Button>
-          <Button variant="primary" data-autofocus onClick={onDone}>Continue</Button>
+          <Button variant="primary" data-autofocus disabled={!ready} onClick={start}>Start Using Fleet</Button>
         </>
       }
     >
       {!deps && <Loading what="Checking…" />}
       {deps?.map((d) => <DepRow key={d.name} d={d} />)}
       <p className="muted">Kubernetes clusters connect in Settings → Kubernetes, and need docker and the devcontainer CLI where fleetd runs.</p>
-      <p className="muted">tmux and the clipboard tools serve the terminal UI; this window needs neither.</p>
+      <p className="muted">The clipboard tools serve the terminal UI; this window doesn't need them.</p>
     </Dialog>
   );
 }
 
+/** A tool, whether it's there, and how to install it. */
 export function DepRow({ d }: { d: Dep }) {
+  const running = useInstalls((s) => s.running);
+  const lines = useInstalls((s) => (d.id && s.output?.id === d.id ? s.output.lines : undefined));
+  const failed = useInstalls((s) => (d.id ? s.failed[d.id] : undefined));
+  const inTerminal = useInstalls((s) => (d.id ? s.inTerminal[d.id] : false));
+  const busy = !!d.id && running === d.id;
+  const icon = d.found ? (
+    <CheckCircle2 size={16} className="tone-text-success" />
+  ) : busy ? (
+    <Spinner size={16} />
+  ) : d.problem ? (
+    <TriangleAlert size={16} className="tone-text-warning" />
+  ) : (
+    <CircleX size={16} className={d.required ? "tone-text-danger" : "faint"} />
+  );
+  const install = () => {
+    if (d.install && d.id) void installTool(d.id);
+    else void host.openExternal(d.installUrl);
+  };
+  const shown = !d.found && (busy || !!failed) ? lines?.slice(-6) : undefined;
   return (
     <div className="dep">
-      {d.found ? <CheckCircle2 size={16} className="tone-text-success" /> : <CircleX size={16} className={d.required ? "tone-text-danger" : "faint"} />}
+      {icon}
       <div className="grow">
         <div className="row">
           <b>{d.name}</b>
-          {!d.required && <Badge>optional</Badge>}
+          {d.required === true && <Badge tone="accent">required</Badge>}
+          {d.required === false && <Badge>optional</Badge>}
         </div>
-        <p className="muted">{d.description}</p>
+        {d.description && <p className="muted">{d.description}</p>}
+        {!d.found && d.problem && <p className="tone-text-warning">{d.problem}</p>}
+        {!d.found && inTerminal && !busy && <p className="muted">Finish in the terminal window that opened; this list updates by itself.</p>}
+        {!d.found && failed && <p className="tone-text-danger">{failed}</p>}
+        {shown && shown.length > 0 && <pre className="dep-output selectable">{shown.join("\n")}</pre>}
       </div>
-      {!d.found && d.installUrl && <Button size="sm" onClick={() => void host.openExternal(d.installUrl)}>Install</Button>}
+      {!d.found && (d.install || d.installUrl || d.id) && (
+        <div className="dep-actions">
+          {(d.install || d.installUrl) && (
+            <Button size="sm" variant="primary" busy={busy} disabled={!!running && !busy} tip={d.install ?? `Opens ${d.installUrl}`} onClick={install}>
+              {busy ? "Installing…" : "Install"}
+            </Button>
+          )}
+          {d.id && (
+            // The tip is on a span: a disabled button takes no pointer.
+            <span className="dep-tip" data-tip={d.ai ? "Opens a terminal where Claude Code installs it with you" : "Claude Code isn't installed"}>
+              <Button size="sm" icon={<WandSparkles size={14} />} disabled={!d.ai} onClick={() => void attempt(() => aiInstallTool(d.id!))}>
+                AI Install
+              </Button>
+            </span>
+          )}
+        </div>
+      )}
     </div>
   );
 }
-

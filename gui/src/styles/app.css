@@ -243,6 +243,10 @@ body.popout .dv-groupview { border-radius: 0; border: 0; }
 .effects { margin: 0; padding-left: 18px; color: var(--muted); display: flex; flex-direction: column; gap: 4px; }
 .dep { display: flex; gap: 12px; align-items: flex-start; padding: 8px 0; border-bottom: 1px solid var(--border-soft); }
 .dep > svg { margin-top: 2px; flex: none; }
+.dep > .grow { min-width: 0; }
+.dep-actions { display: flex; gap: 6px; flex: none; align-items: center; }
+.dep-tip { display: inline-flex; }
+.dep-output { margin: 6px 0 0; padding: 6px 8px; max-height: 8.5em; overflow: auto; font: 11.5px/1.4 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted); background: var(--sunken); border: 1px solid var(--border-soft); border-radius: var(--r); }
 .keys { columns: 3 260px; column-gap: 36px; }
 .keys section { break-inside: avoid; margin-bottom: 18px; }
 .keys dl { margin-top: 8px; }

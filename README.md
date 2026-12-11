@@ -1127,9 +1127,17 @@ remote fleets with `[ agent: on ]`), and `WSL_DISTRO_NAME` / `WSL_INTEROP`
 
 - Linux (including Ubuntu on WSL2) or macOS
 - Docker
-- [devcontainer CLI](https://github.com/devcontainers/cli) (`npm install -g @devcontainers/cli`)
+- [devcontainer CLI](https://github.com/devcontainers/cli) (`npm install -g @devcontainers/cli`, Node.js 22.12 or later)
+- tmux
+- Optional: `gh`, the Coder CLI, a clipboard tool (wl-clipboard or xclip) for the TUI
 - Optional: a Kubernetes cluster and a kubeconfig for it on the daemon host
   ([Kubernetes](#kubernetes))
+
+`fleet gui`'s first window lists them and updates as they arrive. On Debian,
+Ubuntu, Fedora, Arch and openSUSE (and RHEL, for tmux and the devcontainer CLI)
+its **Install** button installs a tool with the system's package manager, asking
+for your password; elsewhere it opens the tool's install page. **AI Install**
+opens a terminal where Claude Code installs it with you.
 
 ## Development
 

@@ -19,7 +19,8 @@ export interface DialogProps {
   subtitle?: ReactNode;
   icon?: ReactNode;
   size?: "sm" | "md" | "lg" | "xl";
-  onClose: () => void;
+  /** Without it the dialog has no ×, and neither Escape nor a click beside it closes it: only its own buttons do. */
+  onClose?: () => void;
   /** Runs on enter and by the submit button. */
   onSubmit?: () => void;
   footer?: ReactNode;
@@ -57,7 +58,7 @@ export function Dialog({ title, subtitle, icon, size = "md", onClose, onSubmit, 
     e.stopPropagation();
     if (e.key === "Escape") {
       e.preventDefault();
-      onClose();
+      onClose?.();
     }
     if (e.key === "Tab" && ref.current) {
       const all = [...ref.current.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((x) => x.offsetParent !== null);
@@ -74,7 +75,7 @@ export function Dialog({ title, subtitle, icon, size = "md", onClose, onSubmit, 
     }
   };
   return (
-    <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && !deliberate && onClose()}>
+    <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && !deliberate && onClose?.()}>
       <form
         ref={ref}
         tabIndex={-1}
@@ -94,7 +95,7 @@ export function Dialog({ title, subtitle, icon, size = "md", onClose, onSubmit, 
             <h2>{title}</h2>
             {subtitle && <p>{subtitle}</p>}
           </div>
-          <IconButton tip="Close" icon={<X size={16} />} onClick={onClose} tabIndex={-1} />
+          {onClose && <IconButton tip="Close" icon={<X size={16} />} onClick={onClose} tabIndex={-1} />}
         </header>
         <div className={cx("dialog-body", flush && "is-flush")}>{children}</div>
         {footer && <footer className="dialog-foot">{footer}</footer>}

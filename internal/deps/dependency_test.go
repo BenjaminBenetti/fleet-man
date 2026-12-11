@@ -1,0 +1,121 @@
+package deps
+
+import (
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// fakeBin puts executables named names on a PATH of their own.
+func fakeBin(t *testing.T, names ...string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for _, name := range names {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", dir)
+	return dir
+}
+
+func TestCheckListsRequiredToolsFirst(t *testing.T) {
+	fakeBin(t)
+	var ids []string
+	required := map[string]bool{}
+	for _, d := range Check() {
+		ids = append(ids, d.ID)
+		required[d.ID] = d.Required
+		if d.Name == "" || d.Description == "" || d.Binary == "" {
+			t.Errorf("%s lacks a name, description or binary: %+v", d.ID, d)
+		}
+		if d.Found {
+			t.Errorf("%s found on an empty PATH", d.ID)
+		}
+	}
+	if want := []string{IDDocker, IDDevcontainer, IDTmux, IDGH, IDCoder}; !slices.Equal(ids[:5], want) {
+		t.Errorf("first ids %v, want %v", ids[:5], want)
+	}
+	for id, want := range map[string]bool{IDDocker: true, IDDevcontainer: true, IDTmux: true, IDGH: false, IDCoder: false} {
+		if required[id] != want {
+			t.Errorf("%s required = %v, want %v", id, required[id], want)
+		}
+	}
+	if runtime.GOOS == "linux" && !slices.Contains(ids, IDXclip) && !slices.Contains(ids, IDWindowsClipboard) {
+		t.Errorf("no clipboard tool on Linux: %v", ids)
+	}
+}
+
+func TestCheckKeepsAToolThatDoesntWorkOffTheFoundList(t *testing.T) {
+	fakeBin(t, "docker", "tmux")
+	old := probe
+	probe = func(id, _ string) string {
+		if id == IDDocker {
+			return "Installed, but its daemon isn't running."
+		}
+		return ""
+	}
+	t.Cleanup(func() { probe = old })
+	for _, d := range Check() {
+		switch d.ID {
+		case IDDocker:
+			if d.Found || d.Problem == "" {
+				t.Errorf("docker with a problem: %+v", d)
+			}
+		case IDTmux:
+			if !d.Found || d.Problem != "" {
+				t.Errorf("tmux: %+v", d)
+			}
+		}
+	}
+}
+
+func TestDockerProblemText(t *testing.T) {
+	cases := []struct {
+		name, out string
+		timedOut  bool
+		goos      string
+		group     groupState
+		want      string
+	}{
+		{"socket denied, joined later", "permission denied while trying to connect to the Docker daemon socket at unix:///var/run/docker.sock", false, "linux", groupNotInSession, "Log out and back in"},
+		{"socket denied, not a member", "Got permission denied while trying to connect", false, "linux", groupNotMember, "join the docker group"},
+		{"daemon down", "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?", false, "linux", groupMember, "systemctl enable --now docker"},
+		{"desktop down", "Cannot connect to the Docker daemon at unix:///Users/me/.docker/run/docker.sock. Is the docker daemon running?", false, "darwin", groupNotMember, "Docker Desktop isn't running"},
+		{"hangs", "", true, "linux", groupMember, "doesn't answer"},
+		{"else", "error during connect: something odd\nmore", false, "linux", groupMember, "not working: error during connect: something odd"},
+	}
+	for _, c := range cases {
+		if got := dockerProblemText(c.out, c.timedOut, c.goos, c.group); !strings.Contains(got, c.want) {
+			t.Errorf("%s: %q, want it to say %q", c.name, got, c.want)
+		}
+	}
+}
+
+func TestDevcontainerProblemRunsTheCLIOnceUntilItChanges(t *testing.T) {
+	dir := t.TempDir()
+	count := filepath.Join(dir, "runs")
+	cli := filepath.Join(dir, "devcontainer")
+	write := func(script string) {
+		if err := os.WriteFile(cli, []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("#!/bin/sh\necho run >> " + count + "\necho 'SyntaxError: Unexpected token' >&2\nexit 1\n")
+	t.Setenv("PATH", dir)
+	devcontainerCache.key = ""
+	if got := devcontainerProblem(cli); !strings.Contains(got, "Unexpected token") || !strings.Contains(got, minNode) {
+		t.Errorf("failing CLI: %q", got)
+	}
+	_ = devcontainerProblem(cli)
+	if runs, _ := os.ReadFile(count); strings.Count(string(runs), "run") != 1 {
+		t.Errorf("ran %d times for one unchanged CLI", strings.Count(string(runs), "run"))
+	}
+	write("#!/bin/sh\necho 0.92.0\n")
+	if got := devcontainerProblem(cli); got != "" {
+		t.Errorf("working CLI: %q", got)
+	}
+}

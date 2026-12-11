@@ -124,9 +124,6 @@ func PingErrorText(url string, err error) string { return armadaPingErrText(url,
 // RepoFromRemote is the owner/repo of a git remote.
 func RepoFromRemote(remote string) string { return repoFromRemote(remote) }
 
-// OpenInTerminal opens a new terminal window running command.
-func OpenInTerminal(command []string) error { return openInTerminal(command) }
-
 // LocalMCPConfig is the mcp.json snippet for the daemon's loopback MCP server.
 func LocalMCPConfig() string { return localMcpConfigJSON() }
 
