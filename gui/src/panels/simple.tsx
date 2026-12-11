@@ -659,7 +659,7 @@ export function LocalCommand({ kind, arg, onDone, onClose }: { kind: string; arg
     <div className="local-command" onKeyDown={(e) => e.stopPropagation()}>
       {term && <TermHost t={term} onMenu={() => termMenu(term)} />}
       <div className="pane-bar">
-        {state.state === "exited" ? state.exit.error || `exited with code ${state.exit.code}` : "Running on this machine"}
+        {state.state === "exited" ? state.exit.error || (state.exit.code === 0 ? "Finished" : `exited with code ${state.exit.code}`) : "Running on this machine"}
         <span className="spacer" />
         <Button size="sm" onClick={onClose}>Close</Button>
       </div>

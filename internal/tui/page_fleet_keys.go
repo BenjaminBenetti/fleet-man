@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/BenjaminBenetti/fleet-man/internal/fleet"
+	"github.com/BenjaminBenetti/fleet-man/internal/platform"
 	tea "github.com/charmbracelet/bubbletea"
 	grpcstatus "google.golang.org/grpc/status"
 )
@@ -357,7 +358,7 @@ func (fleetPage *fleetPage) updateNormal(m *model, msg tea.Msg) tea.Cmd {
 				m.message = fmt.Sprintf("Could not open terminal: %v", err)
 				break
 			}
-			if err := openInTerminal(cmd.Args); err != nil {
+			if err := platform.OpenTerminal(cmd.Args); err != nil {
 				m.message = fmt.Sprintf("Could not open terminal: %v", err)
 			} else {
 				m.message = fmt.Sprintf("Opened terminal for %s", instance.GetDisplayName())

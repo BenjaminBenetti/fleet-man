@@ -57,6 +57,7 @@ func DeployTargetOptionsFromProto(in []*fleetgrpc.DeployTargetOption) []fleet.De
 }
 
 // HostToolsToProto maps daemon-host tool statuses to the proto contract.
+// ID and TerminalUI stay local: they serve this machine's own tool list.
 func HostToolsToProto(in []deps.ToolStatus) []*fleetgrpc.HostTool {
 	out := make([]*fleetgrpc.HostTool, 0, len(in))
 	for _, t := range in {

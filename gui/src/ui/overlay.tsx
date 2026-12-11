@@ -19,7 +19,8 @@ export interface DialogProps {
   subtitle?: ReactNode;
   icon?: ReactNode;
   size?: "sm" | "md" | "lg" | "xl";
-  onClose: () => void;
+  /** Without it the dialog has no ×, and neither Escape nor a click beside it closes it: only its own buttons do. */
+  onClose?: () => void;
   /** Runs on enter and by the submit button. */
   onSubmit?: () => void;
   footer?: ReactNode;
@@ -30,6 +31,8 @@ export interface DialogProps {
   flush?: boolean;
   /** Asks for a decision that neither enter nor a click beside it may make. */
   deliberate?: boolean;
+  /** A panel shown beside the dialog, such as a terminal of its work. */
+  aside?: ReactNode;
 }
 
 /** Gives the focus back, unless a panel was opened meanwhile. */
@@ -40,7 +43,7 @@ function focusBack(before: HTMLElement | null): () => void {
   };
 }
 
-export function Dialog({ title, subtitle, icon, size = "md", onClose, onSubmit, footer, children, tone, className, flush, deliberate }: DialogProps) {
+export function Dialog({ title, subtitle, icon, size = "md", onClose, onSubmit, footer, children, tone, className, flush, deliberate, aside }: DialogProps) {
   const ref = useRef<HTMLFormElement>(null);
   useEffect(() => {
     const el = ref.current;
@@ -57,7 +60,7 @@ export function Dialog({ title, subtitle, icon, size = "md", onClose, onSubmit, 
     e.stopPropagation();
     if (e.key === "Escape") {
       e.preventDefault();
-      onClose();
+      onClose?.();
     }
     if (e.key === "Tab" && ref.current) {
       const all = [...ref.current.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((x) => x.offsetParent !== null);
@@ -73,8 +76,7 @@ export function Dialog({ title, subtitle, icon, size = "md", onClose, onSubmit, 
       }
     }
   };
-  return (
-    <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && !deliberate && onClose()}>
+  const box = (
       <form
         ref={ref}
         tabIndex={-1}
@@ -94,13 +96,24 @@ export function Dialog({ title, subtitle, icon, size = "md", onClose, onSubmit, 
             <h2>{title}</h2>
             {subtitle && <p>{subtitle}</p>}
           </div>
-          <IconButton tip="Close" icon={<X size={16} />} onClick={onClose} tabIndex={-1} />
+          {onClose && <IconButton tip="Close" icon={<X size={16} />} onClick={onClose} tabIndex={-1} />}
         </header>
         <div className={cx("dialog-body", flush && "is-flush")}>{children}</div>
         {footer && <footer className="dialog-foot">{footer}</footer>}
         {/* Enter in a field submits only through a submit button. */}
         {onSubmit && <button type="submit" hidden />}
       </form>
+  );
+  return (
+    <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && !deliberate && onClose?.()}>
+      {aside ? (
+        <div className="dialog-pair">
+          {box}
+          <aside className="dialog-aside">{aside}</aside>
+        </div>
+      ) : (
+        box
+      )}
     </div>
   );
 }

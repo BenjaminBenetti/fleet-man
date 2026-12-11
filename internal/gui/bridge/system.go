@@ -1,6 +1,7 @@
 package bridge
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -25,6 +26,7 @@ import (
 	"github.com/BenjaminBenetti/fleet-man/internal/fleetclient"
 	"github.com/BenjaminBenetti/fleet-man/internal/fleetpaths"
 	"github.com/BenjaminBenetti/fleet-man/internal/mic"
+	"github.com/BenjaminBenetti/fleet-man/internal/platform"
 	"github.com/BenjaminBenetti/fleet-man/internal/protoconv"
 	"github.com/BenjaminBenetti/fleet-man/internal/sshalias"
 	"github.com/BenjaminBenetti/fleet-man/internal/theme"
@@ -137,27 +139,133 @@ func (b *Bridge) appInfo() appInfo {
 }
 
 type depView struct {
+	ID          string `json:"id,omitempty"`
 	Name        string `json:"name"`
 	Description string `json:"description"`
 	InstallURL  string `json:"installUrl"`
 	Required    bool   `json:"required"`
 	Found       bool   `json:"found"`
+	// Problem says why a tool on the PATH doesn't work yet.
+	Problem string `json:"problem,omitempty"`
+	// Install says what deps.install runs here; empty, Install opens
+	// InstallURL instead.
+	Install string `json:"install,omitempty"`
+	// AI: deps.ai can have Claude Code install it (Claude Code is here).
+	AI bool `json:"ai,omitempty"`
+}
+
+// installers says, for each tool, how this machine can install it.
+type installers struct {
+	sys    deps.System
+	claude bool
+}
+
+func newInstallers() installers {
+	_, claude := deps.ClaudePath()
+	return installers{sys: deps.DetectSystem(), claude: claude}
+}
+
+func (in installers) view(v depView) depView {
+	if v.ID == "" || v.Found {
+		return v
+	}
+	v.Install, _ = deps.Summary(v.ID, in.sys)
+	v.AI = in.claude && deps.CanAIInstall(v.ID)
+	return v
 }
 
 func checkDeps() []depView {
+	in := newInstallers()
 	out := []depView{}
 	for _, d := range deps.Check() {
-		out = append(out, depView{Name: d.Name, Description: d.Description, InstallURL: d.InstallURL, Required: d.Required, Found: d.Found})
+		if d.TerminalUI {
+			continue
+		}
+		out = append(out, in.view(depView{ID: d.ID, Name: d.Name, Description: d.Description, InstallURL: d.InstallURL, Required: d.Required, Found: d.Found, Problem: d.Problem}))
 	}
 	return out
 }
 
 func checkTools() []depView {
+	in := newInstallers()
 	out := []depView{}
 	for _, d := range deps.CheckTools() {
-		out = append(out, depView{Name: d.Name, Description: d.Description, InstallURL: d.InstallURL, Found: d.Found})
+		if d.TerminalUI {
+			continue
+		}
+		out = append(out, in.view(depView{ID: d.ID, Name: d.Name, Description: d.Description, InstallURL: d.InstallURL, Found: d.Found}))
 	}
 	return out
+}
+
+// installDep and aiInstall are seams for tests.
+var (
+	installDep = deps.Install
+	aiInstall  = deps.AIInstall
+)
+
+// waitingInstall is an install of tool id left for a terminal.
+type waitingInstall struct {
+	id string
+	*deps.TerminalInstall
+}
+
+// leaveInstall keeps tool id's install for the deps-install local command,
+// in place of one never run.
+func (b *Bridge) leaveInstall(id string, t *deps.TerminalInstall) {
+	b.waitingMu.Lock()
+	defer b.waitingMu.Unlock()
+	if b.waiting != nil {
+		_ = os.RemoveAll(b.waiting.Dir)
+	}
+	b.waiting = &waitingInstall{id: id, TerminalInstall: t}
+}
+
+// takeInstall gives the command of tool id's install left for a terminal,
+// once.
+func (b *Bridge) takeInstall(id string) (*exec.Cmd, error) {
+	b.waitingMu.Lock()
+	defer b.waitingMu.Unlock()
+	w := b.waiting
+	if w == nil || w.id != id {
+		return nil, fmt.Errorf("no install of %s is waiting: install it again", id)
+	}
+	b.waiting = nil
+	return exec.Command(w.Argv[0], w.Argv[1:]...), nil
+}
+
+// installEvent is one event of deps.install: a line it ran or printed, or
+// that it goes on in a terminal (the deps-install local command).
+type installEvent struct {
+	Line     string `json:"line,omitempty"`
+	Terminal bool   `json:"terminal,omitempty"`
+}
+
+// lineEmitter turns an install's output into one event per line.
+type lineEmitter struct {
+	emit    func(installEvent)
+	partial []byte
+}
+
+func (w *lineEmitter) Write(p []byte) (int, error) {
+	w.partial = append(w.partial, p...)
+	for {
+		i := bytes.IndexAny(w.partial, "\r\n")
+		if i < 0 {
+			return len(p), nil
+		}
+		if line := strings.TrimRight(string(w.partial[:i]), " \t"); line != "" {
+			w.emit(installEvent{Line: line})
+		}
+		w.partial = w.partial[i+1:]
+	}
+}
+
+func (w *lineEmitter) flush() {
+	if line := strings.TrimSpace(string(w.partial)); line != "" {
+		w.emit(installEvent{Line: line})
+	}
+	w.partial = nil
 }
 
 // ---- logs ----------------------------------------------------------------------
@@ -283,6 +391,37 @@ func (b *Bridge) registerSystem() {
 	})
 	b.on("deps.check", func(*Call, json.RawMessage) (any, error) { return checkDeps(), nil })
 	b.on("deps.tools", func(*Call, json.RawMessage) (any, error) { return checkTools(), nil })
+	// deps.install installs a tool on this machine, one at a time: two
+	// package managers would fight over their lock.
+	b.onStream("deps.install", func(c *Call, raw json.RawMessage) error {
+		var p struct{ ID string }
+		if err := bind(raw, &p); err != nil {
+			return err
+		}
+		if !b.installing.TryLock() {
+			return errors.New("another install is running")
+		}
+		defer b.installing.Unlock()
+		out := &lineEmitter{emit: func(e installEvent) { _ = c.Emit(e) }}
+		res, err := installDep(c.ctx, p.ID, out)
+		out.flush()
+		if err != nil {
+			b.logf("install %s: %v", p.ID, err)
+			return err
+		}
+		if res.Terminal != nil {
+			b.leaveInstall(p.ID, res.Terminal)
+			_ = c.Emit(installEvent{Terminal: true})
+		}
+		return nil
+	})
+	b.on("deps.ai", func(_ *Call, raw json.RawMessage) (any, error) {
+		var p struct{ ID string }
+		if err := bind(raw, &p); err != nil {
+			return nil, err
+		}
+		return nil, aiInstall(p.ID)
+	})
 
 	b.on("prefs.get", func(*Call, json.RawMessage) (any, error) { return b.svc.prefs.load() })
 	b.on("prefs.set", func(_ *Call, raw json.RawMessage) (any, error) {
@@ -619,7 +758,7 @@ func (b *Bridge) externalTerminal(ctx context.Context, ref instanceRef) error {
 		if err != nil {
 			return err
 		}
-		return tui.OpenInTerminal(append([]string{self, "shell", ref.key(), "--"}, argv...))
+		return platform.OpenTerminal(append([]string{self, "shell", ref.key(), "--"}, argv...))
 	}
 	var reply *fleetgrpc.ResolveExecCommandReply
 	err = b.link.call(ctx, execResolveTimeout, func(ctx context.Context, svc fleetgrpc.FleetServiceClient) (err error) {
@@ -631,7 +770,7 @@ func (b *Bridge) externalTerminal(ctx context.Context, ref instanceRef) error {
 	if err != nil {
 		return err
 	}
-	return tui.OpenInTerminal(reply.GetArgv())
+	return platform.OpenTerminal(reply.GetArgv())
 }
 
 // guiDir is the GUI's directory under ~/.fleet.

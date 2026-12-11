@@ -66,6 +66,12 @@ type Bridge struct {
 	// terminals counts the running ones, and those whose processes are being
 	// ended.
 	terminals atomic.Int32
+	// installing is held while deps.install runs.
+	installing sync.Mutex
+	// waiting is the install deps.install left for a terminal, until the
+	// deps-install local command takes it.
+	waitingMu sync.Mutex
+	waiting   *waitingInstall
 }
 
 // New returns a Bridge. Start it with Serve.

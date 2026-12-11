@@ -77,9 +77,12 @@ func (depsCheckPage *depsCheckPage) View(m *model) string {
 
 	for _, dep := range depsCheckPage.result {
 		var status, note string
-		if dep.Found {
+		switch {
+		case dep.Found:
 			status = statusRunningStyle.Render("found")
-		} else {
+		case dep.Problem != "":
+			status = errorStyle.Render("not working")
+		default:
 			status = errorStyle.Render("not found")
 		}
 
@@ -93,7 +96,10 @@ func (depsCheckPage *depsCheckPage) View(m *model) string {
 			lines = append(lines, fmt.Sprintf("    %s", dimStyle.Render(dep.Description)))
 		}
 
-		if !dep.Found {
+		switch {
+		case dep.Problem != "":
+			lines = append(lines, fmt.Sprintf("    %s", dep.Problem))
+		case !dep.Found && dep.InstallURL != "":
 			lines = append(lines, fmt.Sprintf("    Install: %s", dimStyle.Render(dep.InstallURL)))
 		}
 	}

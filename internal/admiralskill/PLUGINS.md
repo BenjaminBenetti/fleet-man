@@ -417,7 +417,7 @@ They look and behave as the app's own. Their source is `src/ui/basic.tsx` and
 | `Loading`, `Spinner` | `what`; `size` |
 | `Markdown`, `Copyable`, `Kbd` | `text`; `text`, `what`; children |
 | `Icon` | a Lucide icon by `name`; or import it from `lucide-react` (`size={14}` in text) |
-| `Dialog` | `title`, `onClose`, `onSubmit`, `footer`, `size`; shown by `openDialog((close) => <Dialog …>)` |
+| `Dialog` | `title`, `onClose`, `onSubmit`, `footer`, `size`, `aside` (a panel beside it); shown by `openDialog((close) => <Dialog …>)`. Without `onClose` it has no ×, and neither Escape nor a click beside it closes it |
 | `confirm` `prompt` `choose` | dialogs that resolve to a boolean, a string or a value: `await confirm({ title, body, confirm, danger })` |
 | `openMenu(event or element, items)` | `{ label, icon, hint, run, items, checked, disabled, tip, danger }`, `{ separator: true }`, `{ heading }` |
 | `notify(level, text)` | a toast: `"info"`, `"success"`, `"warning"`, `"error"` |

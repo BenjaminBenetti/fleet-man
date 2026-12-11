@@ -184,6 +184,9 @@ a:hover { text-decoration: underline; }
 .dialog-danger .dialog-icon { color: var(--danger); }
 .dialog-body { padding: 10px 22px 18px; overflow: auto; display: flex; flex-direction: column; gap: 14px; flex: 1; min-height: 0; }
 .dialog-body.is-flush { padding: 0; }
+.dialog-pair { display: flex; gap: 14px; align-items: stretch; max-width: 100%; max-height: min(86vh, 900px); }
+.dialog-pair > .dialog { flex: 0 1 auto; min-width: 420px; }
+.dialog-aside { flex: 0 1 600px; min-width: 340px; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--border); border-radius: var(--r-xl); box-shadow: 0 24px 70px var(--shadow); animation: rise 0.18s var(--ease); overflow: hidden; }
 .dialog-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 12px 18px; border-top: 1px solid var(--border-soft); flex-wrap: wrap; }
 .choices { display: flex; flex-direction: column; gap: 4px; }
 .choices button { display: flex; flex-direction: column; gap: 2px; text-align: left; padding: 10px 12px; border: 1px solid transparent; border-radius: var(--r); background: transparent; }

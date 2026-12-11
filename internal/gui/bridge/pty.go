@@ -509,6 +509,8 @@ var localCommands = map[string]func(b *Bridge, ctx context.Context, arg string) 
 	"kube-login-here": func(b *Bridge, ctx context.Context, body string) (*exec.Cmd, error) {
 		return b.kubeLoginCommand(ctx, body)
 	},
+	// deps-install runs the install deps.install left for a terminal.
+	"deps-install": func(b *Bridge, _ context.Context, id string) (*exec.Cmd, error) { return b.takeInstall(id) },
 }
 
 // ptyLocal runs one of localCommands.

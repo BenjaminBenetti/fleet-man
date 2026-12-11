@@ -2,59 +2,130 @@ package deps
 
 import (
 	"bufio"
+	"io"
 	"os"
+	"os/exec"
+	"slices"
 	"strings"
 )
 
-// Distro identifies a supported Linux distribution family.
-type Distro string
+// Family is a group of Linux distributions that install a tool with the same
+// package manager and the same package names.
+type Family string
 
 const (
-	DistroUbuntu  Distro = "ubuntu"
-	DistroFedora  Distro = "fedora"
-	DistroUnknown Distro = ""
+	FamilyDebian Family = "debian" // apt: Debian, Ubuntu, Mint, Pop!_OS, …
+	FamilyFedora Family = "fedora" // dnf: Fedora and its spins
+	FamilyRHEL   Family = "rhel"   // dnf: RHEL, CentOS Stream, Rocky, Alma, Oracle
+	FamilyArch   Family = "arch"   // pacman: Arch, Manjaro, EndeavourOS, …
+	FamilySUSE   Family = "suse"   // zypper: openSUSE, SLES
+	FamilyNone   Family = ""
 )
 
-// DetectDistro reads /etc/os-release and returns the distro family.
-// Returns DistroUnknown if detection fails or the distro is not recognised.
-func DetectDistro() Distro {
-	osReleaseFile, err := os.Open("/etc/os-release")
-	if err != nil {
-		return DistroUnknown
-	}
-	defer osReleaseFile.Close()
+// System is the Linux distribution this machine runs, from /etc/os-release.
+type System struct {
+	ID     string   // ID, e.g. "ubuntu"
+	Like   []string // ID_LIKE
+	Name   string   // PRETTY_NAME, e.g. "Ubuntu 24.04.3 LTS"
+	Family Family   // empty when fleet doesn't install with this one's packages
+}
 
-	var id, idLike string
-	scanner := bufio.NewScanner(osReleaseFile)
+// packageManager is the binary each family installs with.
+var packageManager = map[Family]string{
+	FamilyDebian: "apt-get",
+	FamilyFedora: "dnf",
+	FamilyRHEL:   "dnf",
+	FamilyArch:   "pacman",
+	FamilySUSE:   "zypper",
+}
+
+// osReleasePath and lookPath are seams for tests.
+var (
+	osReleasePath = "/etc/os-release"
+	lookPath      = exec.LookPath
+)
+
+// DetectSystem reads /etc/os-release. Family is set only when the family's
+// package manager is on the PATH as well.
+func DetectSystem() System {
+	f, err := os.Open(osReleasePath)
+	if err != nil {
+		return System{}
+	}
+	defer f.Close()
+	sys := parseOSRelease(f)
+	if pm, ok := packageManager[sys.Family]; !ok || !found(pm) {
+		sys.Family = FamilyNone
+	}
+	return sys
+}
+
+func found(binary string) bool {
+	_, err := lookPath(binary)
+	return err == nil
+}
+
+func parseOSRelease(r io.Reader) System {
+	var sys System
+	scanner := bufio.NewScanner(r)
 	for scanner.Scan() {
-		line := scanner.Text()
-		switch {
-		case strings.HasPrefix(line, "ID="):
-			id = strings.Trim(strings.TrimPrefix(line, "ID="), `"`)
-		case strings.HasPrefix(line, "ID_LIKE="):
-			idLike = strings.Trim(strings.TrimPrefix(line, "ID_LIKE="), `"`)
+		key, value, ok := strings.Cut(scanner.Text(), "=")
+		if !ok {
+			continue
+		}
+		value = strings.Trim(value, `"'`)
+		switch key {
+		case "ID":
+			sys.ID = value
+		case "ID_LIKE":
+			sys.Like = strings.Fields(value)
+		case "PRETTY_NAME":
+			sys.Name = value
 		}
 	}
+	sys.Family = familyOf(sys.ID, sys.Like)
+	return sys
+}
 
-	combined := id + " " + idLike
-	switch {
-	case strings.Contains(combined, "ubuntu") || strings.Contains(combined, "debian"):
-		return DistroUbuntu
-	case strings.Contains(combined, "fedora") || strings.Contains(combined, "rhel"):
-		return DistroFedora
+// familyOf goes by ID, then by ID_LIKE. RHEL's clones name fedora in ID_LIKE
+// too, so rhel is decided before fedora.
+func familyOf(id string, like []string) Family {
+	is := func(names ...string) bool {
+		return slices.Contains(names, id) || slices.ContainsFunc(like, func(l string) bool { return slices.Contains(names, l) })
 	}
-	return DistroUnknown
+	switch {
+	case is("debian", "ubuntu"):
+		return FamilyDebian
+	case is("rhel", "centos", "rocky", "almalinux", "ol"):
+		return FamilyRHEL
+	case is("fedora"):
+		return FamilyFedora
+	case is("arch"):
+		return FamilyArch
+	case is("suse", "opensuse", "opensuse-tumbleweed", "opensuse-leap", "sles"):
+		return FamilySUSE
+	}
+	return FamilyNone
 }
 
 // wlClipboardInstallURL returns the install reference URL for the
 // wl-clipboard package, preferring the native distro package page when
 // the distro is recognised.
 func wlClipboardInstallURL() string {
-	switch DetectDistro() {
-	case DistroUbuntu:
+	switch familyFromOSRelease() {
+	case FamilyDebian:
 		return "https://launchpad.net/ubuntu/+source/wl-clipboard"
-	case DistroFedora:
+	case FamilyFedora:
 		return "https://packages.fedoraproject.org/pkgs/wl-clipboard/wl-clipboard/"
 	}
 	return "https://github.com/bugaevc/wl-clipboard"
+}
+
+func familyFromOSRelease() Family {
+	f, err := os.Open(osReleasePath)
+	if err != nil {
+		return FamilyNone
+	}
+	defer f.Close()
+	return parseOSRelease(f).Family
 }
