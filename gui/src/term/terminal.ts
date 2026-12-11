@@ -68,6 +68,8 @@ export class FleetTerminal {
   private stream?: Stream;
   private observer?: ResizeObserver;
   private opened = false;
+  /** The document xterm.js was last told of. */
+  private home?: Document;
   private disposed = false;
   private unsubscribe: () => void;
   private gate = new Gate((d) => this.write(d), (text) => this.showNote(text));
@@ -157,6 +159,9 @@ export class FleetTerminal {
     if (!this.opened) {
       this.opened = true;
       this.term.open(this.element);
+      this.home = this.element.ownerDocument;
+      // Before xterm.js takes the press, which may start a drag it reports.
+      this.element.addEventListener("mousedown", () => this.adopt(), true);
       this.element.addEventListener("focusin", () => this.onFocus?.());
       this.element.addEventListener("auxclick", (e) => {
         if (e.button !== 1 || host.init.platform !== "linux") return;
@@ -173,6 +178,7 @@ export class FleetTerminal {
       // The middle button pastes; it is not a click for the program.
       this.element.addEventListener("mousedown", (e) => e.button === 1 && host.init.platform === "linux" && e.stopPropagation(), true);
     }
+    this.adopt();
     this.useWebgl();
     this.observer?.disconnect();
     const Observer = container.ownerDocument.defaultView?.ResizeObserver ?? ResizeObserver;
@@ -184,6 +190,24 @@ export class FleetTerminal {
     this.observer.observe(this.element);
     this.refit();
     if (!this.stream) this.connect();
+  }
+
+  /** Tells xterm.js of the document the terminal is now in. xterm.js 6.0
+   * listens for the rest of a drag it reports to the program (tmux's selection,
+   * which copies) in the document it was opened in: in another window the
+   * program would get the press alone, and the next drag in the first window
+   * would go to this terminal. Later versions listen in the element's own
+   * document; this one is told by its field. It is not opened again, which
+   * would move it to the new window as well: xterm.js asks its window for the
+   * frames it paints in, and one asked of a window that then closes never
+   * comes, after which the terminal paints no more. The main window, which it
+   * keeps, outlives the others. */
+  private adopt(): void {
+    const doc = this.element.ownerDocument;
+    if (!this.opened || this.home === doc) return;
+    this.home = doc;
+    const core = (this.term as unknown as { _core?: { _document?: Document } })._core;
+    if (core && "_document" in core) core._document = doc;
   }
 
   refit(): void {

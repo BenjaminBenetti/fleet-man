@@ -152,6 +152,27 @@ snapshots, such as those `FLEET_WORKFLOW_E2E_RUNS` makes
 `TestWorkflowDecisionLaunchesOnlyTheChosenBranch` write, and
 `FLEET_WORKFLOW_E2E_DEFINITION` makes that test run a `saved.json` workflow.
 
+### Terminals in the desktop app
+
+`TestTerminalDemo` (`internal/gui/bridge/terminal_demo_test.go`) is the bridge
+over a stand-in daemon whose one instance is the machine it runs on: its session
+terminals run fleet's own tmux attach there. It is skipped unless
+`FLEET_GUI_TERM_DEMO` names a folder. `gui/scripts/popout-clipboard/drive.mjs`
+starts it with Electron, the built app and tmux on an X display of its own, then
+selects and pastes with the real pointer and keys, docked, in a window of its own,
+back and after that window closed, and reads that display's clipboard. CI runs it
+(`gui-popout-clipboard.yml`); it runs the terminals for real, so run it by hand
+only in a throwaway container, such as one of `mcr.microsoft.com/playwright`
+with `xvfb openbox xdotool xclip x11-utils tmux` and Electron added.
+
+It uses only what it starts, and stops when it cannot tell that it is: an X
+server that picks a free display and lets in only the cookie made for it, the
+debuggers its own Electron says it listens on (both on port 0, loopback), a
+private tmux server, and a private folder and environment it removes at the end.
+The bridge runs only the attach to the demo's sessions and the few tmux commands
+of a terminal's life; anything else is refused. `--out` must be new or empty, and
+gets only `results.json` and pictures of the app's windows.
+
 ### Plugins
 
 `internal/gui/plugins` watches `~/.fleet/plugins`, bundles each plugin with

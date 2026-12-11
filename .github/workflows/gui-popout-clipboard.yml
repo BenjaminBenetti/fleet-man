@@ -1,0 +1,56 @@
+name: Terminal copy and paste across windows
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'gui/**'
+      - 'internal/gui/bridge/**'
+      - 'internal/tui/dotfiles.go'
+      - '.github/workflows/gui-popout-clipboard.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  popout-clipboard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: gui/package-lock.json
+      - name: An X display, its clipboard and input, and tmux
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends xvfb openbox xdotool xclip x11-utils tmux libnss3 libgbm1 libasound2t64 libgtk-3-0t64
+      - name: Build the app, with Electron
+        working-directory: gui
+        run: |
+          npm ci --no-audit --no-fund
+          node node_modules/electron/install.js
+          npm run build
+      - name: Build the bridge over a stand-in daemon
+        run: CGO_ENABLED=0 go test -c -o "$RUNNER_TEMP/bridge.test" ./internal/gui/bridge
+      - name: Copy and paste, docked and in a window, copy on select on
+        run: node gui/scripts/popout-clipboard/drive.mjs --dist gui/dist --bridge "$RUNNER_TEMP/bridge.test" --electron gui/node_modules/electron/dist/electron --out "$RUNNER_TEMP/proof/on" --copy-on-select on
+      - name: The same with copy on select off
+        if: success() || failure()
+        run: node gui/scripts/popout-clipboard/drive.mjs --dist gui/dist --bridge "$RUNNER_TEMP/bridge.test" --electron gui/node_modules/electron/dist/electron --out "$RUNNER_TEMP/proof/off" --copy-on-select off
+      # Only the results and the pictures of the app's windows, all made-up
+      # content: the logs, with the bridge's and debuggers' addresses, stay in
+      # the run's private folder, which it removes.
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: popout-clipboard
+          path: |
+            ${{ runner.temp }}/proof/*/results.json
+            ${{ runner.temp }}/proof/*/*.png
+          if-no-files-found: warn
