@@ -6,15 +6,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/BenjaminBenetti/fleet-man/internal/platform"
 )
 
 func TestEveryInstallableToolHasAnAITask(t *testing.T) {
-	for _, d := range append(definitions(), clipboardFor(platform.DisplayUnknown)...) {
-		if d.ID == IDWindowsClipboard {
-			continue
-		}
+	for _, d := range definitions() {
 		if !CanAIInstall(d.ID) {
 			t.Errorf("%s has no AI task", d.ID)
 		}

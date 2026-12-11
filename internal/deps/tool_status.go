@@ -10,6 +10,8 @@ type ToolStatus struct {
 	Description string
 	InstallURL  string
 	Found       bool
+	// TerminalUI: only the terminal UI uses it; see Dependency.TerminalUI.
+	TerminalUI bool
 }
 
 // CheckTools returns the install status of optional tools that unlock
@@ -39,7 +41,7 @@ func CheckTools() []ToolStatus {
 		},
 	}
 	for _, d := range clipboardDeps() {
-		tools = append(tools, ToolStatus{ID: d.ID, Name: d.Name, Binary: d.Binary, Description: d.Description, InstallURL: d.InstallURL})
+		tools = append(tools, ToolStatus{ID: d.ID, Name: d.Name, Binary: d.Binary, Description: d.Description, InstallURL: d.InstallURL, TerminalUI: true})
 	}
 
 	for i := range tools {

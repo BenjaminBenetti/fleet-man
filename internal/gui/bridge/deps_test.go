@@ -140,6 +140,9 @@ func TestDepsCheckNamesEachTool(t *testing.T) {
 	}
 	seen := map[string]depView{}
 	for _, d := range list {
+		if d.ID == deps.IDXclip || d.ID == deps.IDWlClipboard || d.ID == deps.IDWindowsClipboard {
+			t.Errorf("the GUI lists %s, a tool of the terminal UI", d.ID)
+		}
 		if d.ID == "" {
 			t.Errorf("%s has no id", d.Name)
 		}

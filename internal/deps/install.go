@@ -13,18 +13,15 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/BenjaminBenetti/fleet-man/internal/platform"
 	"github.com/BenjaminBenetti/fleet-man/internal/shellquote"
 )
 
 // packages names each tool's package in each family. A family left out has
 // none fleet trusts (RHEL's clones ship no docker, gh or clipboard tools).
 var packages = map[string]map[Family]string{
-	IDTmux:        {FamilyDebian: "tmux", FamilyFedora: "tmux", FamilyRHEL: "tmux", FamilyArch: "tmux", FamilySUSE: "tmux"},
-	IDGH:          {FamilyDebian: "gh", FamilyFedora: "gh", FamilyArch: "github-cli", FamilySUSE: "gh"},
-	IDXclip:       {FamilyDebian: "xclip", FamilyFedora: "xclip", FamilyArch: "xclip", FamilySUSE: "xclip"},
-	IDWlClipboard: {FamilyDebian: "wl-clipboard", FamilyFedora: "wl-clipboard", FamilyArch: "wl-clipboard", FamilySUSE: "wl-clipboard"},
-	IDDocker:      {FamilyDebian: "docker.io", FamilyFedora: "moby-engine", FamilyArch: "docker", FamilySUSE: "docker"},
+	IDTmux:   {FamilyDebian: "tmux", FamilyFedora: "tmux", FamilyRHEL: "tmux", FamilyArch: "tmux", FamilySUSE: "tmux"},
+	IDGH:     {FamilyDebian: "gh", FamilyFedora: "gh", FamilyArch: "github-cli", FamilySUSE: "gh"},
+	IDDocker: {FamilyDebian: "docker.io", FamilyFedora: "moby-engine", FamilyArch: "docker", FamilySUSE: "docker"},
 }
 
 // buildx is docker's BuildKit plugin, which the devcontainer CLI builds
@@ -231,8 +228,7 @@ func Install(ctx context.Context, id string, out io.Writer) (Result, error) {
 
 // lookup finds tool id among those Check reports.
 func lookup(id string) (Dependency, bool) {
-	// Every clipboard tool, whichever this session lists.
-	for _, d := range append(definitions(), clipboardFor(platform.DisplayUnknown)...) {
+	for _, d := range definitions() {
 		if d.ID == id {
 			return d, true
 		}

@@ -198,8 +198,6 @@ function FirstRun() {
     >
       {!deps && <Loading what="Checking…" />}
       {deps?.map((d) => <DepRow key={d.name} d={d} />)}
-      <p className="muted">Kubernetes clusters connect in Settings → Kubernetes, and need docker and the devcontainer CLI where fleetd runs.</p>
-      <p className="muted">Clipboard support is for the terminal UI; this window doesn't need it.</p>
     </Dialog>
   );
 }

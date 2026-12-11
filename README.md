@@ -1133,7 +1133,8 @@ remote fleets with `[ agent: on ]`), and `WSL_DISTRO_NAME` / `WSL_INTEROP`
 - Optional: a Kubernetes cluster and a kubeconfig for it on the daemon host
   ([Kubernetes](#kubernetes))
 
-`fleet gui`'s first window lists them and updates as they arrive. On Debian,
+`fleet gui`'s first window lists those the GUI uses (all but the clipboard
+tool) and updates as they arrive. On Debian,
 Ubuntu, Fedora, Arch and openSUSE (and RHEL, for tmux and the devcontainer CLI)
 its **Install** button installs a tool with the system's package manager, asking
 for your password; elsewhere it opens the tool's install page. **AI Install**

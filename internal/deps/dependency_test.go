@@ -70,11 +70,12 @@ func TestClipboardFollowsTheDisplay(t *testing.T) {
 			t.Errorf("%q: %v, want %v", d, got, want)
 		}
 	}
-	// Either can be installed, whichever the session lists.
-	t.Setenv("WAYLAND_DISPLAY", "wayland-0")
-	if _, ok := lookup(IDXclip); !ok {
-		t.Error("xclip unknown in a Wayland session")
+	for _, c := range clipboardFor(platform.DisplayUnknown) {
+		if !c.TerminalUI {
+			t.Errorf("%s isn't marked as the terminal UI's", c.ID)
+		}
 	}
+	t.Setenv("WAYLAND_DISPLAY", "wayland-0")
 	for _, tool := range CheckTools() {
 		if tool.ID == IDXclip {
 			t.Error("Settings lists xclip in a Wayland session")

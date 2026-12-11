@@ -41,6 +41,9 @@ type Dependency struct {
 	Found bool
 	// Problem says why a binary that is on the PATH doesn't work yet.
 	Problem string
+	// TerminalUI: only the terminal UI uses it (the clipboard tools), so the
+	// desktop GUI doesn't list it.
+	TerminalUI bool
 }
 
 // Check reports, for each tool fleet uses on this machine, whether it is
@@ -114,6 +117,7 @@ func clipboardFor(display platform.Display) []Dependency {
 		return []Dependency{{
 			ID:          IDWindowsClipboard,
 			Name:        "Windows clipboard",
+			TerminalUI:  true,
 			Binary:      "powershell.exe",
 			Description: "Copy/paste support through the Windows clipboard when running inside WSL.",
 		}}
@@ -121,6 +125,7 @@ func clipboardFor(display platform.Display) []Dependency {
 		wl := Dependency{
 			ID:          IDWlClipboard,
 			Name:        "wl-clipboard",
+			TerminalUI:  true,
 			Binary:      "wl-copy",
 			InstallURL:  wlClipboardInstallURL(),
 			Description: "Copy/paste support on Wayland.",
@@ -128,6 +133,7 @@ func clipboardFor(display platform.Display) []Dependency {
 		x := Dependency{
 			ID:          IDXclip,
 			Name:        "xclip",
+			TerminalUI:  true,
 			Binary:      "xclip",
 			InstallURL:  "https://github.com/astrand/xclip",
 			Description: "Copy/paste support on X11.",

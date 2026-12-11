@@ -178,6 +178,9 @@ func checkDeps() []depView {
 	in := newInstallers()
 	out := []depView{}
 	for _, d := range deps.Check() {
+		if d.TerminalUI {
+			continue
+		}
 		out = append(out, in.view(depView{ID: d.ID, Name: d.Name, Description: d.Description, InstallURL: d.InstallURL, Required: d.Required, Found: d.Found, Problem: d.Problem}))
 	}
 	return out
@@ -187,6 +190,9 @@ func checkTools() []depView {
 	in := newInstallers()
 	out := []depView{}
 	for _, d := range deps.CheckTools() {
+		if d.TerminalUI {
+			continue
+		}
 		out = append(out, in.view(depView{ID: d.ID, Name: d.Name, Description: d.Description, InstallURL: d.InstallURL, Found: d.Found}))
 	}
 	return out

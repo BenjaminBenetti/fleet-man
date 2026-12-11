@@ -26,11 +26,9 @@ var aiTasks = map[string]aiTask{
 		fmt.Sprintf("the devcontainer CLI (the npm package %s) on the PATH. It needs Node.js %s or newer: if this machine's Node is older, or there's none, install a newer one in the way that suits this machine.", devcontainerPackage, minNode),
 		"devcontainer --version",
 	},
-	IDTmux:        {"tmux on the PATH.", "tmux -V"},
-	IDGH:          {"the GitHub CLI (gh) on the PATH. Once it's installed, offer to sign me in with `gh auth login`.", "gh --version"},
-	IDCoder:       {"the Coder CLI (coder) on the PATH.", "coder version"},
-	IDWlClipboard: {"wl-clipboard (wl-copy and wl-paste) on the PATH.", "wl-copy --version"},
-	IDXclip:       {"xclip on the PATH.", "xclip -version"},
+	IDTmux:  {"tmux on the PATH.", "tmux -V"},
+	IDGH:    {"the GitHub CLI (gh) on the PATH. Once it's installed, offer to sign me in with `gh auth login`.", "gh --version"},
+	IDCoder: {"the Coder CLI (coder) on the PATH.", "coder version"},
 }
 
 // CanAIInstall reports whether AIInstall has a task for tool id.
