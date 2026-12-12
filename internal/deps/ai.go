@@ -83,7 +83,7 @@ func Machine(sys System) string {
 			desc += " " + strings.TrimSpace(string(out))
 		}
 		desc += " on " + runtime.GOARCH
-		if _, err := exec.LookPath("brew"); err == nil {
+		if sys.Brew != "" {
 			return desc + ", with Homebrew"
 		}
 		return desc + ", without Homebrew"

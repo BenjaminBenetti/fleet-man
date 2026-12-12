@@ -1137,7 +1137,10 @@ remote fleets with `[ agent: on ]`), and `WSL_DISTRO_NAME` / `WSL_INTEROP`
 tool) and updates as they arrive. On Debian,
 Ubuntu, Fedora, Arch and openSUSE (and RHEL, for tmux and the devcontainer CLI)
 its **Install** button installs a tool with the system's package manager, asking
-for your password; elsewhere it opens the tool's install page. **AI Install**
+for your password. On a Mac with Apple Silicon it installs with
+[Homebrew](https://brew.sh), and Homebrew itself first when it's missing; Docker
+is Docker Desktop there, and one that's installed but not running gets a **Start**
+button. Elsewhere **Install** opens the tool's install page. **AI Install**
 opens a terminal where Claude Code installs it with you.
 
 ## Development

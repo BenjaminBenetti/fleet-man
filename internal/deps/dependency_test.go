@@ -112,19 +112,22 @@ func TestDockerProblemText(t *testing.T) {
 		name, out string
 		timedOut  bool
 		goos      string
+		engine    string
 		group     groupState
 		want      string
 	}{
-		{"socket denied, joined later", "permission denied while trying to connect to the Docker daemon socket at unix:///var/run/docker.sock", false, "linux", groupNotInSession, "Log out and back in"},
-		{"socket denied, not a member", "Got permission denied while trying to connect", false, "linux", groupNotMember, "join the docker group"},
-		{"daemon down", "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?", false, "linux", groupMember, "systemctl enable --now docker"},
-		{"desktop socket denied", "permission denied while trying to connect to the Docker daemon socket", false, "darwin", groupNotMember, "not working: permission denied"},
-		{"desktop down", "Cannot connect to the Docker daemon at unix:///Users/me/.docker/run/docker.sock. Is the docker daemon running?", false, "darwin", groupNotMember, "Docker Desktop isn't running"},
-		{"hangs", "", true, "linux", groupMember, "doesn't answer"},
-		{"else", "error during connect: something odd\nmore", false, "linux", groupMember, "not working: error during connect: something odd"},
+		{"socket denied, joined later", "permission denied while trying to connect to the Docker daemon socket at unix:///var/run/docker.sock", false, "linux", "", groupNotInSession, "Log out and back in"},
+		{"socket denied, not a member", "Got permission denied while trying to connect", false, "linux", "", groupNotMember, "join the docker group"},
+		{"daemon down", "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?", false, "linux", "", groupMember, "systemctl enable --now docker"},
+		{"desktop socket denied", "permission denied while trying to connect to the Docker daemon socket", false, "darwin", "Docker Desktop", groupNotMember, "not working: permission denied"},
+		{"desktop down", "Cannot connect to the Docker daemon at unix:///Users/me/.docker/run/docker.sock. Is the docker daemon running?", false, "darwin", "Docker Desktop", groupNotMember, "Docker Desktop isn't running"},
+		{"another app down", "Cannot connect to the Docker daemon at unix:///Users/me/.orbstack/run/docker.sock.", false, "darwin", "OrbStack", groupNotMember, "OrbStack isn't running"},
+		{"no app", "Cannot connect to the Docker daemon at unix:///var/run/docker.sock.", false, "darwin", "", groupNotMember, "no Docker daemon running"},
+		{"hangs", "", true, "linux", "", groupMember, "doesn't answer"},
+		{"else", "error during connect: something odd\nmore", false, "linux", "", groupMember, "not working: error during connect: something odd"},
 	}
 	for _, c := range cases {
-		if got := dockerProblemText(c.out, c.timedOut, c.goos, c.group); !strings.Contains(got, c.want) {
+		if got := dockerProblemText(c.out, c.timedOut, c.goos, c.engine, c.group); !strings.Contains(got, c.want) {
 			t.Errorf("%s: %q, want it to say %q", c.name, got, c.want)
 		}
 	}

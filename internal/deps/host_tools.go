@@ -1,5 +1,7 @@
 package deps
 
+import "runtime"
+
 // HostBuildTools returns the install status of the tools fleetd runs on its
 // own host to build instances: docker and the devcontainer CLI. The daemon
 // reports them to clients (ListDeployTargets) for the fleetd rows of Settings
@@ -11,7 +13,7 @@ func HostBuildTools(lookPath func(file string) (string, error)) []ToolStatus {
 			Name:        "docker",
 			Binary:      "docker",
 			Description: "Builds and runs devcontainer instances.",
-			InstallURL:  "https://docs.docker.com/engine/install/",
+			InstallURL:  dockerInstallURL(runtime.GOOS),
 		},
 		{
 			Name:        "devcontainer",

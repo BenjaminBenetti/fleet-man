@@ -122,6 +122,8 @@ export interface Dep {
   problem?: string;
   /** What Install runs here; without it, Install opens installUrl. */
   install?: string;
+  /** It's already here, and Install only starts it. */
+  start?: boolean;
   /** Claude Code is here to install it (deps.ai). */
   ai?: boolean;
 }
@@ -256,7 +258,7 @@ export function DepRow({ d }: { d: Dep }) {
         <div className="dep-actions">
           {(d.install || d.installUrl) && (
             <Button size="sm" variant="primary" busy={busy} disabled={!!running && !busy} tip={d.install ?? `Opens ${d.installUrl}`} onClick={install}>
-              {busy ? "Installing…" : "Install"}
+              {d.start ? (busy ? "Starting…" : "Start") : busy ? "Installing…" : "Install"}
             </Button>
           )}
           {d.id && (
