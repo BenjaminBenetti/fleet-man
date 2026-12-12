@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -171,12 +172,18 @@ func openApp(app App) error {
 	go func() { ended <- cmd.Wait() }()
 	select {
 	case err := <-ended:
-		if err != nil {
+		// It also fails while macOS still verifies the app it opened before.
+		if err != nil && !appRunning(app) {
 			return fmt.Errorf("%s didn't open: %w: %s", app.Name, err, firstLine(said.String()))
 		}
 	case <-time.After(openGrace):
 	}
 	return nil
+}
+
+// appRunning reports whether one of app's programs runs.
+func appRunning(app App) bool {
+	return exec.Command("pgrep", "-f", regexp.QuoteMeta(app.Path+"/Contents/")).Run() == nil
 }
 
 // brewScript writes the script that installs d with brew, and Homebrew first

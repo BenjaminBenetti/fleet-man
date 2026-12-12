@@ -134,6 +134,11 @@ func TestInstallOpensTheDockerAppThatsThere(t *testing.T) {
 	}
 
 	fakeTool(t, bin, "open", "exit 1")
+	fakeTool(t, bin, "pgrep", "exit 0")
+	if _, err := installOn(context.Background(), sys, IDDocker, &out); err != nil {
+		t.Errorf("an app on its way up: %v", err)
+	}
+	fakeTool(t, bin, "pgrep", "exit 1")
 	if _, err := installOn(context.Background(), sys, IDDocker, &out); err == nil || !strings.Contains(err.Error(), "didn't open: exit status 1: open /Applications/Docker.app") {
 		t.Errorf("an open that fails: %v", err)
 	}
