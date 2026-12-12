@@ -306,12 +306,17 @@ func sudoScript(dir, name, script string, args []string) ([]string, error) {
 	if err := os.WriteFile(installSh, []byte(script), 0o600); err != nil {
 		return nil, err
 	}
+	return terminalScript(dir, name, "fleet is installing "+name+". sudo asks for your password.",
+		"sudo /bin/sh "+shellquote.Single(installSh)+" "+quoteAll(args))
+}
+
+// quoteAll quotes args for sh, with spaces between.
+func quoteAll(args []string) string {
 	quoted := make([]string, len(args))
 	for i, a := range args {
 		quoted[i] = shellquote.Single(a)
 	}
-	return terminalScript(dir, name, "fleet is installing "+name+". sudo asks for your password.",
-		"sudo /bin/sh "+shellquote.Single(installSh)+" "+strings.Join(quoted, " "))
+	return strings.Join(quoted, " ")
 }
 
 // terminalScript writes a script for a terminal to dir that says intro, runs

@@ -1,12 +1,15 @@
 package deps
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/BenjaminBenetti/fleet-man/internal/shellquote"
 )
@@ -67,7 +70,8 @@ func findBrew() string {
 	return ""
 }
 
-func applicationsDirs() []string {
+// applicationsDirs are where apps are installed; a seam for tests.
+var applicationsDirs = func() []string {
 	dirs := []string{"/Applications"}
 	if home, err := os.UserHomeDir(); err == nil {
 		dirs = append(dirs, filepath.Join(home, "Applications"))
@@ -123,8 +127,8 @@ func macSummary(id string, sys System) (string, bool) {
 // Docker's, which links its tools into /usr/local/bin.
 func installMac(ctx context.Context, d Dependency, sys System, out io.Writer) (Result, error) {
 	if Starts(d.ID, sys) {
-		fmt.Fprintf(out, "Opening %s. The first time, it asks you to accept its terms.\n", sys.Engine.Name)
-		return Result{}, runStreaming(ctx, []string{"open", sys.Engine.Path}, out)
+		fmt.Fprintf(out, "Opening %s.\n", sys.Engine.Name)
+		return Result{}, openApp(sys.Engine)
 	}
 	args, ok := brewArgs(d.ID)
 	if !ok {
@@ -151,6 +155,30 @@ func installMac(ctx context.Context, d Dependency, sys System, out io.Writer) (R
 	return Result{Terminal: &TerminalInstall{Argv: argv, Dir: dir}}, nil
 }
 
+// openGrace is how long openApp waits for open to fail; a seam for tests.
+var openGrace = 3 * time.Second
+
+// openApp opens app. open only returns once the app is up, and before an
+// app's first run macOS has the user confirm it: there's no waiting for that.
+func openApp(app App) error {
+	cmd := exec.Command("open", app.Path)
+	var said bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &said, &said
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	ended := make(chan error, 1)
+	go func() { ended <- cmd.Wait() }()
+	select {
+	case err := <-ended:
+		if err != nil {
+			return fmt.Errorf("%s didn't open: %w: %s", app.Name, err, firstLine(said.String()))
+		}
+	case <-time.After(openGrace):
+	}
+	return nil
+}
+
 // brewScript writes the script that installs d with brew, and Homebrew first
 // when brew is empty, and gives the command that runs it.
 func brewScript(dir string, d Dependency, brew string, args []string) ([]string, error) {
@@ -165,15 +193,16 @@ func brewScript(dir string, d Dependency, brew string, args []string) ([]string,
 	}
 	fmt.Fprintf(&b, "%s %s\n", shellquote.Single(brew), strings.Join(args, " "))
 	if d.ID == IDDocker {
-		b.WriteString(`for app in /Applications/Docker.app "$HOME/Applications/Docker.app"; do
-  if [ -d "$app" ]; then
-    open "$app"
+		// Not waiting for open: see openApp.
+		fmt.Fprintf(&b, `for dir in %s; do
+  if [ -d "$dir/Docker.app" ]; then
+    nohup open "$dir/Docker.app" </dev/null >/dev/null 2>&1 &
     echo
-    echo 'Docker Desktop is opening. Accept its terms there to finish.'
+    echo 'Docker Desktop is opening. Choose Open if macOS asks, then accept its terms.'
     break
   fi
 done
-`)
+`, quoteAll(applicationsDirs()))
 	}
 	installSh := filepath.Join(dir, "install.sh")
 	if err := os.WriteFile(installSh, []byte(b.String()), 0o600); err != nil {

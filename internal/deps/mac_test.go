@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // fakeTool writes an executable to dir that says its name and arguments,
@@ -128,8 +129,23 @@ func TestInstallOpensTheDockerAppThatsThere(t *testing.T) {
 	var out bytes.Buffer
 	sys := System{Family: FamilyMac, Brew: "/nowhere/brew", Engine: App{"Docker Desktop", "/Applications/Docker.app"}}
 	res, err := installOn(context.Background(), sys, IDDocker, &out)
-	if err != nil || res.Terminal != nil || !strings.Contains(out.String(), "open /Applications/Docker.app") {
+	if err != nil || res.Terminal != nil || !strings.Contains(out.String(), "Opening Docker Desktop") {
 		t.Errorf("install: %+v %v\n%s", res, err, out.String())
+	}
+
+	fakeTool(t, bin, "open", "exit 1")
+	if _, err := installOn(context.Background(), sys, IDDocker, &out); err == nil || !strings.Contains(err.Error(), "didn't open: exit status 1: open /Applications/Docker.app") {
+		t.Errorf("an open that fails: %v", err)
+	}
+
+	// macOS asking the user to confirm the app holds open up.
+	old := openGrace
+	openGrace = 50 * time.Millisecond
+	t.Cleanup(func() { openGrace = old })
+	fakeTool(t, bin, "open", "exec sleep 5")
+	start := time.Now()
+	if _, err := installOn(context.Background(), sys, IDDocker, &out); err != nil || time.Since(start) > 3*time.Second {
+		t.Errorf("an open that waits: %v after %v", err, time.Since(start))
 	}
 }
 
@@ -151,13 +167,32 @@ func runTerminal(t *testing.T, res Result, err error, bin string) (string, error
 
 func TestInstallLeavesDockerDesktopToATerminal(t *testing.T) {
 	bin := t.TempDir()
-	fakeTool(t, bin, "open", "") // this may be a Mac that has it
+	apps, opened := t.TempDir(), filepath.Join(t.TempDir(), "opened")
+	old := applicationsDirs
+	applicationsDirs = func() []string { return []string{filepath.Join(apps, "none"), apps} }
+	t.Cleanup(func() { applicationsDirs = old })
+	if err := os.Mkdir(filepath.Join(apps, "Docker.app"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// macOS asking the user to confirm the app holds open up.
+	fakeTool(t, bin, "open", `echo "$1" > "`+opened+`"; exec sleep 5`)
+	start := time.Now()
 	sys := System{Family: FamilyMac, Brew: fakeTool(t, bin, "brew", "")}
 	res, err := installOn(context.Background(), sys, IDDocker, io.Discard)
 	out, err := runTerminal(t, res, err, bin)
 	if err != nil || !strings.Contains(out, "brew install --cask docker-desktop [1]") || !strings.Contains(out, "docker is installed.") || strings.Contains(out, "installing Homebrew") {
 		t.Errorf("%v\n%s", err, out)
 	}
+	if took := time.Since(start); took > 3*time.Second || !strings.Contains(out, "Docker Desktop is opening") {
+		t.Errorf("waited %v for Docker Desktop to open\n%s", took, out)
+	}
+	for range 100 {
+		if got, _ := os.ReadFile(opened); string(got) == filepath.Join(apps, "Docker.app")+"\n" {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Error("Docker Desktop wasn't opened")
 }
 
 func TestInstallBringsHomebrewFirst(t *testing.T) {
