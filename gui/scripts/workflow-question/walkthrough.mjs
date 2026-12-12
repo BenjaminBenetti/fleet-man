@@ -61,6 +61,7 @@ try {
     return r.result.value;
   };
   const exists = s => evaluate("!!document.querySelector(" + JSON.stringify(s) + ")");
+  const cursor = s => evaluate("getComputedStyle(document.querySelector(" + JSON.stringify(s) + ")).cursor");
   const shown = s => until(() => exists(s), s);
   const click = async s => { await shown(s); await evaluate("document.querySelector(" + JSON.stringify(s) + ").click()"); };
   const snap = async name => {
@@ -103,6 +104,7 @@ try {
   assert.equal(color, themeBlue);
   await click(".bell button");
   await shown(".activity-row " + mark);
+  assert.equal(await cursor(".activity-row.has-unread .grow"), "pointer");
   await snap("01-instance-run");
   await click(".activity-row.has-unread");
   await shown(".run-row " + mark);
@@ -111,6 +113,10 @@ try {
   assert.equal(await exists(".react-flow__node[data-id='verify'] " + mark), false);
   assert.equal(await exists(".react-flow__node[data-id='prepare'] " + mark), false);
   await shown(".run-notes");
+  // Controls inside selectable text keep the hand over their labels and icons.
+  assert.equal(await cursor(".visit .btn > span"), "pointer");
+  assert.equal(await cursor(".visit .btn > svg"), "pointer");
+  assert.equal(await cursor(".run-note .wrap-text"), "text");
   await snap("02-asking-stage");
   await click(graph + " button");
   await until(() => evaluate("fixture.attaches.length === 1"), "graph action opened exact terminal");

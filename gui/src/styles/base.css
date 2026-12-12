@@ -30,10 +30,18 @@ body {
 #root { height: 100%; }
 button, input, textarea, select { font: inherit; color: inherit; }
 
-/* What can be clicked shows the hand; what is off does not. */
-a[href], button, select, summary, label:has(input:is([type="checkbox"], [type="color"])), input:is([type="checkbox"], [type="color"], [type="range"]),
+/* Set the cursor on the container so labels and icons inherit it from the
+ * nearest control. React Flow uses "selectable" for its nodes and edges. */
+:where(.selectable:not(.react-flow, .react-flow *), pre.code, .input,
+       .kv dd, .copyable > span, .callout > div, .toast p) { user-select: text; cursor: text; }
+:where([draggable="true"]) { cursor: grab; }
+a[href], button, select, summary, input:where([type="checkbox"], [type="color"], [type="range"]),
+label:has(button, input:where([type="checkbox"], [type="color"])), .field-label:has(+ .field-control > .toggle:enabled) label,
 [role="radio"], [role="treeitem"], .is-clickable, .tree-row, .dash-card, .auto-card, .cluster, .layout-pane { cursor: pointer; }
-:disabled, :disabled *, label:has(:disabled), .select select:disabled { cursor: default; }
+:disabled, label:has(:disabled) { cursor: default; }
+/* Keep the disabled button itself under the pointer, even on a clickable card. */
+button:disabled > * { pointer-events: none; }
+
 h1, h2, h3, h4, p, dl, dd { margin: 0; }
 h2 { font-size: 16px; font-weight: 600; letter-spacing: -0.01em; color: var(--text-strong); }
 h3 { font-size: 13px; font-weight: 600; color: var(--text-strong); }
@@ -48,10 +56,6 @@ a:hover { text-decoration: underline; }
 .mono { font-family: var(--mono); font-size: 0.93em; }
 .muted { color: var(--muted); }
 .faint { color: var(--faint); }
-/* Text that can be selected shows the I-beam, but what can be clicked in it
- * keeps its hand: no specificity. React Flow marks its nodes and edges
- * "selectable" too, meaning they can be clicked, so they are left out. */
-:where(.selectable, .selectable *):not(:where(.react-flow, .react-flow *)) { user-select: text; cursor: text; }
 .grow { flex: 1; min-width: 0; }
 .spacer { flex: 1; }
 .row { display: flex; align-items: center; gap: 8px; min-width: 0; }
@@ -87,20 +91,20 @@ a:hover { text-decoration: underline; }
 .btn svg { flex: none; }
 .btn-sm { height: 27px; padding: 0 10px; font-size: 12px; border-radius: 8px; }
 .btn-default { background: var(--card); border-color: var(--border); }
-.btn-default:hover { background: var(--hover); border-color: var(--border-strong); }
+.btn-default:enabled:hover { background: var(--hover); border-color: var(--border-strong); }
 .btn-primary { background: var(--accent); color: var(--accent-fg); }
-.btn-primary:hover { background: var(--accent-hover); }
+.btn-primary:enabled:hover { background: var(--accent-hover); }
 .btn-soft { background: var(--accent-soft); color: var(--accent-text); }
-.btn-soft:hover { background: var(--accent-soft-hover); }
-.btn-ghost:hover { background: var(--hover-soft); }
+.btn-soft:enabled:hover { background: var(--accent-soft-hover); }
+.btn-ghost:enabled:hover { background: var(--hover-soft); }
 .btn-danger { background: var(--danger-soft); color: var(--danger); border-color: color-mix(in srgb, var(--danger) 35%, transparent); }
-.btn-danger:hover { background: color-mix(in srgb, var(--danger) 30%, var(--card)); }
-.btn:disabled, .icon-btn:disabled, .toggle:disabled, .checkbox:disabled { opacity: 0.45; pointer-events: none; }
+.btn-danger:enabled:hover { background: color-mix(in srgb, var(--danger) 30%, var(--card)); }
+.btn:disabled, .icon-btn:disabled, .toggle:disabled, .checkbox:disabled { opacity: 0.45; }
 .icon-btn { display: inline-grid; place-items: center; width: 28px; height: 28px; flex: none; border: 0; border-radius: 8px; background: transparent; color: var(--muted); padding: 0; transition: background 0.12s, color 0.12s; }
-.icon-btn:hover { background: var(--hover-soft); color: var(--text); }
-.icon-btn.is-active { background: var(--accent-soft); color: var(--accent-text); }
+.icon-btn:enabled:hover { background: var(--hover-soft); color: var(--text); }
+.icon-btn.is-active, .icon-btn.is-active:hover { background: var(--accent-soft); color: var(--accent-text); }
 .icon-btn.btn-danger { background: transparent; border: 0; }
-.icon-btn.btn-danger:hover { background: var(--danger-soft); color: var(--danger); }
+.icon-btn.btn-danger:enabled:hover { background: var(--danger-soft); color: var(--danger); }
 .icon-sm { width: 22px; height: 22px; border-radius: 6px; }
 
 /* Small parts */
@@ -115,15 +119,15 @@ a:hover { text-decoration: underline; }
 .kv { display: flex; flex-direction: column; gap: 7px; }
 .kv > div { display: flex; gap: 14px; align-items: baseline; }
 .kv dt { color: var(--muted); flex: 0 0 98px; }
-.kv dd { flex: 1; min-width: 0; text-align: right; user-select: text; overflow-wrap: anywhere; }
+.kv dd { flex: 1; min-width: 0; text-align: right; overflow-wrap: anywhere; }
 .copyable { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; }
-.copyable > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: text; }
+.copyable > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 36px 24px; text-align: center; color: var(--muted); height: 100%; }
 .empty-icon { flex: none; width: 52px; height: 52px; border-radius: 16px; display: grid; place-items: center; background: var(--card); border: 1px solid var(--border-soft); color: var(--accent-text); margin-bottom: 4px; }
 .empty p { max-width: 380px; }
 .callout { display: flex; gap: 10px; padding: 10px 12px; border-radius: var(--r); background: var(--tone-soft); line-height: 1.5; }
 .callout > svg { color: var(--tone); flex: none; margin-top: 2px; }
-.callout > div { min-width: 0; overflow-wrap: anywhere; user-select: text; }
+.callout > div { min-width: 0; overflow-wrap: anywhere; }
 .loading { display: flex; align-items: center; justify-content: center; gap: 9px; padding: 28px; color: var(--muted); }
 
 /* Forms */
@@ -139,7 +143,7 @@ a:hover { text-decoration: underline; }
 .field-inline > .field-control > .input, .field-inline > .field-control > .select { width: 100%; max-width: 320px; }
 .input, .select select {
   width: 100%; min-width: 0; height: 33px; padding: 0 11px; border-radius: var(--r); border: 1px solid var(--border); background: var(--bg);
-  transition: border-color 0.12s, box-shadow 0.12s; outline: none; user-select: text; cursor: text;
+  transition: border-color 0.12s, box-shadow 0.12s; outline: none;
 }
 .input:hover, .select select:hover { border-color: var(--border-strong); }
 .input:focus, .select select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
@@ -148,7 +152,7 @@ a:hover { text-decoration: underline; }
 .input:disabled { opacity: 0.55; }
 .textarea { height: auto; min-height: 74px; padding: 8px 11px; resize: vertical; line-height: 1.5; }
 .select { position: relative; display: inline-flex; min-width: 0; width: 100%; }
-.select select { appearance: none; padding-right: 30px; cursor: pointer; text-overflow: ellipsis; }
+.select select { appearance: none; padding-right: 30px; text-overflow: ellipsis; }
 .select > svg { position: absolute; right: 10px; top: 50%; translate: 0 -50%; color: var(--muted); pointer-events: none; }
 .select option, .select optgroup { background: var(--card); color: var(--text); }
 .toggle { width: 38px; height: 22px; border-radius: 999px; border: 0; padding: 2px; background: var(--border); flex: none; transition: background 0.16s; }
@@ -210,7 +214,7 @@ a:hover { text-decoration: underline; }
 /* Toasts and tooltips */
 .toasts { position: fixed; right: 18px; bottom: 42px; z-index: 7000; display: flex; flex-direction: column; gap: 8px; width: min(400px, calc(100vw - 36px)); pointer-events: none; }
 .toast { display: flex; align-items: flex-start; gap: 10px; padding: 11px 10px 11px 13px; background: var(--raised); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 10px 30px var(--shadow); animation: rise 0.18s var(--ease); pointer-events: auto; }
-.toast p { flex: 1; min-width: 0; overflow-wrap: anywhere; user-select: text; max-height: 160px; overflow: auto; white-space: pre-line; }
+.toast p { flex: 1; min-width: 0; overflow-wrap: anywhere; max-height: 160px; overflow: auto; white-space: pre-line; }
 .toast > svg { margin-top: 2px; flex: none; color: var(--info); }
 .toast-success > svg { color: var(--success); }
 .toast-warning > svg { color: var(--warning); }

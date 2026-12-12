@@ -260,12 +260,9 @@ export function DepRow({ d }: { d: Dep }) {
             </Button>
           )}
           {d.id && (
-            // The tip is on a span: a disabled button takes no pointer.
-            <span className="dep-tip" data-tip={d.ai ? "Opens a terminal where Claude Code installs it with you" : "Claude Code isn't installed"}>
-              <Button size="sm" icon={<WandSparkles size={14} />} disabled={!d.ai} onClick={() => void attempt(() => aiInstallTool(d.id!))}>
-                AI Install
-              </Button>
-            </span>
+            <Button size="sm" icon={<WandSparkles size={14} />} disabled={!d.ai} tip={d.ai ? "Opens a terminal where Claude Code installs it with you" : "Claude Code isn't installed"} onClick={() => void attempt(() => aiInstallTool(d.id!))}>
+              AI Install
+            </Button>
           )}
         </div>
       )}
