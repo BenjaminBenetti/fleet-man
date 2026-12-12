@@ -75,12 +75,6 @@ func TestScriptsRunInSh(t *testing.T) {
 }
 
 func TestSummary(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		if _, ok := Summary(IDTmux, System{Family: FamilyDebian}); ok {
-			t.Error("a summary off Linux")
-		}
-		return
-	}
 	if got, ok := Summary(IDTmux, System{Family: FamilyDebian}); !ok || got != "As root: apt-get installs tmux" {
 		t.Errorf("tmux: %q %v", got, ok)
 	}
@@ -139,7 +133,7 @@ type rootCall struct {
 func stubInstall(t *testing.T, rootErr error) *[]rootCall {
 	t.Helper()
 	if runtime.GOOS != "linux" {
-		t.Skip("Install installs on Linux only")
+		t.Skip("Linux's package managers")
 	}
 	var calls []rootCall
 	oldRoot, oldTerm := runAsRoot, openTerminal

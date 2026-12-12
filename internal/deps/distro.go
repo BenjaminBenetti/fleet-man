@@ -5,12 +5,13 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"runtime"
 	"slices"
 	"strings"
 )
 
-// Family is a group of Linux distributions that install a tool with the same
-// package manager and the same package names.
+// Family is a group of systems that install a tool with the same package
+// manager and the same package names: Linux distributions, or macOS.
 type Family string
 
 const (
@@ -19,18 +20,24 @@ const (
 	FamilyRHEL   Family = "rhel"   // dnf: RHEL, CentOS Stream, Rocky, Alma, Oracle
 	FamilyArch   Family = "arch"   // pacman: Arch, Manjaro, EndeavourOS, …
 	FamilySUSE   Family = "suse"   // zypper: openSUSE, SLES
+	FamilyMac    Family = "macos"  // Homebrew: macOS on Apple Silicon
 	FamilyNone   Family = ""
 )
 
-// System is the Linux distribution this machine runs, from /etc/os-release.
+// System is what this machine runs: the Linux distribution, from
+// /etc/os-release, or macOS.
 type System struct {
 	ID     string   // ID, e.g. "ubuntu"
 	Like   []string // ID_LIKE
 	Name   string   // PRETTY_NAME, e.g. "Ubuntu 24.04.3 LTS"
 	Family Family   // empty when fleet doesn't install with this one's packages
+
+	// On macOS:
+	Brew   string // brew's path; empty without Homebrew
+	Engine App    // the app that runs Docker's daemon, if there is one
 }
 
-// packageManager is the binary each family installs with.
+// packageManager is the binary each Linux family installs with.
 var packageManager = map[Family]string{
 	FamilyDebian: "apt-get",
 	FamilyFedora: "dnf",
@@ -45,9 +52,17 @@ var (
 	lookPath      = exec.LookPath
 )
 
-// DetectSystem reads /etc/os-release. Family is set only when the family's
-// package manager is on the PATH as well.
+// DetectSystem describes the machine this runs on.
 func DetectSystem() System {
+	if runtime.GOOS == "darwin" {
+		return detectMac(runtime.GOARCH)
+	}
+	return detectLinux()
+}
+
+// detectLinux reads /etc/os-release. Family is set only when the family's
+// package manager is on the PATH as well.
+func detectLinux() System {
 	f, err := os.Open(osReleasePath)
 	if err != nil {
 		return System{}

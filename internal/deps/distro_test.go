@@ -40,7 +40,7 @@ func TestParseOSReleaseFindsTheFamily(t *testing.T) {
 	}
 }
 
-// stubSystem makes DetectSystem read release and find only the binaries
+// stubSystem makes detectLinux read release and find only the binaries
 // named in onPath.
 func stubSystem(t *testing.T, release string, onPath ...string) {
 	t.Helper()
@@ -61,13 +61,13 @@ func stubSystem(t *testing.T, release string, onPath ...string) {
 	t.Cleanup(func() { osReleasePath, lookPath = oldPath, oldLook })
 }
 
-func TestDetectSystemNeedsThePackageManager(t *testing.T) {
+func TestDetectLinuxNeedsThePackageManager(t *testing.T) {
 	stubSystem(t, "ID=ubuntu\nID_LIKE=debian", "apt-get")
-	if got := DetectSystem().Family; got != FamilyDebian {
+	if got := detectLinux().Family; got != FamilyDebian {
 		t.Errorf("with apt-get: family %q, want debian", got)
 	}
 	stubSystem(t, "ID=ubuntu\nID_LIKE=debian")
-	if got := DetectSystem().Family; got != FamilyNone {
+	if got := detectLinux().Family; got != FamilyNone {
 		t.Errorf("without apt-get: family %q, want none", got)
 	}
 }

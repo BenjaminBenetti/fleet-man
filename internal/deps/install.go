@@ -117,8 +117,11 @@ echo "Node.js $version is in /usr/local."
 // false when Install can't install it here and the tool's InstallURL is the
 // way.
 func Summary(id string, sys System) (string, bool) {
-	if runtime.GOOS != "linux" || sys.Family == FamilyNone {
+	switch sys.Family {
+	case FamilyNone:
 		return "", false
+	case FamilyMac:
+		return macSummary(id, sys)
 	}
 	if id == IDDevcontainer {
 		if _, _, ok := nodeRelease(runtime.GOARCH); !ok {
@@ -140,6 +143,12 @@ func Summary(id string, sys System) (string, bool) {
 	return "As root: " + how, true
 }
 
+// Starts reports whether tool id is already on this system and Install only
+// starts it.
+func Starts(id string, sys System) bool {
+	return id == IDDocker && sys.Family == FamilyMac && sys.Engine.Path != ""
+}
+
 // ErrNoPrompt: no password prompt can be shown here (no pkexec, or no
 // polkit agent to answer it).
 var ErrNoPrompt = errors.New("no password prompt")
@@ -150,30 +159,37 @@ var ErrCancelled = errors.New("the password prompt was dismissed")
 // Result says how an install went on.
 type Result struct {
 	// Terminal, when set, is what's left to do: with no password prompt at
-	// hand, the install goes on in a terminal, where sudo asks.
+	// hand, the install goes on in a terminal, where sudo (or Homebrew) asks.
 	Terminal *TerminalInstall
 }
 
 // TerminalInstall is an install left to run in a terminal.
 type TerminalInstall struct {
-	// Argv runs the install with sudo; it ends with the install's status
-	// and removes Dir.
+	// Argv runs the install; it ends with the install's status and removes
+	// Dir.
 	Argv []string
 	// Dir holds its files: remove it when Argv will never run.
 	Dir string
 }
 
-// Install installs tool id on this machine, writing what it runs to out.
-// It asks for root with pkexec, the desktop's own password prompt; where
-// none can be shown, it leaves a command that runs sudo in a terminal.
+// Install installs tool id on this machine, writing what it runs to out. On
+// Linux it asks for root with pkexec, the desktop's own password prompt;
+// where none can be shown, it leaves a command that runs sudo in a terminal.
+// On macOS it installs with Homebrew.
 func Install(ctx context.Context, id string, out io.Writer) (Result, error) {
+	return installOn(ctx, DetectSystem(), id, out)
+}
+
+func installOn(ctx context.Context, sys System, id string, out io.Writer) (Result, error) {
 	d, ok := lookup(id)
 	if !ok {
 		return Result{}, fmt.Errorf("fleet doesn't know a tool %q", id)
 	}
-	sys := DetectSystem()
 	if _, ok := Summary(id, sys); !ok {
 		return Result{}, fmt.Errorf("fleet can't install %s on this system: see %s", d.Name, d.InstallURL)
+	}
+	if sys.Family == FamilyMac {
+		return installMac(ctx, d, sys, out)
 	}
 	me, err := user.Current()
 	if err != nil {
@@ -294,22 +310,29 @@ func sudoScript(dir, name, script string, args []string) ([]string, error) {
 	for i, a := range args {
 		quoted[i] = shellquote.Single(a)
 	}
+	return terminalScript(dir, name, "fleet is installing "+name+". sudo asks for your password.",
+		"sudo /bin/sh "+shellquote.Single(installSh)+" "+strings.Join(quoted, " "))
+}
+
+// terminalScript writes a script for a terminal to dir that says intro, runs
+// command and says how it went, and gives the command that runs it. It ends
+// with command's status and removes dir.
+func terminalScript(dir, name, intro, command string) ([]string, error) {
 	run := fmt.Sprintf(`#!/bin/sh
-trap 'rm -rf %[5]s' EXIT
+trap 'rm -rf %[4]s' EXIT
 trap 'exit 129' HUP INT TERM
 echo %[1]s
 echo
-if sudo /bin/sh %[2]s %[3]s; then
+if %[2]s; then
   echo
-  echo %[4]s
+  echo %[3]s
 else
   status=$?
   echo
   echo 'The install failed: see above.'
   exit "$status"
 fi
-`, shellquote.Single("fleet is installing "+name+". sudo asks for your password."), shellquote.Single(installSh),
-		strings.Join(quoted, " "), shellquote.Single(name+" is installed."), shellquote.Single(dir))
+`, shellquote.Single(intro), command, shellquote.Single(name+" is installed."), shellquote.Single(dir))
 	runSh := filepath.Join(dir, "run.sh")
 	if err := os.WriteFile(runSh, []byte(run), 0o700); err != nil {
 		return nil, err

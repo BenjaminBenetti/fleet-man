@@ -150,6 +150,8 @@ type depView struct {
 	// Install says what deps.install runs here; empty, Install opens
 	// InstallURL instead.
 	Install string `json:"install,omitempty"`
+	// Start: the tool is here, and deps.install only starts it.
+	Start bool `json:"start,omitempty"`
 	// AI: deps.ai can have Claude Code install it (Claude Code is here).
 	AI bool `json:"ai,omitempty"`
 }
@@ -170,6 +172,7 @@ func (in installers) view(v depView) depView {
 		return v
 	}
 	v.Install, _ = deps.Summary(v.ID, in.sys)
+	v.Start = deps.Starts(v.ID, in.sys)
 	v.AI = in.claude && deps.CanAIInstall(v.ID)
 	return v
 }

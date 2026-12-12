@@ -8,6 +8,7 @@ import (
 
 	"github.com/BenjaminBenetti/fleet-man/internal/cli"
 	"github.com/BenjaminBenetti/fleet-man/internal/kubeshim"
+	"github.com/BenjaminBenetti/fleet-man/internal/platform"
 )
 
 func main() {
@@ -17,6 +18,7 @@ func main() {
 	if kubeshim.Invoked(os.Args[0]) {
 		os.Exit(kubeshim.Main())
 	}
+	platform.AddToolDirs()
 
 	// A root context cancelled on SIGINT/SIGTERM. The fleet server (run via the
 	// hidden `fleet server` subcommand) watches cmd.Context() for this so it can

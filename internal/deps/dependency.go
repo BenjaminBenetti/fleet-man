@@ -181,7 +181,11 @@ func dockerProblem(path string) string {
 	if err == nil {
 		return ""
 	}
-	return dockerProblemText(string(out), ctx.Err() != nil, runtime.GOOS, dockerGroup())
+	engine := ""
+	if runtime.GOOS == "darwin" {
+		engine = findEngine(applicationsDirs()).Name
+	}
+	return dockerProblemText(string(out), ctx.Err() != nil, runtime.GOOS, engine, dockerGroup())
 }
 
 // groupState is where this user stands with the docker group.
@@ -224,7 +228,9 @@ func dockerInstallURL(goos string) string {
 	return "https://docs.docker.com/engine/install/"
 }
 
-func dockerProblemText(out string, timedOut bool, goos string, group groupState) string {
+// dockerProblemText reads what docker printed when its daemon gave no version.
+// engine names the app that runs the daemon on macOS, if one is there.
+func dockerProblemText(out string, timedOut bool, goos, engine string, group groupState) string {
 	lower := strings.ToLower(out)
 	switch {
 	case timedOut:
@@ -237,7 +243,10 @@ func dockerProblemText(out string, timedOut bool, goos string, group groupState)
 	case strings.Contains(lower, "cannot connect to the docker daemon"), strings.Contains(lower, "is the docker daemon running"),
 		strings.Contains(lower, "connection refused"), strings.Contains(lower, "no such file or directory"):
 		if goos == "darwin" {
-			return "Installed, but Docker Desktop isn't running."
+			if engine == "" {
+				return "Installed, but there's no Docker daemon running, such as Docker Desktop's or Colima's."
+			}
+			return "Installed, but " + engine + " isn't running yet."
 		}
 		return "Installed, but its daemon isn't running: sudo systemctl enable --now docker"
 	}

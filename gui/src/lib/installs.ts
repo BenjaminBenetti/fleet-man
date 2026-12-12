@@ -31,8 +31,8 @@ const KEEP_LINES = 200;
 let runs = 0;
 
 /**
- * Installs tool id with this machine's package manager, as root. Where
- * there's no password prompt it goes on in a terminal, where sudo asks:
+ * Installs tool id with this machine's package manager. Where it needs a
+ * password and there's no prompt for one, it goes on in a terminal that asks:
  * beside the dialog that shows one (`side`), else in `elsewhere`.
  */
 export async function installTool(id: string, name: string, elsewhere: (id: string, done: () => void) => void): Promise<void> {
