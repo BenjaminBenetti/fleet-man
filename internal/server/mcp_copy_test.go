@@ -99,16 +99,17 @@ func requireSameFile(t *testing.T, p string, want []byte) {
 func TestMCPCopyInstanceToHost(t *testing.T) {
 	cs, ws1, _ := mcpCopyHarness(t)
 	payload := randomPayload(t)
-	writeFile(t, filepath.Join(ws1, "out", "report.bin"), payload)
+	// A leading dash in a selected filename must not become a tar option.
+	writeFile(t, filepath.Join(ws1, "out", "-report.bin"), payload)
 	hostDir := t.TempDir()
 
 	var out FleetCopyOutput
 	callJSON(t, cs, "fleet_copy", map[string]any{
-		"src": map[string]any{"fleet": "alpha", "instance": "i1", "path": "out/report.bin"},
+		"src": map[string]any{"fleet": "alpha", "instance": "i1", "path": "out/-report.bin"},
 		"dst": map[string]any{"path": hostDir + "/"},
 	}, &out)
 
-	want := filepath.Join(hostDir, "report.bin")
+	want := filepath.Join(hostDir, "-report.bin")
 	if out.Path != want || out.Bytes != int64(len(payload)) {
 		t.Fatalf("got %+v, want path=%s bytes=%d", out, want, len(payload))
 	}

@@ -104,7 +104,7 @@ func (s *service) CopyFile(req *fleetgrpc.CopyFileRequest, stream grpc.ServerStr
 		return s.copyDirOut(inst, req, filePath, base, stream)
 	}
 
-	cmd := fileOutCommand(inst, []string{"tar", "-chf", "-", "-C", path.Dir(filePath), base})
+	cmd := fileOutCommand(inst, []string{"tar", "-chf", "-", "-C", path.Dir(filePath), "--", base})
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	stdout, err := cmd.StdoutPipe()
