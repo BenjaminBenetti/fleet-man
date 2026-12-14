@@ -54,6 +54,7 @@
 .file-grid .file-items { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(132px, 100%), 1fr)); gap: 6px; padding: 12px; }
 .file-grid .file-main { display: flex; flex-direction: column; align-items: center; gap: 9px; padding: 10px 8px; }
 .file-grid .file-name { font-weight: 450; line-height: 17px; word-break: break-word; text-align: center; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.file-grid .file-items.is-windowed .file-name { height: 2lh; }
 .file-grid .file-thumb { width: 100%; height: 88px; }
 .file-grid .file-thumb.has-sample { background: var(--card); border-radius: var(--r); box-shadow: 0 0 0 1px var(--border-soft); }
 .file-grid .file-thumb pre {

@@ -20,6 +20,7 @@ import { Button, cx, Dot, Empty, IconButton, Input, Spinner } from "../ui/basic"
 import { hasFiles } from "../ui/dnd";
 import { Loading, openMenu, prompt, type MenuItem } from "../ui/overlay";
 import { FilePreview, MainPreview, Thumbnail } from "./filePreview";
+import { FileItems, type FileItemsHandle } from "./fileItems";
 import { trackDrag } from "./fileDrag";
 
 const modifier = mac ? "⌘" : "Ctrl+";
@@ -61,6 +62,7 @@ function Browser({ target, compact, list, setList }: { target: FileTarget; compa
   const panel = useRef<HTMLDivElement>(null);
   const active = useUI((s) => s.activePanel === "files");
   const body = useRef<HTMLDivElement>(null);
+  const items = useRef<FileItemsHandle>(null);
   const filterInput = useRef<HTMLInputElement>(null);
   const [folder, setFolder] = useState<Directory>();
   const [loading, setLoading] = useState(true);
@@ -94,6 +96,7 @@ function Browser({ target, compact, list, setList }: { target: FileTarget; compa
   const chosen = useMemo(() => {
     return entries.filter((f) => markedNames.has(f.name));
   }, [entries, markedNames]);
+  const selectedIndex = chosen[0] ? entries.indexOf(chosen[0]) : -1;
   const paths = (files: FileEntry[]) => files.map((f) => inside(dir, f.name));
   const focus = () => panel.current?.focus({ preventScroll: true });
 
@@ -140,8 +143,12 @@ function Browser({ target, compact, list, setList }: { target: FileTarget; compa
   }, [inline]);
 
   useLayoutEffect(() => {
-    body.current?.querySelector(".file-item.is-selected")?.scrollIntoView({ block: "nearest" });
+    items.current?.reveal(selectedIndex);
   }, [list, compact, preview]);
+
+  useLayoutEffect(() => {
+    items.current?.reveal(!filter && selectedIndex >= 0 ? selectedIndex : 0);
+  }, [filter]);
 
   useEffect(() => {
     const el = panel.current;
@@ -377,14 +384,13 @@ function Browser({ target, compact, list, setList }: { target: FileTarget; compa
       if ((e.target as HTMLElement).closest("button")) return;
       if (chosen.length === 1) open(chosen[0]!);
     } else if (k.startsWith("arrow") || k === "home" || k === "end") {
-      const grid = body.current?.querySelector(".file-items");
-      const cols = list || !grid ? 1 : grid.ownerDocument.defaultView!.getComputedStyle(grid).gridTemplateColumns.split(" ").length;
+      const cols = items.current?.columns() ?? 1;
       const at = entries.findIndex((f) => f.name === cursor);
       const delta = k === "arrowleft" ? -1 : k === "arrowright" ? 1 : k === "arrowdown" ? cols : -cols;
       const index = k === "end" ? entries.length - 1 : at < 0 || k === "home" ? 0 : Math.max(0, Math.min(entries.length - 1, at + delta));
       if (entries[index]) {
         pick(entries[index], e);
-        body.current?.querySelectorAll(".file-item")[index]?.scrollIntoView({ block: "nearest" });
+        items.current?.reveal(index);
       }
     } else return;
     e.preventDefault();
@@ -511,14 +517,14 @@ function Browser({ target, compact, list, setList }: { target: FileTarget; compa
               <Empty icon={<FolderOpen size={22} />} title={folder.entries.length ? "Only hidden files" : "This folder is empty"}>
                 {folder.entries.length ? "Use Show hidden files to see them." : "Drop files here or use Upload."}
               </Empty>)}
-            <div className="file-items" role="listbox" aria-label="Files" aria-multiselectable>
-              {entries.map((file) => {
+            <FileItems key={dir} ref={items} entries={entries} list={list} compact={compact} selected={selectedIndex}>
+              {(file, index) => {
                 const path = inside(dir, file.name);
                 const marked = markedNames.has(file.name);
                 const date = dates.format(file.time * 1000);
                 const [stem, suffix] = nameParts(file);
                 return (
-                  <div key={file.name} role="option" aria-selected={marked} aria-label={file.name} draggable={file.kind !== "other"}
+                  <div key={file.name} role="option" aria-selected={marked} aria-label={file.name} aria-posinset={index + 1} aria-setsize={entries.length} draggable={file.kind !== "other"}
                     className={cx("file-item", marked && "is-selected", file.name.startsWith(".") && "is-hidden", over === path && "is-over")}
                     data-tip={file.name + " · " + (file.kind === "file" ? bytes(file.size) : typeLabel(file)) + " · " + date}
                     onDragStart={(e) => drag(e, file)} {...(file.kind === "folder" ? dropTarget(path) : {})}
@@ -532,8 +538,8 @@ function Browser({ target, compact, list, setList }: { target: FileTarget; compa
                     {marked && chosen.length > 1 && <Check className="file-check" size={13} />}
                   </div>
                 );
-              })}
-            </div>
+              }}
+            </FileItems>
           </div>
         </>
       )}

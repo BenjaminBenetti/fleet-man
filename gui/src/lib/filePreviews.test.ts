@@ -10,6 +10,23 @@ const target = { fleet: "f", instance: "i", gen: 3 };
 beforeEach(() => { vi.useFakeTimers(); stream.mockReset(); });
 afterEach(() => { vi.useRealTimers(); });
 
+it("skips previews for folders passed through quickly without delaying an opened file", async () => {
+  stream.mockImplementation(() => ({ done: Promise.resolve() }));
+  const queue = new Previews(target, "/");
+  const receive = vi.fn();
+  const leave = queue.load(file("old.txt"), false, receive);
+  await vi.advanceTimersByTimeAsync(80);
+  leave();
+  await vi.runAllTimersAsync();
+  expect(stream).not.toHaveBeenCalled();
+
+  const next = new Previews(target, "/src");
+  next.load(file("other.txt"), false, receive);
+  next.load(file("main.go"), true, receive);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(stream.mock.calls[0]![1].paths).toEqual(["/src/main.go"]);
+});
+
 it("batches visible text, skips cancelled work and reuses only small previews", async () => {
   stream.mockImplementation((_method, params, handlers) => {
     for (const path of params.paths) handlers.data(new TextEncoder().encode(path));

@@ -43,6 +43,9 @@ export class Previews {
   private active = new Map<Request[], Stream>();
   private thumbs = new Map<FileEntry, Preview>();
   private timer?: ReturnType<typeof setTimeout>;
+  // Let fast navigation settle before starting the first screen of
+  // thumbnail execs. A preview the user opens always takes priority.
+  private readonly thumbnailsAt = performance.now() + 150;
 
   constructor(private target: FileTarget, private dir: string) {}
 
@@ -55,7 +58,11 @@ export class Previews {
     const req = { file, full, receive, cancelled: false };
     if (full) this.waiting.unshift(req);
     else this.waiting.push(req);
-    this.timer ??= setTimeout(() => this.pump(), 0);
+    if (full && this.timer !== undefined) {
+      clearTimeout(this.timer);
+      this.timer = undefined;
+    }
+    this.timer ??= setTimeout(() => this.pump(), full ? 0 : Math.max(0, this.thumbnailsAt - performance.now()));
     return () => {
       req.cancelled = true;
       for (const [batch, stream] of this.active) if (batch.every((r) => r.cancelled)) stream.cancel();

@@ -5,6 +5,20 @@ export type FileTarget = Ref & { gen: number; containerId?: string };
 /** Compact browsers leave room for a preview in the main area. */
 export const compactFiles = (width: number) => width > 0 && width <= 445;
 
+/** Render whole rows around the viewport, with a little room to scroll
+ * before the next paint. Include the row gap in the height of skipped rows. */
+export function fileWindow(count: number, columns: number, stride: number, index: number, height: number) {
+  const rows = Math.ceil(count / columns);
+  const visible = Math.ceil(height / stride) + 1;
+  const row = Math.max(0, Math.min(rows - visible, Math.floor(index / columns)));
+  const first = Math.max(0, row - 3);
+  const end = Math.min(rows, row + visible + 3);
+  return {
+    start: first * columns, end: Math.min(count, end * columns),
+    before: first * stride, after: (rows - end) * stride,
+  };
+}
+
 export interface FileEntry {
   name: string;
   kind: "folder" | "file" | "other";
