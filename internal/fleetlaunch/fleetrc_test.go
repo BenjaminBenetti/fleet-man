@@ -54,7 +54,12 @@ func TestFleetRCCodexInInteractiveBash(t *testing.T) {
 	if err != nil {
 		t.Skip("no bash")
 	}
-	dir := t.TempDir()
+	// macOS's default temp directory plus the test name can exceed sun_path.
+	dir, err := os.MkdirTemp("/tmp", "fleet-codex-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	home := filepath.Join(dir, "home with spaces")
 	socket := filepath.Join(dir, "mcp.sock")
 	listener, err := net.Listen("unix", socket)
