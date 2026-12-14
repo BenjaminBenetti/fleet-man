@@ -1,11 +1,20 @@
 import { describe, expect, it } from "vitest";
-import { basename, breadcrumbs, formatOf, inside, listed, parentOf, selectFiles, type FileEntry } from "./files";
+import { basename, breadcrumbs, compactFiles, formatOf, inside, listed, nameParts, parentOf, selectFiles, type FileEntry } from "./files";
 import { readLimit } from "./filePreviews";
 
 const entry = (name: string, size = 1, time = 1, kind: FileEntry["kind"] = "file"): FileEntry => ({ name, size, time, kind });
 const entries = [entry("a10", 3, 2), entry("a2", 2, 3), entry(".hidden"), entry("z", 5, 0, "folder")];
 
 describe("file browser", () => {
+  it("uses compact navigation at sidebar widths, ignoring hidden panels", () => {
+    expect([0, 160, 296, 445, 446, 800].map(compactFiles)).toEqual([false, true, true, true, false, false]);
+  });
+  it("keeps the extension readable separately from a truncated name in the sidebar", () => {
+    expect(nameParts(entry("summer.notes.JPG"))).toEqual(["summer.notes", ".JPG"]);
+    expect(nameParts(entry(".gitignore"))).toEqual([".gitignore", ""]);
+    expect(nameParts(entry("v1.2", 0, 0, "folder"))).toEqual(["v1.2", ""]);
+    expect(nameParts(entry("notes.a very long label"))).toEqual(["notes.a very long label", ""]);
+  });
   it("navigates all the way to the instance root without a double slash", () => {
     expect(inside("/", "Work Space")).toBe("/Work Space");
     expect(parentOf("/Work Space")).toBe("/");

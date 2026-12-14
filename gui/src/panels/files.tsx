@@ -4,19 +4,22 @@ import {
 } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { DragEvent, KeyboardEvent, MouseEvent } from "react";
+import type { IDockviewPanelProps } from "dockview-react";
 import { clipboardSource, copyFiles, sourceOf, stage, transfer, type Operation, type Progress, type Staged } from "../actions/files";
 import { startInstance } from "../actions/instances";
 import { bridge, errorText, type Stream } from "../api/client";
 import { copyText, host, mac, pathOf } from "../api/host";
+import { findPanel } from "../dock/dock";
+import { openFilePreview } from "../dock/open";
 import { Previews } from "../lib/filePreviews";
-import { basename, breadcrumbs, inside, listed, parentOf, selectFiles, typeLabel, type Directory, type FileEntry, type FileTarget, type SortBy } from "../lib/files";
+import { basename, breadcrumbs, compactFiles, inside, listed, nameParts, parentOf, selectFiles, typeLabel, type Directory, type FileEntry, type FileTarget, type SortBy } from "../lib/files";
 import { bytes, isRunning, isStopped, parseRef, refKey, STATUS } from "../lib/instance";
 import { useData, useInstance } from "../store/data";
 import { notify, useActiveKey, useUI } from "../store/ui";
 import { Button, cx, Dot, Empty, IconButton, Input, Spinner } from "../ui/basic";
 import { hasFiles } from "../ui/dnd";
 import { Loading, openMenu, prompt, type MenuItem } from "../ui/overlay";
-import { FilePreview, Thumbnail } from "./filePreview";
+import { FilePreview, MainPreview, Thumbnail } from "./filePreview";
 import { trackDrag } from "./fileDrag";
 
 const modifier = mac ? "⌘" : "Ctrl+";
@@ -24,25 +27,37 @@ const dates = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyl
 const sorts: [SortBy, string][] = [["name", "Name"], ["size", "Size"], ["time", "Modified"]];
 type Job = { text: string; stream?: Stream };
 
-export function FilesPanel() {
+export function FilesPanel({ api }: IDockviewPanelProps) {
   const active = useActiveKey();
   const gen = useData((s) => s.conn?.gen);
   const ref = useMemo(() => active ? parseRef(active) : undefined, [active]);
   const instance = useInstance(ref);
   const containerId = instance?.containerId;
   const target = useMemo(() => ref && gen !== undefined ? { ...ref, gen, containerId } : undefined, [ref, gen, containerId]);
-  const [list, setList] = useState(false);
-  if (!instance || !target) return <Empty icon={<FolderOpen size={22} />} title="No active instance">Select an instance in the explorer to browse its files.</Empty>;
-  if (!isRunning(instance)) return (
-    <Empty icon={<FolderOpen size={22} />} title={active + " is " + STATUS[instance.status].word}
-      actions={isStopped(instance) && <Button icon={<Play size={14} />} onClick={() => void startInstance(target)}>Start instance</Button>}>
-      Files are available when the instance is running.
-    </Empty>
+  const [compact, setCompact] = useState(() => compactFiles(api.width));
+  useLayoutEffect(() => {
+    const resize = ({ width }: { width: number }) => { if (width) setCompact(compactFiles(width)); };
+    resize(api);
+    const listener = api.onDidDimensionsChange(resize);
+    return () => listener.dispose();
+  }, [api]);
+  // Keep the user's choice when moving between a sidebar and the main area.
+  const [views, setViews] = useState({ narrow: true, wide: false });
+  const mode = compact ? "narrow" : "wide";
+  useEffect(() => api.setTitle(compact ? "Files" : "File browser"), [api, compact]);
+  if (!instance || !target || !isRunning(instance)) return (
+    <div className="files">
+      <Empty icon={<FolderOpen size={22} />} title={instance ? active + " is " + STATUS[instance.status].word : "No active instance"}
+        actions={target && isStopped(instance) && <Button icon={<Play size={14} />} onClick={() => void startInstance(target)}>Start instance</Button>}>
+        {instance ? "Files are available when the instance is running." : "Select an instance in the explorer to browse its files."}
+      </Empty>
+    </div>
   );
-  return <Browser key={[gen, active, instance.containerId].join("|")} target={target} list={list} setList={setList} />;
+  return <Browser key={[gen, active, instance.containerId].join("|")} target={target} compact={compact}
+    list={views[mode]} setList={(list) => setViews({ ...views, [mode]: list })} />;
 }
 
-function Browser({ target, list, setList }: { target: FileTarget; list: boolean; setList: (list: boolean) => void }) {
+function Browser({ target, compact, list, setList }: { target: FileTarget; compact: boolean; list: boolean; setList: (list: boolean) => void }) {
   const panel = useRef<HTMLDivElement>(null);
   const active = useUI((s) => s.activePanel === "files");
   const body = useRef<HTMLDivElement>(null);
@@ -72,7 +87,8 @@ function Browser({ target, list, setList }: { target: FileTarget; list: boolean;
   const ready = useRef<{ selection: Staged; folder: Directory; expires: number }>(undefined);
   const dir = folder?.dir ?? "";
   const entries = useMemo(() => listed(folder?.entries ?? [], filter, hidden, sort, desc), [folder, filter, hidden, sort, desc]);
-  const shown = preview ? entries.find((f) => f.name === preview) : undefined;
+  const shown = preview ? folder?.entries.find((f) => f.name === preview) : undefined;
+  const inline = !!shown && !compact;
   const previews = useMemo(() => new Previews(target, dir), [target, folder]);
   const markedNames = useMemo(() => new Set(selected), [selected]);
   const chosen = useMemo(() => {
@@ -120,8 +136,12 @@ function Browser({ target, list, setList }: { target: FileTarget; list: boolean;
   }, []);
 
   useLayoutEffect(() => {
-    if (!shown && body.current) body.current.scrollTop = scroll.current;
-  }, [!!shown]);
+    if (!inline && body.current) body.current.scrollTop = scroll.current;
+  }, [inline]);
+
+  useLayoutEffect(() => {
+    body.current?.querySelector(".file-item.is-selected")?.scrollIntoView({ block: "nearest" });
+  }, [list, compact, preview]);
 
   useEffect(() => {
     const el = panel.current;
@@ -134,13 +154,19 @@ function Browser({ target, list, setList }: { target: FileTarget; list: boolean;
 
   useLayoutEffect(() => {
     const address = panel.current?.querySelector(".file-address.row");
-    if (address) address.scrollLeft = address.scrollWidth;
+    if (!address) return;
+    const observer = new ResizeObserver(() => { address.scrollLeft = address.scrollWidth; });
+    observer.observe(address);
+    return () => observer.disconnect();
   }, [dir, editing]);
 
   function pick(file: FileEntry, e?: { shiftKey: boolean; ctrlKey: boolean; metaKey: boolean }) {
     setSelected(selectFiles(entries, selected, file.name, anchor.current, !!e?.shiftKey, !!(e?.ctrlKey || e?.metaKey)));
     if (!e?.shiftKey) anchor.current = file.name;
     setCursor(file.name);
+    if (compact && shown && file.kind === "file" && !e?.shiftKey && !e?.ctrlKey && !e?.metaKey && findPanel("filePreview", {})?.api.isVisible) {
+      setPreview(file.name);
+    }
     focus();
   }
 
@@ -149,6 +175,7 @@ function Browser({ target, list, setList }: { target: FileTarget; list: boolean;
     else {
       if (body.current) scroll.current = body.current.scrollTop;
       pick(file);
+      if (compact && shown) openFilePreview();
       setPreview(file.name);
     }
   }
@@ -303,21 +330,38 @@ function Browser({ target, list, setList }: { target: FileTarget; list: boolean;
   function stepPreview(delta: number) {
     const files = entries.filter((f) => f.kind === "file");
     const next = files[files.findIndex((f) => f.name === preview) + delta];
-    if (next) open(next);
+    if (!next) return;
+    setSelected([next.name]);
+    setCursor(next.name);
+    anchor.current = next.name;
+    setPreview(next.name);
+  }
+
+  function closePreview() {
+    setPreview("");
+    // Removing the preview activates its previous tab. Return the keyboard
+    // to the browser after that change, even when a terminal was behind it.
+    requestAnimationFrame(() => {
+      if (!panel.current) return;
+      if (compact) findPanel("files", {})?.api.setActive();
+      focus();
+    });
   }
 
   function key(e: KeyboardEvent) {
     const main = mac ? e.metaKey : e.ctrlKey;
     const k = e.key.toLowerCase();
+    const el = e.target as HTMLElement;
+    const reading = el.closest(".file-reader");
     if (k === "f5" || (main && k === "r")) void visit(dir);
-    else if (main && k === "l") setEditing(true);
-    else if ((e.target as HTMLElement).closest("input, video, audio")) return;
+    else if (main && k === "l") { focus(); setEditing(true); }
+    else if (el.closest("input, video, audio")) return;
     else if (main && k === "c") {
-      if (panel.current?.ownerDocument.getSelection()?.toString()) return;
-      copy(chosen);
+      if (el.ownerDocument.getSelection()?.toString()) return;
+      copy(reading && shown ? [shown] : chosen);
     } else if (main && k === "v") void paste(dir);
-    else if (shown) {
-      if (k === "escape" || k === " " || k === "backspace") setPreview("");
+    else if (inline || reading) {
+      if (k === "escape" || k === " " || k === "backspace") closePreview();
       else if (k === "arrowright") stepPreview(1);
       else if (k === "arrowleft") stepPreview(-1);
       else return;
@@ -327,6 +371,7 @@ function Browser({ target, list, setList }: { target: FileTarget; list: boolean;
     else if (k === "backspace" || (e.altKey && k === "arrowup")) void visit(parentOf(dir));
     else if (e.altKey && k === "arrowleft" && back.length) void visit(back.at(-1)!, "back");
     else if (e.altKey && k === "arrowright" && forward.length) void visit(forward.at(-1)!, "forward");
+    else if (k === "escape" && shown && !filter && chosen.length <= 1) closePreview();
     else if (k === "escape") { setSelected([]); setFilter(""); }
     else if (k === "enter" || k === " ") {
       if ((e.target as HTMLElement).closest("button")) return;
@@ -346,23 +391,48 @@ function Browser({ target, list, setList }: { target: FileTarget; list: boolean;
     e.stopPropagation();
   }
 
-  if (!folder) return loading ? <Loading what="Opening workspace…" /> : (
-    <Empty title="Could not open the workspace" actions={<Button onClick={() => void visit("")}>Try again</Button>}>{problem}</Empty>
+  if (!folder) return (
+    <div className="files">
+      {loading ? <Loading what="Opening workspace…" /> :
+        <Empty title="Could not open the workspace" actions={<Button onClick={() => void visit("")}>Try again</Button>}>{problem}</Empty>}
+    </div>
   );
   const parent = parentOf(dir);
+  const parts = breadcrumbs(dir);
+  const collapsed = compact && parts.length > 3;
   const selectedSize = chosen.reduce((sum, f) => sum + (f.kind === "file" ? f.size : 0), 0);
   const crumb = (path: string, name: string) => (
     <button key={path} type="button" {...dropTarget(path)} className={cx("file-crumb", path === dir && "is-current", over === path && "is-over")}
-      data-tip={path} onClick={(e) => { e.stopPropagation(); setPreview(""); void visit(path); }}>
+      data-tip={path} onClick={(e) => {
+        e.stopPropagation();
+        if (path === dir && !inline) setEditing(true);
+        else { setPreview(""); void visit(path); }
+      }}>
       {name}
     </button>
   );
+  const reader = shown && (
+    <div className="file-reader" tabIndex={0} aria-label="File preview">
+      <div className="file-tools row">
+        <IconButton tip="Previous file" onClick={() => stepPreview(-1)}><ChevronLeft size={15} /></IconButton>
+        <IconButton tip="Next file" onClick={() => stepPreview(1)}><ChevronRight size={15} /></IconButton>
+        <strong className="grow truncate" data-tip={inside(dir, shown.name)}>{shown.name}</strong>
+        {compact && <span className="muted">{bytes(shown.size)}</span>}
+        <IconButton tip="Download…" disabled={!!job} onClick={() => void download([shown])}><Download size={15} /></IconButton>
+        <IconButton tip="Close preview" onClick={closePreview}><X size={15} /></IconButton>
+      </div>
+      <div className="file-content" onContextMenu={(e) => openMenu(e, menu([shown]))}>
+        <FilePreview key={shown.name} file={shown} previews={previews} />
+      </div>
+    </div>
+  );
   return (
-    <div ref={panel} className="files" tabIndex={0} aria-label="File browser" onKeyDown={key}
+    <div ref={panel} className={cx("files", compact && "is-compact")} tabIndex={0} aria-label="File browser" onKeyDown={key}
       onCopy={(e) => {
-        if ((e.target as HTMLElement).closest("input, pre") || panel.current?.ownerDocument.getSelection()?.toString()) return;
+        const el = e.target as HTMLElement;
+        if (el.closest("input, pre") || el.ownerDocument.getSelection()?.toString()) return;
         e.preventDefault();
-        copy(chosen);
+        copy(el.closest(".file-reader") && shown ? [shown] : chosen);
       }}
       onPaste={(e) => {
         if ((e.target as HTMLElement).closest("input")) return;
@@ -370,8 +440,8 @@ function Browser({ target, list, setList }: { target: FileTarget; list: boolean;
         void paste(dir);
       }}>
       <header className="file-nav row">
-        <IconButton tip="Back" disabled={!shown && !back.length} onClick={() => shown ? setPreview("") : void visit(back.at(-1)!, "back")}><ArrowLeft size={16} /></IconButton>
-        <IconButton className="file-forward" tip="Forward" disabled={!!shown || !forward.length} onClick={() => void visit(forward.at(-1)!, "forward")}><ArrowRight size={16} /></IconButton>
+        <IconButton tip="Back" disabled={!inline && !back.length} onClick={() => inline ? setPreview("") : void visit(back.at(-1)!, "back")}><ArrowLeft size={16} /></IconButton>
+        <IconButton className="file-forward" tip="Forward" disabled={inline || !forward.length} onClick={() => void visit(forward.at(-1)!, "forward")}><ArrowRight size={16} /></IconButton>
         <IconButton tip="Parent folder" {...dropTarget(parent)} active={over === parent} disabled={parent === dir} onClick={() => void visit(parent)}><ArrowUp size={16} /></IconButton>
         <IconButton className="file-home" tip={"Workspace · " + folder.workspace} {...dropTarget(folder.workspace)} active={over === folder.workspace} onClick={() => { setPreview(""); void visit(folder.workspace); }}><House size={15} /></IconButton>
         {editing ? (
@@ -386,35 +456,27 @@ function Browser({ target, list, setList }: { target: FileTarget; list: boolean;
             }} />
         ) : (
           <div className="file-address row" data-tip={"Edit path · " + modifier + "L"} onClick={() => setEditing(true)}>
-            {breadcrumbs(dir).map(({ path, name }) => <span key={path}>{path !== "/" && <ChevronRight size={12} />}{crumb(path, name)}</span>)}
+            {collapsed && <IconButton size="sm" tip="Parent folders" onClick={(e) => {
+              e.stopPropagation();
+              openMenu(e.currentTarget, parts.slice(0, -2).reverse().map(({ name, path }) => ({ label: name, run: () => void visit(path) })));
+            }}><Ellipsis size={14} /></IconButton>}
+            {(collapsed ? parts.slice(-2) : parts).map(({ path, name }) => <span key={path}>{path !== "/" && <ChevronRight size={12} />}{crumb(path, name)}</span>)}
           </div>
         )}
-        <IconButton tip="Refresh (F5)" busy={loading} disabled={loading} onClick={() => void visit(dir)}><RefreshCw size={14} /></IconButton>
+        <IconButton className="file-refresh" tip="Refresh (F5)" busy={loading} disabled={loading} onClick={() => void visit(dir)}><RefreshCw size={14} /></IconButton>
         <div className="file-views row">
-          <IconButton tip="Grid view" active={!list} aria-pressed={!list} onClick={() => { setPreview(""); setList(false); }}><LayoutGrid size={15} /></IconButton>
-          <IconButton tip="List view" active={list} aria-pressed={list} onClick={() => { setPreview(""); setList(true); }}><List size={16} /></IconButton>
+          <IconButton tip="Grid view" active={!list} aria-pressed={!list} onClick={() => { if (inline) setPreview(""); setList(false); }}><LayoutGrid size={15} /></IconButton>
+          <IconButton tip="List view" active={list} aria-pressed={list} onClick={() => { if (inline) setPreview(""); setList(true); }}><List size={16} /></IconButton>
         </div>
       </header>
       {problem && <div className="file-error row"><span className="grow">{problem}</span><IconButton tip="Dismiss" onClick={() => setProblem("")}><X size={14} /></IconButton></div>}
-      {shown ? (
-        <>
-          <div className="file-tools row">
-            <IconButton tip="Previous file" onClick={() => stepPreview(-1)}><ChevronLeft size={15} /></IconButton>
-            <IconButton tip="Next file" onClick={() => stepPreview(1)}><ChevronRight size={15} /></IconButton>
-            <strong className="grow truncate" data-tip={shown.name}>{shown.name}</strong>
-            <IconButton tip="Download…" disabled={!!job} onClick={() => void download([shown])}><Download size={15} /></IconButton>
-            <IconButton tip="Close preview" onClick={() => { setPreview(""); focus(); }}><X size={15} /></IconButton>
-          </div>
-          <div className="file-content" onContextMenu={(e) => contextMenu(e, shown)}>
-            <FilePreview key={shown.name} file={shown} previews={previews} />
-          </div>
-        </>
-      ) : (
+      {reader && (compact ? <MainPreview onClose={() => setPreview("")}>{reader}</MainPreview> : reader)}
+      {!inline && (
         <>
           <div className="file-tools file-actions row">
             <Button size="sm" variant="soft" aria-label="Upload" tip="Upload files…" icon={<Upload size={14} />} disabled={!!job} onClick={() => void upload()}>Upload</Button>
             <Button size="sm" className="file-wide" variant="ghost" aria-label="Download" tip="Download…" icon={<Download size={14} />} disabled={!chosen.length || !!job} onClick={() => void download(chosen)}>Download</Button>
-            <IconButton className="file-wide" tip="New folder…" onClick={() => void newFolder()}><FolderPlus size={15} /></IconButton>
+            <IconButton className="file-new" tip="New folder…" onClick={() => void newFolder()}><FolderPlus size={15} /></IconButton>
             <i />
             <IconButton className="file-clipboard" tip={"Copy · " + modifier + "C"} disabled={!!preparing || !chosen.length} onClick={() => copy(chosen)}><Copy size={14} /></IconButton>
             <IconButton className="file-clipboard" tip={"Paste · " + modifier + "V"} disabled={!!job} onClick={() => void paste(dir)}><ClipboardPaste size={15} /></IconButton>
@@ -454,6 +516,7 @@ function Browser({ target, list, setList }: { target: FileTarget; list: boolean;
                 const path = inside(dir, file.name);
                 const marked = markedNames.has(file.name);
                 const date = dates.format(file.time * 1000);
+                const [stem, suffix] = nameParts(file);
                 return (
                   <div key={file.name} role="option" aria-selected={marked} aria-label={file.name} draggable={file.kind !== "other"}
                     className={cx("file-item", marked && "is-selected", file.name.startsWith(".") && "is-hidden", over === path && "is-over")}
@@ -463,7 +526,7 @@ function Browser({ target, list, setList }: { target: FileTarget; list: boolean;
                     onDoubleClick={() => open(file)} onContextMenu={(e) => contextMenu(e, file)}>
                     <div className="file-main">
                       <Thumbnail file={file} list={list} previews={previews} />
-                      <span className="file-name" dir="auto">{file.name}</span>
+                      <span className="file-name" dir="auto">{list ? <span className="truncate">{stem}</span> : <>{stem}<wbr /></>}{suffix}</span>
                     </div>
                     {list && <><span className="file-size">{file.kind === "file" ? bytes(file.size) : "—"}</span><span className="file-time">{date}</span></>}
                     {marked && chosen.length > 1 && <Check className="file-check" size={13} />}
@@ -475,12 +538,12 @@ function Browser({ target, list, setList }: { target: FileTarget; list: boolean;
         </>
       )}
       <footer className="file-status row">
-        <Dot tone="success" /><span className="truncate" data-tip={refKey(target)}>{refKey(target)}</span>
+        <Dot tone="success" /><span className="truncate file-instance" data-tip={refKey(target)}><span>{target.fleet}/</span>{target.instance}</span>
         <div className="spacer" />
         {status ? (
-          <><Spinner size={12} /><span role="status">{status.text}</span>{status.stream && <IconButton tip="Cancel transfer" size="sm" onClick={() => status.stream?.cancel()}><X size={13} /></IconButton>}</>
+          <><Spinner size={12} /><span role="status" className="truncate" data-tip={status.text}>{status.text}</span>{status.stream && <IconButton tip="Cancel transfer" size="sm" onClick={() => status.stream?.cancel()}><X size={13} /></IconButton>}</>
         ) : (
-          <span>{chosen.length ? chosen.length + " selected" + (selectedSize ? " · " + bytes(selectedSize) : "") : entries.length + (entries.length === 1 ? " item" : " items")}</span>
+          <span>{chosen.length ? <>{chosen.length} selected{selectedSize > 0 && <span className="file-total"> · {bytes(selectedSize)}</span>}</> : entries.length + (entries.length === 1 ? " item" : " items")}</span>
         )}
       </footer>
     </div>

@@ -1,7 +1,12 @@
 import { Archive, ArrowUpRight, File, FileAudio, FileCode2, FileImage, FileSpreadsheet, FileText, FileType, FileVideo, Folder, Play } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { create } from "zustand";
+import { dockApi, findPanel, requestClose } from "../dock/dock";
+import { openFilePreview } from "../dock/open";
 import { formatOf, type FileEntry, typeLabel } from "../lib/files";
 import { type Preview, type Previews, readLimit } from "../lib/filePreviews";
+import { useUI } from "../store/ui";
 import { cx, Empty, Spinner } from "../ui/basic";
 
 function FileIcon({ file }: { file: FileEntry }) {
@@ -68,7 +73,45 @@ export function Thumbnail({ file, previews, list }: { file: FileEntry; previews:
   );
 }
 
-/** Space or double-click shows a larger preview in the same panel. */
+// Only the mount point crosses between panels. The browser owns the preview,
+// selection, transfer jobs and keyboard handling, including across pop-outs.
+const usePreviewSlot = create<{ attach?: (node: HTMLDivElement | null) => void }>(() => ({}));
+
+export function FilePreviewPanel() {
+  const attach = usePreviewSlot((s) => s.attach);
+  useEffect(() => {
+    // A saved layout can restore the tab, but never a previous file.
+    if (!attach) void requestClose("filePreview");
+  }, [attach]);
+  return <div className="files" ref={attach} />;
+}
+
+export function MainPreview({ children, onClose }: { children: ReactNode; onClose: () => void }) {
+  const [node, attach] = useState<HTMLDivElement | null>(null);
+  const active = useUI((s) => s.activePanel === "filePreview");
+  useLayoutEffect(() => {
+    usePreviewSlot.setState({ attach });
+    const panel = openFilePreview();
+    const removed = dockApi()?.onDidRemovePanel((p) => { if (p === panel) onClose(); });
+    return () => {
+      removed?.dispose();
+      usePreviewSlot.setState({ attach: undefined });
+      if (panel && panel === findPanel("filePreview", {})) {
+        // Navigating in the sidebar can close the reader. Keep typing in
+        // the browser instead of handing the keyboard to the tab behind it.
+        const active = dockApi()?.activePanel;
+        void requestClose(panel.id);
+        if (active?.id === "files" && active.api.isVisible) active.api.setActive();
+      }
+    };
+  }, []);
+  useLayoutEffect(() => {
+    if (active && node && !node.contains(node.ownerDocument.activeElement)) node.querySelector<HTMLElement>(".file-reader")?.focus();
+  }, [node, active]);
+  return node && createPortal(children, node);
+}
+
+/** Space or double-click shows a larger preview. */
 export function FilePreview({ file, previews }: { file: FileEntry; previews: Previews }) {
   const [sample, setSample] = useState<Preview | null>();
   useEffect(() => previews.load(file, true, (preview) => setSample(preview ?? null)), [file, previews]);

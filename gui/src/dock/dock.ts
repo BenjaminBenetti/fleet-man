@@ -1,6 +1,7 @@
 // Opening, finding and arranging dock panels.
 import type { DockviewApi, DockviewGroupPanel, IDockviewPanel } from "dockview-react";
 import type { Ref } from "../lib/instance";
+import { compactFiles } from "../lib/files";
 import type { ResolveWorkflowQuestionReply } from "../api/proto.gen";
 import { data } from "../store/data";
 import { notify, renameTab, setPrefs, ui, type SavedLayout } from "../store/ui";
@@ -11,6 +12,7 @@ export interface PanelParams {
   dashboard: Record<string, never>;
   inspector: Record<string, never>;
   files: Record<string, never>;
+  filePreview: Record<string, never>;
   /** `tab` is the tab to show, again each time `at` changes. */
   activity: { tab?: ActivityTab; at?: number };
   ports: Record<string, never>;
@@ -69,7 +71,7 @@ export function setDockApi(a: DockviewApi): void {
  * the grid would share the space out between all of them. */
 function keepSides(a: DockviewApi): void {
   const width = new Map<string, number>();
-  const sides = () => a.groups.filter((g) => g.api.location.type === "grid" && !!g.panels[0] && ["left", "right"].includes(sideOf(kindOf(g.panels[0]), g.panels[0].params) ?? ""));
+  const sides = () => a.groups.filter((g) => g.api.location.type === "grid" && ["left", "right"].includes(groupSide(g) ?? ""));
   const remember = (only?: DockviewGroupPanel) => sides().forEach((g) => (!only || g === only) && g.api.width > 0 && width.set(g.id, g.api.width));
   const restore = () => {
     if (!a.groups.some((g) => g.api.location.type === "grid" && !isSidebar(g))) return;
@@ -99,10 +101,17 @@ let rememberSides = (_only?: DockviewGroupPanel): void => undefined;
 
 export const kindOf = (p: IDockviewPanel | { id: string }): PanelKind => p.id.split("|", 1)[0] as PanelKind;
 
+/** A compact browser can take the place of Explorer, even after its tab closes. */
+function groupSide(g: DockviewGroupPanel): Side | undefined {
+  const first = g.panels[0];
+  if (!first) return;
+  if (first.id === "files" && compactFiles(g.api.width)) return "left";
+  return sideOf(kindOf(first), first.params);
+}
+
 /** A group that a side panel started: it stays one with other tabs added. */
 function isSidebar(g: DockviewGroupPanel): boolean {
-  const first = g.panels[0];
-  return !!first && !!sideOf(kindOf(first), first.params);
+  return !!groupSide(g);
 }
 
 /** The sidebar that another panel of its side joins. Nothing covers the explorer. */
@@ -160,11 +169,13 @@ export interface OpenOptions {
   size?: { width?: number; height?: number };
 }
 
-function mainGroup(): DockviewGroupPanel | undefined {
+function mainGroup(browser?: DockviewGroupPanel): DockviewGroupPanel | undefined {
   if (!api) return undefined;
+  // Never put a preview on top of the browser, even in a custom layout.
+  const eligible = (g: DockviewGroupPanel) => isMain(g) && (!browser || (g !== browser && g.api.location.type === "grid"));
   const active = api.activeGroup;
-  if (active && isMain(active)) return active;
-  const groups = api.groups.filter(isMain);
+  if (active && eligible(active)) return active;
+  const groups = api.groups.filter(eligible);
   return groups.find((g) => g.id === lastMain) ?? groups.find((g) => g.api.location.type === "grid") ?? groups[0];
 }
 
@@ -212,6 +223,7 @@ export function openPanel<K extends PanelKind>(kind: K, params: PanelParams[K], 
   const side = asked ? undefined : sideOf(kind, params);
   const joined = side && kind !== "explorer" ? sidebar(side) : undefined;
   let position: Parameters<DockviewApi["addPanel"]>[0]["position"];
+  let preserve: { group: DockviewGroupPanel; width: number } | undefined;
   if (asked) {
     position = { referenceGroup: asked, direction: opts.direction ?? "within" };
   } else if (joined) {
@@ -221,9 +233,15 @@ export function openPanel<K extends PanelKind>(kind: K, params: PanelParams[K], 
   } else if (side) {
     position = { direction: side };
   } else {
-    const g = mainGroup();
+    const browser = kind === "filePreview" ? api.getPanel("files")?.group : undefined;
+    const g = mainGroup(browser);
     if (g) position = { referenceGroup: g, direction: "within" };
-    else if (api.getPanel("explorer")) position = { referencePanel: "explorer", direction: "right" };
+    else if (browser?.api.location.type === "grid") {
+      // The first main tab makes the grid share the window out equally.
+      // Restore the sidebar immediately so it stays in compact mode.
+      preserve = { group: browser, width: browser.api.width };
+      position = { referenceGroup: browser, direction: "right" };
+    } else if (api.getPanel("explorer")) position = { referencePanel: "explorer", direction: "right" };
   }
   const panel = api.addPanel({
     id,
@@ -237,6 +255,10 @@ export function openPanel<K extends PanelKind>(kind: K, params: PanelParams[K], 
     inactive: opts.inactive,
     ...(opts.floating ? { floating: { width: 720, height: 460 } } : { position }),
   } as Parameters<DockviewApi["addPanel"]>[0]);
+  if (preserve) {
+    preserve.group.api.setSize({ width: preserve.width });
+    rememberSides(preserve.group);
+  }
   if (side && !joined && !opts.floating && position && "direction" in position) {
     panel.group.api.setSize(opts.size ?? SIZE[kind] ?? {});
     // Making room for it changed the others, which are put back.

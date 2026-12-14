@@ -12,6 +12,7 @@ import { WorkflowPanel } from "../panels/workflow";
 import { PluginPanel } from "../plugin/panel";
 import { EditorPanel } from "../panels/editor";
 import { FilesPanel } from "../panels/files";
+import { FilePreviewPanel } from "../panels/filePreview";
 
 /** Every kind of dock panel. */
 export const PANELS: Record<PanelKind, ComponentType<never>> = {
@@ -19,6 +20,7 @@ export const PANELS: Record<PanelKind, ComponentType<never>> = {
   dashboard: DashboardPanel,
   inspector: InspectorPanel,
   files: FilesPanel,
+  filePreview: FilePreviewPanel,
   activity: ActivityPanel as ComponentType<never>,
   ports: PortsPanel,
   armada: ArmadaPanel,

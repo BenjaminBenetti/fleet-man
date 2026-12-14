@@ -2,6 +2,9 @@ import type { Ref } from "./instance";
 
 export type FileTarget = Ref & { gen: number; containerId?: string };
 
+/** Compact browsers leave room for a preview in the main area. */
+export const compactFiles = (width: number) => width > 0 && width <= 445;
+
 export interface FileEntry {
   name: string;
   kind: "folder" | "file" | "other";
@@ -55,6 +58,14 @@ export function selectFiles(entries: FileEntry[], selected: string[], name: stri
 }
 
 export const extension = (name: string) => name.includes(".") ? name.split(".").at(-1)!.toLowerCase() : "";
+
+/** Keep short extensions visible when a narrow row has to ellipsize the name. */
+export function nameParts(file: FileEntry): [string, string] {
+  const { name } = file;
+  const dot = name.lastIndexOf(".");
+  if (file.kind !== "file" || dot <= 0 || !/^\.[a-z0-9]{1,8}$/i.test(name.slice(dot))) return [name, ""];
+  return [name.slice(0, dot), name.slice(dot)];
+}
 
 const formats = {
   image: "png apng jpg jpeg jpe jfif gif bmp ico svg webp avif tiff tif heic heif psd tga jp2",
