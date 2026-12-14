@@ -1,10 +1,11 @@
 // Context menus, and the keys that run the same actions (the TUI's).
 import { editItem, itemKey } from "./automation";
-import { ClipboardCopy, Code2, Copy, ExternalLink, FileText, FolderInput, Globe, GitPullRequest, Hammer, Network, Palette, Pencil, Play, Plus, Rocket, Settings2, Square, SquareTerminal, Tag, Terminal, Trash2, Zap, Crosshair, Columns2, AppWindow, Upload } from "lucide-react";
+import { ClipboardCopy, Code2, Copy, ExternalLink, FileText, FolderInput, FolderOpen, Globe, GitPullRequest, Hammer, Network, Palette, Pencil, Play, Plus, Rocket, Settings2, Square, SquareTerminal, Tag, Terminal, Trash2, Zap, Crosshair, Columns2, AppWindow, Upload } from "lucide-react";
 import type { KeyboardEvent } from "react";
 import { copyText, host } from "../api/host";
 import type { Fleet } from "../api/proto.gen";
-import { openAutomation, openFleet, openWorkflow } from "../dock/open";
+import { openAutomation, openFiles, openFleet, openWorkflow } from "../dock/open";
+import { makeActive } from "../dock/active";
 import { INSTANCE_COLORS, STATUS, colorVar, displayName, isBusy, isRunning, isStopped, parseRef, prTag, refKey, type Ref } from "../lib/instance";
 import { groupLabel, type SessionGroup } from "../lib/sessions";
 import { currentInstance, data, instanceIn } from "../store/data";
@@ -72,6 +73,7 @@ export function instanceMenu(r: Ref, refs = targetsOf(r)): MenuItem[] {
     { label: "VS Code", icon: <Code2 size={14} />, hint: "c", ...off("The instance is not running"), run: () => void openEditor(r) },
     { label: "VS Code (desktop)", icon: <ExternalLink size={14} />, run: () => void openDesktopEditor(r) },
     { label: "Browser", icon: <Globe size={14} />, hint: "b", ...off("The instance is not running"), run: () => void openBrowser(r) },
+    { label: "File browser", icon: <FolderOpen size={14} />, ...off("The instance is not running"), run: () => { makeActive(r); openFiles(); } },
     { label: "Port forwards…", icon: <Network size={14} />, hint: "p", ...off("The instance is not running"), run: () => portForward(r) },
     { label: "Plain shell", icon: <Terminal size={14} />, ...off("The instance is not running"), run: () => plainShell(r) },
     { label: "External terminal", icon: <ExternalLink size={14} />, hint: "o", run: () => void openTerminal(r) },

@@ -87,6 +87,7 @@ export function windowKey(e: KeyboardEvent): void {
   const target = e.target as HTMLElement | null;
   // Terminals ask first (below); dialogs keep their keys.
   if (target?.closest?.(".term")) return;
+  if (e.key === "F5" && target?.closest?.(".files")) return;
   if (hasDialog() || ui().palette) return;
   if (shortcut(e)) {
     e.preventDefault();

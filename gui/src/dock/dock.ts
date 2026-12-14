@@ -10,6 +10,7 @@ export interface PanelParams {
   explorer: Record<string, never>;
   dashboard: Record<string, never>;
   inspector: Record<string, never>;
+  files: Record<string, never>;
   /** `tab` is the tab to show, again each time `at` changes. */
   activity: { tab?: ActivityTab; at?: number };
   ports: Record<string, never>;

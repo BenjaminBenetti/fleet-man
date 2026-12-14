@@ -1,0 +1,64 @@
+import { beforeEach, expect, it, vi } from "vitest";
+import { clipboardSource, copyFiles, sourceOf, stage, transfer } from "./files";
+
+const { stream, host } = vi.hoisted(() => ({
+  stream: vi.fn(),
+  host: { fileStage: vi.fn(), copyFiles: vi.fn(), discardStage: vi.fn(), clipboardFiles: vi.fn() },
+}));
+vi.mock("../api/client", () => ({ bridge: () => ({ stream }) }));
+vi.mock("../api/host", () => ({ host }));
+
+const target = { fleet: "alpha", instance: "one", gen: 2, containerId: "c" };
+const files = ["/workspace/report.txt", "/workspace/notes"];
+const local = ["/private/report.txt", "/private/notes"];
+beforeEach(() => {
+  vi.resetAllMocks();
+  host.fileStage.mockResolvedValue("/private");
+  host.copyFiles.mockResolvedValue(true);
+  stream.mockImplementation((_method, _params, { event }) => ({
+    done: Promise.resolve().then(() => { local.forEach(event); }),
+  }));
+});
+
+it("reports the actual destinations and progress of a multi-file transfer", async () => {
+  const progress = vi.fn();
+  expect(await transfer(target, "download", "/private", files, progress)).toEqual(local);
+  expect(stream).toHaveBeenCalledExactlyOnceWith("files.copy", { ...target, dir: "/private", op: "download", paths: files }, expect.anything());
+  expect(progress.mock.calls.map(([n]) => n)).toEqual([0, 1, 2]);
+});
+
+it("copies directly only when both the native list and the original instance still match", async () => {
+  expect(await copyFiles(target, files, vi.fn())).toBe(true);
+  expect(host.copyFiles).toHaveBeenCalledExactlyOnceWith(local);
+  expect(sourceOf(target, local)).toEqual({ op: "copy", paths: files });
+  for (const change of [{ gen: 3 }, { fleet: "other" }, { instance: "two" }, { containerId: "new" }]) {
+    expect(sourceOf({ ...target, ...change }, local)).toEqual({ op: "upload", paths: local });
+  }
+  expect(sourceOf(target, [local[0]!])).toEqual({ op: "upload", paths: [local[0]] });
+  expect(sourceOf(target, [])).toEqual({ op: "upload", paths: [] });
+});
+
+it("can already paste in the instance during staging and honors a later clipboard change", async () => {
+  let finish!: () => void;
+  const pending = new Promise<void>((resolve) => { finish = resolve; });
+  stream.mockImplementationOnce((_method, _params, { event }) => ({ done: pending.then(() => local.forEach(event)) }));
+  host.clipboardFiles.mockResolvedValueOnce({ paths: [], pending: "/private" });
+  host.copyFiles.mockResolvedValueOnce(false);
+  const copying = copyFiles(target, files, vi.fn());
+  await Promise.resolve();
+  expect(await clipboardSource(target)).toEqual({ op: "copy", paths: files });
+  finish();
+  expect(await copying).toBe(false);
+  expect(host.discardStage).toHaveBeenCalledExactlyOnceWith("/private");
+  host.clipboardFiles.mockResolvedValueOnce({ paths: ["/home/me/new"] });
+  expect(await clipboardSource(target)).toEqual({ op: "upload", paths: ["/home/me/new"] });
+});
+
+it("cleans up partial and failed transfers without publishing a partial clipboard", async () => {
+  stream.mockImplementationOnce((_method, _params, { event }) => ({ done: Promise.resolve().then(() => event(local[0])) }));
+  expect(await copyFiles(target, files, vi.fn())).toBe(false);
+  expect(host.copyFiles).not.toHaveBeenCalled();
+  stream.mockImplementationOnce(() => ({ done: Promise.reject(new Error("failed")) }));
+  await expect(stage(target, files, vi.fn())).rejects.toThrow("failed");
+  expect(host.discardStage).toHaveBeenCalledTimes(2);
+});

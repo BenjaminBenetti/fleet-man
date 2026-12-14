@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from "vitest";
-import { openQuestion } from "./open";
+import { openFiles, openQuestion } from "./open";
 
 const { rpc, panel, daemon } = vi.hoisted(() => ({ rpc: vi.fn(), panel: vi.fn(), daemon: { gen: 1 } }));
 vi.mock("../api/client", () => ({ rpc }));
@@ -8,6 +8,11 @@ vi.mock("./dock", () => ({ openPanel: panel }));
 
 const answer = () => openQuestion("f", "review", "r", "verify", 2, "episode");
 beforeEach(() => { vi.clearAllMocks(); daemon.gen = 1; });
+
+it("opens the file browser in the requested group without binding it to one instance", () => {
+  openFiles({ into: "left" });
+  expect(panel).toHaveBeenCalledExactlyOnceWith("files", {}, "File browser", { into: "left" });
+});
 
 it("resolves the specific run, round and episode before attaching its pane", async () => {
   const target = { instance: "shared", session: "shared~verify-2", pane: "%8", containerId: "c" };

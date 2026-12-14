@@ -15,6 +15,13 @@ export interface Host {
   /** The images that were copied, as files of this machine: copied files as they
    * are, a picture in a temporary file. Nothing when text was copied. */
   clipboardImages(): Promise<string[]>;
+  /** Actual files copied by a file manager, never paths from plain text. */
+  clipboardFiles(): Promise<{ paths: string[]; pending?: string }>;
+  /** Download into this private folder before a desktop paste or drag. */
+  fileStage(copy: boolean): Promise<string>;
+  discardStage(dir: string): Promise<void>;
+  copyFiles(paths: string[]): Promise<boolean>;
+  dragFiles(paths: string[]): Promise<void>;
   saveTemp(name: string, data: Uint8Array): Promise<string>;
   /** Removes a temporary file, and leaves any other alone. */
   removeTemp(path: string): Promise<void>;

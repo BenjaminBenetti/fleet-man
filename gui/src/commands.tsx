@@ -1,5 +1,5 @@
 // Everything the palette, the menus and the keyboard can do.
-import { Activity, Anchor, AppWindow, Bug, Columns2, FileText, FolderTree, Info, Keyboard, LayoutDashboard, LayoutTemplate, Network, Palette, Plus, Puzzle, RefreshCw, RotateCw, Rows2, Save, Settings, SquareTerminal, Stethoscope, Trash2, Upload, Workflow, X, ZoomIn } from "lucide-react";
+import { Activity, Anchor, AppWindow, Bug, Columns2, FileText, FolderOpen, FolderTree, Info, Keyboard, LayoutDashboard, LayoutTemplate, Network, Palette, Plus, Puzzle, RefreshCw, RotateCw, Rows2, Save, Settings, SquareTerminal, Stethoscope, Trash2, Upload, Workflow, X, ZoomIn } from "lucide-react";
 import type { ReactNode } from "react";
 import { bridge } from "./api/client";
 import { importWorkflow } from "./dialogs/workflowFiles";
@@ -8,7 +8,7 @@ import { cycleGroups } from "./actions/sessions";
 import { newInstance, newSession, refresh, toggleInstance, stopInstance, startInstance } from "./actions/instances";
 import { dockApi, findPanel, kindOf, leave, popout, requestClose, switchLayout, type OpenOptions } from "./dock/dock";
 import { currentLayout, pickLayout, removeLayout, renameLayout, saveLayoutAs, updateLayout } from "./actions/layouts";
-import { openActivity, openArmada, openAutomation, openDashboard, openExplorer, openFleet, openInspector, openLocal, openLogs, openPorts, openSettings, openWorkflow } from "./dock/open";
+import { openActivity, openArmada, openAutomation, openDashboard, openExplorer, openFiles, openFleet, openInspector, openLocal, openLogs, openPorts, openSettings, openWorkflow } from "./dock/open";
 import { newFleet } from "./dialogs/newFleet";
 import { showKeys } from "./dialogs/keys";
 import { importPlugins } from "./dialogs/sharePlugins";
@@ -92,6 +92,7 @@ export function commands(): Command[] {
     { id: "explorer", title: "Explorer", group: "Panels", icon: <FolderTree size={14} />, keys: `${MS}X`, panel: openExplorer, run: openExplorer },
     { id: "dashboard", title: "Dashboard", group: "Panels", icon: <LayoutDashboard size={14} />, panel: openDashboard, run: openDashboard },
     { id: "inspector", title: "Inspector", group: "Panels", icon: <Info size={14} />, panel: openInspector, run: openInspector },
+    { id: "files", title: "File browser", group: "Panels", icon: <FolderOpen size={14} />, words: "workspace folders files copy paste upload download", panel: openFiles, run: openFiles },
     { id: "activity", title: "Activity", group: "Panels", icon: <Activity size={14} />, panel: openActivity, words: "jobs messages log", run: openActivity },
     { id: "ports", title: "Port forwards", group: "Panels", icon: <Network size={14} />, panel: openPorts, run: openPorts },
     { id: "armada", title: "Armada", group: "Panels", icon: <Anchor size={14} />, panel: openArmada, words: "remote fleets switch", run: openArmada },

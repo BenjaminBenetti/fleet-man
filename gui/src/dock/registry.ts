@@ -11,12 +11,14 @@ import { RunsPanel } from "../panels/runs";
 import { WorkflowPanel } from "../panels/workflow";
 import { PluginPanel } from "../plugin/panel";
 import { EditorPanel } from "../panels/editor";
+import { FilesPanel } from "../panels/files";
 
 /** Every kind of dock panel. */
 export const PANELS: Record<PanelKind, ComponentType<never>> = {
   explorer: ExplorerPanel,
   dashboard: DashboardPanel,
   inspector: InspectorPanel,
+  files: FilesPanel,
   activity: ActivityPanel as ComponentType<never>,
   ports: PortsPanel,
   armada: ArmadaPanel,

@@ -1,5 +1,20 @@
 import { describe, expect, it } from "vitest";
-import { copiedImages } from "./clipboard";
+import { copiedFiles, copiedImages, fileFormats } from "./clipboard";
+
+describe("desktop file clipboard", () => {
+  it("round-trips every selected file once, including reserved characters", () => {
+    const files = ["/tmp/a b#100%.png", "/home/me/☃\n?.txt", "/tmp/folder"];
+    const formats = fileFormats(files, true);
+    expect(copiedFiles(Object.values(formats))).toEqual(files);
+    expect(copiedFiles([Object.values(formats)[1]!])).toEqual(files);
+    expect(Object.values(formats)[1]).toMatch(/^copy\nfile:\/\//);
+    expect(Object.keys(fileFormats(files, false))).toEqual(["text/uri-list"]);
+  });
+  it("rejects ordinary paths, non-files and invalid URLs", () => {
+    expect(copiedFiles(["/home/me/private", "https://example.org/a", "file:///tmp/%00", "file:///incomplete%"])).toEqual([]);
+    expect(copiedFiles(["# ignored\nfile:///tmp/a\r\n\0file:///tmp/b\r\n"])).toEqual(["/tmp/a", "/tmp/b"]);
+  });
+});
 
 describe("copiedImages", () => {
   it("reads what file managers copy", () => {

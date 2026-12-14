@@ -1,7 +1,7 @@
 import { DockviewReact, type DockviewReadyEvent, type IDockviewHeaderActionsProps, type IDockviewPanelHeaderProps, type IWatermarkPanelProps } from "dockview-react";
 import "dockview-react/dist/styles/dockview.css";
 import { AppWindow, Bot, Columns2, ExternalLink, Maximize2, Minimize2, PanelBottom, Pencil, Plus, Puzzle, Rows2, SquareTerminal, X, type LucideIcon } from "lucide-react";
-import { Activity as ActivityIcon, Code2, FileText, Folder, Info, LayoutDashboard, Network, Play, Settings, Ship, Workflow, FolderTree } from "lucide-react";
+import { Activity as ActivityIcon, Code2, FileText, Folder, FolderOpen, Info, LayoutDashboard, Network, Play, Settings, Ship, Workflow, FolderTree } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { ComponentType } from "react";
 import { openInstance } from "../actions/instances";
@@ -27,6 +27,7 @@ import { PANELS } from "./registry";
 import { splitPane } from "../panels/group";
 
 const ICONS: Record<PanelKind, LucideIcon> = {
+  files: FolderOpen,
   explorer: FolderTree, dashboard: LayoutDashboard, inspector: Info, activity: ActivityIcon, ports: Network, armada: Ship, settings: Settings, group: SquareTerminal, shell: SquareTerminal,
   local: SquareTerminal, logs: FileText, editor: Code2, triggerLogs: FileText, fleet: Folder, automation: Bot, workflow: Workflow, runs: Play, plugin: Puzzle,
 };

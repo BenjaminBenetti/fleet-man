@@ -1,14 +1,14 @@
 // The Electron main process: windows, and the few things only it can do. All
 // fleet work happens in the bridge (the `fleet gui` process that started this
 // one); the renderer talks to it over a loopback WebSocket.
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, net, protocol, screen, session, shell, webFrameMain } from "electron";
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, protocol, screen, session, shell, webFrameMain } from "electron";
 import type { IpcMainEvent, IpcMainInvokeEvent, MenuItemConstructorOptions, WebContents } from "electron";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, normalize, sep } from "node:path";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
-import { copiedImages, FILE_LISTS } from "./clipboard";
+import { copiedFiles, copiedImages, fileFormats, FILE_LISTS } from "./clipboard";
 
 const ws = process.env["FLEET_GUI_WS"] ?? "";
 const dir = process.env["FLEET_GUI_DIR"] ?? join(app.getPath("home"), ".fleet", "gui");
@@ -252,11 +252,14 @@ const board = (selection: boolean) => (selection && process.platform === "linux"
 handle("clipboard-write", (_win, text: string, selection: boolean) => board(selection).writeText(text));
 handle("clipboard-read", (_win, selection: boolean) => board(selection).readText());
 
-// Pictures that are on their way into an instance.
+// Pictures on their way into an instance and files on the way out.
 let tempDir = "";
-function saveTemp(name: string, data: Uint8Array): string {
+function tempFolder(prefix: string): string {
   tempDir ||= mkdtempSync(join(tmpdir(), "fleet-gui-"));
-  const path = join(mkdtempSync(join(tempDir, "t-")), name.replace(/[^\w.-]+/g, "_").slice(-80));
+  return mkdtempSync(join(tempDir, prefix));
+}
+function saveTemp(name: string, data: Uint8Array): string {
+  const path = join(tempFolder("t-"), name.replace(/[^\w.-]+/g, "_").slice(-80));
   writeFileSync(path, data, { mode: 0o600 });
   return path;
 }
@@ -264,25 +267,67 @@ app.on("quit", () => tempDir && rmSync(tempDir, { recursive: true, force: true }
 handle("temp-save", (_win, name: string, data: Uint8Array) => saveTemp(name, data));
 handle("temp-remove", (_win, path: string) => {
   const own = dirname(normalize(path));
-  if (tempDir && dirname(own) === tempDir) rmSync(own, { recursive: true, force: true });
+  if (tempDir && dirname(own) === tempDir && own.startsWith(join(tempDir, "t-"))) rmSync(own, { recursive: true, force: true });
+});
+async function clipboardLists(): Promise<string[]> {
+  const lists = await Promise.all(FILE_LISTS.map((f) => clipboardData(f, true)));
+  return lists.map((l) => l?.toString("utf8") ?? "");
+}
+// A selection may take time to download. Fleet can already copy it within
+// the instance. If the user copies something else meanwhile, leave it alone.
+const pendingFiles = "org.fleet.pending-files";
+handle("clipboard-files", async () => {
+  const pending = (await clipboardData(pendingFiles))?.toString();
+  return pending ? { pending, paths: [] } : { paths: copiedFiles(await clipboardLists()) };
 });
 handle("clipboard-images", async () => {
-  const lists = await Promise.all(FILE_LISTS.map((f) => clipboardData(f)));
+  const lists = await clipboardLists();
   const text = await clipboard.readText().catch(() => "");
-  const files = copiedImages([...lists.map((l) => l?.toString("utf8") ?? ""), text]);
+  const files = copiedImages([...lists, text]);
   if (files.length || text) return files;
   const png = await clipboardData("image/png");
   return png?.length ? [saveTemp("image.png", png)] : [];
 });
-async function clipboardData(type: string): Promise<Buffer | undefined> {
+// Native drags and pastes need real files for as long as another app
+// might read them. The bridge fills one private folder per selection.
+handle("file-stage", async (_win, copy: boolean) => {
+  const dir = tempFolder("files-");
+  if (copy) await clipboard.write([new ClipboardItem({ [`electron application/osclipboard;format="${pendingFiles}"`]: dir })]);
+  return dir;
+});
+function isStage(dir: string): boolean {
+  return !!tempDir && dirname(dir) === tempDir && dir.startsWith(join(tempDir, "files-"));
+}
+handle("file-discard", (_win, dir: string) => {
+  if (dir === normalize(dir) && isStage(dir)) rmSync(dir, { recursive: true, force: true });
+});
+function checkStaged(paths: string[]): void {
+  if (!paths.length || !paths.every((p) => p === normalize(p) && isStage(dirname(p)) && existsSync(p))) throw new Error("Files are no longer available");
+}
+handle("copy-files", async (_win, paths: string[]) => {
+  checkStaged(paths);
+  if ((await clipboardData(pendingFiles))?.toString() !== dirname(paths[0]!)) return false;
+  await clipboard.write([new ClipboardItem(fileFormats(paths, process.platform === "linux"))]);
+  return true;
+});
+handle("drag-files", (win, paths: string[]) => {
+  checkStaged(paths);
+  const icon = nativeImage.createFromPath(join(renderer, "icon.png")).resize({ width: 32 });
+  win.webContents.startDrag({ file: paths[0]!, files: paths, icon });
+});
+async function clipboardData(type: string, allFiles = false): Promise<Buffer | undefined> {
   for (const type_ of [type, `electron application/osclipboard;format="${type}"`]) {
     try {
       if (!(await clipboard.has(type_))) continue;
+      const files: string[] = [];
       for (const item of await clipboard.read()) {
         if (!item.types.includes(type_)) continue;
         const data = await item.getType(type_);
-        if (data instanceof Blob && data.size) return Buffer.from(await data.arrayBuffer());
+        if (!(data instanceof Blob) || !data.size) continue;
+        if (!allFiles) return Buffer.from(await data.arrayBuffer());
+        files.push(await data.text());
       }
+      if (files.length) return Buffer.from(files.join("\n"));
     } catch (e) {
       console.error("clipboard:", type_, e);
     }
@@ -335,6 +380,7 @@ const CSP = [
   "connect-src 'self' ws://127.0.0.1:*",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob:",
+  "media-src blob:",
   "font-src 'self' data:",
   "worker-src 'self' blob:",
   // A plugin may show a page; its own origin keeps it out of this one.

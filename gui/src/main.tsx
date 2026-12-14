@@ -4,6 +4,7 @@ import "@xterm/xterm/css/xterm.css";
 import "./styles/base.css";
 import "./styles/app.css";
 import "./styles/pages.css";
+import "./styles/files.css";
 import { createRoot } from "react-dom/client";
 import { startBridge } from "./api/client";
 import { host } from "./api/host";
