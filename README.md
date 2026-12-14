@@ -433,9 +433,12 @@ however it was created (by you, a clone, or an automation trigger).
   can connect.
 - Open a new instance shell after enabling Fleet MCP. For Claude Code,
   Fleet loads the bridge and **Fleet Admiral** skill through
-  `CLAUDE_CODE_PLUGIN_DIRS`. For Codex, the shell puts a Fleet launcher on
-  `PATH`. It passes the bridge as a session configuration argument to the
-  installed CLI. Fleet links the skill into `~/.agents/skills/fleet-admiral`
+  `CLAUDE_CODE_PLUGIN_DIRS`. In Bash, type `codex` as usual. Fleet puts a
+  launcher on `PATH` and aliases `codex` to it so it still works when a login
+  profile puts `~/.local/bin` first. The launcher passes the bridge to Codex
+  for that session. Use `/mcp` in Codex to check that `fleet` is connected.
+  The separate `fleet_status` server supplies only the footer.
+  Fleet links the skill into `~/.agents/skills/fleet-admiral`
   if that name is available. The launcher checks the socket on each invocation,
   and the next shell removes Fleet's skill link when the setting is off.
 - Devcontainer instances on Linux hosts, and Kubernetes instances. An instance

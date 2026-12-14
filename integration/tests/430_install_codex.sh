@@ -65,4 +65,21 @@ info "checking Fleet hooks and the local status provider with the installed Code
     echo "Verified reviewable user hooks"
   fi
 ' || fail "Codex did not load Fleet’s instance integration"
+
+info "checking plain codex in a new tmux-style login shell with Fleet MCP enabled"
+inst="${FIXTURE_REPO_NAME}/alpha"
+enabled=$(itest_mcp_call fleet_edit "{\"fleet\":\"${FIXTURE_REPO_NAME}\",\"settings\":{\"fleet_mcp\":true}}" \
+  structuredContent.settings.fleet_mcp)
+assert_equals "true" "${enabled}" "failed to enable Fleet MCP"
+deadline=$(( $(date +%s) + $(_scale_timeout 30) ))
+until itest_control_test "${inst}" -S mcp.sock 2>/dev/null; do
+  [ "$(date +%s)" -lt "${deadline}" ] || fail "Fleet MCP socket did not appear"
+  sleep 0.5
+done
+# The default .profile prepends ~/.local/bin after sourcing .bashrc.
+"${FLEET_BIN}" exec "${inst}" -- bash -lic '
+  test -f "$HOME/.agents/skills/fleet-admiral/SKILL.md" &&
+    codex mcp get fleet --json | grep -Fq "mcp-bridge"
+' || fail "plain codex missed the Fleet MCP bridge or Fleet Admiral skill"
+
 pass "codex installed with auto mode and Fleet integration"

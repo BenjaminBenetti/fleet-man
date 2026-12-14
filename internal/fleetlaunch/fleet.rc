@@ -55,11 +55,19 @@ if [ -S /fleet-mounts/control/mcp.sock ] && [ -n "${FLEET_CODEX_BIN:-}" ]; then
   if [ -f "$_fleet_target/SKILL.md" ] && [ ! -e "$_fleet_skill" ] && [ ! -L "$_fleet_skill" ]; then
     mkdir -p "$HOME/.agents/skills" && ln -sT "$_fleet_target" "$_fleet_skill" 2>/dev/null || :
   fi
-  _fleet_codex=$(command -v codex 2>/dev/null) || _fleet_codex=""
+  # A login shell's ~/.profile can add ~/.local/bin after sourcing ~/.bashrc.
+  # Include Fleet's install location in the lookup even that early.
+  _fleet_codex=$(PATH="$PATH:$HOME/.local/bin" command -v codex 2>/dev/null) || _fleet_codex=""
   case "$_fleet_codex" in
-    "$FLEET_CODEX_BIN/codex") ;; # inherited from a parent shell
-    /*) export FLEET_CODEX_EXECUTABLE="$_fleet_codex"
-        export PATH="$FLEET_CODEX_BIN:$PATH" ;;
+    /*)
+      if [ "$_fleet_codex" != "$FLEET_CODEX_BIN/codex" ]; then
+        export FLEET_CODEX_EXECUTABLE="$_fleet_codex"
+        export PATH="$FLEET_CODEX_BIN:$PATH"
+      fi
+      # Keep plain codex on the launcher even if ~/.profile puts the installed
+      # CLI first again. Leave a user's existing alias or function alone.
+      alias codex='"$FLEET_CODEX_BIN/codex"'
+      ;;
   esac
 elif [ "$(readlink "$_fleet_skill" 2>/dev/null)" = "$_fleet_target" ]; then
   unlink "$_fleet_skill"

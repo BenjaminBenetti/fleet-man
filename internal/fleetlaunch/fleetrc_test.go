@@ -1,12 +1,14 @@
 package fleetlaunch
 
 import (
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/BenjaminBenetti/fleet-man/internal/agentstrategy"
 	"github.com/BenjaminBenetti/fleet-man/internal/backend"
 	"github.com/BenjaminBenetti/fleet-man/internal/mcpbridge"
 )
@@ -43,6 +45,88 @@ func TestFleetRCHandsAgentsTheFleetMCP(t *testing.T) {
 	if !strings.Contains(fleetRCContent, want) {
 		t.Fatalf("fleet.rc should hand agents the fleet MCP when %s exists; want it to contain:\n%s", mcpbridge.ContainerSocketPath, want)
 	}
+}
+
+// A login shell in tmux reads .bashrc from .profile, then .profile puts
+// ~/.local/bin (where Fleet installs Codex) ahead of the launcher again.
+func TestFleetRCCodexInInteractiveBash(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("no bash")
+	}
+	dir := t.TempDir()
+	home := filepath.Join(dir, "home with spaces")
+	socket := filepath.Join(dir, "mcp.sock")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	write := func(name, content string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(name, []byte(content), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Use the real mcp-env setup and launcher, pointed at the test socket.
+	cache := filepath.Join(home, ".cache", "fleet", "mcp")
+	exports, err := agentstrategy.InstallFleetMCP(cache, []string{"/usr/bin/fleet", "mcp-bridge"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	launcher := filepath.Join(cache, "codex", "bin", "codex")
+	script, err := os.ReadFile(launcher)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(launcher, strings.ReplaceAll(string(script), mcpbridge.ContainerSocketPath, socket))
+	write(filepath.Join(home, ".bashrc"), strings.ReplaceAll(fleetRCContent, mcpbridge.ContainerSocketPath, socket))
+	write(filepath.Join(home, "bin", "fleet"), "#!/bin/sh\n[ \"$1\" = mcp-env ] && cat <<'EOF'\n"+exports+"EOF\n")
+	write(filepath.Join(home, ".local/bin/codex"), "#!/bin/sh\nprintf '%s\\n' \"$@\"\n")
+	// Keep the developer's real Codex out of the lookup before ~/.local/bin
+	// is on PATH, even if the CLI is installed system-wide.
+	for _, name := range []string{"cat", "mkdir", "ln", "readlink", "unlink"} {
+		path, err := exec.LookPath(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(path, filepath.Join(home, "bin", name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	run := func(name, startup, want string) {
+		t.Run(name, func(t *testing.T) {
+			// Supply the startup sequence explicitly to isolate it from /etc/profile.
+			cmd := exec.Command(bash, "--noprofile", "--norc", "-ic", startup+`codex -- "two words"`)
+			cmd.Env = []string{"HOME=" + home, "PATH=" + filepath.Join(home, "bin")}
+			out, err := cmd.Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(out) != want {
+				t.Errorf("codex received %q, want %q", out, want)
+			}
+		})
+	}
+	const local = `export PATH="$HOME/.local/bin:$PATH"` + "\n"
+	const rc = `. "$HOME/.bashrc"` + "\n"
+	const args = "--\ntwo words\n"
+	const withBridge = "-c\nmcp_servers.fleet={command=\"/usr/bin/fleet\",args=[\"mcp-bridge\"]}\n" + args
+	run("interactive", local+rc, withBridge)
+	run("login", local+rc+local, withBridge)
+	run("late install path", rc+local, withBridge)
+	run("sourced twice", local+rc+rc+local, withBridge)
+	// A child shell inherits PATH and the real executable, but no aliases.
+	run("inherited launcher", local+rc+"unalias codex\n"+rc+local, withBridge)
+	run("user alias", local+"alias codex='echo custom'\n"+rc, "custom -- two words\n")
+	run("user function", local+"codex() { echo custom; }\n"+rc, "custom\n")
+
+	listener.Close()
+	run("disabled", local+rc+local, args)
 }
 
 // TestRenderFleetRCExportsThePeerDomain: with a peer domain, sourcing the rc
