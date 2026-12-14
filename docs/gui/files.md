@@ -11,6 +11,28 @@ a path. Use `/` to filter the current folder and `F5` to refresh it.
 
 ![The file browser follows the atlas instance, with a grid of folders, photos, source files, a PDF, a font, audio and video](files.png)
 
+## Browse from the sidebar
+
+Use **+** beside **Explorer** and choose **File browser**, or drag the file
+browser tab into that tab bar. You can close Explorer and keep **Files** in
+its place. The compact panel starts in list view. Use the grid and list
+buttons to choose a view independently for narrow and wide panels.
+
+Press Space, press Enter, or double-click a file to preview it in a tab in
+the main area. Click another file to update that tab. Use the left and
+right arrow keys in the preview to step through files. Esc closes the
+preview and returns focus to Files.
+
+![Files beside the Explorer tab with a selected image open in the main area](files-sidebar.png)
+
+The **…** in a long path opens earlier folders. The **…** beside the
+filter keeps commands such as upload, download and new folder available
+as the panel gets narrower.
+
+![A narrow thumbnail grid in place of Explorer, with a map open in the main area](files-sidebar-grid.png)
+
+[See the browser at its minimum width with a PDF open](files-sidebar-min.png)
+
 ## Copy files and folders
 
 Select items with `Ctrl` (`⌘` on macOS) or a range with `Shift`. Switch to
@@ -38,8 +60,8 @@ Coder, have the same limits as `fleet copy`. Transfer individual files there.
 
 ## Preview a file
 
-Press Space or double-click to open a preview. Use the left and right arrows
-to step through files and Esc to return to the folder.
+In a wide panel, Space or a double-click opens a preview in place. Use the
+left and right arrows to step through files and Esc to return to the folder.
 
 Fleet loads thumbnails for visible items. They include images, video stills,
 audio waveforms, PDF first pages, font samples, text and code, ZIP contents,
