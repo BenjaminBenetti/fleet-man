@@ -960,6 +960,19 @@ after), and each client buffers 80 ms per stream to absorb jitter. Devcontainer
 and Kubernetes instances are supported; Coder and Codespaces workspaces are
 skipped, as for the microphone.
 
+**Voice calls under load.** Some Debian and Ubuntu versions of
+`libasound2-plugins` treat a short gap in playback timing data as a fatal error.
+This can end a Codex voice call. When Fleet manages the ALSA default and
+recognizes an affected package, audio setup tries to build the
+[corrected PulseAudio plugin](https://github.com/alsa-project/alsa-plugins/commit/811c2ce69d1265ace42a05ef045ca1b4ed72e01c).
+It uses the image's `cc` and `curl`, verifies the upstream source against pinned
+SHA-256 hashes, and downloads missing headers with apt into a temporary directory.
+Fleet caches the plugin under `/usr/local/lib/fleet` and leaves package files
+intact. If the build fails or setup runs without root, the packaged plugin
+remains available. Check `~/.fleet/startup/output.log` or
+`~/.fleet/startup/mic.log` for the result. Rebuild an already provisioned
+devcontainer to pick up the fix.
+
 ```bash
 fleet output devices  # this client's playback devices
 fleet output targets  # connected clients and outputs; * marks the selected one

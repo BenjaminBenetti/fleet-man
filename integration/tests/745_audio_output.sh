@@ -91,6 +91,14 @@ info "client played $(nonzero_played) non-zero bytes"
   || fail "the instance's default sink should be fleet's output"
 assert_contains "$(cat "${attach_log}")" "playing instance audio" "the client should report playback"
 
+info "the ALSA default retries a transient PulseAudio timing gap"
+"${FLEET_BIN}" exec "${inst}" -- sh -eu -c '
+  work=$(mktemp -d)
+  trap "rm -rf \"$work\"" EXIT
+  printf "%s\n" "$1" | cc -Wl,--export-dynamic -o "$work/delay" -x c - -l:libasound.so.2
+  timeout 10 "$work/delay"
+' sh "$(cat "${INTEGRATION_DIR}/audio/pcm-delay.c")" || fail "ALSA playback lost its stream during a timing gap"
+
 info "the client played through the selected speaker"
 player=$(head -n 1 "${player_runs}")
 assert_contains "${player}" "--raw --format=s16le --rate=48000 --channels=2" "the player's PCM format"
