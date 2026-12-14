@@ -9,6 +9,8 @@ let n = Date.now() % 100000;
 export const openExplorer = (o?: OpenOptions) => openPanel("explorer", {}, "Explorer", o);
 export const openDashboard = (o?: OpenOptions) => openPanel("dashboard", {}, "Dashboard", o);
 export const openInspector = (o?: OpenOptions) => openPanel("inspector", {}, "Inspector", o);
+export const openFiles = (o?: OpenOptions) => openPanel("files", {}, "File browser", o);
+export const openFilePreview = () => openPanel("filePreview", {}, "File preview");
 /** Opens the Activity panel; on its tab `tab`, when given. */
 export const openActivity = (o?: OpenOptions, tab?: ActivityTab) => openPanel("activity", tab ? { tab, at: ++n } : {}, "Activity", o);
 export const openPorts = (o?: OpenOptions) => openPanel("ports", {}, "Port forwards", o);

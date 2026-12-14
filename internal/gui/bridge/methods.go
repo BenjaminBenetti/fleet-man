@@ -9,6 +9,7 @@ func (b *Bridge) register() {
 	b.registerSessions()
 	b.registerTmux()
 	b.registerCodeServer()
+	b.registerFiles()
 	b.registerAutomation()
 	b.registerWorkflowFiles()
 	b.registerSystem()

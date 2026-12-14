@@ -11,6 +11,14 @@ const TREE: [string, string][] = [
 ];
 
 const MS = mac ? "⌘⇧" : "Ctrl+Shift+";
+const FILES: [string, string][] = [
+  [mac ? "⌘C  ⌘V" : "Ctrl+C  Ctrl+V", "Copy, paste files"],
+  [mac ? "⌘A" : "Ctrl+A", "Select all visible files"],
+  [mac ? "⌘L" : "Ctrl+L", "Enter a folder path"],
+  ["/", "Filter files"], [mac ? "⌘⇧." : "Ctrl+H", "Show or hide hidden files"],
+  ["Enter  Space", "Open a folder or preview a file"], ["←  →", "Previous, next preview"],
+  ["Esc", "Close preview or clear selection"], ["Backspace", "Parent folder"], ["F5", "Refresh folder"],
+];
 const PANES: [string, string][] = [
   [`${MS}D`, "Split right"], [`${MS}E`, "Split down"], [`${MS}Enter`, "Zoom"], [`${MS}[  ${MS}]`, "Previous, next pane"], [`${MS}F`, "Find"], [mac ? "⌘C  ⌘V" : "Ctrl+Shift+C  Ctrl+Shift+V", "Copy, paste"],
 ];
@@ -36,6 +44,7 @@ export function showKeys(): void {
       <div className="keys">
         <KeyTable title="Everywhere" rows={commands().filter((c) => c.keys && !c.id.startsWith("pane.") && !c.id.startsWith("group.")).map((c) => [c.keys!, c.title])} more={[[`${MS}P`, "Command palette"], ["Ctrl+Tab", "Next tab"]]} />
         <KeyTable title="Explorer" rows={TREE} />
+        <KeyTable title="File browser" rows={FILES} />
         <KeyTable title="Terminals" rows={TERM} />
         <KeyTable title="Panes" rows={PANES} />
         <KeyTable title="Workflow editor" rows={WORKFLOW} />
