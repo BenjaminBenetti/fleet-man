@@ -43,9 +43,12 @@ func TestServerScriptDeclaresThePipeSourceAsDefault(t *testing.T) {
 }
 
 func TestEnsureReportsMissingDeps(t *testing.T) {
-	orig := lookPath
+	// Stop takes the feed lock even without pactl. A developer running tests
+	// in a Fleet instance may already have a live microphone on the real one.
+	origDir, origLook := dir, lookPath
+	dir = t.TempDir()
 	lookPath = func(string) (string, error) { return "", exec.ErrNotFound }
-	t.Cleanup(func() { lookPath = orig })
+	t.Cleanup(func() { dir, lookPath = origDir, origLook })
 	if err := Ensure(); !errors.Is(err, ErrMissingDeps) {
 		t.Fatalf("Ensure = %v, want ErrMissingDeps", err)
 	}
