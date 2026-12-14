@@ -25,7 +25,7 @@ type fileTarget struct {
 }
 
 type fileBrowser struct {
-	instanceRef
+	fileTarget
 	svc fleetgrpc.FleetServiceClient
 }
 
@@ -53,7 +53,7 @@ func (b *Bridge) files(ctx context.Context, target fileTarget) (fileBrowser, err
 			return fileBrowser{}, errors.New("the instance has changed, refresh the browser")
 		}
 	}
-	return fileBrowser{target.instanceRef, svc}, nil
+	return fileBrowser{target, svc}, nil
 }
 
 func (b *Bridge) registerFiles() {
@@ -71,7 +71,12 @@ func (b *Bridge) registerFiles() {
 		if err != nil {
 			return nil, err
 		}
-		return f.list(ctx, p.Dir)
+		if p.Dir == "" {
+			p.Dir = "."
+		} else if !path.IsAbs(p.Dir) || strings.ContainsRune(p.Dir, 0) {
+			return nil, errors.New("expected an absolute folder path")
+		}
+		return c.Session.listFolder(ctx, f, p.Dir)
 	})
 	b.on("files.mkdir", func(c *Call, raw json.RawMessage) (any, error) {
 		var p struct {
@@ -162,11 +167,6 @@ done
 `
 
 func (f fileBrowser) list(ctx context.Context, dir string) (directory, error) {
-	if dir == "" {
-		dir = "."
-	} else if !path.IsAbs(dir) {
-		return directory{}, errors.New("expected an absolute folder path")
-	}
 	raw, err := f.run(ctx, maxExecOutput, "sh", "-c", listFilesScript, "files", dir)
 	if err != nil {
 		return directory{}, err

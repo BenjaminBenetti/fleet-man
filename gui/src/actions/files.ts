@@ -66,15 +66,28 @@ function sameInstance(a: FileTarget, b: FileTarget): boolean {
   return a.gen === b.gen && a.containerId === b.containerId && refKey(a) === refKey(b);
 }
 
-type Source = { op: Operation; paths: string[] };
+type Source = { op: Operation; paths: string[]; temporary?: boolean };
 
 export async function clipboardSource(target: FileTarget): Promise<Source> {
-  const { paths, pending } = await host.clipboardFiles();
-  if (pending && pending === copied?.dir) {
+  let files = await host.clipboardFiles();
+  if (files.pending && files.pending === copied?.dir) {
     if (sameInstance(copied.target, target)) return { op: "copy", paths: copied.paths };
-    if (await copying) return sourceOf(target, (await host.clipboardFiles()).paths);
+    if (await copying) files = await host.clipboardFiles();
   }
-  return sourceOf(target, paths);
+  if (files.temporary) return { op: "upload", paths: files.paths, temporary: true };
+  return sourceOf(target, files.paths);
+}
+
+/** Keep clipboard pixels on disk only while the upload is using them. */
+export async function pasteFiles(target: FileTarget, send: (op: Operation, paths: string[]) => Promise<void>): Promise<boolean> {
+  const src = await clipboardSource(target);
+  if (!src.paths.length) return false;
+  try {
+    await send(src.op, src.paths);
+    return true;
+  } finally {
+    if (src.temporary) await Promise.all(src.paths.map((path) => host.removeTemp(path)));
+  }
 }
 
 /** A drop or paste back in the same instance can copy there directly. */

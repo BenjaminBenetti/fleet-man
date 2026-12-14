@@ -5,7 +5,7 @@ import {
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { DragEvent, KeyboardEvent, MouseEvent } from "react";
 import type { IDockviewPanelProps } from "dockview-react";
-import { clipboardSource, copyFiles, sourceOf, stage, transfer, type Operation, type Progress, type Staged } from "../actions/files";
+import { copyFiles, pasteFiles, sourceOf, stage, transfer, type Operation, type Progress, type Staged } from "../actions/files";
 import { startInstance } from "../actions/instances";
 import { bridge, errorText, type Stream } from "../api/client";
 import { copyText, host, mac, pathOf } from "../api/host";
@@ -20,6 +20,7 @@ import { Button, cx, Dot, Empty, IconButton, Input, Spinner } from "../ui/basic"
 import { hasFiles } from "../ui/dnd";
 import { Loading, openMenu, prompt, type MenuItem } from "../ui/overlay";
 import { FilePreview, MainPreview, Thumbnail } from "./filePreview";
+import { FileItems, type FileItemsHandle } from "./fileItems";
 import { trackDrag } from "./fileDrag";
 
 const modifier = mac ? "⌘" : "Ctrl+";
@@ -61,6 +62,7 @@ function Browser({ target, compact, list, setList }: { target: FileTarget; compa
   const panel = useRef<HTMLDivElement>(null);
   const active = useUI((s) => s.activePanel === "files");
   const body = useRef<HTMLDivElement>(null);
+  const items = useRef<FileItemsHandle>(null);
   const filterInput = useRef<HTMLInputElement>(null);
   const [folder, setFolder] = useState<Directory>();
   const [loading, setLoading] = useState(true);
@@ -94,6 +96,7 @@ function Browser({ target, compact, list, setList }: { target: FileTarget; compa
   const chosen = useMemo(() => {
     return entries.filter((f) => markedNames.has(f.name));
   }, [entries, markedNames]);
+  const selectedIndex = chosen[0] ? entries.indexOf(chosen[0]) : -1;
   const paths = (files: FileEntry[]) => files.map((f) => inside(dir, f.name));
   const focus = () => panel.current?.focus({ preventScroll: true });
 
@@ -140,8 +143,12 @@ function Browser({ target, compact, list, setList }: { target: FileTarget; compa
   }, [inline]);
 
   useLayoutEffect(() => {
-    body.current?.querySelector(".file-item.is-selected")?.scrollIntoView({ block: "nearest" });
-  }, [list, compact, preview]);
+    items.current?.reveal(selectedIndex);
+  }, [list, compact, preview, folder]);
+
+  useLayoutEffect(() => {
+    items.current?.reveal(!filter && selectedIndex >= 0 ? selectedIndex : 0);
+  }, [filter]);
 
   useEffect(() => {
     const el = panel.current;
@@ -185,6 +192,17 @@ function Browser({ target, compact, list, setList }: { target: FileTarget; compa
     setSort(key);
   }
 
+  // Select before refreshing so the new listing reveals the file even
+  // when it sorts thousands of rows away from the current viewport.
+  function refreshCreated(names: string[]) {
+    if (names.length) {
+      setSelected(names);
+      setCursor(names[0]!);
+      anchor.current = names[0]!;
+    }
+    return visit(dir);
+  }
+
   async function newFolder() {
     const name = await prompt({
       title: "New folder", label: "Name", hint: dir, submit: "Create", maxLength: 255,
@@ -194,8 +212,7 @@ function Browser({ target, compact, list, setList }: { target: FileTarget; compa
     if (name && panel.current) {
       if (name.startsWith(".")) setHidden(true);
       setFilter("");
-      await visit(dir);
-      setSelected([name]);
+      await refreshCreated([name]);
     }
   }
 
@@ -224,19 +241,18 @@ function Browser({ target, compact, list, setList }: { target: FileTarget; compa
     }, true);
   }
 
-  function send(op: Operation, destination: string, sources: string[]) {
+  async function send(op: Operation, destination: string, sources: string[]) {
     if (!sources.length) return;
     const what = op === "upload" ? "Uploading…" : op === "download" ? "Downloading…" : "Copying…";
     const id = request.current;
-    void run(what, sources.length, async (progress) => {
+    await run(what, sources.length, async (progress) => {
       let results: string[] = [];
       try {
         results = await transfer(target, op, destination, sources, progress);
       } finally {
         // Refresh even on a partial copy, but never pull the user back.
         if (op !== "download" && dir === destination && id === request.current) {
-          await visit(dir);
-          if (results.length) setSelected(results.map(basename));
+          await refreshCreated(results.map(basename));
         }
       }
       if (results.length) notify("success", "Copied " + (results.length === 1 ? basename(results[0]!) : results.length + " items") + " to " + destination);
@@ -245,20 +261,19 @@ function Browser({ target, compact, list, setList }: { target: FileTarget; compa
 
   async function paste(destination: string) {
     try {
-      const src = await clipboardSource(target);
-      if (!src.paths.length) return notify("info", "Copy files in Fleet or your file manager first.");
-      send(src.op, destination, src.paths);
+      const found = await pasteFiles(target, (op, paths) => send(op, destination, paths));
+      if (!found) notify("info", "Copy files or an image to the clipboard first.");
     } catch (e) { notify("error", errorText(e)); }
   }
 
   async function upload(directory = false) {
     const paths = await host.pick({ title: "Copy into " + dir, multiple: true, directory });
-    if (paths.length) send("upload", dir, paths);
+    if (paths.length) await send("upload", dir, paths);
   }
 
   async function download(files: FileEntry[]) {
     const [destination] = await host.pick({ title: "Download to folder", directory: true });
-    if (destination) send("download", destination, paths(files));
+    if (destination) await send("download", destination, paths(files));
   }
 
   function drag(e: DragEvent, file: FileEntry) {
@@ -266,7 +281,7 @@ function Browser({ target, compact, list, setList }: { target: FileTarget; compa
     const src = paths(markedNames.has(file.name) ? chosen : [file]);
     if (!markedNames.has(file.name)) pick(file);
     stopDrag.current?.();
-    stopDrag.current = trackDrag(e, panel.current, src, setOver, (dest) => send("copy", dest, src), async () => {
+    stopDrag.current = trackDrag(e, panel.current, src, setOver, (dest) => void send("copy", dest, src), async () => {
       const recent = ready.current;
       if (recent && recent.folder === folder && Date.now() < recent.expires &&
           recent.selection.paths.length === src.length && src.every((p, i) => p === recent.selection.paths[i])) return recent.selection;
@@ -294,7 +309,7 @@ function Browser({ target, compact, list, setList }: { target: FileTarget; compa
         setOver("");
         const files = [...e.dataTransfer.files].map((f) => pathOf(f, e.currentTarget.ownerDocument)).filter(Boolean);
         const src = sourceOf(target, files);
-        send(src.op, destination, src.paths);
+        void send(src.op, destination, src.paths);
       },
     };
   }
@@ -377,14 +392,13 @@ function Browser({ target, compact, list, setList }: { target: FileTarget; compa
       if ((e.target as HTMLElement).closest("button")) return;
       if (chosen.length === 1) open(chosen[0]!);
     } else if (k.startsWith("arrow") || k === "home" || k === "end") {
-      const grid = body.current?.querySelector(".file-items");
-      const cols = list || !grid ? 1 : grid.ownerDocument.defaultView!.getComputedStyle(grid).gridTemplateColumns.split(" ").length;
+      const cols = items.current?.columns() ?? 1;
       const at = entries.findIndex((f) => f.name === cursor);
       const delta = k === "arrowleft" ? -1 : k === "arrowright" ? 1 : k === "arrowdown" ? cols : -cols;
       const index = k === "end" ? entries.length - 1 : at < 0 || k === "home" ? 0 : Math.max(0, Math.min(entries.length - 1, at + delta));
       if (entries[index]) {
         pick(entries[index], e);
-        body.current?.querySelectorAll(".file-item")[index]?.scrollIntoView({ block: "nearest" });
+        items.current?.reveal(index);
       }
     } else return;
     e.preventDefault();
@@ -511,14 +525,14 @@ function Browser({ target, compact, list, setList }: { target: FileTarget; compa
               <Empty icon={<FolderOpen size={22} />} title={folder.entries.length ? "Only hidden files" : "This folder is empty"}>
                 {folder.entries.length ? "Use Show hidden files to see them." : "Drop files here or use Upload."}
               </Empty>)}
-            <div className="file-items" role="listbox" aria-label="Files" aria-multiselectable>
-              {entries.map((file) => {
+            <FileItems key={dir} ref={items} entries={entries} list={list} compact={compact} selected={selectedIndex}>
+              {(file, index) => {
                 const path = inside(dir, file.name);
                 const marked = markedNames.has(file.name);
                 const date = dates.format(file.time * 1000);
                 const [stem, suffix] = nameParts(file);
                 return (
-                  <div key={file.name} role="option" aria-selected={marked} aria-label={file.name} draggable={file.kind !== "other"}
+                  <div key={file.name} role="option" aria-selected={marked} aria-label={file.name} aria-posinset={index + 1} aria-setsize={entries.length} draggable={file.kind !== "other"}
                     className={cx("file-item", marked && "is-selected", file.name.startsWith(".") && "is-hidden", over === path && "is-over")}
                     data-tip={file.name + " · " + (file.kind === "file" ? bytes(file.size) : typeLabel(file)) + " · " + date}
                     onDragStart={(e) => drag(e, file)} {...(file.kind === "folder" ? dropTarget(path) : {})}
@@ -532,8 +546,8 @@ function Browser({ target, compact, list, setList }: { target: FileTarget; compa
                     {marked && chosen.length > 1 && <Check className="file-check" size={13} />}
                   </div>
                 );
-              })}
-            </div>
+              }}
+            </FileItems>
           </div>
         </>
       )}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { basename, breadcrumbs, compactFiles, formatOf, inside, listed, nameParts, parentOf, selectFiles, type FileEntry } from "./files";
+import { basename, breadcrumbs, compactFiles, fileWindow, formatOf, inside, listed, nameParts, parentOf, selectFiles, type FileEntry } from "./files";
 import { readLimit } from "./filePreviews";
 
 const entry = (name: string, size = 1, time = 1, kind: FileEntry["kind"] = "file"): FileEntry => ({ name, size, time, kind });
@@ -8,6 +8,25 @@ const entries = [entry("a10", 3, 2), entry("a2", 2, 3), entry(".hidden"), entry(
 describe("file browser", () => {
   it("uses compact navigation at sidebar widths, ignoring hidden panels", () => {
     expect([0, 160, 296, 445, 446, 800].map(compactFiles)).toEqual([false, true, true, true, false, false]);
+  });
+  it("keeps the scroll extent and whole visible rows in a long list or grid", () => {
+    const count = 3201;
+    for (const [cols, stride] of [[1, 32], [2, 122.125], [5, 159]] as const) {
+      for (const at of [0, 12, 1585, 3199, 3200]) {
+        const { start, end, before, after } = fileWindow(count, cols, stride, at, 668);
+        expect(start % cols).toBe(0);
+        expect(start).toBeLessThanOrEqual(at);
+        expect(end).toBeGreaterThanOrEqual(Math.min(count, (Math.floor(at / cols) + Math.ceil(668 / stride)) * cols));
+        expect(end - start).toBeLessThan(100);
+        expect(before + Math.ceil((end - start) / cols) * stride + after).toBe(Math.ceil(count / cols) * stride);
+      }
+    }
+  });
+  it("clamps to the last page when filtering a scrolled folder", () => {
+    const range = fileWindow(141, 5, 159, 3200, 690);
+    expect(range.end).toBe(141);
+    expect(range.after).toBe(0);
+    expect(range.start).toBeLessThan(141 - 5 * 5);
   });
   it("keeps the extension readable separately from a truncated name in the sidebar", () => {
     expect(nameParts(entry("summer.notes.JPG"))).toEqual(["summer.notes", ".JPG"]);
