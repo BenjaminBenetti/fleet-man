@@ -5,7 +5,7 @@ import {
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { DragEvent, KeyboardEvent, MouseEvent } from "react";
 import type { IDockviewPanelProps } from "dockview-react";
-import { clipboardSource, copyFiles, sourceOf, stage, transfer, type Operation, type Progress, type Staged } from "../actions/files";
+import { copyFiles, pasteFiles, sourceOf, stage, transfer, type Operation, type Progress, type Staged } from "../actions/files";
 import { startInstance } from "../actions/instances";
 import { bridge, errorText, type Stream } from "../api/client";
 import { copyText, host, mac, pathOf } from "../api/host";
@@ -144,7 +144,7 @@ function Browser({ target, compact, list, setList }: { target: FileTarget; compa
 
   useLayoutEffect(() => {
     items.current?.reveal(selectedIndex);
-  }, [list, compact, preview]);
+  }, [list, compact, preview, folder]);
 
   useLayoutEffect(() => {
     items.current?.reveal(!filter && selectedIndex >= 0 ? selectedIndex : 0);
@@ -192,6 +192,17 @@ function Browser({ target, compact, list, setList }: { target: FileTarget; compa
     setSort(key);
   }
 
+  // Select before refreshing so the new listing reveals the file even
+  // when it sorts thousands of rows away from the current viewport.
+  function refreshCreated(names: string[]) {
+    if (names.length) {
+      setSelected(names);
+      setCursor(names[0]!);
+      anchor.current = names[0]!;
+    }
+    return visit(dir);
+  }
+
   async function newFolder() {
     const name = await prompt({
       title: "New folder", label: "Name", hint: dir, submit: "Create", maxLength: 255,
@@ -201,8 +212,7 @@ function Browser({ target, compact, list, setList }: { target: FileTarget; compa
     if (name && panel.current) {
       if (name.startsWith(".")) setHidden(true);
       setFilter("");
-      await visit(dir);
-      setSelected([name]);
+      await refreshCreated([name]);
     }
   }
 
@@ -231,19 +241,18 @@ function Browser({ target, compact, list, setList }: { target: FileTarget; compa
     }, true);
   }
 
-  function send(op: Operation, destination: string, sources: string[]) {
+  async function send(op: Operation, destination: string, sources: string[]) {
     if (!sources.length) return;
     const what = op === "upload" ? "Uploading…" : op === "download" ? "Downloading…" : "Copying…";
     const id = request.current;
-    void run(what, sources.length, async (progress) => {
+    await run(what, sources.length, async (progress) => {
       let results: string[] = [];
       try {
         results = await transfer(target, op, destination, sources, progress);
       } finally {
         // Refresh even on a partial copy, but never pull the user back.
         if (op !== "download" && dir === destination && id === request.current) {
-          await visit(dir);
-          if (results.length) setSelected(results.map(basename));
+          await refreshCreated(results.map(basename));
         }
       }
       if (results.length) notify("success", "Copied " + (results.length === 1 ? basename(results[0]!) : results.length + " items") + " to " + destination);
@@ -252,20 +261,19 @@ function Browser({ target, compact, list, setList }: { target: FileTarget; compa
 
   async function paste(destination: string) {
     try {
-      const src = await clipboardSource(target);
-      if (!src.paths.length) return notify("info", "Copy files in Fleet or your file manager first.");
-      send(src.op, destination, src.paths);
+      const found = await pasteFiles(target, (op, paths) => send(op, destination, paths));
+      if (!found) notify("info", "Copy files or an image to the clipboard first.");
     } catch (e) { notify("error", errorText(e)); }
   }
 
   async function upload(directory = false) {
     const paths = await host.pick({ title: "Copy into " + dir, multiple: true, directory });
-    if (paths.length) send("upload", dir, paths);
+    if (paths.length) await send("upload", dir, paths);
   }
 
   async function download(files: FileEntry[]) {
     const [destination] = await host.pick({ title: "Download to folder", directory: true });
-    if (destination) send("download", destination, paths(files));
+    if (destination) await send("download", destination, paths(files));
   }
 
   function drag(e: DragEvent, file: FileEntry) {
@@ -273,7 +281,7 @@ function Browser({ target, compact, list, setList }: { target: FileTarget; compa
     const src = paths(markedNames.has(file.name) ? chosen : [file]);
     if (!markedNames.has(file.name)) pick(file);
     stopDrag.current?.();
-    stopDrag.current = trackDrag(e, panel.current, src, setOver, (dest) => send("copy", dest, src), async () => {
+    stopDrag.current = trackDrag(e, panel.current, src, setOver, (dest) => void send("copy", dest, src), async () => {
       const recent = ready.current;
       if (recent && recent.folder === folder && Date.now() < recent.expires &&
           recent.selection.paths.length === src.length && src.every((p, i) => p === recent.selection.paths[i])) return recent.selection;
@@ -301,7 +309,7 @@ function Browser({ target, compact, list, setList }: { target: FileTarget; compa
         setOver("");
         const files = [...e.dataTransfer.files].map((f) => pathOf(f, e.currentTarget.ownerDocument)).filter(Boolean);
         const src = sourceOf(target, files);
-        send(src.op, destination, src.paths);
+        void send(src.op, destination, src.paths);
       },
     };
   }

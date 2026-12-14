@@ -44,6 +44,12 @@ list view to compare sizes and modification times.
 - **From your computer**, drag files in from your file manager or copy them
   there and paste in the panel. **Upload** opens a file picker. The **…**
   menu also offers **Upload folders**.
+- **From the clipboard**, copy a screenshot or use **Copy image** in a
+  browser. Press `Ctrl+V` (`⌘V` on macOS) to save it in the current folder,
+  or right-click a folder and choose **Paste into folder**. A screenshot
+  becomes `image.png`, then `image copy.png` if the first name is taken.
+  Copied files keep their original names and formats.
+  [See a pasted image selected in Files and open in the main pane](files-paste.png).
 - **To your computer**, drag out to your file manager, or copy in Fleet
   and paste in the file manager. Wait for Fleet to prepare the files before
   dropping or pasting. If you release the mouse early, drag again when the

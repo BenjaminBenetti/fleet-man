@@ -18,6 +18,15 @@ export function copiedFiles(lists: string[]): string[] {
   });
 }
 
+/** File managers may provide an image preview alongside the file list.
+ * Only materialize a picture when there is no original to copy. */
+export async function fileSelection(lists: string[], picture: () => Promise<string | undefined>) {
+  const paths = copiedFiles(lists);
+  if (paths.length) return { paths };
+  const image = await picture();
+  return image ? { paths: [image], temporary: true } : { paths: [] };
+}
+
 /** The copied files, when all of them are images. */
 export function copiedImages(lists: string[]): string[] {
   const paths = copiedFiles(lists);

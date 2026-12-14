@@ -1,9 +1,9 @@
 import { beforeEach, expect, it, vi } from "vitest";
-import { clipboardSource, copyFiles, sourceOf, stage, transfer } from "./files";
+import { clipboardSource, copyFiles, pasteFiles, sourceOf, stage, transfer } from "./files";
 
 const { stream, host } = vi.hoisted(() => ({
   stream: vi.fn(),
-  host: { fileStage: vi.fn(), copyFiles: vi.fn(), discardStage: vi.fn(), clipboardFiles: vi.fn() },
+  host: { fileStage: vi.fn(), copyFiles: vi.fn(), discardStage: vi.fn(), clipboardFiles: vi.fn(), removeTemp: vi.fn() },
 }));
 vi.mock("../api/client", () => ({ bridge: () => ({ stream }) }));
 vi.mock("../api/host", () => ({ host }));
@@ -61,4 +61,26 @@ it("cleans up partial and failed transfers without publishing a partial clipboar
   stream.mockImplementationOnce(() => ({ done: Promise.reject(new Error("failed")) }));
   await expect(stage(target, files, vi.fn())).rejects.toThrow("failed");
   expect(host.discardStage).toHaveBeenCalledTimes(2);
+});
+
+it("keeps a pasted image until its upload finishes and removes it even on failure", async () => {
+  const image = "/private/t-1/image.png";
+  host.clipboardFiles.mockResolvedValue({ paths: [image], temporary: true });
+  const send = vi.fn(async () => { expect(host.removeTemp).not.toHaveBeenCalled(); });
+  expect(await pasteFiles(target, send)).toBe(true);
+  expect(send).toHaveBeenCalledExactlyOnceWith("upload", [image]);
+  expect(host.removeTemp).toHaveBeenCalledExactlyOnceWith(image);
+  host.removeTemp.mockClear();
+  send.mockRejectedValueOnce(new Error("interrupted"));
+  await expect(pasteFiles(target, send)).rejects.toThrow("interrupted");
+  expect(host.removeTemp).toHaveBeenCalledExactlyOnceWith(image);
+});
+
+it("never removes an original file or starts an empty paste", async () => {
+  host.clipboardFiles.mockResolvedValueOnce({ paths: ["/home/me/image.png"] }).mockResolvedValueOnce({ paths: [] });
+  const send = vi.fn();
+  expect(await pasteFiles(target, send)).toBe(true);
+  expect(await pasteFiles(target, send)).toBe(false);
+  expect(send).toHaveBeenCalledExactlyOnceWith("upload", ["/home/me/image.png"]);
+  expect(host.removeTemp).not.toHaveBeenCalled();
 });

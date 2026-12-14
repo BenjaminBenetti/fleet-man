@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, normalize, sep } from "node:path";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
-import { copiedFiles, copiedImages, fileFormats, FILE_LISTS } from "./clipboard";
+import { copiedImages, fileFormats, fileSelection, FILE_LISTS } from "./clipboard";
 
 const ws = process.env["FLEET_GUI_WS"] ?? "";
 const dir = process.env["FLEET_GUI_DIR"] ?? join(app.getPath("home"), ".fleet", "gui");
@@ -278,16 +278,26 @@ async function clipboardLists(): Promise<string[]> {
 const pendingFiles = "org.fleet.pending-files";
 handle("clipboard-files", async () => {
   const pending = (await clipboardData(pendingFiles))?.toString();
-  return pending ? { pending, paths: [] } : { paths: copiedFiles(await clipboardLists()) };
+  if (pending) return { pending, paths: [] };
+  return fileSelection(await clipboardLists(), clipboardPicture);
 });
 handle("clipboard-images", async () => {
   const lists = await clipboardLists();
   const text = await clipboard.readText().catch(() => "");
   const files = copiedImages([...lists, text]);
   if (files.length || text) return files;
-  const png = await clipboardData("image/png");
-  return png?.length ? [saveTemp("image.png", png)] : [];
+  const image = await clipboardPicture();
+  return image ? [image] : [];
 });
+
+// Screenshots and browser images normally arrive as PNG. Some Linux
+// clipboard owners offer only the original encoded format.
+async function clipboardPicture(): Promise<string | undefined> {
+  for (const ext of ["png", "jpeg", "gif", "webp"]) {
+    const bytes = await clipboardData("image/" + ext);
+    if (bytes?.length) return saveTemp("image." + ext, bytes);
+  }
+}
 // Native drags and pastes need real files for as long as another app
 // might read them. The bridge fills one private folder per selection.
 handle("file-stage", async (_win, copy: boolean) => {
