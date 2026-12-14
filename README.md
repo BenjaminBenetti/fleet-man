@@ -258,6 +258,10 @@ can be open side by side, and sessions and their pane layouts are shared.
   or pop it out into a window of its own. Arrangements are kept per daemon, and
   can be saved under a name (`Ctrl+Shift+P` → *Save layout…*). Right-click a
   tab → *Rename…* to give it another name until the GUI quits.
+- **[File browser](docs/gui/files.md).** Right-click an instance → *File
+  browser*, or choose it from the **+** menu. The panel follows the active
+  instance and opens in its workspace. Press Space to preview a file. Copy
+  and paste or drag files between folders and your desktop file manager.
 - **Drag and drop.** Drag an instance or a session from the explorer to where it
   should open, a pane to another place or session, an agent onto a workflow or a
   trigger, and layouts, triggers and remotes into order. Drop files on a
