@@ -213,6 +213,12 @@ func downloadInstanceToLocal(ctx context.Context, svc fleetgrpc.FleetServiceClie
 		if err != nil {
 			return CopyResult{}, err
 		}
+		// The tar end marker can precede both padding and the RPC's
+		// final status. Wait for the remote tar to exit before reporting
+		// success or letting the caller cancel its context.
+		if _, err := io.Copy(io.Discard, r); err != nil {
+			return CopyResult{}, err
+		}
 		return CopyResult{DestPath: destPath, Written: written}, nil
 	}
 

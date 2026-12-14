@@ -105,6 +105,22 @@ func TestCopyDownloadDirToLocal(t *testing.T) {
 	}
 }
 
+func TestCopyDownloadDirChecksFinalStatus(t *testing.T) {
+	srv := newFakeCopyServer()
+	src := t.TempDir()
+	seedTree(t, src)
+	srv.files[fileKey("f", "i", "/proj")] = fakeFile{
+		name: "proj", isDir: true, data: contentsTar(t, src),
+		finalErr: status.Error(codes.Internal, "remote tar exited unsuccessfully"),
+	}
+	_, err := Copy(t.Context(), dialFake(t, srv),
+		ResolvedEndpoint{Fleet: "f", Instance: "i", Path: "/proj"},
+		ResolvedEndpoint{Local: true, Path: t.TempDir()}, passthroughPolicy{})
+	if status.Code(err) != codes.Internal {
+		t.Fatalf("expected the error after the tar end marker, got %v", err)
+	}
+}
+
 func TestCopyRelayDirInstanceToInstance(t *testing.T) {
 	srv := newFakeCopyServer()
 	src := t.TempDir()
@@ -145,10 +161,11 @@ type fakeCopyServer struct {
 }
 
 type fakeFile struct {
-	name  string
-	mode  uint32
-	data  []byte
-	isDir bool
+	name     string
+	mode     uint32
+	data     []byte
+	isDir    bool
+	finalErr error
 }
 
 type capturedInto struct {
@@ -175,7 +192,10 @@ func (f *fakeCopyServer) CopyFile(req *fleetgrpc.CopyFileRequest, stream grpc.Se
 	}}}); err != nil {
 		return err
 	}
-	return stream.Send(&fleetgrpc.CopyFileChunk{Msg: &fleetgrpc.CopyFileChunk_Data{Data: file.data}})
+	if err := stream.Send(&fleetgrpc.CopyFileChunk{Msg: &fleetgrpc.CopyFileChunk_Data{Data: file.data}}); err != nil {
+		return err
+	}
+	return file.finalErr
 }
 
 func (f *fakeCopyServer) CopyInto(stream grpc.ClientStreamingServer[fleetgrpc.CopyIntoChunk, fleetgrpc.CopyIntoReply]) error {
