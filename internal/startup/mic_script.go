@@ -1,6 +1,7 @@
 package startup
 
 import (
+	_ "embed"
 	"fmt"
 
 	"github.com/BenjaminBenetti/fleet-man/internal/fleetlaunch"
@@ -11,6 +12,9 @@ import (
 // the begin/end lines of fleet's block inside /etc/asound.conf — so a re-run can
 // replace exactly its own lines and nothing else in that file.
 const micConfigMarker = "managed by fleet (virtual microphone)"
+
+//go:embed pulse_pcm.sh
+var buildPulsePCM string
 
 // MicScript installs what an instance needs to expose fleet's virtual
 // microphone (see internal/micsink for why it is PulseAudio):
@@ -229,9 +233,33 @@ if printf '%%s\n' "$others" | grep -Eq '^[[:space:]]*(pcm|ctl)\.!default'; then
     printf '%%s\n' "$others" | write_system "$asound" || exit 1
   fi
 elif [ -z "$read_only" ]; then
+  # The affected pulse PCM reports a fatal I/O error when timing data is
+  # briefly unavailable (e.g. after a playback underrun). Limit the workaround
+  # to known source packages and leave the image's own plugin selection alone.
+  pulse_pcm=""
+  if [ "$step" != user ] && ! printf '%%s\n' "$others" | grep -Eq '^[[:space:]]*pcm_type([[:space:]]*\{|\.[!+?-]?pulse[.{[:space:]])'; then
+    # Source versions include the distro revision and exclude binary-only
+    # rebuilds (+b1 etc.). Revert to the package on an unrecognized update.
+    case "$(dpkg-query -W -f='${source:Version}' libasound2-plugins 2>/dev/null)" in
+      1.2.7.1-1|1.2.12-2|1.2.6-1|1.2.7.1-1ubuntu5|1.2.12-2build1)
+        lib="$root/usr/local/lib/fleet/alsa-811c2ce/libasound_module_pcm_pulse.so"
+        if { [ -f "$lib" ] && [ -s "$lib" ] && [ -r "$lib" ]; } || as_root timeout -k 2 20 sh -s -- "$root" "$lib" <<'FLEET_BUILD_PCM'
+%[10]s
+FLEET_BUILD_PCM
+        then
+          pulse_pcm="$lib"
+          echo "using the ALSA PulseAudio timing fix ($lib)"
+        else
+          echo "ALSA PulseAudio timing fix unavailable, using the packaged plugin"
+        fi
+        ;;
+    esac
+  fi
   {
     [ -z "$others" ] || printf '%%s\n' "$others"
-    printf '%%s\n' "$begin" 'pcm.!default { type pulse }' 'ctl.!default { type pulse }' "$end"
+    printf '%%s\n' "$begin"
+    [ -z "$pulse_pcm" ] || printf 'pcm_type.pulse.lib "%%s"\n' "$pulse_pcm"
+    printf '%%s\n' 'pcm.!default { type pulse }' 'ctl.!default { type pulse }' "$end"
   } | write_system "$asound" || exit 1
 fi
 
@@ -392,5 +420,5 @@ if [ -n "$foreign_asound" ] && ! alsa_default_reaches_pulse; then
   echo "Add 'pcm.!default { type pulse }' to it, or remove it and rebuild the instance."
   exit 3
 fi
-echo "virtual microphone ready"`, micConfigMarker, micsink.SocketPath, fleetlaunch.RemotePath, micsink.SourceName, output, microphone, step, audioInstalledFuncs(output), AudioUnavailableExit)
+echo "virtual microphone ready"`, micConfigMarker, micsink.SocketPath, fleetlaunch.RemotePath, micsink.SourceName, output, microphone, step, audioInstalledFuncs(output), AudioUnavailableExit, buildPulsePCM)
 }
