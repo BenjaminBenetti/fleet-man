@@ -20,7 +20,8 @@ export interface Host {
   /** Download into this private folder before a desktop paste or drag. */
   fileStage(copy: boolean): Promise<string>;
   discardStage(dir: string): Promise<void>;
-  copyFiles(paths: string[]): Promise<boolean>;
+  /** "focus" leaves the files ready for a foreground copy on Wayland. */
+  copyFiles(paths: string[]): Promise<boolean | "focus">;
   dragFiles(paths: string[]): Promise<void>;
   saveTemp(name: string, data: Uint8Array): Promise<string>;
   /** Removes a temporary file, and leaves any other alone. */

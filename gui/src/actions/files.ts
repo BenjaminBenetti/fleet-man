@@ -2,6 +2,7 @@ import { bridge, type Stream } from "../api/client";
 import { host, type Host } from "../api/host";
 import type { FileTarget } from "../lib/files";
 import { refKey } from "../lib/instance";
+import { confirm } from "../ui/overlay";
 
 export type Operation = "upload" | "download" | "copy";
 export type Progress = (completed: number, stream: Stream) => void;
@@ -46,11 +47,21 @@ export async function stage(target: FileTarget, paths: string[], progress: Progr
 }
 
 export function copyFiles(target: FileTarget, paths: string[], progress: Progress): Promise<boolean> {
-  const operation = stage(target, paths, progress, true).then(async (selection) => {
+  const operation: Promise<boolean> = stage(target, paths, progress, true).then(async (selection) => {
     if (!selection) return false;
-    if (copying === operation && await host.copyFiles(selection.local)) return true;
-    await host.discardStage(selection.dir);
-    return false;
+    let published = false;
+    try {
+      let result = copying === operation && await host.copyFiles(selection.local);
+      if (result === "focus" && await confirm({
+        title: "Files ready to copy",
+        body: "The download finished while Fleet was in the background. Choose Copy, then paste in your file manager.",
+        confirm: "Copy",
+      })) result = copying === operation && await host.copyFiles(selection.local);
+      published = result === true;
+      return published;
+    } finally {
+      if (!published) await host.discardStage(selection.dir);
+    }
   }).finally(() => {
     if (copying === operation) copying = undefined;
   });

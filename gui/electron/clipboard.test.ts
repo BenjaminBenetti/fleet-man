@@ -1,7 +1,51 @@
 import { describe, expect, it, vi } from "vitest";
-import { copiedFiles, copiedImages, fileFormats, fileSelection } from "./clipboard";
+import { copiedFiles, copiedImages, FileClipboard, fileFormats, fileSelection } from "./clipboard";
 
 describe("desktop file clipboard", () => {
+  it("uses a single Wayland offer for the entire download", async () => {
+    const read = vi.fn();
+    const write = vi.fn();
+    const clipboard = new FileClipboard(true, read, write);
+    await clipboard.reserve("/tmp/stage");
+    expect(await clipboard.current()).toBe("/tmp/stage");
+    expect(write).not.toHaveBeenCalled();
+    const paths = ["/tmp/stage/a b.txt", "/tmp/stage/folder"];
+    expect(await clipboard.publish(paths, true)).toBe(true);
+    expect(write).toHaveBeenCalledExactlyOnceWith(fileFormats(paths, process.platform === "linux"));
+    expect(read).not.toHaveBeenCalled();
+    expect(await clipboard.current()).toBeUndefined();
+  });
+  it("holds a completed Wayland selection while Fleet is in the background", async () => {
+    const write = vi.fn();
+    const clipboard = new FileClipboard(true, vi.fn(), write);
+    await clipboard.reserve("/tmp/stage");
+    expect(await clipboard.publish(["/tmp/stage/file"], false)).toBe("focus");
+    expect(write).not.toHaveBeenCalled();
+    expect(await clipboard.publish(["/tmp/stage/file"], true)).toBe(true);
+    expect(write).toHaveBeenCalledOnce();
+  });
+  it("never publishes a cancelled or superseded download", async () => {
+    const write = vi.fn();
+    const clipboard = new FileClipboard(true, vi.fn(), write);
+    await clipboard.reserve("/tmp/first");
+    await clipboard.reserve("/tmp/second");
+    clipboard.cancel("/tmp/first");
+    expect(await clipboard.publish(["/tmp/first/file"], true)).toBe(false);
+    expect(await clipboard.current()).toBe("/tmp/second");
+    clipboard.cancel("/tmp/second");
+    expect(await clipboard.publish(["/tmp/second/file"], true)).toBe(false);
+    expect(write).not.toHaveBeenCalled();
+  });
+  it("keeps a newer native clipboard when the desktop uses markers", async () => {
+    const write = vi.fn();
+    const read = vi.fn().mockResolvedValueOnce(Buffer.from("/tmp/stage")).mockResolvedValue(undefined);
+    const clipboard = new FileClipboard(false, read, write);
+    await clipboard.reserve("/tmp/stage");
+    expect(await clipboard.current()).toBe("/tmp/stage");
+    expect(await clipboard.publish(["/tmp/stage/file"], false)).toBe(false);
+    expect(write).toHaveBeenCalledExactlyOnceWith({ 'electron application/osclipboard;format="org.fleet.pending-files"': "/tmp/stage" });
+    expect(await clipboard.current()).toBeUndefined();
+  });
   it("round-trips every selected file once, including reserved characters", () => {
     const files = ["/tmp/a b#100%.png", "/home/me/☃\n?.txt", "/tmp/folder"];
     const formats = fileFormats(files, true);

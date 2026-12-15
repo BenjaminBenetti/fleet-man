@@ -1,12 +1,14 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { clipboardSource, copyFiles, pasteFiles, sourceOf, stage, transfer } from "./files";
 
-const { stream, host } = vi.hoisted(() => ({
+const { stream, host, confirm } = vi.hoisted(() => ({
   stream: vi.fn(),
+  confirm: vi.fn(),
   host: { fileStage: vi.fn(), copyFiles: vi.fn(), discardStage: vi.fn(), clipboardFiles: vi.fn(), removeTemp: vi.fn() },
 }));
 vi.mock("../api/client", () => ({ bridge: () => ({ stream }) }));
 vi.mock("../api/host", () => ({ host }));
+vi.mock("../ui/overlay", () => ({ confirm }));
 
 const target = { fleet: "alpha", instance: "one", gen: 2, containerId: "c" };
 const files = ["/workspace/report.txt", "/workspace/notes"];
@@ -61,6 +63,21 @@ it("cleans up partial and failed transfers without publishing a partial clipboar
   stream.mockImplementationOnce(() => ({ done: Promise.reject(new Error("failed")) }));
   await expect(stage(target, files, vi.fn())).rejects.toThrow("failed");
   expect(host.discardStage).toHaveBeenCalledTimes(2);
+});
+
+it("discards the download when the desktop refuses the clipboard write", async () => {
+  host.copyFiles.mockRejectedValueOnce(new Error("clipboard busy"));
+  await expect(copyFiles(target, files, vi.fn())).rejects.toThrow("clipboard busy");
+  expect(host.discardStage).toHaveBeenCalledExactlyOnceWith("/private");
+});
+
+it.each([true, false])("can finish a background copy in Fleet without downloading again (copy = %s)", async (copy) => {
+  host.copyFiles.mockResolvedValueOnce("focus");
+  confirm.mockResolvedValue(copy);
+  expect(await copyFiles(target, files, vi.fn())).toBe(copy);
+  expect(stream).toHaveBeenCalledOnce();
+  expect(host.copyFiles).toHaveBeenCalledTimes(copy ? 2 : 1);
+  expect(host.discardStage).toHaveBeenCalledTimes(copy ? 0 : 1);
 });
 
 it("keeps a pasted image until its upload finishes and removes it even on failure", async () => {

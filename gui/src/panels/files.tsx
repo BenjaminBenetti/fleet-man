@@ -5,7 +5,7 @@ import {
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { DragEvent, KeyboardEvent, MouseEvent } from "react";
 import type { IDockviewPanelProps } from "dockview-react";
-import { copyFiles, pasteFiles, sourceOf, stage, transfer, type Operation, type Progress, type Staged } from "../actions/files";
+import { copyFiles, pasteFiles, sourceOf, stage, transfer, type Operation, type Progress } from "../actions/files";
 import { startInstance } from "../actions/instances";
 import { bridge, errorText, type Stream } from "../api/client";
 import { copyText, host, mac, pathOf } from "../api/host";
@@ -21,7 +21,7 @@ import { hasFiles } from "../ui/dnd";
 import { Loading, openMenu, prompt, type MenuItem } from "../ui/overlay";
 import { FilePreview, MainPreview, Thumbnail } from "./filePreview";
 import { FileItems, type FileItemsHandle } from "./fileItems";
-import { trackDrag } from "./fileDrag";
+import { prepareOnDrag, trackDrag, type FileDrag } from "./fileDrag";
 
 const modifier = mac ? "⌘" : "Ctrl+";
 const dates = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
@@ -85,8 +85,8 @@ function Browser({ target, compact, list, setList }: { target: FileTarget; compa
   const [preparing, setPreparing] = useState<Job>();
   const status = job ?? preparing;
   const running = useRef({ prepare: false, transfer: false });
-  const stopDrag = useRef<() => void>(undefined);
-  const ready = useRef<{ selection: Staged; folder: Directory; expires: number }>(undefined);
+  const pointer = useRef<number>(undefined);
+  const fileDrag = useRef<FileDrag>(undefined);
   const dir = folder?.dir ?? "";
   const entries = useMemo(() => listed(folder?.entries ?? [], filter, hidden, sort, desc), [folder, filter, hidden, sort, desc]);
   const shown = preview ? folder?.entries.find((f) => f.name === preview) : undefined;
@@ -134,7 +134,7 @@ function Browser({ target, compact, list, setList }: { target: FileTarget; compa
     void visit("");
     return () => {
       request.current++;
-      stopDrag.current?.();
+      fileDrag.current?.cancel();
     };
   }, []);
 
@@ -278,27 +278,38 @@ function Browser({ target, compact, list, setList }: { target: FileTarget; compa
 
   function drag(e: DragEvent, file: FileEntry) {
     if (job || !panel.current || !folder) return e.preventDefault();
-    const src = paths(markedNames.has(file.name) ? chosen : [file]);
+    const files = markedNames.has(file.name) ? chosen : [file];
+    const src = paths(files);
     if (!markedNames.has(file.name)) pick(file);
-    stopDrag.current?.();
-    stopDrag.current = trackDrag(e, panel.current, src, setOver, (dest) => void send("copy", dest, src), async () => {
-      const recent = ready.current;
-      if (recent && recent.folder === folder && Date.now() < recent.expires &&
-          recent.selection.paths.length === src.length && src.every((p, i) => p === recent.selection.paths[i])) return recent.selection;
-      return run("Preparing files for drag…", src.length, (progress) => stage(target, src, progress), true);
-    }, (selection) => { ready.current = { selection, folder, expires: Date.now() + 30000 }; });
+    fileDrag.current = trackDrag(e, panel.current, {
+      folder,
+      paths: src,
+      pointerId: pointer.current,
+      over: setOver,
+      drop: (dest) => void send("copy", dest, src),
+      eager: !preparing && prepareOnDrag(files),
+      async prepare() {
+        if (running.current.prepare) {
+          notify("info", "Wait for the current file transfer to finish before dragging another selection.");
+          return;
+        }
+        return run("Preparing files for drag…", src.length, (progress) => stage(target, src, progress), true);
+      },
+    }, fileDrag.current);
   }
 
   function dropTarget(destination: string) {
+    function accept(e: DragEvent) {
+      if (job || !hasFiles(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.dataTransfer.dropEffect = "copy";
+      setOver(destination);
+    }
     return {
       "data-file-dir": destination,
-      onDragOver(e: DragEvent) {
-        if (job || !hasFiles(e)) return;
-        e.preventDefault();
-        e.stopPropagation();
-        e.dataTransfer.dropEffect = "copy";
-        setOver(destination);
-      },
+      onDragEnter: accept,
+      onDragOver: accept,
       onDragLeave(e: DragEvent) {
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver("");
       },
@@ -309,6 +320,8 @@ function Browser({ target, compact, list, setList }: { target: FileTarget; compa
         setOver("");
         const files = [...e.dataTransfer.files].map((f) => pathOf(f, e.currentTarget.ownerDocument)).filter(Boolean);
         const src = sourceOf(target, files);
+        const item = (e.target as Element).closest<HTMLElement>(".file-item")?.dataset.filePath;
+        if (src.op === "copy" && src.paths.some((path) => path === destination || path === item)) return;
         void send(src.op, destination, src.paths);
       },
     };
@@ -535,7 +548,8 @@ function Browser({ target, compact, list, setList }: { target: FileTarget; compa
                   <div key={file.name} role="option" aria-selected={marked} aria-label={file.name} aria-posinset={index + 1} aria-setsize={entries.length} draggable={file.kind !== "other"}
                     className={cx("file-item", marked && "is-selected", file.name.startsWith(".") && "is-hidden", over === path && "is-over")}
                     data-tip={file.name + " · " + (file.kind === "file" ? bytes(file.size) : typeLabel(file)) + " · " + date}
-                    onDragStart={(e) => drag(e, file)} {...(file.kind === "folder" ? dropTarget(path) : {})}
+                    onPointerDown={(e) => { if (e.isPrimary) pointer.current = e.pointerId; }}
+                    data-file-path={path} onDragStart={(e) => drag(e, file)} {...(file.kind === "folder" ? dropTarget(path) : {})}
                     onClick={(e) => { e.stopPropagation(); pick(file, e); }}
                     onDoubleClick={() => open(file)} onContextMenu={(e) => contextMenu(e, file)}>
                     <div className="file-main">

@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, normalize, sep } from "node:path";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
-import { copiedImages, fileFormats, fileSelection, FILE_LISTS } from "./clipboard";
+import { copiedImages, FileClipboard, fileSelection, FILE_LISTS } from "./clipboard";
 
 const ws = process.env["FLEET_GUI_WS"] ?? "";
 const dir = process.env["FLEET_GUI_DIR"] ?? join(app.getPath("home"), ".fleet", "gui");
@@ -248,8 +248,16 @@ handle("capture", async (win, name: string, part: Electron.Rectangle) => {
   return path;
 });
 handle("show-item", (_win, path: string) => shell.showItemInFolder(path));
+const ozone = app.commandLine.getSwitchValue("ozone-platform");
+const wayland = process.platform === "linux" && (ozone === "wayland" || (ozone !== "x11" &&
+  (!!process.env.WAYLAND_DISPLAY || process.env.XDG_SESSION_TYPE === "wayland")));
+const fileClipboard = new FileClipboard(wayland, clipboardData, (formats) => clipboard.write([new ClipboardItem(formats)]));
 const board = (selection: boolean) => (selection && process.platform === "linux" ? clipboard.selection : clipboard);
-handle("clipboard-write", (_win, text: string, selection: boolean) => board(selection).writeText(text));
+handle("clipboard-write", (_win, text: string, selection: boolean) => {
+  const dest = board(selection);
+  if (dest === clipboard) fileClipboard.cancel();
+  return dest.writeText(text);
+});
 handle("clipboard-read", (_win, selection: boolean) => board(selection).readText());
 
 // Pictures on their way into an instance and files on the way out.
@@ -273,11 +281,9 @@ async function clipboardLists(): Promise<string[]> {
   const lists = await Promise.all(FILE_LISTS.map((f) => clipboardData(f, true)));
   return lists.map((l) => l?.toString("utf8") ?? "");
 }
-// A selection may take time to download. Fleet can already copy it within
-// the instance. If the user copies something else meanwhile, leave it alone.
-const pendingFiles = "org.fleet.pending-files";
+handle("clipboard-changed", (_win, dir: string) => fileClipboard.cancel(dir));
 handle("clipboard-files", async () => {
-  const pending = (await clipboardData(pendingFiles))?.toString();
+  const pending = await fileClipboard.current();
   if (pending) return { pending, paths: [] };
   return fileSelection(await clipboardLists(), clipboardPicture);
 });
@@ -302,23 +308,28 @@ async function clipboardPicture(): Promise<string | undefined> {
 // might read them. The bridge fills one private folder per selection.
 handle("file-stage", async (_win, copy: boolean) => {
   const dir = tempFolder("files-");
-  if (copy) await clipboard.write([new ClipboardItem({ [`electron application/osclipboard;format="${pendingFiles}"`]: dir })]);
-  return dir;
+  try {
+    if (copy) await fileClipboard.reserve(dir);
+    return { dir, watch: copy && wayland };
+  } catch (err) {
+    discardStage(dir);
+    throw err;
+  }
 });
 function isStage(dir: string): boolean {
   return !!tempDir && dirname(dir) === tempDir && dir.startsWith(join(tempDir, "files-"));
 }
-handle("file-discard", (_win, dir: string) => {
+function discardStage(dir: string) {
+  fileClipboard.cancel(dir);
   if (dir === normalize(dir) && isStage(dir)) rmSync(dir, { recursive: true, force: true });
-});
+}
+handle("file-discard", (_win, dir: string) => discardStage(dir));
 function checkStaged(paths: string[]): void {
   if (!paths.length || !paths.every((p) => p === normalize(p) && isStage(dirname(p)) && existsSync(p))) throw new Error("Files are no longer available");
 }
-handle("copy-files", async (_win, paths: string[]) => {
+handle("copy-files", (_win, paths: string[]) => {
   checkStaged(paths);
-  if ((await clipboardData(pendingFiles))?.toString() !== dirname(paths[0]!)) return false;
-  await clipboard.write([new ClipboardItem(fileFormats(paths, process.platform === "linux"))]);
-  return true;
+  return fileClipboard.publish(paths, !!BrowserWindow.getFocusedWindow());
 });
 handle("drag-files", (win, paths: string[]) => {
   checkStaged(paths);
