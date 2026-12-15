@@ -351,8 +351,8 @@ type window struct {
 
 func (w *window) open(bin, app, ws string) (<-chan error, error) {
 	args := electron.SandboxArgs()
-	if runtime.GOOS == "linux" {
-		args = append(args, "--ozone-platform-hint=auto")
+	if runtime.GOOS == "linux" && needsWaylandFlag() {
+		args = append(args, "--ozone-platform=wayland")
 	}
 	cmd := exec.Command(bin, append(args, app)...)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
@@ -370,6 +370,30 @@ func (w *window) open(bin, app, ws string) (<-chan error, error) {
 	ended := make(chan error, 1)
 	go func() { ended <- cmd.Wait() }()
 	return ended, nil
+}
+
+// Without a desktop session type Electron can pick XWayland even with a
+// Wayland socket. GNOME Files can miss native drags across that boundary.
+// Leave explicit desktop sessions and X11-only displays to Electron.
+func needsWaylandFlag() bool {
+	switch os.Getenv("XDG_SESSION_TYPE") {
+	case "", "tty":
+	default:
+		return false
+	}
+	display := os.Getenv("WAYLAND_DISPLAY")
+	if display == "" {
+		return false
+	}
+	if !filepath.IsAbs(display) {
+		dir := os.Getenv("XDG_RUNTIME_DIR")
+		if !filepath.IsAbs(dir) {
+			return false
+		}
+		display = filepath.Join(dir, display)
+	}
+	info, err := os.Stat(display)
+	return err == nil && info.Mode()&os.ModeSocket != 0
 }
 
 // electronEnv drops what would turn Electron into something else: a terminal
