@@ -55,8 +55,11 @@ list view to compare sizes and modification times.
   manager and paste. On Wayland, if you switch apps before the files are
   ready, return to Fleet and choose **Copy** to finish without downloading
   again. You can also drag the selection directly into the destination
-  folder. For a slow transfer, hold the mouse button until the files are
-  ready. If you release early, Fleet tells you when to drag again.
+  folder. For a slow transfer, keep holding the mouse button. Once the
+  files are ready, move the pointer over the destination until you see the
+  copy cursor. GNOME Files may need a little movement even if you're already
+  over the folder. If you release early, drag the same selection again.
+  Fleet reuses the download in progress or the files it just prepared.
   **Download** lets you choose a destination folder directly.
 
 Use `Ctrl+C` and `Ctrl+V` (`⌘C` and `⌘V` on macOS) for files. **Copy path**
