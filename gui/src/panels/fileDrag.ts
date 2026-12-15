@@ -2,18 +2,30 @@ import type { DragEvent } from "react";
 import { dragFiles, type Staged } from "../actions/files";
 import { errorText } from "../api/client";
 import { host } from "../api/host";
-import { basename } from "../lib/files";
+import { basename, type FileEntry } from "../lib/files";
 import { notify } from "../store/ui";
 
-// A native drag requires local files. Track the pointer ourselves while it
-// stays over the browser, so dragging a remote folder to a sibling doesn't
-// first download its entire tree. Hand off to the desktop on leaving.
-export function trackDrag(
-  e: DragEvent, panel: HTMLElement, paths: string[], over: (dest: string) => void,
-  drop: (dest: string) => void, prepare: () => Promise<Staged | undefined>, remember: (files: Staged) => void,
-): () => void {
+// Give the desktop time to see the pointer enter its drop target. Keep large
+// selections, folders and links local to the instance until they leave the
+// panel. A link's reported size says nothing about the size of its target.
+export function prepareOnDrag(files: FileEntry[]): boolean {
+  return files.length <= 24 && files.every((f) => f.kind === "file" && !f.link) &&
+    files.reduce((sum, f) => sum + f.size, 0) <= 16 * 1024 * 1024;
+}
+
+interface Drag {
+  paths: string[];
+  eager: boolean;
+  over(dest: string): void;
+  drop(dest: string): void;
+  prepare(): Promise<Staged | undefined>;
+  remember(files: Staged): void;
+}
+
+export function trackDrag(e: DragEvent, panel: HTMLElement, drag: Drag): () => void {
   e.preventDefault();
   e.stopPropagation();
+  const { paths, over, drop, prepare, remember } = drag;
   const doc = panel.ownerDocument;
   const win = doc.defaultView!;
   const controller = new win.AbortController();
@@ -34,7 +46,7 @@ export function trackDrag(
   async function native() {
     preparing = true;
     const selection = await prepare();
-    if (!selection) return stop();
+    if (!selection) return;
     if (controller.signal.aborted) {
       // The mouse was released before a slow copy finished. Never start
       // a drag after release. Reuse the prepared files on the next try.
@@ -45,10 +57,12 @@ export function trackDrag(
       return;
     }
     stop();
-    // Some desktop targets only report a drop once the mouse moves
-    // again after handoff. A quick second attempt needs no download.
-    remember(selection);
     await dragFiles(win.fleetHost, selection);
+    remember(selection);
+  }
+
+  function start() {
+    if (!preparing) void native().catch((err) => { stop(); notify("error", errorText(err)); });
   }
 
   function position(event: { clientX: number; clientY: number }) {
@@ -64,11 +78,12 @@ export function trackDrag(
   position(e);
   win.addEventListener("mousemove", (event) => {
     if (!(event.buttons & 1)) return stop();
-    if (position(event).outside && !preparing) void native().catch((err) => { stop(); notify("error", errorText(err)); });
+    if (position(event).outside) start();
   }, options);
   win.addEventListener("mouseup", (event) => {
     const { outside, dest } = position(event);
     releasedOutside = outside;
+    if (outside) start();
     stop();
     if (dest && !paths.includes(dest)) drop(dest);
   }, options);
@@ -76,5 +91,6 @@ export function trackDrag(
     if (event.key === "Escape") { event.stopPropagation(); stop(); }
   }, options);
   win.addEventListener("blur", stop, { signal: controller.signal });
+  if (drag.eager) start();
   return stop;
 }

@@ -3,6 +3,28 @@ import { contextBridge, ipcRenderer, webUtils } from "electron";
 
 const init = ipcRenderer.sendSync("init") as unknown;
 
+// Cancel a pending Wayland copy if another application takes the clipboard.
+// Only observe changes during the download, without reading clipboard data.
+let watching: { dir: string; controller: AbortController } | undefined;
+function stopWatching(dir = watching?.dir) {
+  if (watching && watching.dir === dir) {
+    watching.controller.abort();
+    watching = undefined;
+  }
+}
+async function fileStage(copy: boolean): Promise<string> {
+  const { dir, watch } = await ipcRenderer.invoke("file-stage", copy);
+  if (watch) {
+    stopWatching();
+    const controller = new AbortController();
+    watching = { dir, controller };
+    navigator.clipboard.addEventListener("clipboardchange", () => {
+      void ipcRenderer.invoke("clipboard-changed", dir);
+    }, { once: true, signal: controller.signal });
+  }
+  return dir;
+}
+
 contextBridge.exposeInMainWorld("fleetHost", {
   init,
   window: (action: string) => ipcRenderer.invoke("window", action),
@@ -20,9 +42,15 @@ contextBridge.exposeInMainWorld("fleetHost", {
   readClipboard: (selection = false) => ipcRenderer.invoke("clipboard-read", selection),
   clipboardImages: () => ipcRenderer.invoke("clipboard-images"),
   clipboardFiles: () => ipcRenderer.invoke("clipboard-files"),
-  fileStage: (copy: boolean) => ipcRenderer.invoke("file-stage", copy),
-  discardStage: (dir: string) => ipcRenderer.invoke("file-discard", dir),
-  copyFiles: (paths: string[]) => ipcRenderer.invoke("copy-files", paths),
+  fileStage,
+  discardStage: (dir: string) => {
+    stopWatching(dir);
+    return ipcRenderer.invoke("file-discard", dir);
+  },
+  copyFiles: (paths: string[]) => {
+    stopWatching();
+    return ipcRenderer.invoke("copy-files", paths);
+  },
   dragFiles: (paths: string[]) => ipcRenderer.invoke("drag-files", paths),
   saveTemp: (name: string, data: Uint8Array) => ipcRenderer.invoke("temp-save", name, data),
   removeTemp: (path: string) => ipcRenderer.invoke("temp-remove", path),

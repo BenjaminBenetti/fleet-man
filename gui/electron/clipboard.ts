@@ -1,4 +1,5 @@
 // What a file manager puts on the clipboard when files are copied.
+import { dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 /** The formats it may be in, each a list of URLs. */
@@ -40,4 +41,46 @@ export function fileFormats(paths: string[], linux: boolean): Record<string, str
   const formats: Record<string, string> = { "text/uri-list": urls.join("\r\n") };
   if (linux) formats['electron application/osclipboard;format="x-special/gnome-copied-files"'] = ["copy", ...urls].join("\n");
   return formats;
+}
+
+const marker = "org.fleet.pending-files";
+
+// Keep a reservation while the bridge downloads the selection. Wayland can
+// reject a second clipboard offer with the same input serial, so only publish
+// the finished files there. Elsewhere the marker catches clipboard changes
+// even while Fleet is in the background.
+export class FileClipboard {
+  private pending?: string;
+
+  constructor(
+    private readonly wayland: boolean,
+    private readonly read: (type: string) => Promise<Buffer | undefined>,
+    private readonly write: (formats: Record<string, string>) => Promise<void>,
+  ) {}
+
+  async reserve(dir: string): Promise<void> {
+    this.pending = dir;
+    if (!this.wayland) await this.write({ [`electron application/osclipboard;format="${marker}"`]: dir });
+  }
+
+  cancel(dir = this.pending) {
+    if (this.pending === dir) this.pending = undefined;
+  }
+
+  async current() {
+    const dir = this.pending;
+    if (dir && !this.wayland && (await this.read(marker))?.toString() !== dir) this.cancel(dir);
+    return this.pending;
+  }
+
+  async publish(paths: string[], focused: boolean): Promise<boolean | "focus"> {
+    const dir = dirname(paths[0]!);
+    if (await this.current() !== dir) return false;
+    // KWin can silently discard a background write. Keep the complete
+    // download until the user returns to Fleet to finish the copy.
+    if (this.wayland && !focused) return "focus";
+    this.cancel(dir);
+    await this.write(fileFormats(paths, process.platform === "linux"));
+    return true;
+  }
 }

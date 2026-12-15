@@ -50,10 +50,14 @@ list view to compare sizes and modification times.
   becomes `image.png`, then `image copy.png` if the first name is taken.
   Copied files keep their original names and formats.
   [See a pasted image selected in Files and open in the main pane](files-paste.png).
-- **To your computer**, drag out to your file manager, or copy in Fleet
-  and paste in the file manager. Wait for Fleet to prepare the files before
-  dropping or pasting. If you release the mouse early, drag again when the
-  files are ready. **Download** lets you choose a destination folder directly.
+- **To your computer**, select files in Fleet and press `Ctrl+C` (`⌘C` on
+  macOS). When Fleet confirms the copy, open the destination in your file
+  manager and paste. On Wayland, if you switch apps before the files are
+  ready, return to Fleet and choose **Copy** to finish without downloading
+  again. You can also drag the selection directly into the destination
+  folder. For a slow transfer, hold the mouse button until the files are
+  ready. If you release early, Fleet tells you when to drag again.
+  **Download** lets you choose a destination folder directly.
 
 Use `Ctrl+C` and `Ctrl+V` (`⌘C` and `⌘V` on macOS) for files. **Copy path**
 copies just the path as text. For desktop pastes and drags, Fleet prepares
