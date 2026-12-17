@@ -102,6 +102,7 @@ func TestManifestProblems(t *testing.T) {
 		{"place", `{"panes": [{"id": "a", "place": "top"}]}`, `place is "top"`},
 		{"pane id", `{"panes": [{"id": "A b"}]}`, "pane 1: invalid id"},
 		{"twice", `{"panes": [{"id": "a"}, {"id": "a"}]}`, `two panes have the id "a"`},
+		{"submenu", `{"submenu": "yes"}`, "plugin.json:1:"},
 	} {
 		put(t, "p", map[string]string{"plugin.json": tc.manifest})
 		if got := texts(Read("p").Errors); !strings.Contains(got, tc.want) {
@@ -111,6 +112,17 @@ func TestManifestProblems(t *testing.T) {
 	put(t, "p", map[string]string{"plugin.json": `{"nmae": "x"}`})
 	if p := Read("p"); len(p.Errors) != 0 || !strings.Contains(texts(p.Warnings), `unknown field "nmae"`) {
 		t.Errorf("unknown field: %s / %s", texts(p.Errors), texts(p.Warnings))
+	}
+}
+
+func TestManifestSubmenu(t *testing.T) {
+	home(t)
+	for manifest, want := range map[string]bool{`{"submenu": true}`: true, `{"submenu": false}`: false, `{}`: false} {
+		put(t, "p", map[string]string{"plugin.json": manifest})
+		p := Read("p")
+		if p.Submenu != want || len(p.Errors)+len(p.Warnings) > 0 {
+			t.Errorf("%s: submenu %v, problems %s %s", manifest, p.Submenu, texts(p.Errors), texts(p.Warnings))
+		}
 	}
 }
 
