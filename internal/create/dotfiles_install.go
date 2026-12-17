@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/BenjaminBenetti/fleet-man/internal/backend"
+	"github.com/BenjaminBenetti/fleet-man/internal/dotfiles"
 )
 
 var (
@@ -38,20 +39,21 @@ type dotfilesExecer interface {
 // caller carries on — a broken dotfiles install must never block the instance
 // from coming up.
 //
-// On retries the script is prefixed with `rm -rf ~/dotfiles` because a killed
-// attempt can leave a partial clone behind, and dotfiles.SetupScript's
-// `[ ! -d ~/dotfiles ]` guard would then skip the reinstall — making the retry
-// a silent no-op. Clearing it first ensures each retry genuinely re-runs the
-// clone + install. This only ever fires after a failed attempt, so a legitimate
-// pre-existing ~/dotfiles (which makes attempt 1 a successful no-op) is never
-// touched.
+// Overrunning kills only the exec on this side: the install script goes on in
+// the instance, maybe in the middle of a package install. So a retry
+// (dotfiles.RetryScript) waits for a script still running rather than start a
+// second one beside it. Otherwise it clears ~/dotfiles, where the failed
+// attempt can have left a partial clone, and runs the script again. A
+// legitimate pre-existing ~/dotfiles (which makes attempt 1 a successful
+// no-op) is never touched.
 func installDotfiles(ctx context.Context, execer dotfilesExecer, fleetName, instanceName, wsDir, script string) {
 	var lastErr error
 	var lastOut string
 	for attempt := 1; attempt <= dotfilesInstallAttempts; attempt++ {
 		runScript := script
 		if attempt > 1 {
-			runScript = "rm -rf ~/dotfiles; " + script
+			// Short of the timeout, so that the retry itself says it is waiting.
+			runScript = dotfiles.RetryScript(script, dotfilesInstallTimeout*9/10)
 		}
 		cmd := execer.ExecCommand(wsDir, []string{"sh", "-c", runScript})
 		out, err := cmd.CombinedOutputWithTimeout(dotfilesInstallTimeout)

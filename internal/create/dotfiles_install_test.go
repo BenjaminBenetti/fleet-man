@@ -5,11 +5,13 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/BenjaminBenetti/fleet-man/internal/backend"
+	"github.com/BenjaminBenetti/fleet-man/internal/dotfiles"
 	"github.com/BenjaminBenetti/fleet-man/internal/state"
 )
 
@@ -100,8 +102,8 @@ func TestInstallDotfilesSucceedsFirstTry(t *testing.T) {
 }
 
 // TestInstallDotfilesRecoversOnRetry verifies that a transient failure is
-// retried and that the retry clears a possibly-partial ~/dotfiles before
-// re-running, then a later success stops the loop with no warning.
+// retried as dotfiles.RetryScript has it, then a later success stops the loop
+// with no warning.
 func TestInstallDotfilesRecoversOnRetry(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	withShortDotfilesKnobs(t, 5*time.Second, 3)
@@ -120,10 +122,55 @@ func TestInstallDotfilesRecoversOnRetry(t *testing.T) {
 	if strings.Contains(fe.scripts[0], "rm -rf ~/dotfiles") {
 		t.Errorf("first attempt must not clear ~/dotfiles, got %q", fe.scripts[0])
 	}
-	if !strings.HasPrefix(fe.scripts[1], "rm -rf ~/dotfiles;") {
-		t.Errorf("retry must clear a partial ~/dotfiles first, got %q", fe.scripts[1])
+	if want := dotfiles.RetryScript("echo install", dotfilesInstallTimeout*9/10); fe.scripts[1] != want {
+		t.Errorf("retry ran %q, want %q", fe.scripts[1], want)
 	}
 	if _, err := os.Stat(state.WarnPath("fleetx", "inst1")); !os.IsNotExist(err) {
 		t.Errorf("expected no warning file once a retry succeeds, stat err = %v", err)
+	}
+}
+
+// TestInstallDotfilesKeepsOneInstallPastTheTimeout runs the real scripts: an
+// install that outlasts its attempt goes on in the instance, so the retry must
+// take over its success, not clear its clone and start a second one.
+func TestInstallDotfilesKeepsOneInstallPastTheTimeout(t *testing.T) {
+	for _, tool := range []string{"git", "flock", "setsid"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("needs %s", tool)
+		}
+	}
+	home, repo := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	withShortDotfilesKnobs(t, 500*time.Millisecond, 3)
+	install := "echo run >> ~/runs; sleep 1; [ -e install.sh ] && echo done >> ~/runs\n"
+	if err := os.WriteFile(filepath.Join(repo, "install.sh"), []byte(install), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"init", "-q"}, {"add", "."},
+		{"-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "dots"},
+	} {
+		if out, err := exec.Command("git", append([]string{"-C", repo}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	config := state.DefaultConfig()
+	config.DotfilesSettings.RepoURL = repo
+	config.DotfilesSettings.InstallScript = "install.sh"
+
+	fe := &fakeExecer{}
+	fe.cmdFor = func(attempt int) *backend.Cmd {
+		return backend.NewCmd(exec.Command("sh", "-c", fe.scripts[attempt-1]), nil)
+	}
+	installDotfiles(context.Background(), fe, "fleetx", "inst1", "/ws", dotfiles.SetupScript(config))
+
+	if len(fe.scripts) < 2 {
+		t.Fatal("the first attempt did not time out")
+	}
+	if runs, _ := os.ReadFile(filepath.Join(home, "runs")); string(runs) != "run\ndone\n" {
+		t.Errorf("the install script's runs:\n%swant one, left alone", runs)
+	}
+	if _, err := os.Stat(state.WarnPath("fleetx", "inst1")); !os.IsNotExist(err) {
+		t.Errorf("expected no warning once the install is done, stat err = %v", err)
 	}
 }
