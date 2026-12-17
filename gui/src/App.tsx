@@ -14,6 +14,7 @@ import { currentLayout, saveLayoutAs, updateLayout } from "./actions/layouts";
 import { openActivity, openLocal, openQuestion, openRuns, openSettings } from "./dock/open";
 import { Dock } from "./dock/Shell";
 import { pickTheme } from "./dialogs/themes";
+import { paneItems } from "./plugin/open";
 import { Overlays } from "./dialogs/overlays";
 import { data, onSwitch, useData, useFleets, type Conn } from "./store/data";
 import { notify, ui, usePref, useUI } from "./store/ui";
@@ -186,6 +187,7 @@ function layoutMenu() {
     { separator: true },
     { heading: "Panels" },
     ...commands().filter((c) => c.panel).map((c) => ({ label: c.title, icon: c.icon, hint: c.keys, run: c.run })),
+    ...paneItems("app"),
     { separator: true },
     { label: "Full screen", icon: <Maximize size={14} />, hint: "F11", run: () => void host.window("fullscreen") },
   ];

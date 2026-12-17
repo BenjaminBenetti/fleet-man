@@ -38,6 +38,8 @@ export interface PluginInfo {
   author?: string;
   icon?: string;
   panes: PaneSpec[];
+  /** Lists its panes in a submenu. */
+  submenu?: boolean;
   errors: Problem[];
   warnings: Problem[];
   /** The last bundle that was built, "" of none. */
