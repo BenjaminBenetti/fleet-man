@@ -28,22 +28,25 @@ export function openPane(plugin: string, pane?: string, opts: OpenOptions & Part
   return openPanel("plugin", { plugin, pane: spec.id, ...subject, place }, title, { keep: spec.keep, ...(spec.width || spec.height ? { size: { width: spec.width, height: spec.height } } : {}), ...o });
 }
 
-/** The panes there are, of plugins that are on. */
-function panes(of: PaneSpec["of"]): { info: PluginInfo; spec: PaneSpec }[] {
-  return plugins().list.filter((p) => pluginIsOn(p.id)).flatMap((info) => info.panes.filter((x) => x.of === of).map((spec) => ({ info, spec })));
+/** The plugins that are on, each with its panes of a kind. */
+function panes(of: PaneSpec["of"]): { info: PluginInfo; specs: PaneSpec[] }[] {
+  return plugins().list.filter((p) => pluginIsOn(p.id)).map((info) => ({ info, specs: info.panes.filter((x) => x.of === of) }));
 }
 
-const icon = (spec: PaneSpec) => createElement(Icon, { name: spec.icon });
+const icon = (name: string | undefined) => createElement(Icon, { name });
 
-/** The panes of a fleet or an instance, for its menu. */
-export function paneItems(of: "fleet" | "instance", s: Subject): MenuItem[] {
-  return panes(of).map(({ info, spec }) => ({ label: spec.title, icon: icon(spec), run: () => void openPane(info.id, spec.id, s) }));
-}
-
-/** The panes of the window, for the palette and the + of tab bars. */
-export function paneCommands(): Command[] {
-  return panes("app").map(({ info, spec }) => {
-    const open = (at?: OpenOptions) => void openPane(info.id, spec.id, at);
-    return { id: `plugin.${info.id}.${spec.id}`, title: spec.title, group: "Plugins", icon: icon(spec), words: `${info.name} ${info.id} ${spec.description ?? ""} pane plugin`, panel: open, run: () => open() };
+/** The panes of the window, a fleet or an instance, for a menu. Those of a
+ * plugin that asks for it are in a submenu, unless there is only one. */
+export function paneItems(of: PaneSpec["of"], opts: OpenOptions & Partial<Subject> = {}): MenuItem[] {
+  return panes(of).flatMap(({ info, specs }): MenuItem[] => {
+    const items = specs.map((spec) => ({ label: spec.title, icon: icon(spec.icon), run: () => void openPane(info.id, spec.id, opts) }));
+    return info.submenu && items.length > 1 ? [{ label: info.name, icon: icon(info.icon), items }] : items;
   });
+}
+
+/** The panes of the window, for the palette. */
+export function paneCommands(): Command[] {
+  return panes("app").flatMap(({ info, specs }) =>
+    specs.map((spec) => ({ id: `plugin.${info.id}.${spec.id}`, title: spec.title, group: "Plugins", icon: icon(spec.icon), words: `${info.name} ${info.id} ${spec.description ?? ""} pane plugin`, run: () => void openPane(info.id, spec.id) })),
+  );
 }

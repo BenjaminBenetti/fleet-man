@@ -11,6 +11,7 @@ import { mac } from "../api/host";
 import { commands } from "../commands";
 import { createPane } from "../plugin/agent";
 import { PaneIcon } from "../plugin/icon";
+import { paneItems } from "../plugin/open";
 import { colorVar, displayName, isRunning } from "../lib/instance";
 import { follow, intended, trackPanels } from "./active";
 import { Boundary } from "./Boundary";
@@ -177,6 +178,7 @@ function addMenu(at: OpenOptions): MenuItem[] {
     ...fleets.map((f) => ({ label: f.name, icon: <Folder size={14} />, items: openItems(f, at) })),
     { separator: true },
     ...commands().flatMap((c) => (c.panel ? { label: c.title, icon: c.icon, hint: c.keys, run: () => c.panel?.(at) } : [])),
+    ...paneItems("app", at),
     { separator: true },
     { label: "Create pane…", icon: <Puzzle size={14} />, run: () => createPane() },
   ];
