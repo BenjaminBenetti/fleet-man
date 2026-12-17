@@ -26,9 +26,10 @@ func newSandbox(t *testing.T, fakes map[string]string) *sandbox {
 			t.Fatal(err)
 		}
 	}
-	for _, tool := range []string{"sh", "cat", "chmod", "mkdir", "mktemp", "rm", "tail", "touch"} {
+	for _, tool := range []string{"sh", "cat", "chmod", "mkdir", "rm", "tail", "touch"} {
 		b.tool(tool)
 	}
+	b.mktemp()
 	if err := os.WriteFile(b.path("clock"), []byte("1000\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -56,6 +57,24 @@ func (b *sandbox) tool(name string) {
 	}
 	_ = os.Remove(b.path("bin", name))
 	if err := os.Symlink(real, b.path("bin", name)); err != nil {
+		b.t.Fatal(err)
+	}
+}
+
+// mktemp puts the real mktemp on PATH, making the install's private directory
+// in the sandbox's temp directory. Given no template, macOS's mktemp uses the
+// user's temp directory (_CS_DARWIN_USER_TEMP_DIR) rather than TMPDIR, so the
+// wrapper passes one, after checking that the install still calls it as
+// mktemp -d.
+func (b *sandbox) mktemp() {
+	b.t.Helper()
+	real, err := exec.LookPath("mktemp")
+	if err != nil {
+		b.t.Skip("needs mktemp")
+	}
+	script := fmt.Sprintf("#!/bin/sh\n[ \"$*\" = -d ] || { echo \"sandbox: mktemp $*, want mktemp -d\" >&2; exit 2; }\nexec %s -d %s\n",
+		ShQuote(real), ShQuote(b.path("tmp", "tmp.XXXXXX")))
+	if err := os.WriteFile(b.path("bin", "mktemp"), []byte(script), 0o755); err != nil {
 		b.t.Fatal(err)
 	}
 }
