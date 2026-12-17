@@ -102,7 +102,7 @@ func TestManifestProblems(t *testing.T) {
 		{"place", `{"panes": [{"id": "a", "place": "top"}]}`, `place is "top"`},
 		{"pane id", `{"panes": [{"id": "A b"}]}`, "pane 1: invalid id"},
 		{"twice", `{"panes": [{"id": "a"}, {"id": "a"}]}`, `two panes have the id "a"`},
-		{"submenu", `{"submenu": "yes"}`, "plugin.json:1:"},
+		{"submenu", "{\n  \"submenu\": \"yes\"\n}", "plugin.json:2:"},
 	} {
 		put(t, "p", map[string]string{"plugin.json": tc.manifest})
 		if got := texts(Read("p").Errors); !strings.Contains(got, tc.want) {

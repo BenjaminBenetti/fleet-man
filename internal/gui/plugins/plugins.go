@@ -63,7 +63,7 @@ type Manifest struct {
 	Main string `json:"main,omitempty"`
 	// Panes are those it adds; without any, one that Main exports as default.
 	Panes []Pane `json:"panes,omitempty"`
-	// Submenu lists its panes in a submenu of menus, under its name and icon.
+	// Submenu lists its panes under one row of a menu, with its name and icon.
 	Submenu bool `json:"submenu,omitempty"`
 }
 

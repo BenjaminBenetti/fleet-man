@@ -186,9 +186,10 @@ default export. `icon` is a [Lucide](https://lucide.dev/icons) name. A pane has:
 `"submenu": true`, beside `panes`, lists a plugin's panes in a submenu with the
 plugin's name and icon, in the `+` menu of tab bars, the Layouts menu and the
 context menus of fleets and instances. It suits a plugin with several panes. A
-menu that only one of them belongs in lists that one directly, and the command
-palette always lists each. A fleet from before it warns of the unknown field and
-lists the panes one by one.
+menu that only one of them belongs in lists that one directly. The command
+palette finds each pane by its title; those of fleets and instances have the
+plugin's name before it there. A fleet from before it warns of the unknown field
+and lists the panes one by one.
 
 An `app` pane that follows the active instance suits most things better than an
 `instance` pane: one pane that shows whatever the user is at. An `instance` pane
