@@ -52,21 +52,51 @@ func (b *sandbox) touch(name string) {
 }
 
 // startAndKill runs script until its install script has started, then kills the
-// shell it was given to, as the end of an exec does. The install goes on.
+// shell it was given to, as the end of an exec does. The install goes on, until
+// the test says go, at its end if not before.
 func (b *sandbox) startAndKill(script string) {
 	b.t.Helper()
 	cmd := b.command("/bin/sh", script+":")
 	if err := cmd.Start(); err != nil {
 		b.t.Fatal(err)
 	}
-	b.waitFor("started")
-	_ = cmd.Process.Kill()
-	_ = cmd.Wait()
 	b.t.Cleanup(func() { b.touch("go") })
+	defer func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	}()
+	b.waitFor("started")
 }
 
+// touchAfter makes name after d, unless the test is over by then. The end of
+// the test waits until that is settled, so the file is never made after it.
+func (b *sandbox) touchAfter(d time.Duration, name string) {
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		timer := time.NewTimer(d)
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+			if err := os.WriteFile(b.path(name), nil, 0o644); err != nil {
+				b.t.Error(err)
+			}
+		case <-stop:
+		}
+	}()
+	b.t.Cleanup(func() {
+		close(stop)
+		<-done
+	})
+}
+
+// untilGo waits until the test says go. It gives up, failing, when the
+// sandbox is gone or after a minute: whatever becomes of the test, nothing it
+// started waits on for ever.
+const untilGo = `n=0; until [ -e "$BOX/go" ]; do [ -d "$BOX" ] && [ "$n" -lt 1200 ] || exit 1; n=$((n+1)); sleep 0.05; done; `
+
 // installUntilGo is an install script that runs until the test says so.
-const installUntilGo = `echo run >>"$BOX/calls"; : >"$BOX/started"; until [ -e "$BOX/go" ]; do sleep 0.05; done; echo end >>"$BOX/calls"; `
+const installUntilGo = `echo run >>"$BOX/calls"; : >"$BOX/started"; ` + untilGo + `echo end >>"$BOX/calls"; `
 
 func TestSetupScriptRunsInstallInClone(t *testing.T) {
 	b, setup := dotfilesSandbox(t, `pwd; echo "args $#"; ( : >&9 ) 2>/dev/null && echo "has the lock"; exit 3`)
@@ -114,7 +144,7 @@ func TestTmuxWaitsForInstallThatOutlivedItsExec(t *testing.T) {
 // And the other way round: the install script's apt-get would not wait.
 func TestDotfilesWaitForTmuxInstall(t *testing.T) {
 	b, setup := dotfilesSandbox(t, `echo run >>"$BOX/calls"`)
-	b.fake("apt-get", `case "$*" in *download*) ;; *) : >"$BOX/started"; until [ -e "$BOX/go" ]; do sleep 0.05; done; echo end >>"$BOX/calls";; esac`)
+	b.fake("apt-get", `case "$*" in *download*) ;; *) : >"$BOX/started"; `+untilGo+`echo end >>"$BOX/calls";; esac`)
 	b.startAndKill(TmuxEnsureInstalled)
 	dots := b.command("/bin/sh", setup)
 	if err := dots.Start(); err != nil {
@@ -157,7 +187,7 @@ func TestConcurrentLaunchesInstallTmuxOnce(t *testing.T) {
 // A daemon the install script leaves behind (sshfs, say) has no part in the
 // lock.
 func TestInstallScriptsDaemonDoesNotKeepTheLock(t *testing.T) {
-	b, setup := dotfilesSandbox(t, `( : >"$BOX/started"; until [ -e "$BOX/go" ]; do sleep 0.05; done ) >/dev/null 2>&1 &`)
+	b, setup := dotfilesSandbox(t, `( : >"$BOX/started"; `+untilGo+`) >/dev/null 2>&1 &`)
 	t.Cleanup(func() { b.touch("go") })
 	if out, err := b.command("/bin/sh", setup).CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
@@ -208,10 +238,10 @@ func TestRetryScript(t *testing.T) {
 			wait := time.Second
 			if !tt.finish {
 				// Late enough for the retry to be done, unless it waits on.
-				time.AfterFunc(10*time.Second, func() { b.touch("go") })
+				b.touchAfter(10*time.Second, "go")
 			} else {
 				wait = 20 * time.Second
-				time.AfterFunc(200*time.Millisecond, func() { b.touch("go") })
+				b.touchAfter(200*time.Millisecond, "go")
 			}
 			retry := b.command("/bin/sh", RetryScript(setup, wait))
 			out, _ := retry.CombinedOutput()

@@ -2,11 +2,13 @@ package dotfiles
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // sandbox is a place to run the snippets in: a PATH of fake commands and the
@@ -14,13 +16,31 @@ import (
 type sandbox struct {
 	t   *testing.T
 	dir string
+	// alive is the write end of a pipe that every process the sandbox starts
+	// has on aliveFD, and passes on to its own, detached or not. gone, the
+	// read end, is at EOF once they have all exited.
+	alive, gone *os.File
 }
+
+// aliveFD is above 9, so no sh script can redirect or close it by number.
+const aliveFD = 10
+
+// reapWait bounds how long the end of a test waits for the sandbox's
+// processes to exit, once it has told them to (see reap).
+const reapWait = 30 * time.Second
 
 // newSandbox makes one with the given fakes (name to sh body). Each logs its
 // calls. The user is root, and only sleep makes time pass.
 func newSandbox(t *testing.T, fakes map[string]string) *sandbox {
 	t.Helper()
 	b := &sandbox{t: t, dir: t.TempDir()}
+	var err error
+	if b.gone, b.alive, err = os.Pipe(); err != nil {
+		t.Fatal(err)
+	}
+	// Before the temp directory is removed, and after the test's own cleanup,
+	// registered later, has told whatever still runs to end.
+	t.Cleanup(b.reap)
 	for _, d := range []string{"bin", "home", "tmp", "proc"} {
 		if err := os.Mkdir(b.path(d), 0o755); err != nil {
 			t.Fatal(err)
@@ -42,6 +62,21 @@ func newSandbox(t *testing.T, fakes map[string]string) *sandbox {
 		b.fake(name, body)
 	}
 	return b
+}
+
+// reap waits for every process of the sandbox to exit: an install that
+// outlived the command that started it must not write into the sandbox while
+// it is being removed, nor wait on in a sandbox that is gone.
+func (b *sandbox) reap() {
+	b.t.Helper()
+	_ = b.alive.Close()
+	defer b.gone.Close()
+	if err := b.gone.SetReadDeadline(time.Now().Add(reapWait)); err != nil {
+		b.t.Fatal(err)
+	}
+	if _, err := io.Copy(io.Discard, b.gone); err != nil {
+		b.t.Errorf("the sandbox's processes have not exited %s after the test: %v", reapWait, err)
+	}
 }
 
 func (b *sandbox) path(elem ...string) string {
@@ -109,6 +144,8 @@ func (b *sandbox) process(pid, parent int, name, state, nested string) {
 func (b *sandbox) command(shell, script string) *exec.Cmd {
 	cmd := exec.Command(shell, "-c", strings.ReplaceAll(script, "/proc/", b.path("proc")+"/"))
 	cmd.Env = []string{"PATH=" + b.path("bin"), "HOME=" + b.path("home"), "TMPDIR=" + b.path("tmp"), "BOX=" + b.dir}
+	cmd.ExtraFiles = make([]*os.File, aliveFD-2)
+	cmd.ExtraFiles[aliveFD-3] = b.alive
 	return cmd
 }
 
