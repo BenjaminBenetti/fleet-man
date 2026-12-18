@@ -65,6 +65,8 @@ func TestBuildPresetSessionScriptSinglePaneNoCleanup(t *testing.T) {
 	if !strings.Contains(script, `tmux new-session -d -s 'inst~dev' 2>&1`) {
 		t.Fatalf("missing root new-session: %s", script)
 	}
+	// The tmux install that comes first is a script of its own.
+	script = strings.TrimPrefix(script, tmuxEnsureInstalled)
 	if strings.Contains(script, "kill-session") || strings.Contains(script, "exit 1") {
 		t.Fatalf("single bare session should have no cleanup scaffolding: %s", script)
 	}

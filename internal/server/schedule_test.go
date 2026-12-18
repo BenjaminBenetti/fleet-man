@@ -291,6 +291,41 @@ func TestServiceWatchedReapsIdle(t *testing.T) {
 	}
 }
 
+// A launch script can wait for another install in the instance for longer than
+// an idle agent is kept. Its instance is not idle until it returns.
+func TestServiceWatchedKeepsAgentWhileLaunching(t *testing.T) {
+	t0 := time.Date(2026, 6, 22, 9, 0, 0, 0, time.UTC)
+	for _, returns := range []bool{true, false} {
+		rec := stubAutomationSeams(t)
+		rec.activity = func(time.Time) (agentdetect.State, bool) { return agentdetect.StateNotRunning, true }
+		launchEnd := make(chan struct{})
+		launchAutomationCommand = func(_ context.Context, _ *service, w *watchedAgent, _ *fleet.Instance) { w.launchEnd = launchEnd }
+		s, sched, st := &service{}, newWatchedScheduler(t0), watchedState(fleet.StatusRunning)
+		tick := func(at time.Duration) { s.serviceWatched(context.Background(), sched, st, t0.Add(at)) }
+
+		tick(0)
+		last := automationLaunchTimeout - time.Second
+		for at := time.Minute; at < last; at += time.Minute {
+			tick(at)
+		}
+		tick(last)
+		if len(rec.reaped) != 0 {
+			t.Fatal("reaped while its launch script runs")
+		}
+		if returns {
+			close(launchEnd)
+		}
+		tick(last + automationIdleTimeout - time.Second)
+		if len(rec.reaped) != 0 {
+			t.Fatalf("returns=%v: reaped before it was idle for %s", returns, automationIdleTimeout)
+		}
+		tick(last + automationIdleTimeout)
+		if len(rec.reaped) != 1 {
+			t.Fatalf("returns=%v: an idle agent was not reaped", returns)
+		}
+	}
+}
+
 func TestSchedulerTickKeepsWatchAfterFiring(t *testing.T) {
 	// Regression: schedulerTick used the pre-fire state snapshot for
 	// serviceWatched, so the just-created instance wasn't visible and the watch

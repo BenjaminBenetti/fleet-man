@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # itest: k8s
-# Description: with dotfiles auto-install on, a new instance clones the dotfiles repo to ~/dotfiles and runs its install script once; stop/start leaves it alone, rebuild installs it again, and a hanging install is cut off and retried without blocking the instance.
+# Description: with dotfiles auto-install on, a new instance clones the dotfiles repo to ~/dotfiles and runs its install script once; stop/start leaves it alone, rebuild installs it again, and an install that hangs does not block the instance, nor is a second one started beside it.
 set -euo pipefail
 
 source "$(dirname "$0")/../common.sh"
@@ -116,7 +116,9 @@ assert_file_exists "${creation_log}"
 grep -qF "dotfiles install failed after 2 attempt(s)" "${creation_log}" \
   || { cat "${creation_log}"; fail "the creation log should warn that the dotfiles install gave up"; }
 assert_container_running "$(itest_container_id "${beta}")" "beta should run despite the hanging dotfiles install"
-assert_equals "2" "$("${FLEET_BIN}" exec "${beta}" -- sh -c 'grep -c "^attempt$" "$HOME/.itest-dotfiles-hang.log"')" \
-  "each attempt should be cut off and the install retried once"
+grep -qF "the install script of an earlier attempt is still running" "${creation_log}" \
+  || { cat "${creation_log}"; fail "the creation log should say that the install is still running"; }
+assert_equals "1" "$("${FLEET_BIN}" exec "${beta}" -- sh -c 'grep -c "^attempt$" "$HOME/.itest-dotfiles-hang.log"')" \
+  "a retry must not start a second install beside the one still running"
 
 pass "dotfiles: installed once per container, bounded when they hang"

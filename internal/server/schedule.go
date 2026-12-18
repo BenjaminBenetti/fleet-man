@@ -68,6 +68,10 @@ var (
 	automationCreateTimeout = envDurationDefault("FLEET_AUTOMATION_CREATE_TIMEOUT", 20*time.Minute)
 )
 
+// automationLaunchTimeout is how long a launch script that has not returned
+// keeps its instance from counting as idle. The script's own waits end before.
+const automationLaunchTimeout = 10 * time.Minute
+
 // envDurationDefault returns the Go duration parsed from the named env var, or
 // def when it is unset, blank, or unparseable (a non-positive value is also
 // rejected). These knobs exist only so the integration test can shorten the
@@ -101,6 +105,12 @@ type watchedAgent struct {
 	spawnedAt    time.Time
 	lastActive   time.Time
 	launched     bool
+	// launchEnd is closed once the launch script, started at launchedAt, has
+	// returned. Until then, but for automationLaunchTimeout at most, the agent
+	// is not idle: the script may be waiting for another install before it can
+	// install tmux.
+	launchEnd  <-chan struct{}
+	launchedAt time.Time
 	// detector + detectorTool are the per-agent activity detector, chosen by the
 	// shared agentdetect factory from the probed tool (Claude/Auggie hooks, or the
 	// screen-diff fallback). Lazily created/replaced in automationActivity.
@@ -820,6 +830,7 @@ func (s *service) serviceWatched(ctx context.Context, sched *scheduler, st *stat
 		if !w.launched {
 			launchAutomationCommand(ctx, s, w, inst)
 			w.launched = true
+			w.launchedAt = now
 			w.lastActive = now
 			continue
 		}
@@ -852,7 +863,7 @@ func (s *service) serviceWatched(ctx context.Context, sched *scheduler, st *stat
 		if !r.ok {
 			continue // transient capture failure — don't reset activity or reap
 		}
-		if r.state == agentdetect.StateWorking {
+		if r.state == agentdetect.StateWorking || c.w.launching(now) {
 			c.w.lastActive = now
 			continue
 		}
@@ -1071,7 +1082,10 @@ var launchAutomationCommand = func(ctx context.Context, s *service, w *watchedAg
 	command := fleet.SubstituteAgentCommand(w.command, prompt, w.systemPrompt)
 	script := buildAgentLaunchScript(session, command)
 	b := s.hub.backendFor(inst)
+	launchEnd := make(chan struct{})
+	w.launchEnd = launchEnd
 	go func() {
+		defer close(launchEnd)
 		// Write the trigger payload into the instance BEFORE launching the agent,
 		// so the file the prompt points at already exists the moment the agent
 		// starts. Best-effort: a write failure still launches the agent (it just
@@ -1094,6 +1108,19 @@ var launchAutomationCommand = func(ctx context.Context, s *service, w *watchedAg
 			flog.Info("automation: agent launched", "fleet", w.fleet, "instance", inst.Name, "trigger", trigger)
 		}
 	}()
+}
+
+// launching reports whether w's launch script has yet to return, and may still.
+func (w *watchedAgent) launching(now time.Time) bool {
+	if w.launchEnd == nil || now.Sub(w.launchedAt) >= automationLaunchTimeout {
+		return false
+	}
+	select {
+	case <-w.launchEnd:
+		return false
+	default:
+		return true
+	}
 }
 
 // automationEventPath is where a run's trigger payload is written inside its
