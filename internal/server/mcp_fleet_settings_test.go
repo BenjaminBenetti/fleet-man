@@ -16,13 +16,14 @@ import (
 // host folder.
 func everySetting(hostFolder string) map[string]any {
 	return map[string]any{
-		"claude_code_mount":   true,
-		"codex_mount":         true,
-		"auggie_mount":        true,
-		"fleet_mcp":           true,
-		"gh_mount":            true,
-		"home_dir":            "/home/node/",
-		"prefer_fleet_launch": true,
+		"claude_code_mount":        true,
+		"codex_mount":              true,
+		"auggie_mount":             true,
+		"fleet_mcp":                true,
+		"gh_mount":                 true,
+		"home_dir":                 "/home/node/",
+		"instance_memory_limit_gb": 12,
+		"prefer_fleet_launch":      true,
 		"layout_presets": []any{
 			map[string]any{"name": "dev", "pane_commands": []string{"npm run dev", ""}, "layout": "b25d,80x24,0,0{40x24,0,0,0,39x24,41,0[39x12,41,0,1,39x11,41,13,2]}"},
 		},

@@ -134,6 +134,16 @@ type FleetSettings struct {
 	// back to "/home/vscode" if it stays empty at provisioning time.
 	HomeDir string `json:"homeDir,omitempty"`
 
+	// InstanceMemoryLimitGB caps the memory, swap included, of each of the
+	// fleet's devcontainer instances; 0 (the default) is no limit. A process
+	// that goes past it is OOM-killed inside its own container, where without
+	// a cap it would take the docker host's memory from every other instance
+	// and, on WSL or Docker Desktop, freeze the whole VM. It is applied when
+	// a container is made (create, rebuild; a clone keeps its source's), so a
+	// change reaches existing instances at their next rebuild. Other backends
+	// ignore it: their memory is the cluster's or the cloud machine's.
+	InstanceMemoryLimitGB float64 `json:"instanceMemoryLimitGb,omitempty"`
+
 	// LayoutPresets is the fleet's list of saved session-layout templates
 	// (issue #150). Each preset pairs a captured outer-tmux pane layout with
 	// per-pane startup commands; the new-session dialog Tab-cycles them and

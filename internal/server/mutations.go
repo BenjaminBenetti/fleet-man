@@ -245,6 +245,12 @@ func normalizeFleetSettings(settings fleet.FleetSettings) (fleet.FleetSettings, 
 	if err := fleet.NormalizeCoderSettings(&settings); err != nil {
 		return settings, status.Errorf(codes.InvalidArgument, "invalid coder settings: %v", err)
 	}
+	// The limit becomes a docker --memory flag on every container the fleet
+	// makes; docker refuses a value under its floor, which would fail each
+	// create with an error far from the setting that caused it.
+	if err := fleet.ValidateInstanceMemoryLimitGB(settings.InstanceMemoryLimitGB); err != nil {
+		return settings, status.Error(codes.InvalidArgument, err.Error())
+	}
 	return settings, nil
 }
 

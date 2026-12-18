@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/BenjaminBenetti/fleet-man/internal/backend"
@@ -51,6 +52,8 @@ type inspectedContainer struct {
 		SecurityOpt []string `json:"SecurityOpt"`
 		NetworkMode string   `json:"NetworkMode"`
 		ExtraHosts  []string `json:"ExtraHosts"`
+		Memory      int64    `json:"Memory"`
+		MemorySwap  int64    `json:"MemorySwap"`
 		Devices     []struct {
 			PathOnHost        string `json:"PathOnHost"`
 			PathInContainer   string `json:"PathInContainer"`
@@ -223,7 +226,8 @@ func findWorkspaceMountTarget(inspected *inspectedContainer) string {
 // container from the committed image. Inherits CapAdd / SecurityOpt /
 // Devices / Privileged / NetworkMode from the source's HostConfig so
 // dev environments that needed extra privileges (docker-in-docker,
-// ptrace, etc.) still work in the clone. Port bindings are
+// ptrace, etc.) still work in the clone, and its memory cap, so a clone
+// is no more able to take the host's memory than its source. Port bindings are
 // deliberately not propagated — keeping them would collide with the
 // source container if both are running.
 func buildCloneRunArgs(imageTag, destWorkspaceDir, workspaceTarget string, inspected *inspectedContainer, mounts []backend.Mount) ([]string, error) {
@@ -266,6 +270,12 @@ func buildCloneRunArgs(imageTag, destWorkspaceDir, workspaceTarget string, inspe
 	}
 	for _, host := range inspected.HostConfig.ExtraHosts {
 		args = append(args, "--add-host", host)
+	}
+	if memory := inspected.HostConfig.Memory; memory > 0 {
+		args = append(args, "--memory", strconv.FormatInt(memory, 10))
+		if swap := inspected.HostConfig.MemorySwap; swap != 0 {
+			args = append(args, "--memory-swap", strconv.FormatInt(swap, 10))
+		}
 	}
 	if mode := inspected.HostConfig.NetworkMode; mode != "" && mode != "default" && mode != "bridge" {
 		args = append(args, "--network", mode)

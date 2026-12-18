@@ -11,7 +11,7 @@ import { captureLayout, editLayout, LayoutThumb } from "../dialogs/layouts";
 import { openAutomation } from "../dock/open";
 import { bytes } from "../lib/instance";
 import { layoutPanes } from "../lib/splitTree";
-import { mountPreview, mergeCoder, syncedWith } from "../lib/fleetSettings";
+import { instanceMemoryLimitText, mountPreview, mergeCoder, parseInstanceMemoryLimit, syncedWith } from "../lib/fleetSettings";
 import { useData, useFleet, isRemote } from "../store/data";
 import { attempt, notify, openDialog } from "../store/ui";
 import { Badge, Button, Callout, CommitInput, cx, Empty, Field, IconButton, Input, Select, Spinner, Toggle } from "../ui/basic";
@@ -173,6 +173,22 @@ function AgentsSection({ f }: { f: Fleet }) {
         <SwitchRow label="GitHub CLI mount" hint="Mount the GitHub CLI's login" checked={!!s?.ghMount} onChange={mount("ghMount")} />
         <SettingRow label="Home directory" hint={detecting ? <span className="row"><Spinner size={12} /> detecting home dir…</span> : "Where the mounts go inside the instances"}>
           <CommitInput value={s?.homeDir ?? ""} placeholder="/home/vscode" maxLength={256} onCommit={(v) => patchFleet(f.name, { homeDir: v.trim() || null })} />
+        </SettingRow>
+        <SettingRow label="Memory limit (GB)" hint="Caps each devcontainer instance's memory, swap included: a process past it is killed inside its instance instead of freezing the host. Applies when an instance is created or rebuilt. Blank is no limit.">
+          <CommitInput
+            data-instance-memory-limit
+            inputMode="decimal"
+            value={instanceMemoryLimitText(s?.instanceMemoryLimitGb)}
+            placeholder="No limit"
+            validate={(v) => {
+              const gb = parseInstanceMemoryLimit(v);
+              return typeof gb === "string" ? gb : "";
+            }}
+            onCommit={(v) => {
+              const gb = parseInstanceMemoryLimit(v);
+              if (typeof gb === "number") void patchFleet(f.name, { instanceMemoryLimitGb: gb });
+            }}
+          />
         </SettingRow>
         <SwitchRow
           label="Prefer fleet launch"
