@@ -49,6 +49,7 @@ func (fleetPage *fleetPage) blurDialogFields() {
 	fleetPage.textInput.Blur()
 	fleetPage.branchInput.Blur()
 	fleetPage.homedirInput.Blur()
+	fleetPage.memoryLimitInput.Blur()
 	fleetPage.customMountInput.Blur()
 	fleetPage.mountHostInput.Blur()
 	fleetPage.coderWsNameInput.Blur()

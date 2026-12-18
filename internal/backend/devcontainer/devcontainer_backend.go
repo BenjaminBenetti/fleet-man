@@ -161,7 +161,7 @@ func containerUserHeuristic(containerID string) string {
 
 // Up provisions a devcontainer for the given workspace folder.
 func (devcontainerBackend *DevcontainerBackend) Up(workspaceDir string, mounts []backend.Mount) (*backend.UpResult, error) {
-	return devcontainerBackend.up(workspaceDir, mounts, nil, io.Discard)
+	return devcontainerBackend.up(workspaceDir, mounts, 0, nil, io.Discard)
 }
 
 // UpContext is Up for a provisioning job: the same `devcontainer up`, with the
@@ -171,7 +171,7 @@ func (devcontainerBackend *DevcontainerBackend) Up(workspaceDir string, mounts [
 // job stops once up returns instead (create's stopIfCancelled tears down what
 // it made).
 func (devcontainerBackend *DevcontainerBackend) UpContext(ctx context.Context, req backend.UpRequest) (*backend.UpResult, error) {
-	return devcontainerBackend.up(req.WorkspaceDir, req.Mounts, nil, backend.JobLogFrom(ctx))
+	return devcontainerBackend.up(req.WorkspaceDir, req.Mounts, req.MemoryLimitGB, nil, backend.JobLogFrom(ctx))
 }
 
 // Rebuild recreates the workspace's container in place by re-running
@@ -185,14 +185,14 @@ func (devcontainerBackend *DevcontainerBackend) UpContext(ctx context.Context, r
 // belt-and-braces signal of rebuild intent. A future "full" rebuild could add
 // --build-no-cache to force a from-scratch image build.
 func (devcontainerBackend *DevcontainerBackend) Rebuild(_, workspaceDir string, mounts []backend.Mount) (*backend.UpResult, error) {
-	return devcontainerBackend.up(workspaceDir, mounts, []string{"--remove-existing-container"}, io.Discard)
+	return devcontainerBackend.up(workspaceDir, mounts, 0, []string{"--remove-existing-container"}, io.Discard)
 }
 
 // RebuildContext is Rebuild for a provisioning job, teeing the CLI's log into
 // the job's provisioning log the way UpContext does (and, like it, not
 // interrupted by ctx's cancellation).
 func (devcontainerBackend *DevcontainerBackend) RebuildContext(ctx context.Context, _ string, req backend.UpRequest) (*backend.UpResult, error) {
-	return devcontainerBackend.up(req.WorkspaceDir, req.Mounts, []string{"--remove-existing-container"}, backend.JobLogFrom(ctx))
+	return devcontainerBackend.up(req.WorkspaceDir, req.Mounts, req.MemoryLimitGB, []string{"--remove-existing-container"}, backend.JobLogFrom(ctx))
 }
 
 // SupportsRebuild reports true: the devcontainer backend can recreate a
@@ -204,7 +204,8 @@ func (devcontainerBackend *DevcontainerBackend) SupportsRebuild() bool {
 // up runs `devcontainer up` for the given workspace folder. Any mounts
 // in the slice are translated into `--mount type=bind,source=L,target=C`
 // flags so they appear inside the container alongside the SSH agent
-// socket and the workspace itself. extraArgs are passed through verbatim to
+// socket and the workspace itself. memoryLimitGB, when above 0, caps the
+// container's memory (see applyMemoryLimit). extraArgs are passed through verbatim to
 // the `up` subcommand (Rebuild uses it for --remove-existing-container).
 // jobLog receives the CLI's log (its stderr) as it runs: the provisioning log
 // of the job that asked, or io.Discard. Whatever reads it redacts it; the
@@ -219,7 +220,7 @@ func (devcontainerBackend *DevcontainerBackend) SupportsRebuild() bool {
 // point" and the instance enters StatusFailed. Fleet's mount wins by
 // design — the user's per-fleet agent state should override whatever
 // the repo's devcontainer.json was pointing at.
-func (devcontainerBackend *DevcontainerBackend) up(workspaceDir string, mounts []backend.Mount, extraArgs []string, jobLog io.Writer) (*backend.UpResult, error) {
+func (devcontainerBackend *DevcontainerBackend) up(workspaceDir string, mounts []backend.Mount, memoryLimitGB float64, extraArgs []string, jobLog io.Writer) (*backend.UpResult, error) {
 	// Refuse unsupported mounts before anything is pruned or rewritten.
 	mountArgs, err := customMountArgs(mounts)
 	if err != nil {
@@ -242,6 +243,11 @@ func (devcontainerBackend *DevcontainerBackend) up(workspaceDir string, mounts [
 		return nil, err
 	}
 	defer restore()
+	restoreMemory, memoryApplied, err := applyMemoryLimit(workspaceDir, memoryLimitGB)
+	if err != nil {
+		return nil, err
+	}
+	defer restoreMemory()
 
 	// Isolate the devcontainer CLI's scratch directory for this invocation.
 	// The CLI materialises its generated `updateUID.Dockerfile-<ver>` under a
@@ -309,6 +315,17 @@ func (devcontainerBackend *DevcontainerBackend) up(workspaceDir string, mounts [
 
 	if result.Outcome != "success" {
 		return nil, fmt.Errorf("devcontainer up returned outcome %q", result.Outcome)
+	}
+
+	// A cap that could not go in the config goes on the running container:
+	// late, but better than an instance that can take the whole host. Failing
+	// that is a warning, not a failed create, since the instance itself works.
+	if !memoryApplied {
+		if err := capContainerMemory(result.ContainerID, memoryLimitGB); err != nil {
+			warning := "memory limit not applied: " + err.Error()
+			fmt.Fprintln(jobLog, warning)
+			result.Warnings = append(result.Warnings, warning)
+		}
 	}
 
 	return &result, nil
