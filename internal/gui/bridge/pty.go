@@ -505,7 +505,7 @@ var localCommands = map[string]func(b *Bridge, ctx context.Context, arg string) 
 	"daemon-log": func(_ *Bridge, _ context.Context, level string) (*exec.Cmd, error) {
 		return tui.DaemonLogCommand(level), nil
 	},
-	"plugin-agent": func(b *Bridge, _ context.Context, arg string) (*exec.Cmd, error) { return pluginAgentCommand(b, arg) },
+	"agent": func(b *Bridge, _ context.Context, arg string) (*exec.Cmd, error) { return agentCommand(b, arg) },
 	"kube-login-here": func(b *Bridge, ctx context.Context, body string) (*exec.Cmd, error) {
 		return b.kubeLoginCommand(ctx, body)
 	},

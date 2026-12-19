@@ -272,6 +272,16 @@ module, similar ones.
 - `openPane(plugin, pane?, { fleet?, instance?, floating?, popout?, beside?, direction? })` —
   opens a pane, also one of another plugin's. A pane of a fleet or instance
   opens for the active one unless told.
+- `openAgent(title, prompt, { dir? })` — opens the user's coding agent (Claude
+  Code, Codex, Gemini or Copilot, whichever the machine has) in a terminal
+  tab named `title`, with the Fleet Admiral skill loaded and `prompt` as what
+  the user says first. Use it to guide the user through something a button
+  cannot do in one step: setting up a workflow, say. It works in `dir`, an
+  absolute folder of the app's machine, or the user's home. The prompt is
+  spoken in the user's name and the agent acts with their rights, so open it
+  only from something they clicked, and put in it only what they would read
+  and agree with: point at a guide file of your plugin for anything long.
+  Without an agent it tells the user so.
 
 ### The active instance
 

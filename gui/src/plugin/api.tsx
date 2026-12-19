@@ -19,6 +19,7 @@ import { PaneContext, useInPane } from "./pane";
 export { usePane, useAbout, useStored, useLoad, type Loading as Loadable, type Pane } from "./pane";
 export type { PaneProps, PluginContext } from "./store";
 export { openPane } from "./open";
+export { openAgent } from "./agent";
 
 // ---- the active instance, and signals ---------------------------------------------------
 

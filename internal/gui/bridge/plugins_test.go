@@ -184,37 +184,53 @@ func TestPluginMethods(t *testing.T) {
 	later.push("plugins", nil)
 }
 
-func TestPluginAgentCommand(t *testing.T) {
+func TestAgentCommand(t *testing.T) {
 	startDaemon(t)
 	b, _ := startBridge(t)
 	bin := t.TempDir()
 	t.Setenv("PATH", bin)
-	if _, err := pluginAgentCommand(b, ""); err == nil {
+	arg := func(prompt, dir string) string {
+		raw, err := json.Marshal(agentArg{Prompt: prompt, Dir: dir})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	if _, err := agentCommand(b, arg("Set it up with me.", "")); err == nil {
 		t.Error("there is no agent, yet there is a command")
 	}
 	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	cmd, err := pluginAgentCommand(b, "{}")
+	home, err := os.UserHomeDir()
 	if err != nil {
 		t.Fatal(err)
 	}
-	guide := filepath.Join(plugins.SDKDir(), plugins.GuideName)
-	if cmd.Dir != plugins.Dir() || len(cmd.Args) != 2 || !strings.HasPrefix(cmd.Args[1], "/fleet-admiral ") || !strings.Contains(cmd.Args[1], guide) {
+	cmd, err := agentCommand(b, arg("Set it up with me.", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cmd.Dir != home || len(cmd.Args) != 2 || cmd.Args[1] != "/fleet-admiral Set it up with me." {
 		t.Errorf("in %s: %q", cmd.Dir, cmd.Args)
 	}
-	if _, err := pluginAgentCommand(b, `{"id": "none"}`); err == nil {
-		t.Error("a plugin that is not there")
+	dir := t.TempDir()
+	if cmd, err = agentCommand(b, arg("Set it up with me.", dir)); err != nil || cmd.Dir != dir {
+		t.Errorf("in a folder that is named: %v, %v", cmd, err)
 	}
-	if _, err := plugins.New("mine", ""); err != nil {
+	file := filepath.Join(dir, "file")
+	if err := os.WriteFile(file, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	cmd, err = pluginAgentCommand(b, `{"id": "mine", "problem": "index.tsx:1:1: broken"}`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if p := cmd.Args[1]; !strings.Contains(p, "index.tsx:1:1: broken") || !strings.Contains(p, filepath.Join(plugins.Dir(), "mine")) {
-		t.Errorf("%q", p)
+	for name, bad := range map[string]string{
+		"no prompt":             arg("  ", ""),
+		"no argument":           "",
+		"a relative folder":     arg("Go.", "plugins"),
+		"a folder not there":    arg("Go.", filepath.Join(dir, "none")),
+		"a file for the folder": arg("Go.", file),
+	} {
+		if _, err := agentCommand(b, bad); err == nil {
+			t.Errorf("%s, yet there is a command", name)
+		}
 	}
 }
 
