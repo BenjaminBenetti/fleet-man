@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
@@ -162,55 +163,51 @@ func fetch(c *Call, raw json.RawMessage) (any, error) {
 
 // ---- the coding agent --------------------------------------------------------------
 
-// pluginAgentArg is what the agent is started for: a new pane, or the plugin ID
-// names, which may have a Problem.
-type pluginAgentArg struct {
-	ID      string `json:"id"`
-	Problem string `json:"problem"`
+// agentArg is what the user's coding agent is started with: its first prompt,
+// and the folder of this machine it works in (the user's home when empty).
+type agentArg struct {
+	Prompt string `json:"prompt"`
+	Dir    string `json:"dir"`
 }
 
-// pluginAgentCommand starts the user's coding agent in the plugins folder with
-// the Fleet Admiral skill loaded.
-func pluginAgentCommand(b *Bridge, arg string) (*exec.Cmd, error) {
-	var p pluginAgentArg
-	if arg != "" {
-		if err := json.Unmarshal([]byte(arg), &p); err != nil {
+// agentCommand starts the user's coding agent with the Fleet Admiral skill
+// loaded and a first prompt of the renderer's: its own for work on a plugin,
+// or a plugin's for whatever it guides the user through.
+func agentCommand(b *Bridge, arg string) (*exec.Cmd, error) {
+	var p agentArg
+	if err := json.Unmarshal([]byte(arg), &p); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(p.Prompt) == "" {
+		return nil, errors.New("the agent needs a prompt")
+	}
+	dir := p.Dir
+	if dir == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
 			return nil, err
 		}
+		dir = home
 	}
-	if p.ID != "" {
-		if _, err := plugins.Find(p.ID); err != nil {
-			return nil, err
-		}
+	if !filepath.IsAbs(dir) {
+		return nil, fmt.Errorf("%s is not an absolute path", dir)
 	}
+	if info, err := os.Stat(dir); err != nil {
+		return nil, err
+	} else if !info.IsDir() {
+		return nil, fmt.Errorf("%s is not a folder", dir)
+	}
+	// The guide the skill sends an agent to is part of the SDK.
 	if err := b.installSDK(); err != nil {
 		return nil, err
 	}
 	_ = admiralskill.EnsureInstalled()
-	cmd, err := agent.CommandWithSkill(admiralskill.Name, pluginPrompt(p))
+	cmd, err := agent.CommandWithSkill(admiralskill.Name, p.Prompt)
 	if err != nil {
 		return nil, err
 	}
-	cmd.Dir = plugins.Dir()
+	cmd.Dir = dir
 	return cmd, nil
-}
-
-func pluginPrompt(p pluginAgentArg) string {
-	var s strings.Builder
-	guide := filepath.Join(plugins.SDKDir(), plugins.GuideName)
-	if p.ID == "" {
-		fmt.Fprintf(&s, "I want a new pane in the fleet desktop GUI: a GUI plugin. Read %s in full first, it is the guide to writing one. ", guide)
-		fmt.Fprintf(&s, "Then ask me what the pane should show and do, and build it in %s. The GUI is running and loads what you save.", plugins.Dir())
-		return s.String()
-	}
-	dir := filepath.Join(plugins.Dir(), p.ID)
-	fmt.Fprintf(&s, "This is about the fleet desktop GUI plugin in %s. Read %s in full first, it is the guide to writing one, then the plugin's own files. ", dir, guide)
-	if p.Problem != "" {
-		fmt.Fprintf(&s, "It fails with the error below: find the cause and fix it.\n\n%s", p.Problem)
-		return s.String()
-	}
-	s.WriteString("Then ask me what to change about it. The GUI is running and loads what you save.")
-	return s.String()
 }
 
 // installSDK puts what goes with the running app where plugins are written.
