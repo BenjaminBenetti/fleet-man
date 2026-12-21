@@ -256,6 +256,11 @@ message FleetSettings {
   // it, local or remote, like a cluster's kubeconfig paths.
   map<string, string> custom_mount_host_folders = 19;
   repeated Workflow workflows = 20;
+  // instance_memory_limit_gb caps the memory of each of the fleet's
+  // devcontainer and Kubernetes instances when its container is made (create,
+  // rebuild); a devcontainer's swap is capped with it. 0 is no limit;
+  // otherwise from 0.5 GB. Coder instances ignore it.
+  double instance_memory_limit_gb = 21;
 }
 
 message Workflow {

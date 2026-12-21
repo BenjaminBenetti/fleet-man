@@ -1207,6 +1207,16 @@ echo 'export FLEET_DEVCONTAINER_UPDATE_REMOTE_USER_UID=never' >> ~/.bashrc
 See [Windows WSL notes](docs/windows-wsl-notes.md) for a full health check and
 disposable smoke-test workflow.
 
+Every devcontainer shares the WSL VM's memory, and a devcontainer.json rarely
+sets a limit. One runaway process in one instance (a test, a build, an agent's
+command) can then fill the VM, which stops responding and pages its disk until
+it is restarted. Give each fleet a **Memory limit** (Edit fleet → Instances,
+or `instance_memory_limit_gb` over MCP), in GB: a process past it is killed
+inside its own instance. It caps devcontainer instances, swap included, and
+Kubernetes instances, where it is the pod's memory limit ahead of the
+cluster's `memory_limit`. It applies when an instance is created or rebuilt,
+and a repo whose `runArgs` set their own `--memory` keep theirs.
+
 ## Devcontainer Customizations
 
 Fleet reads project-level settings from a `customizations.fleet` block in a

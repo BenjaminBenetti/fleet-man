@@ -3,8 +3,10 @@ package tui
 import (
 	"fmt"
 	"maps"
+	"math"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
@@ -29,6 +31,7 @@ const (
 	editFleetRowFleetMCP        // fleet MCP for the agents in this fleet's instances (issue #219)
 	editFleetRowGh
 	editFleetRowHomeDir
+	editFleetRowMemoryLimit // per-instance memory limit in GB, text input
 	editFleetRowPreferFleetLaunch
 	editFleetRowLayouts       // collapsible section header (issue #150)
 	editFleetRowCustomMounts  // collapsible section header
@@ -181,6 +184,7 @@ func (fleetPage *fleetPage) visibleEditFleetRows() []int {
 		editFleetRowFleetMCP,
 		editFleetRowGh,
 		editFleetRowHomeDir,
+		editFleetRowMemoryLimit,
 		editFleetRowPreferFleetLaunch,
 		editFleetRowLayouts,
 	)
@@ -365,6 +369,9 @@ func (fleetPage *fleetPage) openEditFleetDialog(m *model) tea.Cmd {
 
 	fleetPage.homedirInput.SetValue(f.Settings.HomeDir)
 	fleetPage.homedirInput.Blur()
+	fleetPage.editFleet.memoryLimitGB = f.Settings.InstanceMemoryLimitGB
+	fleetPage.memoryLimitInput.SetValue(memoryLimitText(f.Settings.InstanceMemoryLimitGB))
+	fleetPage.memoryLimitInput.Blur()
 
 	var cmds []tea.Cmd
 	// Refresh the template's parameter metadata + preset list so the Coder
@@ -609,7 +616,7 @@ func (fleetPage *fleetPage) updateEditFleet(m *model, msg tea.Msg) tea.Cmd {
 		return fleetPage.updateCacheRow(m, keyMsg, cacheDeb)
 	case editFleetRowImageCache:
 		return fleetPage.updateCacheRow(m, keyMsg, cacheImage)
-	case editFleetRowHomeDir:
+	case editFleetRowHomeDir, editFleetRowMemoryLimit:
 		return fleetPage.beginEditFleetTextRow(keyMsg, msg)
 	}
 	return nil
@@ -1367,6 +1374,8 @@ func (fleetPage *fleetPage) activeEditFleetInputForRow(row int) *textinput.Model
 	switch {
 	case row == editFleetRowHomeDir:
 		return &fleetPage.homedirInput
+	case row == editFleetRowMemoryLimit:
+		return &fleetPage.memoryLimitInput
 	case row == editFleetRowCoderWsName:
 		return &fleetPage.coderWsNameInput
 	case row == editFleetRowCoderTemplate:
@@ -1388,6 +1397,8 @@ func (fleetPage *fleetPage) commitEditFleetField(m *model) tea.Cmd {
 	switch {
 	case fleetPage.dlg.row == editFleetRowHomeDir:
 		return fleetPage.commitHomedir(m)
+	case fleetPage.dlg.row == editFleetRowMemoryLimit:
+		return fleetPage.commitMemoryLimit(m)
 	case fleetPage.dlg.row == editFleetRowCoderWsName:
 		return fleetPage.commitCoderWsName(m)
 	case fleetPage.dlg.row == editFleetRowCoderTemplate:
@@ -1408,6 +1419,8 @@ func (fleetPage *fleetPage) restoreEditFleetField(m *model) {
 	switch {
 	case fleetPage.dlg.row == editFleetRowHomeDir:
 		fleetPage.homedirInput.SetValue(f.Settings.HomeDir)
+	case fleetPage.dlg.row == editFleetRowMemoryLimit:
+		fleetPage.memoryLimitInput.SetValue(memoryLimitText(f.Settings.InstanceMemoryLimitGB))
 	case fleetPage.dlg.row == editFleetRowCoderWsName:
 		fleetPage.coderWsNameInput.SetValue(f.Settings.CoderWorkspaceName)
 	case fleetPage.dlg.row == editFleetRowCoderTemplate:
@@ -1638,6 +1651,7 @@ func (fleetPage *fleetPage) syncEditFleetFocus() {
 	}
 	for _, input := range []*textinput.Model{
 		&fleetPage.homedirInput,
+		&fleetPage.memoryLimitInput,
 		&fleetPage.coderWsNameInput,
 		&fleetPage.coderTemplateInput,
 		&fleetPage.coderParamInput,
@@ -1685,6 +1699,7 @@ func (fleetPage *fleetPage) persistFleetSettings(m *model) error {
 		f.Settings.PreferFleetLaunch = &preferFleetLaunch
 	}
 	f.Settings.HomeDir = strings.TrimSpace(fleetPage.homedirInput.Value())
+	f.Settings.InstanceMemoryLimitGB = fleetPage.editFleet.memoryLimitGB
 	f.Settings.CoderWorkspaceName = strings.TrimSpace(fleetPage.coderWsNameInput.Value())
 	f.Settings.CoderTemplate = strings.TrimSpace(fleetPage.coderTemplateInput.Value())
 	f.Settings.CoderPreset = fleetPage.editFleet.coderPreset
@@ -1739,6 +1754,45 @@ func (fleetPage *fleetPage) commitHomedir(m *model) tea.Cmd {
 		m.message = fmt.Sprintf("Failed to save: %v", err)
 	}
 	return nil
+}
+
+// commitMemoryLimit parses and checks the memory-limit input with the rule the
+// server enforces, so a typo is refused here with a plain message rather than
+// a raw InvalidArgument, then persists it (instant-save); on either failure
+// the input goes back to the saved value.
+func (fleetPage *fleetPage) commitMemoryLimit(m *model) tea.Cmd {
+	text := strings.TrimSpace(fleetPage.memoryLimitInput.Value())
+	gb := 0.0
+	if text != "" {
+		parsed, err := strconv.ParseFloat(text, 64)
+		if err != nil {
+			parsed = math.NaN()
+		}
+		gb = parsed
+	}
+	if err := fleet.ValidateInstanceMemoryLimitGB(gb); err != nil {
+		fleetPage.restoreEditFleetField(m)
+		m.message = err.Error()
+		return nil
+	}
+	prev := fleetPage.editFleet.memoryLimitGB
+	fleetPage.editFleet.memoryLimitGB = gb
+	if err := fleetPage.persistFleetSettings(m); err != nil {
+		fleetPage.editFleet.memoryLimitGB = prev
+		fleetPage.restoreEditFleetField(m)
+		m.message = fmt.Sprintf("Failed to save: %v", err)
+		return nil
+	}
+	fleetPage.memoryLimitInput.SetValue(memoryLimitText(gb))
+	return nil
+}
+
+// memoryLimitText is a memory limit as the input shows it: empty for none.
+func memoryLimitText(gb float64) string {
+	if gb <= 0 {
+		return ""
+	}
+	return formatGB(gb)
 }
 
 // restoreHomedir resets the home-dir input to the fleet's persisted value (used
@@ -1848,6 +1902,10 @@ type editFleetState struct {
 	coderPendingFetch *coderParamsFetchedMsg
 
 	detecting bool // true while a homedir auto-detect cmd is in flight
+
+	// memoryLimitGB is the parsed, validated per-instance memory limit;
+	// memoryLimitInput holds its text while it is edited.
+	memoryLimitGB float64
 }
 
 // renderEditFleet builds the edit-fleet dialog body from the currently visible
@@ -1905,6 +1963,16 @@ func (fleetPage *fleetPage) renderEditFleet(m *model) string {
 				field += " " + m.spinner.View() + dimStyle.Render(" detecting home dir...")
 			}
 			d.WriteString(marker(row) + dialogLabel.Render("Home dir: ") + " " + field)
+		case editFleetRowMemoryLimit:
+			var field string
+			if fleetPage.dlg.fieldActive && fleetPage.dlg.row == editFleetRowMemoryLimit {
+				field = fleetPage.memoryLimitInput.View()
+			} else if fleetPage.editFleet.memoryLimitGB == 0 {
+				field = dimStyle.Render("(no limit)")
+			} else {
+				field = formatGB(fleetPage.editFleet.memoryLimitGB) + " GB"
+			}
+			d.WriteString(marker(row) + dialogLabel.Render("Memory limit: ") + " " + field)
 		case editFleetRowPreferFleetLaunch:
 			d.WriteString(marker(row) + checkbox(fleetPage.editFleet.preferFleetLaunch) + " " + dialogLabel.Render("Prefer Fleet Launch"))
 		case editFleetRowLayouts:
@@ -1996,7 +2064,9 @@ func (fleetPage *fleetPage) renderEditFleet(m *model) string {
 	if footer := fleetPage.coderFooter(); footer != "" {
 		d.WriteString("\n  " + footer + "\n")
 	}
-	d.WriteString("\n  " + dimStyle.Render("Mounts apply on supported backends only") + "\n\n")
+	// One newline, not two: the hint's own top margin already separates it,
+	// and the dialog must fit an 80x24 terminal with every fixed row.
+	d.WriteString("\n  " + dimStyle.Render("Mounts apply on supported backends only") + "\n")
 	d.WriteString(dialogHint.Render(fleetPage.editFleetHint()))
 	return d.String()
 }
@@ -2342,7 +2412,7 @@ func (fleetPage *fleetPage) editFleetHint() string {
 			return "[space] Toggle  [l/→] Delete-cache button  [j/k] Select"
 		}
 		return "[space] Toggle  [j/k] Select  [q/esc] Save & Close"
-	case editFleetRowHomeDir:
+	case editFleetRowHomeDir, editFleetRowMemoryLimit:
 		return "[enter] Edit  [j/k] Select  [q/esc] Save & Close"
 	}
 	// Flat checkbox rows: Enter/space/h/l all toggle (instant-save).

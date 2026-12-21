@@ -14,6 +14,11 @@ type UpRequest struct {
 	// paths ignores it; one that keeps the fleet's shared state elsewhere (a
 	// cluster's share volume) makes the same tree there.
 	Layout []LayoutEntry
+	// MemoryLimitGB is the fleet's per-instance memory cap
+	// (fleet.FleetSettings.InstanceMemoryLimitGB); 0 is none. The devcontainer
+	// and Kubernetes backends apply it to the container they make; the rest
+	// ignore it.
+	MemoryLimitGB float64
 }
 
 // UpContexter is an optional capability for backends whose provisioning is a

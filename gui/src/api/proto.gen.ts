@@ -539,6 +539,7 @@ export interface FleetSettings {
   fleetMcp: boolean;
   customMountHostFolders: Record<string, string>;
   workflows: Workflow[];
+  instanceMemoryLimitGb: number;
 }
 
 export interface FleetShareSync {

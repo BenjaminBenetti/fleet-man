@@ -69,8 +69,8 @@ func TestHostRequirements(t *testing.T) {
 }
 
 // The dev container's limits: memory_limit (8Gi unset, "0" none) unless -m
-// sets one, clamped to a LimitRange maximum the request fits under and never
-// below the request; a CPU limit only from --cpus, --cpu-quota or
+// or the fleet's memory limit sets one (-m first), clamped to a LimitRange
+// maximum the request fits under and never below the request; a CPU limit only from --cpus, --cpu-quota or
 // resources.cpu_limit, never below the request; on GKE Autopilot limits
 // equal requests, whatever the settings.
 func TestInstanceLimits(t *testing.T) {
@@ -87,6 +87,14 @@ func TestInstanceLimits(t *testing.T) {
 		return func(in *Input) {
 			cluster(memory, cpu)(in)
 			in.Facts.Autopilot = true
+		}
+	}
+	fleetLimit := func(gb float64, then func(*Input)) func(*Input) {
+		return func(in *Input) {
+			in.InstanceMemoryLimit = fleet.InstanceMemoryBytes(gb)
+			if then != nil {
+				then(in)
+			}
 		}
 	}
 	for _, tc := range []struct {
@@ -123,6 +131,21 @@ func TestInstanceLimits(t *testing.T) {
 			warn: "GKE Autopilot: limits equal requests (500m CPU, 4Gi memory)"},
 		{name: "Autopilot ignores the limit settings", set: autopilot("12Gi", "2"), mem: "4Gi", cpu: "500m", req: "4Gi",
 			warn: "GKE Autopilot: limits equal requests (500m CPU, 4Gi memory)"},
+		// The fleet's memory limit stands in for -m: ahead of memory_limit,
+		// behind the run's own -m.
+		{name: "fleet limit", set: fleetLimit(12, nil), mem: "12Gi"},
+		{name: "fleet limit over memory_limit", set: fleetLimit(12, cluster("6Gi", "")), mem: "12Gi"},
+		{name: "fleet limit with memory_limit off", set: fleetLimit(3, cluster("0", "")), mem: "3Gi"},
+		{name: "fleet limit, fractional", set: fleetLimit(1.5, nil), mem: "1536Mi", req: "1536Mi",
+			warn: "the fleet's memory limit 1536Mi: the memory request is lowered from 2Gi to the limit"},
+		{name: "-m wins over the fleet limit", args: []string{"-m", "4g"}, set: fleetLimit(12, nil), mem: "4Gi"},
+		{name: "fleet limit above the LimitRange maximum", set: fleetLimit(12, limitRange("", "", "", "8Gi")), mem: "8Gi",
+			warn: "LimitRange: maximum memory 8Gi → memory limit clamped from 12Gi (the fleet's memory limit)"},
+		{name: "fleet limit below the LimitRange maximum", set: fleetLimit(6, limitRange("", "", "", "8Gi")), mem: "6Gi"},
+		{name: "fleet limit below the request", set: fleetLimit(1, nil), mem: "1Gi", req: "1Gi",
+			warn: "the fleet's memory limit 1Gi: the memory request is lowered from 2Gi to the limit"},
+		{name: "Autopilot with a fleet limit", set: fleetLimit(6, autopilot("12Gi", "")), mem: "6Gi", cpu: "500m", req: "6Gi",
+			warn: "GKE Autopilot: limits equal requests (500m CPU, 6Gi memory)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			in := baseInput(tc.args, nil, nil)

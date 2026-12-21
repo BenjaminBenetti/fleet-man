@@ -237,6 +237,13 @@ them on a fleet it makes. They are:
   the fleet's instances: the full set, every fleet, which gives anything
   running in them host-level access (a risk the user takes on by turning it
   on).
+- `instance_memory_limit_gb` — a cap on each devcontainer and Kubernetes
+  instance's memory (a devcontainer's swap included): a process past it is
+  killed inside its instance instead of exhausting the host (on WSL or Docker
+  Desktop, freezing the VM). On Kubernetes it is the pod's memory limit, ahead
+  of the cluster's `memory_limit`. 0 is no limit, otherwise from 0.5. It
+  applies when an instance is created or rebuilt; a devcontainer clone keeps
+  its source's.
 - `prefer_fleet_launch` — which page the built-in browser opens when the
   devcontainer.json configures both an `initialUrl` and a Fleet Launch page.
 - `layout_presets` — `[{name, pane_commands, layout?}]`, the pane layouts the
@@ -392,7 +399,7 @@ FLEETS & OPTIONS  (the TUI's Edit fleet settings; a passed list replaces the lis
   fleet_create {fleet, remote, settings?}                      # a fleet with no instance yet
   fleet_settings {fleet}                                       # read every option
   fleet_edit {fleet, settings: {claude_code_mount?, codex_mount?, auggie_mount?, fleet_mcp?, gh_mount?, home_dir?,
-      prefer_fleet_launch?, layout_presets?, custom_mounts?, buildkit_server?, deb_cache_server?,
+      instance_memory_limit_gb?, prefer_fleet_launch?, layout_presets?, custom_mounts?, buildkit_server?, deb_cache_server?,
       image_cache_server?, coder_workspace_name?, coder_template?, coder_preset?, coder_parameters?}}
 
 KUBERNETES  (the daemon's cluster connections; cluster = id, name or kube context)

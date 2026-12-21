@@ -77,6 +77,7 @@ type fleetPage struct {
 	textInput          textinput.Model
 	branchInput        textinput.Model
 	homedirInput       textinput.Model
+	memoryLimitInput   textinput.Model // edit-fleet Instances: per-instance memory limit in GB
 	customMountInput   textinput.Model
 	mountHostInput     textinput.Model // edit-fleet Custom mounts: a mount's host folder
 	coderWsNameInput   textinput.Model // edit-fleet Coder section: workspace-name override
@@ -131,6 +132,10 @@ func newFleetPage() *fleetPage {
 	homedirInput.Placeholder = "/home/vscode"
 	homedirInput.CharLimit = 256
 
+	memoryLimitInput := textinput.New()
+	memoryLimitInput.Placeholder = "0"
+	memoryLimitInput.CharLimit = 16
+
 	customMountInput := textinput.New()
 	customMountInput.Placeholder = "/opt/data"
 	customMountInput.CharLimit = 256
@@ -157,6 +162,7 @@ func newFleetPage() *fleetPage {
 		textInput:          nameInput,
 		branchInput:        branchInput,
 		homedirInput:       homedirInput,
+		memoryLimitInput:   memoryLimitInput,
 		customMountInput:   customMountInput,
 		mountHostInput:     mountHostInput,
 		coderWsNameInput:   coderWsNameInput,

@@ -503,8 +503,13 @@ type FleetSettings struct {
 	// it, local or remote, like a cluster's kubeconfig paths.
 	CustomMountHostFolders map[string]string `protobuf:"bytes,19,rep,name=custom_mount_host_folders,json=customMountHostFolders,proto3" json:"custom_mount_host_folders,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	Workflows              []*Workflow       `protobuf:"bytes,20,rep,name=workflows,proto3" json:"workflows,omitempty"`
-	unknownFields          protoimpl.UnknownFields
-	sizeCache              protoimpl.SizeCache
+	// instance_memory_limit_gb caps the memory of each of the fleet's
+	// devcontainer and Kubernetes instances when its container is made (create,
+	// rebuild); a devcontainer's swap is capped with it. 0 is no limit;
+	// otherwise from 0.5 GB. Coder instances ignore it.
+	InstanceMemoryLimitGb float64 `protobuf:"fixed64,21,opt,name=instance_memory_limit_gb,json=instanceMemoryLimitGb,proto3" json:"instance_memory_limit_gb,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *FleetSettings) Reset() {
@@ -675,6 +680,13 @@ func (x *FleetSettings) GetWorkflows() []*Workflow {
 		return x.Workflows
 	}
 	return nil
+}
+
+func (x *FleetSettings) GetInstanceMemoryLimitGb() float64 {
+	if x != nil {
+		return x.InstanceMemoryLimitGb
+	}
+	return 0
 }
 
 type Workflow struct {
@@ -1867,7 +1879,7 @@ const file_domain_proto_rawDesc = "" +
 	"\a_branchB\x0f\n" +
 	"\r_kube_clusterB\v\n" +
 	"\t_kube_keyB\x0e\n" +
-	"\f_last_branchJ\x04\b\x0e\x10\x1fJ\x04\b \x10!\"\xee\b\n" +
+	"\f_last_branchJ\x04\b\x0e\x10\x1fJ\x04\b \x10!\"\xa7\t\n" +
 	"\rFleetSettings\x12*\n" +
 	"\x11claude_code_mount\x18\x01 \x01(\bR\x0fclaudeCodeMount\x12\x1f\n" +
 	"\vcodex_mount\x18\x02 \x01(\bR\n" +
@@ -1890,7 +1902,8 @@ const file_domain_proto_rawDesc = "" +
 	"\x10coder_parameters\x18\x11 \x03(\v2\x19.fleetgrpc.CoderParameterR\x0fcoderParameters\x12\x1b\n" +
 	"\tfleet_mcp\x18\x12 \x01(\bR\bfleetMcp\x12o\n" +
 	"\x19custom_mount_host_folders\x18\x13 \x03(\v24.fleetgrpc.FleetSettings.CustomMountHostFoldersEntryR\x16customMountHostFolders\x121\n" +
-	"\tworkflows\x18\x14 \x03(\v2\x13.fleetgrpc.WorkflowR\tworkflows\x1aI\n" +
+	"\tworkflows\x18\x14 \x03(\v2\x13.fleetgrpc.WorkflowR\tworkflows\x127\n" +
+	"\x18instance_memory_limit_gb\x18\x15 \x01(\x01R\x15instanceMemoryLimitGb\x1aI\n" +
 	"\x1bCustomMountHostFoldersEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\v\n" +

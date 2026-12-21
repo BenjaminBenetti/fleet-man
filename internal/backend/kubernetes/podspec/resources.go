@@ -148,9 +148,12 @@ func gpuCount(v string) (int64, error) {
 //     hostRequirements (clamped to the largest node) and to
 //     --memory-reservation;
 //   - -m and --cpus (or --cpu-quota) are the limits;
-//   - without -m the memory limit is the connection's memory_limit (default
-//     8Gi, "0" none), clamped to the namespace's LimitRange maximum and
-//     never below the memory request (memoryLimit);
+//   - without -m the fleet's memory limit is the limit, clamped to the
+//     namespace's LimitRange maximum (fleetMemoryLimit), and the request is
+//     lowered to it as to -m;
+//   - without either the memory limit is the connection's memory_limit
+//     (default 8Gi, "0" none), clamped to the namespace's LimitRange maximum
+//     and never below the memory request (memoryLimit);
 //   - without --cpus or --cpu-quota the CPU limit is the connection's
 //     resources.cpu_limit (default none), never below the CPU request;
 //   - on GKE Autopilot limits equal requests, and the memory request is
@@ -215,6 +218,14 @@ func (t *translation) finishResources() {
 		t.refuse(refuseOption("memory-reservation", "the memory reservation is larger than the memory limit (-m)"))
 		return
 	}
+	// The fleet's limit stands in for -m rather than for memory_limit: the
+	// user set it on this fleet to keep one instance from taking the node,
+	// so it holds on Autopilot too, and a request above it is lowered rather
+	// than lifting the limit to the request, which would undo the cap.
+	limitName := "-m"
+	if memLimit == 0 && t.in.InstanceMemoryLimit > 0 {
+		memLimit, limitName = t.fleetMemoryLimit(), "the fleet's memory limit"
+	}
 
 	if t.in.Facts.Autopilot {
 		autopilot, ok := t.setting("resources.autopilot_memory", cl.Resources.AutopilotMemory, fleet.DefaultKubeAutopilotMemory, quantityBytes)
@@ -248,7 +259,7 @@ func (t *translation) finishResources() {
 	}
 
 	if memLimit > 0 && memReq > memLimit {
-		t.warn("-m %s: the memory request is lowered from %s to the limit", formatBytes(memLimit), formatBytes(memReq))
+		t.warn("%s %s: the memory request is lowered from %s to the limit", limitName, formatBytes(memLimit), formatBytes(memReq))
 		memReq = memLimit
 	}
 	if cpuLimit > 0 && cpuReq > cpuLimit {
@@ -280,6 +291,17 @@ func (t *translation) finishResources() {
 	} else {
 		t.spec.DiskSize = formatBytes(disk)
 	}
+}
+
+// fleetMemoryLimit is the fleet's memory limit, clamped to the namespace's
+// LimitRange maximum, which would refuse the pod otherwise.
+func (t *translation) fleetMemoryLimit() int64 {
+	want := t.in.InstanceMemoryLimit
+	if ceiling, err := quantityBytes(t.in.Facts.LimitRangeMemoryMax); err == nil && ceiling < want {
+		t.warn("LimitRange: maximum memory %s → memory limit clamped from %s (the fleet's memory limit)", formatBytes(ceiling), formatBytes(want))
+		want = ceiling
+	}
+	return want
 }
 
 // memoryLimit is the memory limit of a dev container that requests req and
