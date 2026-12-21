@@ -32,8 +32,24 @@ func ValidateInstanceMemoryLimitGB(gb float64) error {
 // mebibytes ("12288m" for 12), the unit docker's --memory takes without
 // rounding a fractional GB away. It returns "" for 0: no limit, no flag.
 func InstanceMemoryDockerSize(gb float64) string {
-	if gb <= 0 {
+	mib := instanceMemoryMiB(gb)
+	if mib == 0 {
 		return ""
 	}
-	return strconv.FormatInt(int64(math.Round(gb*1024)), 10) + "m"
+	return strconv.FormatInt(mib, 10) + "m"
+}
+
+// InstanceMemoryBytes is a limit in GB in bytes, rounded to whole mebibytes
+// as InstanceMemoryDockerSize rounds it, so a Kubernetes instance gets the
+// same cap a devcontainer would. It returns 0 for 0: no limit.
+func InstanceMemoryBytes(gb float64) int64 {
+	return instanceMemoryMiB(gb) << 20
+}
+
+// instanceMemoryMiB is a limit in GB in whole mebibytes; 0 for no limit.
+func instanceMemoryMiB(gb float64) int64 {
+	if gb <= 0 {
+		return 0
+	}
+	return int64(math.Round(gb * 1024))
 }

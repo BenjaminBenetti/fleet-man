@@ -31,3 +31,13 @@ func TestInstanceMemoryDockerSize(t *testing.T) {
 		}
 	}
 }
+
+// TestInstanceMemoryBytes checks a Kubernetes instance gets the same cap, to
+// the mebibyte, that docker's --memory would give a devcontainer.
+func TestInstanceMemoryBytes(t *testing.T) {
+	for gb, want := range map[float64]int64{0: 0, 12: 12 << 30, 0.5: 512 << 20, 1.25: 1280 << 20} {
+		if got := InstanceMemoryBytes(gb); got != want {
+			t.Errorf("InstanceMemoryBytes(%g) = %d, want %d", gb, got, want)
+		}
+	}
+}

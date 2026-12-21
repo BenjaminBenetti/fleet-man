@@ -503,9 +503,10 @@ type FleetSettings struct {
 	// it, local or remote, like a cluster's kubeconfig paths.
 	CustomMountHostFolders map[string]string `protobuf:"bytes,19,rep,name=custom_mount_host_folders,json=customMountHostFolders,proto3" json:"custom_mount_host_folders,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	Workflows              []*Workflow       `protobuf:"bytes,20,rep,name=workflows,proto3" json:"workflows,omitempty"`
-	// instance_memory_limit_gb caps the memory, swap included, of each of the
-	// fleet's devcontainer instances when its container is made (create,
-	// rebuild). 0 is no limit; otherwise from 0.5 GB. Other backends ignore it.
+	// instance_memory_limit_gb caps the memory of each of the fleet's
+	// devcontainer and Kubernetes instances when its container is made (create,
+	// rebuild); a devcontainer's swap is capped with it. 0 is no limit;
+	// otherwise from 0.5 GB. Coder instances ignore it.
 	InstanceMemoryLimitGb float64 `protobuf:"fixed64,21,opt,name=instance_memory_limit_gb,json=instanceMemoryLimitGb,proto3" json:"instance_memory_limit_gb,omitempty"`
 	unknownFields         protoimpl.UnknownFields
 	sizeCache             protoimpl.SizeCache

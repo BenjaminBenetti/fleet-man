@@ -603,10 +603,11 @@ func (c *creation) input(capture *kubeshim.Capture, image kubeshim.ImageConfig, 
 		Capture: capture, Image: image, Merged: cfg.Merged,
 		WorkspaceDir: c.req.WorkspaceDir, WorkspaceFolder: cfg.WorkspaceFolder,
 		FleetMounts: c.req.Mounts, Cluster: &rec, Facts: clusterFacts(c.facts, c.diskClass()),
-		HostAgentSockets: agentsock.HostAgentPaths(),
-		SSHAuthSock:      agentsock.ContainerSocketPath,
-		MultiNodeShare:   c.share != nil && c.share.mode == topology.MultiNode,
-		FleetDir:         state.FleetDir(),
+		InstanceMemoryLimit: fleet.InstanceMemoryBytes(c.req.MemoryLimitGB),
+		HostAgentSockets:    agentsock.HostAgentPaths(),
+		SSHAuthSock:         agentsock.ContainerSocketPath,
+		MultiNodeShare:      c.share != nil && c.share.mode == topology.MultiNode,
+		FleetDir:            state.FleetDir(),
 	}
 }
 

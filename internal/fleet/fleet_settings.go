@@ -134,14 +134,17 @@ type FleetSettings struct {
 	// back to "/home/vscode" if it stays empty at provisioning time.
 	HomeDir string `json:"homeDir,omitempty"`
 
-	// InstanceMemoryLimitGB caps the memory, swap included, of each of the
-	// fleet's devcontainer instances; 0 (the default) is no limit. A process
-	// that goes past it is OOM-killed inside its own container, where without
-	// a cap it would take the docker host's memory from every other instance
-	// and, on WSL or Docker Desktop, freeze the whole VM. It is applied when
-	// a container is made (create, rebuild; a clone keeps its source's), so a
-	// change reaches existing instances at their next rebuild. Other backends
-	// ignore it: their memory is the cluster's or the cloud machine's.
+	// InstanceMemoryLimitGB caps the memory of each of the fleet's
+	// devcontainer and Kubernetes instances; 0 (the default) is no limit. A
+	// process that goes past it is OOM-killed inside its own container, where
+	// without a cap it would take the docker host's memory from every other
+	// instance and, on WSL or Docker Desktop, freeze the whole VM. A
+	// devcontainer's swap is capped with it; on Kubernetes it is the pod's
+	// memory limit, ahead of the cluster's memory_limit, and the repo's own -m
+	// wins on both. It is applied when a container is made (create, rebuild;
+	// a devcontainer clone keeps its source's), so a change reaches existing
+	// instances at their next rebuild. Coder ignores it: its memory is the
+	// workspace template's.
 	InstanceMemoryLimitGB float64 `json:"instanceMemoryLimitGb,omitempty"`
 
 	// LayoutPresets is the fleet's list of saved session-layout templates

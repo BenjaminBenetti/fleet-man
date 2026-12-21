@@ -15,8 +15,8 @@ type UpRequest struct {
 	// cluster's share volume) makes the same tree there.
 	Layout []LayoutEntry
 	// MemoryLimitGB is the fleet's per-instance memory cap
-	// (fleet.FleetSettings.InstanceMemoryLimitGB); 0 is none. A backend that
-	// makes docker containers applies it to the container it makes; the rest
+	// (fleet.FleetSettings.InstanceMemoryLimitGB); 0 is none. The devcontainer
+	// and Kubernetes backends apply it to the container they make; the rest
 	// ignore it.
 	MemoryLimitGB float64
 }

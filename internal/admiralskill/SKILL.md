@@ -237,11 +237,13 @@ them on a fleet it makes. They are:
   the fleet's instances: the full set, every fleet, which gives anything
   running in them host-level access (a risk the user takes on by turning it
   on).
-- `instance_memory_limit_gb` — a cap, swap included, on each devcontainer
-  instance's memory: a process past it is killed inside its instance instead
-  of exhausting the host (on WSL or Docker Desktop, freezing the VM). 0 is no
-  limit, otherwise from 0.5. It applies when an instance is created or
-  rebuilt; a clone keeps its source's.
+- `instance_memory_limit_gb` — a cap on each devcontainer and Kubernetes
+  instance's memory (a devcontainer's swap included): a process past it is
+  killed inside its instance instead of exhausting the host (on WSL or Docker
+  Desktop, freezing the VM). On Kubernetes it is the pod's memory limit, ahead
+  of the cluster's `memory_limit`. 0 is no limit, otherwise from 0.5. It
+  applies when an instance is created or rebuilt; a devcontainer clone keeps
+  its source's.
 - `prefer_fleet_launch` — which page the built-in browser opens when the
   devcontainer.json configures both an `initialUrl` and a Fleet Launch page.
 - `layout_presets` — `[{name, pane_commands, layout?}]`, the pane layouts the

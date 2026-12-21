@@ -33,6 +33,11 @@ type Input struct {
 	Cluster *fleet.KubeCluster
 	// Facts is what the connection's preflight found.
 	Facts ClusterFacts
+	// InstanceMemoryLimit is the fleet's per-instance memory limit in bytes
+	// (fleet.FleetSettings.InstanceMemoryLimitGB); 0 is none. It is the
+	// container's limit when the run sets no -m, ahead of the connection's
+	// memory_limit.
+	InstanceMemoryLimit int64
 
 	// Host answers the stat of bind sources on the daemon host; nil is the
 	// real filesystem.
