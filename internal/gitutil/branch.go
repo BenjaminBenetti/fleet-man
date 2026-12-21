@@ -7,7 +7,8 @@ import (
 )
 
 // BranchName returns the checked-out branch for a workspace, or "" when the
-// workspace is not on a named branch. ctx bounds the git call.
+// workspace is not on a named branch. ctx bounds the git call. A root daemon
+// reads a checkout it handed to an instance's user too (checkoutTrustArgs).
 func BranchName(ctx context.Context, workspaceDir string) string {
 	if workspaceDir == "" {
 		return ""
@@ -17,7 +18,8 @@ func BranchName(ctx context.Context, workspaceDir string) string {
 		return ""
 	}
 
-	output, err := exec.CommandContext(ctx, "git", "-C", workspaceDir, "rev-parse", "--abbrev-ref", "HEAD").Output()
+	args := append(checkoutTrustArgs(workspaceDir), "-C", workspaceDir, "rev-parse", "--abbrev-ref", "HEAD")
+	output, err := exec.CommandContext(ctx, "git", args...).Output()
 	if err != nil {
 		return ""
 	}
