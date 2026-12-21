@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
+	"github.com/BenjaminBenetti/fleet-man/internal/agent"
 	"github.com/BenjaminBenetti/fleet-man/internal/configutil"
 	"github.com/BenjaminBenetti/fleet-man/internal/execstream"
 	"github.com/BenjaminBenetti/fleet-man/internal/fleetclient"
@@ -309,12 +310,12 @@ func (b *Bridge) runResolvedPTY(c *Call, ref instanceRef, argv []string, size *p
 	for k, v := range reply.GetEnv() {
 		cmd.Env = append(cmd.Env, k+"="+v)
 	}
-	return runLocalPTY(c, cmd, size)
+	return runLocalPTY(c, cmd, size, nil)
 }
 
 // runLocalPTY runs cmd in a pseudo-terminal of this machine until it exits or
-// the renderer drops it.
-func runLocalPTY(c *Call, cmd *exec.Cmd, size *ptySize) (ptyExit, error) {
+// the renderer drops it. started, when there is one, is told its process id.
+func runLocalPTY(c *Call, cmd *exec.Cmd, size *ptySize, started func(pid int)) (ptyExit, error) {
 	if cmd.Env == nil {
 		cmd.Env = os.Environ()
 	}
@@ -328,6 +329,9 @@ func runLocalPTY(c *Call, cmd *exec.Cmd, size *ptySize) (ptyExit, error) {
 		return ptyExit{}, err
 	}
 	defer f.Close()
+	if started != nil {
+		started(cmd.Process.Pid)
+	}
 
 	read := make(chan error, 1)
 	go func() {
@@ -534,9 +538,48 @@ func (b *Bridge) ptyLocal(c *Call, raw json.RawMessage) error {
 	// The command builders aim at this process's terminal; it has none.
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, nil, nil
 	size := p.Size.orDefault()
-	exit, err := runLocalPTY(c, cmd, &size)
+	var started func(int)
+	unfollow := func() {}
+	if p.Kind == "agent" {
+		ctx, cancel := context.WithCancel(c.ctx)
+		var following sync.WaitGroup
+		unfollow = func() { cancel(); following.Wait() }
+		since := time.Now()
+		started = func(pid int) {
+			following.Go(func() { followSession(ctx, c, cmd.Args[0], pid, since) })
+		}
+	}
+	exit, err := runLocalPTY(c, cmd, &size, started)
+	unfollow() // its exit is the last a call tells
 	if err != nil {
 		return err
 	}
 	return c.Emit(map[string]any{"exit": exit})
+}
+
+// sessionInterval is how often a running agent's conversation is looked up.
+var sessionInterval = 2 * time.Second
+
+// followSession tells the renderer which conversation an agent is in, at first
+// and whenever it is another one: /clear and /resume leave the one it started
+// with. The renderer keeps it with the tab, to resume it from.
+func followSession(ctx context.Context, c *Call, binary string, pid int, since time.Time) {
+	t := time.NewTicker(sessionInterval)
+	defer t.Stop()
+	last := ""
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		id := agent.CurrentSession(binary, pid, since)
+		if id == "" || id == last {
+			continue
+		}
+		if c.Emit(map[string]any{"session": id}) != nil {
+			return
+		}
+		last = id
+	}
 }

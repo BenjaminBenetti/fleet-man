@@ -11,9 +11,10 @@ import { fleetMenu, instanceMenu, sessionMenu } from "../actions/menus";
 import { newFleet } from "../dialogs/newFleet";
 import { BackendIcon } from "../dialogs/instance";
 import { ForwardForm, ForwardList } from "../dialogs/ports";
-import { leave, opened, type ActivityTab, type PanelParams } from "../dock/dock";
+import { leave, opened, storeDock, type ActivityTab, type PanelParams } from "../dock/dock";
 import { localDone, openAutomation, openFiles, openFleet, openRuns } from "../dock/open";
 import { activity, ago, branchOf, colorVar, cpu, displayName, duration, isBusy, isRunning, memory, parseRef, prBadges, refKey, shipTool, shortId, STATUS, statsOf, stepLabel, targetLabel, toolName, type Ref } from "../lib/instance";
+import { following, resuming, sessionOf, startOver } from "../lib/agentTab";
 import { kubeNotes } from "../lib/kube";
 import { groupLabel, sessionGroups } from "../lib/sessions";
 import { data, savedLayouts, useData, useFleets, useInstance, useLayouts, useRuntime } from "../store/data";
@@ -22,7 +23,7 @@ import { markAllRead, useUnread } from "../store/notifications";
 import { notify, select, selectedRef, useActiveKey, useUI } from "../store/ui";
 import { FleetTerminal, type TermState } from "../term/terminal";
 import { Badge, Button, Callout, Card, cx, Dot, Empty, IconButton, KeyValue, Segmented, Select, Spinner, Toggle } from "../ui/basic";
-import { Loading, openMenu } from "../ui/overlay";
+import { Loading, openMenu, type MenuItem } from "../ui/overlay";
 import { PaneOverlay, TermHost } from "./group";
 import { ActivityDot } from "./explorer";
 import { PrBadges, ReviewIcon } from "./pr";
@@ -601,20 +602,54 @@ export function ShellPanel({ params, api }: IDockviewPanelProps<PanelParams["she
 /** A command that runs on this machine (doctor, logins, the updater…). */
 type LocalProps = IDockviewPanelProps<{ kind: string; arg?: string; title: string; n: number }>;
 
+/** How a tab's command starts: as its argument says, again from the start, or in
+ * the conversation its agent was in. */
+type Start = "run" | "over" | "resume";
+
+const START_OVER = "A new conversation, from the first prompt";
+const RESUME = "Go on with the conversation";
+
 export function LocalPanel(p: LocalProps) {
   // A panel that a layout brought back waits: its command may install, log in
   // or update something.
-  const [go, setGo] = useState(() => p.params.kind === "daemon-log" || opened.has(p.api.id));
-  if (go) return <LocalTerminal {...p} />;
+  const [go, setGo] = useState<Start | undefined>(() => (p.params.kind === "daemon-log" || opened.has(p.api.id) ? "run" : undefined));
+  if (go) return <LocalTerminal {...p} start={go} />;
+  const again = sessionOf(p.params.kind, p.params.arg) ? (
+    <>
+      <Button tip={START_OVER} onClick={() => setGo("over")}>Start over</Button>
+      <Button variant="primary" tip={RESUME} onClick={() => setGo("resume")}>Resume</Button>
+    </>
+  ) : (
+    <Button variant="primary" onClick={() => setGo("over")}>Run again</Button>
+  );
   return (
-    <Empty icon={<SquareTerminal size={20} />} title={p.params.title} actions={<><Button onClick={() => p.api.close()}>Close</Button><Button variant="primary" onClick={() => setGo(true)}>Run again</Button></>}>
+    <Empty icon={<SquareTerminal size={20} />} title={p.params.title} actions={<><Button onClick={() => p.api.close()}>Close</Button>{again}</>}>
       It ran before the GUI was last closed.
     </Empty>
   );
 }
 
-function LocalTerminal({ params, api }: LocalProps) {
-  const t = useTerminal(() => new FleetTerminal({ method: "pty.local", params: { kind: params.kind, arg: params.arg ?? "" } }), api, (s) => {
+function LocalTerminal({ params, api, start }: LocalProps & { start: Start }) {
+  const arg = useRef(params.arg ?? "");
+  const [session, setSession] = useState(() => sessionOf(params.kind, arg.current));
+  // Kept with the tab at once: nothing tells before the GUI is gone.
+  const keep = (next: string) => {
+    if (next === arg.current) return;
+    arg.current = next;
+    setSession(sessionOf(params.kind, next));
+    api.updateParameters({ ...params, arg: next });
+    storeDock();
+  };
+  const source = (how: Start) => {
+    if (how === "over" && params.kind === "agent") keep(startOver(arg.current, data().app?.agent));
+    return { kind: params.kind, arg: how === "resume" ? resuming(arg.current) : arg.current };
+  };
+  const make = () => {
+    const term = new FleetTerminal({ method: "pty.local", params: source(start) });
+    term.onSession = (id) => keep(following(arg.current, id));
+    return term;
+  };
+  const t = useTerminal(make, api, (s) => {
     if (s.state !== "exited") return;
     localDone.get(api.id)?.(s.exit.code);
     void bridge().call("config.reload").catch(() => undefined);
@@ -626,16 +661,25 @@ function LocalTerminal({ params, api }: LocalProps) {
     } else if (s.exit.code !== 0 && params.kind !== "daemon-log") notify("error", `Command error: ${s.exit.error || `exit status ${s.exit.code}`}`);
   });
   if (!t.term) return null;
+  const run = (how: Start) => t.term?.reconnect(source(how));
+  const ended = t.state.state === "exited" || t.state.state === "lost";
+  const again = session
+    ? [
+        { label: "Resume", icon: <RotateCw size={14} />, tip: RESUME, disabled: !ended, run: () => run("resume") },
+        { label: "Start over", tip: START_OVER, run: () => run("over") },
+      ]
+    : [{ label: "Run again", icon: <RotateCw size={14} />, run: () => run("over") }];
   return (
     <div className="pane is-only">
-      <TermHost t={t.term} onMenu={() => termMenu(t.term!)} />
+      <TermHost t={t.term} onMenu={() => termMenu(t.term!, again)} />
       {t.state.state === "exited" && (
         <div className="pane-bar">
           <Dot tone={t.state.exit.code === 0 ? "success" : "danger"} />
           {t.state.exit.code === 0 ? "Finished" : t.state.exit.error || `exited with code ${t.state.exit.code}`}
           <span className="spacer" />
-          <Button size="sm" onClick={() => t.term?.reconnect()}>Run again</Button>
-          <Button size="sm" variant="primary" onClick={() => api.close()}>Close</Button>
+          <Button size="sm" tip={session && START_OVER} onClick={() => run("over")}>{session ? "Start over" : "Run again"}</Button>
+          {session && <Button size="sm" variant="primary" tip={RESUME} onClick={() => run("resume")}>Resume</Button>}
+          <Button size="sm" variant={session ? "default" : "primary"} onClick={() => api.close()}>Close</Button>
         </div>
       )}
     </div>
@@ -668,11 +712,12 @@ export function LocalCommand({ kind, arg, onDone, onClose }: { kind: string; arg
   );
 }
 
-export function termMenu(t: FleetTerminal) {
+/** A terminal's context menu, with what runs it again when that is not a plain reconnect. */
+export function termMenu(t: FleetTerminal, again: MenuItem[] = [{ label: "Run again", icon: <RotateCw size={14} />, run: () => t.reconnect() }]): MenuItem[] {
   return [
     { label: "Copy", icon: <Copy size={14} />, hint: "Ctrl+Shift+C", disabled: !t.term.hasSelection(), run: () => void t.copy() },
     { label: "Paste", hint: "Ctrl+Shift+V", run: () => void t.pasteClipboard() },
-    { label: "Run again", icon: <RotateCw size={14} />, run: () => t.reconnect() },
+    ...again,
   ];
 }
 

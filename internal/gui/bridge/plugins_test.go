@@ -1,6 +1,7 @@
 package bridge
 
 import (
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -11,9 +12,11 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
 	"github.com/BenjaminBenetti/fleet-man/internal/gui/plugins"
+	"github.com/gorilla/websocket"
 	"google.golang.org/grpc"
 )
 
@@ -231,6 +234,86 @@ func TestAgentCommand(t *testing.T) {
 		if _, err := agentCommand(b, bad); err == nil {
 			t.Errorf("%s, yet there is a command", name)
 		}
+	}
+}
+
+func TestAgentSession(t *testing.T) {
+	startDaemon(t)
+	b, url := startBridge(t)
+	was := sessionInterval
+	sessionInterval = 10 * time.Millisecond
+	t.Cleanup(func() { sessionInterval = was })
+	const first, second = "641dd9f8-f20e-45b8-8dcd-d8975f396512", "7e490260-e525-471b-8e17-10f8dc23e4bc"
+	// It says which conversation it is in, goes to another on a line of input,
+	// and takes its record with it on the next, as Claude Code does.
+	bin, conf := t.TempDir(), t.TempDir()
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("CLAUDE_CONFIG_DIR", conf)
+	script := `#!/bin/sh
+f="$CLAUDE_CONFIG_DIR/sessions/$$.json"
+mkdir -p "$CLAUDE_CONFIG_DIR/sessions"
+say() { printf '{"pid": %d, "sessionId": "%s", "startedAt": 9999999999999}' $$ "$1" >"$f"; }
+say "$2"; read x; say ` + second + `; read x; rm "$f"
+`
+	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, bad := range map[string]agentArg{
+		"a flag for an id":     {Prompt: "Go.", Session: "--dangerously-skip-permissions"},
+		"a resume of no id":    {Prompt: "Go.", Resume: true},
+		"another way to write": {Prompt: "Go.", Session: "{" + first + "}"},
+	} {
+		raw, _ := json.Marshal(bad)
+		if _, err := agentCommand(b, string(raw)); err == nil {
+			t.Errorf("%s, yet there is a command", name)
+		}
+	}
+	raw, _ := json.Marshal(agentArg{Prompt: "Go.", Session: first, Resume: true})
+	cmd, err := agentCommand(b, string(raw))
+	if err != nil || len(cmd.Args) != 3 || cmd.Args[1] != "--resume" || cmd.Args[2] != first {
+		t.Errorf("a resume: %v, %v", cmd, err)
+	}
+
+	c := dial(t, b, url)
+	raw, _ = json.Marshal(agentArg{Prompt: "Go.", Session: first})
+	id := c.start("pty.local", map[string]any{"kind": "agent", "arg": string(raw)})
+	event := func() (e struct {
+		Session string   `json:"session"`
+		Exit    *ptyExit `json:"exit"`
+	}) {
+		t.Helper()
+		for {
+			_ = c.ws.SetReadDeadline(time.Now().Add(10 * time.Second))
+			kind, raw, err := c.ws.ReadMessage()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var f serverFrame
+			if kind != websocket.TextMessage || json.Unmarshal(raw, &f) != nil || f.ID != id {
+				continue // what the terminal shows, and pushes
+			}
+			if err := json.Unmarshal(f.Event, &e); err != nil {
+				t.Fatalf("%s: %v", raw, err)
+			}
+			return e
+		}
+	}
+	enter := func() {
+		t.Helper()
+		if err := c.ws.WriteMessage(websocket.BinaryMessage, append(binary.BigEndian.AppendUint32(nil, id), '\n')); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if e := event(); e.Session != first {
+		t.Fatalf("at first: %+v", e)
+	}
+	enter()
+	if e := event(); e.Session != second {
+		t.Fatalf("after a change: %+v", e)
+	}
+	enter()
+	if e := event(); e.Exit == nil || e.Exit.Code != 0 {
+		t.Fatalf("at the end: %+v", e)
 	}
 }
 

@@ -164,10 +164,13 @@ func fetch(c *Call, raw json.RawMessage) (any, error) {
 // ---- the coding agent --------------------------------------------------------------
 
 // agentArg is what the user's coding agent is started with: its first prompt,
-// and the folder of this machine it works in (the user's home when empty).
+// the folder of this machine it works in (the user's home when empty), and its
+// conversation: the id a new one gets, or with Resume the one to go on with.
 type agentArg struct {
-	Prompt string `json:"prompt"`
-	Dir    string `json:"dir"`
+	Prompt  string `json:"prompt"`
+	Dir     string `json:"dir"`
+	Session string `json:"session,omitempty"`
+	Resume  bool   `json:"resume,omitempty"`
 }
 
 // agentCommand starts the user's coding agent with the Fleet Admiral skill
@@ -180,6 +183,9 @@ func agentCommand(b *Bridge, arg string) (*exec.Cmd, error) {
 	}
 	if strings.TrimSpace(p.Prompt) == "" {
 		return nil, errors.New("the agent needs a prompt")
+	}
+	if (p.Session != "" || p.Resume) && !agent.ValidSession(p.Session) {
+		return nil, fmt.Errorf("%q is not a conversation's id", p.Session)
 	}
 	dir := p.Dir
 	if dir == "" {
@@ -202,7 +208,7 @@ func agentCommand(b *Bridge, arg string) (*exec.Cmd, error) {
 		return nil, err
 	}
 	_ = admiralskill.EnsureInstalled()
-	cmd, err := agent.CommandWithSkill(admiralskill.Name, p.Prompt)
+	cmd, err := agent.CommandWithSkill(admiralskill.Name, p.Prompt, agent.Session{ID: p.Session, Resume: p.Resume})
 	if err != nil {
 		return nil, err
 	}
