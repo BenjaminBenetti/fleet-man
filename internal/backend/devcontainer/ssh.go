@@ -128,10 +128,30 @@ func sshUpArgs() ([]string, error) {
 	if plan.mount != "" {
 		args = append(args, "--mount", "type=bind,source="+plan.mount+",target="+containerSSHSocketPath)
 	}
-	if plan.sock != "" {
-		args = append(args, "--remote-env", "SSH_AUTH_SOCK="+plan.sock)
+	return append(args, plan.remoteEnvArgs()...), nil
+}
+
+// remoteEnvArgs returns the --remote-env argument that gives the container's
+// lifecycle commands the plan's SSH_AUTH_SOCK, or nil when the plan forwards
+// no agent.
+func (plan agentPlan) remoteEnvArgs() []string {
+	if plan.sock == "" {
+		return nil
 	}
-	return args, nil
+	return []string{"--remote-env", "SSH_AUTH_SOCK=" + plan.sock}
+}
+
+// sshLifecycleArgs returns the --remote-env half of sshUpArgs, for lifecycle
+// commands run after up by `devcontainer run-user-commands` (see
+// runLifecycleCommands). It asks for the same plan as sshUpArgs rather than
+// sshExecArgs's, so the commands see the agent socket exactly as they would
+// have inside up.
+func sshLifecycleArgs() ([]string, error) {
+	plan, err := currentAgentPlan()
+	if err != nil {
+		return nil, err
+	}
+	return plan.remoteEnvArgs(), nil
 }
 
 // sshExecArgs returns additional devcontainer exec arguments to set

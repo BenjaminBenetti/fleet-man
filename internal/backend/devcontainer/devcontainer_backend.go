@@ -220,6 +220,10 @@ func (devcontainerBackend *DevcontainerBackend) SupportsRebuild() bool {
 // point" and the instance enters StatusFailed. Fleet's mount wins by
 // design — the user's per-fleet agent state should override whatever
 // the repo's devcontainer.json was pointing at.
+//
+// A daemon running as root holds the lifecycle commands back
+// (--skip-post-create), gives the checkout to the container's user, and only
+// then runs them: see workspace_handover.go for why and how.
 func (devcontainerBackend *DevcontainerBackend) up(workspaceDir string, mounts []backend.Mount, memoryLimitGB float64, extraArgs []string, jobLog io.Writer) (*backend.UpResult, error) {
 	// Refuse unsupported mounts before anything is pruned or rewritten.
 	mountArgs, err := customMountArgs(mounts)
@@ -264,7 +268,14 @@ func (devcontainerBackend *DevcontainerBackend) up(workspaceDir string, mounts [
 	}
 	defer os.RemoveAll(runnerTmp)
 
+	// A root daemon's checkout is root's, which the container's user cannot
+	// write: its lifecycle commands wait until the checkout is handed over.
+	handover := daemonIsRoot()
+
 	args := []string{"up", "--workspace-folder", workspaceDir}
+	if handover {
+		args = append(args, "--skip-post-create")
+	}
 	args = append(args, extraArgs...)
 	args, err = devcontainerUpArgs(args)
 	if err != nil {
@@ -325,6 +336,19 @@ func (devcontainerBackend *DevcontainerBackend) up(workspaceDir string, mounts [
 			warning := "memory limit not applied: " + err.Error()
 			fmt.Fprintln(jobLog, warning)
 			result.Warnings = append(result.Warnings, warning)
+		}
+	}
+
+	if handover {
+		// A failed handover is a warning: the lifecycle commands still run, and
+		// one that cannot write the workspace says so right under this line.
+		if err := handOverWorkspace(workspaceDir, &result, jobLog); err != nil {
+			warning := "workspace not handed to the container's user: " + err.Error()
+			fmt.Fprintln(jobLog, warning)
+			result.Warnings = append(result.Warnings, warning)
+		}
+		if err := runLifecycleCommands(workspaceDir, result.ContainerID, cmd.Env, jobLog); err != nil {
+			return nil, err
 		}
 	}
 

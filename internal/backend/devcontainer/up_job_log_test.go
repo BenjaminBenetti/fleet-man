@@ -15,12 +15,15 @@ import (
 
 // fakeDevcontainerCLI puts a `devcontainer` and a `docker` on PATH. The CLI
 // logs a docker run line carrying a secret -e value to stderr, records its
-// argv, prints a successful result to stdout, and exits with exitCode.
+// argv, prints a successful result to stdout, and exits with exitCode. The
+// daemon is an ordinary user's, so up is the single CLI run these tests read
+// (a root daemon's two are in workspace_handover_test.go).
 func fakeDevcontainerCLI(t *testing.T, exitCode int) (argvLog string) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("shell fixtures require Unix")
 	}
+	setDaemonIsRoot(t, false)
 	dir := t.TempDir()
 	argvLog = filepath.Join(dir, "argv")
 	t.Setenv("UP_TEST_ARGV", argvLog)

@@ -1404,3 +1404,24 @@ export FLEET_DEVCONTAINER_UPDATE_REMOTE_USER_UID=never
 ```
 
 Accepted values are `default`, `never`, `on`, and `off`.
+
+### A daemon running as root
+
+The rewrite gives the container's user the UID of whoever runs the daemon, so
+that user can write the checkout bind-mounted into its container. It cannot do
+that for a daemon running as root on Linux: UID 0 already belongs to the
+image's root, and a non-root `remoteUser` keeps its own UID. Fleet closes the
+gap from the other side there. It starts the container with the lifecycle
+commands held back, changes the owner of the instance's checkout to the
+`remoteUser`'s UID and GID, and then runs the lifecycle commands
+(`onCreateCommand` through `postAttachCommand`), so the first of them can
+already write the workspace. The provisioning log names the handover:
+
+```
+fleet: handing the workspace to the container's user node (1000:1000)
+```
+
+A container whose user is root needs none and gets none. The daemon still reads
+the checkout's branch afterwards, by naming that one directory to git as safe
+for that one command. This assumes Docker's default of not remapping user
+namespaces.
