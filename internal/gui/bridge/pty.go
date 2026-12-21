@@ -238,6 +238,52 @@ func (s *pidScanner) found() string {
 	return s.pid
 }
 
+// titleScanner keeps the title a terminal's program last gave it (OSC 0 and 2).
+type titleScanner struct {
+	mu    sync.Mutex
+	rest  []byte // the start of a sequence whose end is still to come
+	title string
+}
+
+func (s *titleScanner) scan(p []byte) {
+	const limit = 4 << 10
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p = append(s.rest, p...)
+	s.rest = nil
+	for {
+		at := bytes.Index(p, []byte("\x1b]"))
+		if at < 0 {
+			if bytes.HasSuffix(p, []byte("\x1b")) {
+				s.rest = []byte("\x1b")
+			}
+			return
+		}
+		p = p[at:]
+		// It ends with BEL or ESC \; any other ESC breaks it off.
+		end := bytes.IndexAny(p[2:], "\x07\x1b")
+		if end < 0 || (p[2+end] == 0x1b && len(p) == end+3) {
+			if len(p) <= limit {
+				s.rest = bytes.Clone(p)
+			}
+			return
+		}
+		body := p[2 : 2+end]
+		if p[2+end] == 0x07 || p[3+end] == '\\' {
+			if kind, title, ok := bytes.Cut(body, []byte(";")); ok && (string(kind) == "0" || string(kind) == "2") {
+				s.title = string(title)
+			}
+		}
+		p = p[2+end:]
+	}
+}
+
+func (s *titleScanner) last() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.title
+}
+
 // wait gives a process that has only just been started a moment to say its id.
 func (s *pidScanner) wait() {
 	for end := time.Now().Add(pidTimeout); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
@@ -395,6 +441,9 @@ func (o ptyOutput) Write(p []byte) (int, error) {
 	if o.c.pid != nil {
 		o.c.pid.scan(p)
 	}
+	if o.c.title != nil {
+		o.c.title.scan(p)
+	}
 	if o.c.ctx.Err() != nil {
 		return len(p), nil // closed; what is left to learn is the process id
 	}
@@ -545,6 +594,7 @@ func (b *Bridge) ptyLocal(c *Call, raw json.RawMessage) error {
 		var following sync.WaitGroup
 		unfollow = func() { cancel(); following.Wait() }
 		since := time.Now()
+		c.title = &titleScanner{}
 		started = func(pid int) {
 			following.Go(func() { followSession(ctx, c, cmd.Args[0], pid, since) })
 		}
@@ -561,7 +611,7 @@ func (b *Bridge) ptyLocal(c *Call, raw json.RawMessage) error {
 var sessionInterval = 2 * time.Second
 
 // followSession tells the renderer which conversation an agent is in, at first
-// and whenever it is another one: /clear and /resume leave the one it started
+// and whenever it is another one: /clear, /new and /resume leave the one it started
 // with. The renderer keeps it with the tab, to resume it from.
 func followSession(ctx context.Context, c *Call, binary string, pid int, since time.Time) {
 	t := time.NewTicker(sessionInterval)
@@ -573,7 +623,7 @@ func followSession(ctx context.Context, c *Call, binary string, pid int, since t
 			return
 		case <-t.C:
 		}
-		id := agent.CurrentSession(binary, pid, since)
+		id := agent.CurrentSession(binary, agent.Process{PID: pid, Since: since, Title: c.title.last()})
 		if id == "" || id == last {
 			continue
 		}

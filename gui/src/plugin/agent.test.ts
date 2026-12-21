@@ -23,7 +23,7 @@ beforeEach(() => {
 
 const sent = () => {
   const [kind, title, arg] = local.mock.calls[0]!;
-  const { session, ...rest } = JSON.parse(arg as string) as { prompt: string; dir: string; session?: string };
+  const { session, agent: _, ...rest } = JSON.parse(arg as string) as { prompt: string; dir: string; agent?: string; session?: string };
   ids.push(session);
   return { kind, title, ...rest };
 };

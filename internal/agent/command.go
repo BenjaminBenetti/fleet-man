@@ -3,6 +3,7 @@ package agent
 import (
 	"fmt"
 	"os/exec"
+	"slices"
 )
 
 // CommandWithPrompt returns an unstarted *exec.Cmd that invokes the first
@@ -18,7 +19,9 @@ func CommandWithPrompt(prompt string) (*exec.Cmd, error) {
 
 // Session is the conversation an agent is started in: a new one that gets the
 // id, or with Resume the one that has it. Without an id the agent picks its own.
+// An id is one agent's: Agent is its name, or empty for the first available.
 type Session struct {
+	Agent  string
 	ID     string
 	Resume bool
 }
@@ -29,7 +32,7 @@ type Session struct {
 // starts without it. A conversation that is resumed has had its prompt; an
 // agent that cannot resume one is an error, never a new conversation.
 func CommandWithSkill(skill, prompt string, s Session) (*exec.Cmd, error) {
-	agent, err := findAgentEntry()
+	agent, err := agentNamed(s.Agent)
 	if err != nil {
 		return nil, err
 	}
@@ -37,7 +40,7 @@ func CommandWithSkill(skill, prompt string, s Session) (*exec.Cmd, error) {
 		if agent.Resume == nil || s.ID == "" {
 			return nil, fmt.Errorf("%s cannot resume this conversation", agent.Name)
 		}
-		return exec.Command(agent.Binary, agent.Resume(s.ID)...), nil
+		return exec.Command(agent.Binary, slices.Concat(agent.Tell, agent.Resume(s.ID))...), nil
 	}
 	if agent.Skill != nil {
 		prompt = agent.Skill(skill, prompt)
@@ -46,5 +49,5 @@ func CommandWithSkill(skill, prompt string, s Session) (*exec.Cmd, error) {
 	if s.ID != "" && agent.NewSession != nil {
 		args = append(agent.NewSession(s.ID), args...)
 	}
-	return exec.Command(agent.Binary, args...), nil
+	return exec.Command(agent.Binary, slices.Concat(agent.Tell, args)...), nil
 }

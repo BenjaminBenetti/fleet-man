@@ -42,6 +42,7 @@ type Call struct {
 	in     *queue[json.RawMessage] // {id, in} frames
 	data   *queue[[]byte]          // binary frames
 	pid    *pidScanner             // a terminal's process, in its instance
+	title  *titleScanner           // what a terminal's program calls it
 }
 
 // queue hands values from the renderer's read loop to a running stream. It

@@ -5,6 +5,8 @@
 interface AgentArg {
   prompt: string;
   dir: string;
+  /** The agent it was started with, which alone can resume its conversation. */
+  agent?: string;
   /** The conversation's id. Only of an agent that can resume one by it. */
   session?: string;
   resume?: boolean;
@@ -19,18 +21,19 @@ function read(arg: string | undefined): AgentArg | undefined {
   }
 }
 
-/** Whether the agent of this name takes an id for its conversation, and resumes it by that. */
-const resumes = (agent: string | undefined) => agent === "Claude Code";
+/** Whether the agent of this name takes an id for a new conversation. Codex picks
+ * its own, which the bridge tells once the conversation has begun. */
+const takesId = (agent: string | undefined) => agent === "Claude Code";
 
 /** The conversation a local tab can go on with; undefined for one that has none. */
 export const sessionOf = (kind: string, arg: string | undefined): string | undefined => (kind === "agent" ? read(arg)?.session || undefined : undefined);
 
-/** The argument for a new conversation from the first prompt. */
+/** The argument for a new conversation from the first prompt, with the agent there is now. */
 export function startOver(arg: string, agent: string | undefined): string {
   const a = read(arg);
   if (!a) return arg;
-  const { session: _, resume: __, ...rest } = a;
-  return JSON.stringify(resumes(agent) ? { ...rest, session: crypto.randomUUID() } : rest);
+  const { session: _, resume: __, agent: ___, ...rest } = a;
+  return JSON.stringify({ ...rest, ...(agent && { agent }), ...(takesId(agent) && { session: crypto.randomUUID() }) });
 }
 
 /** The argument that goes on with the tab's conversation. It is for the run, not to keep. */

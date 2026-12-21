@@ -166,9 +166,11 @@ func fetch(c *Call, raw json.RawMessage) (any, error) {
 // agentArg is what the user's coding agent is started with: its first prompt,
 // the folder of this machine it works in (the user's home when empty), and its
 // conversation: the id a new one gets, or with Resume the one to go on with.
+// Agent names the agent that is, or was, started; empty is the first there is.
 type agentArg struct {
 	Prompt  string `json:"prompt"`
 	Dir     string `json:"dir"`
+	Agent   string `json:"agent,omitempty"`
 	Session string `json:"session,omitempty"`
 	Resume  bool   `json:"resume,omitempty"`
 }
@@ -208,7 +210,7 @@ func agentCommand(b *Bridge, arg string) (*exec.Cmd, error) {
 		return nil, err
 	}
 	_ = admiralskill.EnsureInstalled()
-	cmd, err := agent.CommandWithSkill(admiralskill.Name, p.Prompt, agent.Session{ID: p.Session, Resume: p.Resume})
+	cmd, err := agent.CommandWithSkill(admiralskill.Name, p.Prompt, agent.Session{Agent: p.Agent, ID: p.Session, Resume: p.Resume})
 	if err != nil {
 		return nil, err
 	}

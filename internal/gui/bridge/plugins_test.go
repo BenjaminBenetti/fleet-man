@@ -237,6 +237,31 @@ func TestAgentCommand(t *testing.T) {
 	}
 }
 
+type agentEvent struct {
+	Session string   `json:"session"`
+	Exit    *ptyExit `json:"exit"`
+}
+
+// agentEvent is the next event of the agent's terminal id.
+func (c *client) agentEvent(id uint32) (e agentEvent) {
+	c.t.Helper()
+	for {
+		_ = c.ws.SetReadDeadline(time.Now().Add(10 * time.Second))
+		kind, raw, err := c.ws.ReadMessage()
+		if err != nil {
+			c.t.Fatal(err)
+		}
+		var f serverFrame
+		if kind != websocket.TextMessage || json.Unmarshal(raw, &f) != nil || f.ID != id {
+			continue // what the terminal shows, and pushes
+		}
+		if err := json.Unmarshal(f.Event, &e); err != nil {
+			c.t.Fatalf("%s: %v", raw, err)
+		}
+		return e
+	}
+}
+
 func TestAgentSession(t *testing.T) {
 	startDaemon(t)
 	b, url := startBridge(t)
@@ -277,27 +302,7 @@ say "$2"; read x; say ` + second + `; read x; rm "$f"
 	c := dial(t, b, url)
 	raw, _ = json.Marshal(agentArg{Prompt: "Go.", Session: first})
 	id := c.start("pty.local", map[string]any{"kind": "agent", "arg": string(raw)})
-	event := func() (e struct {
-		Session string   `json:"session"`
-		Exit    *ptyExit `json:"exit"`
-	}) {
-		t.Helper()
-		for {
-			_ = c.ws.SetReadDeadline(time.Now().Add(10 * time.Second))
-			kind, raw, err := c.ws.ReadMessage()
-			if err != nil {
-				t.Fatal(err)
-			}
-			var f serverFrame
-			if kind != websocket.TextMessage || json.Unmarshal(raw, &f) != nil || f.ID != id {
-				continue // what the terminal shows, and pushes
-			}
-			if err := json.Unmarshal(f.Event, &e); err != nil {
-				t.Fatalf("%s: %v", raw, err)
-			}
-			return e
-		}
-	}
+	event := func() agentEvent { t.Helper(); return c.agentEvent(id) }
 	enter := func() {
 		t.Helper()
 		if err := c.ws.WriteMessage(websocket.BinaryMessage, append(binary.BigEndian.AppendUint32(nil, id), '\n')); err != nil {
@@ -314,6 +319,102 @@ say "$2"; read x; say ` + second + `; read x; rm "$f"
 	enter()
 	if e := event(); e.Exit == nil || e.Exit.Code != 0 {
 		t.Fatalf("at the end: %+v", e)
+	}
+}
+
+// A Codex tab over a restart of the GUI: its bridge ends with the agent in it,
+// and another goes on with that very conversation, or starts over.
+func TestCodexSessionAfterRestart(t *testing.T) {
+	startDaemon(t)
+	was := sessionInterval
+	sessionInterval = 10 * time.Millisecond
+	t.Cleanup(func() { sessionInterval = was })
+	bin, home, dir := t.TempDir(), t.TempDir(), t.TempDir()
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("CODEX_HOME", home)
+	// As Codex does, it picks its own id, cuts it short in the title, and keeps
+	// the conversation in a file. NEXT is the id of the next new one. It logs its
+	// folder and arguments, and fails to resume what has no file.
+	const script = `#!/bin/sh
+{ pwd; printf '%s\n' "$@"; } >"$CODEX_HOME/ran"
+day="$CODEX_HOME/sessions/2026/12/21"
+mkdir -p "$day"
+if [ "$3" = resume ]; then
+  for id; do :; done
+  [ -f "$day/rollout-2026-12-21T17-33-59-$id.jsonl" ] || { echo "ERROR: No saved session found with ID $id."; exit 1; }
+else
+  id=$(cat "$CODEX_HOME/NEXT")
+  printf '{"type":"session_meta","payload":{"id":"%s","thread_source":"user"}}\n' "$id" >"$day/rollout-2026-12-21T17-33-59-$id.jsonl"
+fi
+printf '\033]0;%.29s...\007' "$id"
+read x
+`
+	if err := os.WriteFile(filepath.Join(bin, "codex"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const first, unrelated, second = "01a29af4-6e1d-7080-8cf8-44a5628b922a", "01a29af4-ce8a-7e53-83d3-8aec5dca83e9", "01a29af4-dddf-7da2-9d9c-d8186b30dbf5"
+	// run starts the tab in a GUI of its own, and gives what it was told and ran.
+	run := func(next string, a agentArg) (agentEvent, []string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(home, "NEXT"), []byte(next), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		b, url := startBridge(t)
+		c := dial(t, b, url)
+		raw, _ := json.Marshal(a)
+		e := c.agentEvent(c.start("pty.local", map[string]any{"kind": "agent", "arg": string(raw)}))
+		_ = c.ws.Close() // the GUI is gone, and the agent with it
+		ran, err := os.ReadFile(filepath.Join(home, "ran"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e, strings.Split(strings.TrimSpace(string(ran)), "\n")
+	}
+	tab := agentArg{Prompt: "Go.", Dir: dir, Agent: "Codex"}
+	e, _ := run(first, tab)
+	if e.Session != first {
+		t.Fatalf("a new tab: %+v, want %s", e, first)
+	}
+	tab.Session = e.Session
+	run(unrelated, agentArg{Prompt: "Go.", Dir: dir, Agent: "Codex"}) // a later one in the same folder
+
+	resume := tab
+	resume.Resume = true
+	e, ran := run(second, resume)
+	if e.Session != first || ran[0] != dir || !slices.Contains(ran, "resume") || ran[len(ran)-1] != first || slices.Contains(ran, "Go.") {
+		t.Errorf("resume: %+v, ran %q", e, ran)
+	}
+
+	over := agentArg{Prompt: "Go.", Dir: dir, Agent: "Codex"}
+	e, ran = run(second, over)
+	if e.Session != second || ran[0] != dir || slices.Contains(ran, "resume") || ran[len(ran)-1] != "Go." {
+		t.Errorf("start over: %+v, ran %q", e, ran)
+	}
+
+	resume.Session = "01a29af4-0000-7080-8cf8-44a5628b922a"
+	if e, _ = run(second, resume); e.Exit == nil || e.Exit.Code != 1 {
+		t.Errorf("a conversation that is gone: %+v", e)
+	}
+}
+
+func TestTitleScanner(t *testing.T) {
+	const bel, st = "\x1b]0;one\x07", "\x1b]2;two\x1b\\"
+	for name, tc := range map[string]struct{ out, want string }{
+		"none":           {"text \x1b[1m", ""},
+		"the last":       {bel + "text" + st, "two"},
+		"cleared":        {bel + "\x1b]0;\x07", ""},
+		"another kind":   {bel + "\x1b]8;;http://x\x07", "one"},
+		"broken off":     {bel + "\x1b]0;half\x1b[1mtext\x07", "one"},
+		"with semicolon": {"\x1b]0;a;b\x07", "a;b"},
+	} {
+		whole, bytewise := &titleScanner{}, &titleScanner{}
+		whole.scan([]byte(tc.out))
+		for i := range len(tc.out) {
+			bytewise.scan([]byte(tc.out[i : i+1]))
+		}
+		if whole.last() != tc.want || bytewise.last() != tc.want {
+			t.Errorf("%s: %q, by the byte %q, want %q", name, whole.last(), bytewise.last(), tc.want)
+		}
 	}
 }
 
