@@ -2412,10 +2412,8 @@ func (fleetPage *fleetPage) editFleetHint() string {
 			return "[space] Toggle  [l/→] Delete-cache button  [j/k] Select"
 		}
 		return "[space] Toggle  [j/k] Select  [q/esc] Save & Close"
-	case editFleetRowHomeDir:
+	case editFleetRowHomeDir, editFleetRowMemoryLimit:
 		return "[enter] Edit  [j/k] Select  [q/esc] Save & Close"
-	case editFleetRowMemoryLimit:
-		return "[enter] Edit GB per instance, 0 for none (applies at create/rebuild)  [j/k] Select  [q/esc] Save & Close"
 	}
 	// Flat checkbox rows: Enter/space/h/l all toggle (instant-save).
 	return "[j/k] Select  [space/enter/h/l] Toggle  [q/esc] Save & Close"

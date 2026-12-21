@@ -174,7 +174,7 @@ function AgentsSection({ f }: { f: Fleet }) {
         <SettingRow label="Home directory" hint={detecting ? <span className="row"><Spinner size={12} /> detecting home dir…</span> : "Where the mounts go inside the instances"}>
           <CommitInput value={s?.homeDir ?? ""} placeholder="/home/vscode" maxLength={256} onCommit={(v) => patchFleet(f.name, { homeDir: v.trim() || null })} />
         </SettingRow>
-        <SettingRow label="Memory limit (GB)" hint="Caps each devcontainer instance's memory, swap included: a process past it is killed inside its instance instead of freezing the host. Applies when an instance is created or rebuilt. Blank is no limit.">
+        <SettingRow label="Memory limit (GB)" hint="Set a memory limit for instances in this fleet. Blank is no limit.">
           <CommitInput
             data-instance-memory-limit
             inputMode="decimal"
