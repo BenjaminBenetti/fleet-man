@@ -613,6 +613,13 @@ export function LocalPanel(p: LocalProps) {
   // A panel that a layout brought back waits: its command may install, log in
   // or update something.
   const [go, setGo] = useState<Start | undefined>(() => (p.params.kind === "daemon-log" || opened.has(p.api.id) ? "run" : undefined));
+  const agent = p.params.kind === "agent";
+  // An agent's tab starts by itself once. A layout or another daemon's
+  // arrangement can make it again in the same run of the GUI, when its
+  // conversation has begun and its id is taken: then it waits, too.
+  useEffect(() => {
+    if (agent) opened.delete(p.api.id);
+  }, []);
   if (go) return <LocalTerminal {...p} start={go} />;
   const again = sessionOf(p.params.kind, p.params.arg) ? (
     <>
@@ -624,7 +631,7 @@ export function LocalPanel(p: LocalProps) {
   );
   return (
     <Empty icon={<SquareTerminal size={20} />} title={p.params.title} actions={<><Button onClick={() => p.api.close()}>Close</Button>{again}</>}>
-      It ran before the GUI was last closed.
+      {agent ? "Its agent ended with the terminal it ran in." : "It ran before the GUI was last closed."}
     </Empty>
   );
 }
