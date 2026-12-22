@@ -79,7 +79,7 @@ func TestWorkflowNotifyStageTellsAndPassesItOn(t *testing.T) {
 	if tell.Instance != "" || tell.Session != "" || tell.Status != "pending" {
 		t.Fatalf("a notify stage runs nowhere: %+v", tell)
 	}
-	if err := svc.notifyStages(r); err != nil {
+	if err := svc.agentlessStages(r); err != nil {
 		t.Fatal(err)
 	}
 	const said = "PR 7 needs you: a flaky test (a.go)"
@@ -107,7 +107,7 @@ func TestWorkflowNotifyStageTellsAndPassesItOn(t *testing.T) {
 		t.Fatalf("pushed %v", got)
 	}
 	// Done once: another pass says nothing more.
-	if err := svc.notifyStages(r); err != nil || len(r.Notifications) != 1 {
+	if err := svc.agentlessStages(r); err != nil || len(r.Notifications) != 1 {
 		t.Fatalf("again: %v %+v", err, r.Notifications)
 	}
 }
@@ -117,7 +117,7 @@ func TestWorkflowNotifyStageOnlyOnItsCase(t *testing.T) {
 	r := notifyRun(t, notifyWorkflowYAML)
 	svc := newService()
 	r.published(current(t, r, "review"), []byte(`{"verdict":"fine"}`))
-	if err := svc.notifyStages(r); err != nil {
+	if err := svc.agentlessStages(r); err != nil {
 		t.Fatal(err)
 	}
 	if r.Status != "succeeded" || len(r.Notifications) != 0 || r.summary().GetNotifications() != 0 {

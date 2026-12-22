@@ -71,7 +71,7 @@ func (s *service) advanceWorkflow(r *workflowRun) (bool, error) {
 		return false, err
 	}
 	s.noteWorkflowRun(r)
-	if err := s.notifyStages(r); err != nil {
+	if err := s.agentlessStages(r); err != nil {
 		return false, err
 	}
 	st, err := state.Load()
@@ -94,7 +94,7 @@ func (s *service) advanceWorkflow(r *workflowRun) (bool, error) {
 	creators := map[string]bool{}
 	for i, v := range r.Visits {
 		if v.Instance == "" {
-			// A notify stage's, done above.
+			// A notify or start stage's, done above.
 			continue
 		}
 		inst := findInstance(st, r.Fleet, v.Instance)

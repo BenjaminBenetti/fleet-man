@@ -1,7 +1,6 @@
 package server
 
 import (
-	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -32,41 +31,6 @@ const maxWorkflowNotes = 100
 type workflowNotes struct {
 	mu   sync.Mutex
 	list []*fleetgrpc.WorkflowNotification
-}
-
-// notifyStages does what the run's pending notify stages say, each as soon as
-// it is ready: a notification, kept in the journal, then pushed to the apps
-// that watch the daemon. Its result is what it said, so the stages after it
-// may start.
-func (s *service) notifyStages(r *workflowRun) error {
-	var said []workflowNotification
-	// A notify stage may make another one ready: the loop takes it too.
-	for i := 0; i < len(r.Visits) && r.Status == "running"; i++ {
-		v := r.Visits[i]
-		st, ok := r.Definition.Stages[v.Stage]
-		if v.Finished != nil || !ok || st.Notify == nil {
-			continue
-		}
-		n := workflowNotification{Stage: v.Stage, Round: v.Round, Message: st.Notify.Text(r.Workflow, v.Stage, v.Inputs), At: time.Now().UTC()}
-		r.Notifications = append(r.Notifications, n)
-		said = append(said, n)
-		out, err := json.Marshal(map[string]string{"message": n.Message})
-		if err != nil {
-			return err
-		}
-		v.Released = true
-		r.published(v, out)
-	}
-	if len(said) == 0 {
-		return nil
-	}
-	// Kept before it is told, so a daemon that stops in between tells it from
-	// the journal when it starts.
-	if err := r.save(); err != nil {
-		return err
-	}
-	s.addWorkflowNotes(r.notes(said))
-	return nil
 }
 
 // notes are a run's notifications as Watch carries them.
