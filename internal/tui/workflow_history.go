@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
+	"github.com/BenjaminBenetti/fleet-man/internal/fleet"
 	"github.com/BenjaminBenetti/fleet-man/internal/fleetclient"
 	tea "github.com/charmbracelet/bubbletea"
 )
@@ -170,8 +171,18 @@ func workflowRunLines(data []byte) ([]string, string) {
 		Status, Failure string
 		Round           int
 		Result          json.RawMessage
-		Pending         map[string][]string `json:"pending_inputs"`
-		Notifications   []struct {
+		// Definition says which stages start a workflow.
+		Definition struct {
+			Stages map[string]struct{ Start *fleet.WorkflowStart }
+		}
+		Pending map[string][]string `json:"pending_inputs"`
+		// StartedBy is the start stage's visit that started the run, if one did.
+		StartedBy *struct {
+			RunID           string `json:"run_id"`
+			Workflow, Stage string
+			Round           int
+		} `json:"started_by"`
+		Notifications []struct {
 			Stage, Message string
 			Round          int
 		}
@@ -186,6 +197,9 @@ func workflowRunLines(data []byte) ([]string, string) {
 		return nil, err.Error()
 	}
 	lines := []string{fmt.Sprintf("%s   ·   round %d", r.Status, r.Round)}
+	if by := r.StartedBy; by != nil {
+		lines = append(lines, fmt.Sprintf("Started by workflow %s   run %s   stage %s (round %d)", by.Workflow, by.RunID, by.Stage, by.Round))
+	}
 	if r.Failure != "" {
 		lines = append(lines, r.Failure)
 	}
@@ -203,7 +217,18 @@ func workflowRunLines(data []byte) ([]string, string) {
 	}
 	for _, v := range r.Visits {
 		where := "  " + v.Instance
-		if v.Instance == "" {
+		output := string(v.Output)
+		if start := r.Definition.Stages[v.Stage].Start; start != nil {
+			where = "  ▶ start stage for workflow " + start.Workflow
+			// Its result only says which run it started, once it did.
+			var started struct {
+				RunID string `json:"run_id"`
+			}
+			if json.Unmarshal(v.Output, &started) == nil && started.RunID != "" {
+				where = "  ▶ started workflow " + start.Workflow + "   run " + started.RunID
+				output = ""
+			}
+		} else if v.Instance == "" {
 			where = "  notify stage"
 		}
 		if v.Session != "" {
@@ -214,7 +239,7 @@ func workflowRunLines(data []byte) ([]string, string) {
 			label += agentQuestionStyle.Render("   Question")
 		}
 		lines = append(lines, label, where)
-		for _, s := range []string{v.Error, v.Waiting, v.Decision, string(v.Output)} {
+		for _, s := range []string{v.Error, v.Waiting, v.Decision, output} {
 			if s != "" {
 				lines = append(lines, "  "+s)
 			}

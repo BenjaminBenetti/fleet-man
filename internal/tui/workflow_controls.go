@@ -31,6 +31,18 @@ var workflowStageActions = []workflowButton{
 	{"Remove stage", "d"},
 }
 
+// startStageActions are workflowStageActions for a start stage: it has no agent
+// to change, takes no feedback and has no way back.
+var startStageActions = append([]workflowButton{{"Change the workflow it starts", "m"}},
+	slices.DeleteFunc(slices.Clone(workflowStageActions), func(a workflowButton) bool { return strings.Contains("gbB", a.key) })...)
+
+func (e *workflowEditor) stageActions() []workflowButton {
+	if e.draft.Stages[e.selected].Start != nil {
+		return startStageActions
+	}
+	return workflowStageActions
+}
+
 // backOutcomes is what a way back may do once it went back as often as it
 // may: end the run with an outcome, or go on past the stage.
 var backOutcomes = []string{"needs_attention", "failed", "succeeded", fleet.BackContinue}
@@ -93,10 +105,57 @@ func (e *workflowEditor) decisionFields(rule string) tea.Cmd {
 		workflowField{label: "Finish outcome", choices: outcomes})
 }
 
-// Agent display names may contain characters that a stage ID cannot use.
 // notifyChoice is the add form's choice of a notify stage, beside the agents:
 // it tells the user instead of running one (fleet.WorkflowNotify).
 const notifyChoice = "✉ notify: a desktop notification"
+
+// startChoice is its choice of a start stage, which starts another workflow
+// (fleet.WorkflowStart).
+const startChoice = "▶ start a workflow"
+
+// agentLabel is an agent's name as the editor shows it. An agent may have any
+// name: one that starts with a mark of a stage without an agent says that it is
+// an agent.
+func agentLabel(name string) string {
+	if first := strings.TrimSpace(name); strings.HasPrefix(first, "✉") || strings.HasPrefix(first, "▶") {
+		return "agent " + name
+	}
+	return name
+}
+
+// addField is the add form's first field: the agents, then the stages without
+// one, which are always its last two choices.
+func addField(agents []string) workflowField {
+	f := workflowField{label: "Agent definition", values: append(slices.Clone(agents), notifyChoice, startChoice)}
+	for _, name := range agents {
+		f.choices = append(f.choices, agentLabel(name))
+	}
+	f.choices = append(f.choices, notifyChoice, startChoice)
+	return f
+}
+
+// startTargets are the workflows a start stage may start: the fleet's, and the
+// one being edited, which may not be saved yet.
+func (e *workflowEditor) startTargets(workflows []fleet.Workflow) []string {
+	names := []string{}
+	for _, w := range workflows {
+		names = append(names, w.Name)
+	}
+	if e.draft.Name != "" && !slices.Contains(names, e.draft.Name) {
+		names = append(names, e.draft.Name)
+	}
+	return names
+}
+
+// fleetWorkflows are the saved workflows of the editor's fleet.
+func (e *workflowEditor) fleetWorkflows(m *model) []fleet.Workflow {
+	if f := m.st.Fleets[e.fleet]; f != nil {
+		return f.Settings.Workflows
+	}
+	return nil
+}
+
+// Agent display names may contain characters that a stage ID cannot use.
 
 func suggestedStageID(w fleet.Workflow, agent string) string {
 	base := strings.Map(func(r rune) rune {
