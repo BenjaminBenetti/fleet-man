@@ -164,7 +164,10 @@ func clipboardTestSync(t *testing.T) (cs *clipboardSync, buffer string, destinat
 	// Race-built helper processes otherwise sleep for a second on every exit.
 	// Preserve other race settings while removing this subprocess-only delay.
 	t.Setenv("GORACE", strings.TrimSpace(os.Getenv("GORACE")+" atexit_sleep_ms=0"))
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	// Each helper process looks for the system's clipboard tools in PATH as it
+	// starts. Only the usual folders: on WSL the Windows ones in PATH take longer
+	// to search than the timeout below.
+	t.Setenv("PATH", strings.Join([]string{dir, "/usr/bin", "/bin"}, string(os.PathListSeparator)))
 	script := "#!/bin/sh\nexec " + shQuote(helper) + " -test.run=^TestClipboardHelperProcess$ -- tmux " + shQuote(buffer) + " \"$@\"\n"
 	if err := os.WriteFile(filepath.Join(dir, "tmux"), []byte(script), 0o700); err != nil {
 		t.Fatal(err)
