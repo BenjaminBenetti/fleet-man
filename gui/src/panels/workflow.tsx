@@ -808,7 +808,6 @@ const iconOf = (kind: wf.Agentless, size: number) => {
   return <Icon size={size} />;
 };
 
-
 type Apply = (edit: (w: Workflow) => Workflow, done?: string | (() => string)) => boolean;
 
 /** The stage agent select's choice that opens the agent form: agent names are trimmed, so none is this. */

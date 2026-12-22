@@ -283,11 +283,12 @@ function RunView({ fleet, id, visible, onStatus }: { fleet: string; id: string; 
         <span>round {run.round}</span>
         <span className="faint">{new Date(run.started).toLocaleString()} · {duration(run.started, run.finished)}</span>
         {run.trigger && <span className="faint truncate">by {run.trigger}</span>}
-        {by && <span className="faint truncate" data-started-by>started by <button type="button" className="link" data-tip={`Open the run that started it: stage ${by.stage}${by.round > 1 ? `, round ${by.round}` : ""} of ${by.run_id}`} onClick={() => openRuns(fleet, by.workflow, by.run_id)}>{by.workflow}</button></span>}
-        <span className="spacer" />
-        {running && <Button size="sm" variant="ghost" icon={<Square size={13} />} busy={stopping} data-stop-run onClick={() => void stop()}>Stop</Button>}
-        <Button size="sm" variant="ghost" icon={<RotateCcw size={13} />} onClick={() => void again()}>Run again</Button>
-        <IconButton size="sm" tip="Refresh" icon={<RefreshCw size={14} />} onClick={() => void load()} />
+        {by && <span className="faint wrap-text" data-started-by>started by <button type="button" className="link" data-tip={`Open the run that started it: stage ${by.stage}${by.round > 1 ? `, round ${by.round}` : ""} of ${by.run_id}`} onClick={() => openRuns(fleet, by.workflow, by.run_id)}>{by.workflow}</button></span>}
+        <span className="run-actions">
+          {running && <Button size="sm" variant="ghost" icon={<Square size={13} />} busy={stopping} data-stop-run onClick={() => void stop()}>Stop</Button>}
+          <Button size="sm" variant="ghost" icon={<RotateCcw size={13} />} onClick={() => void again()}>Run again</Button>
+          <IconButton size="sm" tip="Refresh" icon={<RefreshCw size={14} />} onClick={() => void load()} />
+        </span>
       </header>
       {problem && <Callout tone="warning">{problem}</Callout>}
       {run.failure && <Callout tone="danger">{run.failure}</Callout>}
