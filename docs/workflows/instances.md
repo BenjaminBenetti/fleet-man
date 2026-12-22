@@ -54,7 +54,8 @@ A workflow can limit the memory its runs use. There is no limit by default.
   the limit, a new run waits to start, and so does a stage that needs a new
   instance. Other workflows' runs and other instances do not count.
 - A stage that runs in an instance the run already has, the usual case with
-  **Single instance**, is not held back. A Notify stage never is.
+  **Single instance**, is not held back. A Notify or Start workflow stage
+  never is.
 - Waiting runs and stages go once there is room, the earliest run first.
 - Memory is what Fleet last measured of each instance. An instance that is
   still being created, or not measured yet, counts as no room, so waiting
