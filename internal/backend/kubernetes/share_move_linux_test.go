@@ -567,6 +567,14 @@ func TestRetireShareEndsAMoveFirst(t *testing.T) {
 			if got, err := r.pool.RetireShare(rctx, testCluster, "alpha", false); err != nil || got != r.claim {
 				t.Fatalf("RetireShare = %q, %v", got, err)
 			}
+			shareMoves.mu.Lock()
+			running := len(shareMoves.runs)
+			shareMoves.mu.Unlock()
+			if running != 0 {
+				t.Fatal("RetireShare returned before the move it ended")
+			}
+			// The move is over once it is off shareMoves; MoveShare itself
+			// returns a moment later.
 			select {
 			case err := <-done:
 				// The server drops a move that ends so, never calling it a
@@ -574,8 +582,8 @@ func TestRetireShareEndsAMoveFirst(t *testing.T) {
 				if !errors.Is(err, ErrShareRetired) {
 					t.Fatalf("the move the destroy ended: %v, want ErrShareRetired", err)
 				}
-			default:
-				t.Fatal("RetireShare returned before the move it ended")
+			case <-time.After(10 * time.Second):
+				t.Fatal("MoveShare did not return after its move ended")
 			}
 			deadline = time.Now().Add(10 * time.Second)
 			for r.pvc(r.claim) != nil || r.pvc(r.copyClaim) != nil {
