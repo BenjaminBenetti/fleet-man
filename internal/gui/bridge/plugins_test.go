@@ -370,6 +370,22 @@ read x
 		}
 		return e, strings.Split(strings.TrimSpace(string(ran)), "\n")
 	}
+	// inDir compares the folders, not their paths: pwd resolves symlinks, and
+	// macOS keeps its temporary folders behind one.
+	inDir := func(what, got string) {
+		t.Helper()
+		g, err := os.Stat(got)
+		if err != nil {
+			t.Fatalf("%s: ran in %q, want %q: %v", what, got, dir, err)
+		}
+		w, err := os.Stat(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !os.SameFile(g, w) {
+			t.Errorf("%s: ran in %q, want %q", what, got, dir)
+		}
+	}
 	tab := agentArg{Prompt: "Go.", Dir: dir, Agent: "Codex"}
 	e, _ := run(first, tab)
 	if e.Session != first {
@@ -381,13 +397,15 @@ read x
 	resume := tab
 	resume.Resume = true
 	e, ran := run(second, resume)
-	if e.Session != first || ran[0] != dir || !slices.Contains(ran, "resume") || ran[len(ran)-1] != first || slices.Contains(ran, "Go.") {
+	inDir("resume", ran[0])
+	if e.Session != first || !slices.Contains(ran, "resume") || ran[len(ran)-1] != first || slices.Contains(ran, "Go.") {
 		t.Errorf("resume: %+v, ran %q", e, ran)
 	}
 
 	over := agentArg{Prompt: "Go.", Dir: dir, Agent: "Codex"}
 	e, ran = run(second, over)
-	if e.Session != second || ran[0] != dir || slices.Contains(ran, "resume") || ran[len(ran)-1] != "Go." {
+	inDir("start over", ran[0])
+	if e.Session != second || slices.Contains(ran, "resume") || ran[len(ran)-1] != "Go." {
 		t.Errorf("start over: %+v, ran %q", e, ran)
 	}
 
