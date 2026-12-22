@@ -1905,6 +1905,11 @@ export interface WorkflowStage {
   prompt: string;
   notify?: WorkflowNotify;
   back?: WorkflowBack;
+  start?: WorkflowStart;
+}
+
+export interface WorkflowStart {
+  workflow: string;
 }
 
 export interface UnaryMethods {

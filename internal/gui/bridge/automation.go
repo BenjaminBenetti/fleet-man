@@ -384,8 +384,11 @@ func (b *Bridge) registerAutomation() {
 		if err != nil {
 			return nil, err
 		}
-		agents := protoconv.AgentsFromProto(fleetNamed(b.link.lastState(), p.Fleet).GetSettings().GetAgents())
-		if err := draft.Validate(agents); err != nil {
+		s := fleetNamed(b.link.lastState(), p.Fleet).GetSettings()
+		if err := draft.Validate(protoconv.AgentsFromProto(s.GetAgents())); err != nil {
+			return map[string]string{"error": err.Error()}, nil
+		}
+		if err := draft.ValidateStarts(protoconv.WorkflowsFromProto(s.GetWorkflows())); err != nil {
 			return map[string]string{"error": err.Error()}, nil
 		}
 		return map[string]string{"error": ""}, nil

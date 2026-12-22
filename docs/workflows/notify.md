@@ -3,7 +3,7 @@
 A **notify stage** tells you something instead of running an agent. When a run
 reaches it, Fleet shows a desktop notification, counts it on the GUI's bell, and
 keeps it with the run. It needs no agent and no instance, so it is done as soon
-as it runs.
+as it runs. To start another workflow instead, see [Start stages](start.md).
 
 The usual place for one is a case of a decision. For example, a review agent
 answers `approve` or `needs_human`: `approve` finishes the run, and

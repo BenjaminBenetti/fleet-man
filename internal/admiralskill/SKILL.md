@@ -280,6 +280,14 @@ These tools let you set that up for the user.
   neither `backend` nor `cluster` an agent runs on `devcontainer`, never on the
   remembered default, since it fires unattended. `fleet_agent_delete {fleet, name}` refuses while
   a trigger still references the agent — detach it first.
+- `fleet_workflow_apply {fleet, definition}` creates or updates a workflow, a
+  graph of stages, from its YAML; `fleet_workflow_delete {fleet, name}` removes
+  one. A stage runs one of the fleet's agents, or has a `notify` block instead
+  (it tells the user something), or a `start` block (it starts another workflow
+  of the fleet): `start: {workflow: release}`. The run it starts gets the
+  stage's `inputs` as one JSON object for its trigger payload, and the stage does
+  not wait for it: its result is `{workflow, run_id}`. The workflow it names must
+  exist before you apply this one, and cannot be deleted while a stage starts it.
 - `fleet_trigger_create {fleet, name, type, agents[], prompt?, ...}` where
   `type` is `schedule` (needs `cron`), `bash` (needs `cron` + `script`, a command
   run on the fleet host whose zero exit fires the agents and whose stdout is the
@@ -385,6 +393,8 @@ AUTOMATION  (unattended agents fired by triggers; every write returns {agents, t
   fleet_agent_create {fleet, name, command?, system_prompt?, backend?, cluster?}
   fleet_agent_update {fleet, name, new_name?, command?, system_prompt?, backend?, cluster?}   # omit a field to keep it
   fleet_agent_delete {fleet, name}                             # fails if a trigger references it
+  fleet_workflow_apply {fleet, definition}                     # YAML; a stage has agent, notify or start: {workflow: ...}
+  fleet_workflow_delete {fleet, name}                          # fails if a trigger or another workflow's stage starts it
   fleet_trigger_create {fleet, name, type, agents:[...], prompt?, cron? (schedule) | cron?+script? (bash) | webhook_name?+filter_type?+regex?|json_path?+json_value? (webhook)}
   fleet_trigger_update {fleet, name, new_name?, type?, agents?, ...}                 # omit a field to keep it
   fleet_trigger_delete {fleet, name}

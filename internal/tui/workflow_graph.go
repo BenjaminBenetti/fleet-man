@@ -73,7 +73,19 @@ func (g graphGrid) line(x, y, xx, yy int) {
 	}
 }
 
-func (e *workflowEditor) drawGraph(panel *workflowPanel, height int) {
+// startBorder is the bottom border of a start stage's node, width cells wide. It
+// names the workflow the stage starts, after ✗ if the fleet does not have it.
+func startBorder(target string, missing bool, width int) string {
+	mark := "→ "
+	if missing {
+		mark = "✗ "
+	}
+	name := ansi.Truncate(mark+workflowInline.Replace(target), width-6, "…")
+	return "╰─ " + name + " " + strings.Repeat("─", width-5-ansi.StringWidth(name)) + "╯"
+}
+
+// drawGraph draws the draft. workflows are the fleet's.
+func (e *workflowEditor) drawGraph(panel *workflowPanel, height int, workflows []fleet.Workflow) {
 	if height <= 0 {
 		return
 	}
@@ -171,7 +183,7 @@ func (e *workflowEditor) drawGraph(panel *workflowPanel, height int) {
 			plain[x] = char[mask]
 		}
 		var b strings.Builder
-		start := 0
+		painted := 0
 		for _, id := range levels[min(y/5, len(levels)-1)] {
 			n := nodes[id]
 			if y < n.y || y > n.y+2 {
@@ -186,6 +198,10 @@ func (e *workflowEditor) drawGraph(panel *workflowPanel, height int) {
 			if w.Stages[id].Notify != nil {
 				label = "✉ " + label
 			}
+			start := w.Stages[id].Start
+			if start != nil {
+				label = "▶ " + label
+			}
 			if id == selected || id == e.wireFrom || id == e.wireHover {
 				style = selectedStyle
 				label = "› " + label
@@ -198,16 +214,18 @@ func (e *workflowEditor) drawGraph(panel *workflowPanel, height int) {
 						break
 					}
 				}
+			} else if y == n.y+2 && start != nil {
+				label = startBorder(start.Workflow, !slices.Contains(e.startTargets(workflows), start.Workflow), nodeWidth)
 			} else if y == n.y+2 {
 				label = "╰" + strings.Repeat("─", nodeWidth-2) + "╯"
 			} else {
 				label = "│" + lipgloss.PlaceHorizontal(nodeWidth-5, lipgloss.Center, ansi.Truncate(label, nodeWidth-5, "…")) + "[+]│"
 			}
-			b.WriteString(dimStyle.Render(string(plain[start:left])))
+			b.WriteString(dimStyle.Render(string(plain[painted:left])))
 			b.WriteString(style.Render(label))
-			start = left + nodeWidth
+			painted = left + nodeWidth
 		}
-		b.WriteString(dimStyle.Render(string(plain[start:])))
+		b.WriteString(dimStyle.Render(string(plain[painted:])))
 		panel.line(ansi.Cut(b.String(), offset, offset+width))
 	}
 }

@@ -17,6 +17,9 @@ func WorkflowsToProto(in []fleet.Workflow) []*fleetgrpc.Workflow {
 			if s.Notify != nil {
 				st.Notify = &fleetgrpc.WorkflowNotify{Message: s.Notify.Message}
 			}
+			if s.Start != nil {
+				st.Start = &fleetgrpc.WorkflowStart{Workflow: s.Start.Workflow}
+			}
 			for k, r := range s.Routes {
 				if st.Routes == nil {
 					st.Routes = map[string]*fleetgrpc.WorkflowRoute{}
@@ -51,6 +54,9 @@ func WorkflowsFromProto(in []*fleetgrpc.Workflow) []fleet.Workflow {
 			}
 			if n := st.GetNotify(); n != nil {
 				s.Notify = &fleet.WorkflowNotify{Message: n.GetMessage()}
+			}
+			if start := st.GetStart(); start != nil {
+				s.Start = &fleet.WorkflowStart{Workflow: start.GetWorkflow()}
 			}
 			for k, r := range st.GetRoutes() {
 				if s.Routes == nil {

@@ -317,3 +317,46 @@ func TestWorkflowExportRefused(t *testing.T) {
 		t.Error("read a file that is too large")
 	}
 }
+
+// An export names the workflow a stage starts but does not carry it: a fleet
+// without that workflow refuses the import, naming it.
+func TestWorkflowImportOfAStartStage(t *testing.T) {
+	src := startFleet(startFlow("plan", "implement"), plainFlow("implement"))
+	_, data := exported(t, src, "plan")
+	x, err := ParseWorkflowExport(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan, err := PlanWorkflowImport(startFleet(), x); err != nil || len(plan.Agents) != 1 || plan.Agents[0].Name != "worker" {
+		t.Errorf("plan %+v: %v, want only the agent stage's agent", plan.Agents, err)
+	}
+	if _, _, err := ImportWorkflow(startFleet(), x, WorkflowImport{}); err == nil || !strings.Contains(err.Error(), `"implement"`) {
+		t.Errorf("imported without the workflow it starts: %v", err)
+	}
+	s, _, err := ImportWorkflow(startFleet(plainFlow("implement")), x, WorkflowImport{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w, _ := FindWorkflow(s.Workflows, "plan"); w.Stages["start"].Start == nil || w.Stages["start"].Start.Workflow != "implement" || w.Stages["start"].Agent != "" {
+		t.Errorf("imported %+v", w.Stages["start"])
+	}
+}
+
+// One that starts itself still does when it is imported under another name.
+func TestWorkflowImportThatStartsItselfRenamed(t *testing.T) {
+	src := startFleet(startFlow("loop", "loop"))
+	x, _ := exported(t, src, "loop")
+	for name, into := range map[string]FleetSettings{"an empty fleet": startFleet(), "the fleet it is from": src} {
+		s, _, err := ImportWorkflow(into, x, WorkflowImport{Name: "loop-2"})
+		if err != nil {
+			t.Errorf("into %s: %v", name, err)
+			continue
+		}
+		if w, _ := FindWorkflow(s.Workflows, "loop-2"); w.Stages["start"].Start.Workflow != "loop-2" {
+			t.Errorf("into %s: loop-2 starts %q", name, w.Stages["start"].Start.Workflow)
+		}
+	}
+	if x.Workflow.Stages["start"].Start.Workflow != "loop" {
+		t.Error("the import changed the export")
+	}
+}

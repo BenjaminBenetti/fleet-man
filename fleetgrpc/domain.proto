@@ -297,6 +297,10 @@ message WorkflowStage {
   // back sends the run back each time the stage is done (WorkflowBack).
   // Unset for a stage with no way back of its own.
   WorkflowBack back = 8;
+  // start makes it a start stage: no agent and no instance, it starts another
+  // workflow of the fleet and does not wait for it, and its result is the run
+  // it started. Unset for any other stage.
+  WorkflowStart start = 9;
 }
 // WorkflowBack is a stage's way back: each time it is done, the run goes back
 // to the stage named to, an earlier one or itself, with its result as
@@ -311,6 +315,12 @@ message WorkflowBack {
 // message stand for one of the stage's inputs, or a field in it.
 message WorkflowNotify {
   string message = 1;
+}
+// WorkflowStart is what a start stage starts: the workflow of that name in the
+// same fleet, with the stage's inputs, as one JSON object, for its trigger
+// payload.
+message WorkflowStart {
+  string workflow = 1;
 }
 message WorkflowRoute {
   string finish = 1;

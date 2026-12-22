@@ -21,7 +21,12 @@ import (
 type workflowField struct {
 	label, initial, hint string
 	choices              []string
+	// values are what the choices stand for, if not for themselves.
+	values []string
 }
+
+const newStageID = "New stage ID"
+
 type workflowEditor struct {
 	fleet, selected, original, message string
 	base, draft                        fleet.Workflow
@@ -96,10 +101,10 @@ func (e *workflowEditor) nextField() tea.Cmd {
 		}
 		e.input.Placeholder = availableInputName(e.draft.Stages[target], source)
 	}
-	if e.op == "add" && len(e.values) == 1 {
-		agent := e.values[0]
-		if agent == notifyChoice {
-			agent = "notify"
+	if f.label == newStageID {
+		agent := e.op
+		if e.op == "add" {
+			agent = e.values[0]
 		}
 		e.input.Placeholder = suggestedStageID(e.draft, agent)
 	}
@@ -131,6 +136,9 @@ func (p *fleetPage) updateWorkflowEditor(m *model, msg tea.Msg) tea.Cmd {
 			value := strings.TrimSpace(e.input.Value())
 			if field.choices != nil {
 				value = field.choices[e.choice]
+				if field.values != nil {
+					value = field.values[e.choice]
+				}
 			}
 			if value == "" && e.input.Placeholder != "" && field.choices == nil {
 				value = e.input.Placeholder
@@ -146,7 +154,7 @@ func (p *fleetPage) updateWorkflowEditor(m *model, msg tea.Msg) tea.Cmd {
 					return nil
 				}
 			}
-			if e.op == "add" && len(e.values) == 1 {
+			if field.label == newStageID {
 				if _, ok := fleet.WorkflowSource("stages."+value+".output", "stages"); !ok {
 					e.message = "Use letters, digits, underscores or hyphens for the stage ID, starting with a letter or underscore"
 					return nil
@@ -154,7 +162,7 @@ func (p *fleetPage) updateWorkflowEditor(m *model, msg tea.Msg) tea.Cmd {
 			}
 			if e.op == "actions" {
 				e.op = ""
-				for _, a := range workflowStageActions {
+				for _, a := range e.stageActions() {
 					if a.label == value {
 						return p.updateWorkflowEditor(m, workflowKey(a.key))
 					}
@@ -164,6 +172,17 @@ func (p *fleetPage) updateWorkflowEditor(m *model, msg tea.Msg) tea.Cmd {
 			if e.op == "decision" {
 				return e.decisionFields(value)
 			}
+			// By place, not by name: an agent may have the name of either.
+			if e.op == "add" && len(e.values) == 0 {
+				switch e.choice {
+				case len(field.choices) - 2:
+					return e.form("notify", workflowField{label: newStageID})
+				case len(field.choices) - 1:
+					return e.form("start", workflowField{label: "Workflow to start", choices: e.startTargets(e.fleetWorkflows(m)),
+						hint: "It gets this stage’s inputs as its trigger payload. This run does not wait for it."},
+						workflowField{label: newStageID})
+				}
+			}
 			e.values = append(e.values, value)
 			if len(e.values) < len(e.fields) {
 				return e.nextField()
@@ -172,7 +191,7 @@ func (p *fleetPage) updateWorkflowEditor(m *model, msg tea.Msg) tea.Cmd {
 				p.mode = viewNormal
 				return nil
 			}
-			if err := e.applyEdit(); err != nil {
+			if err := e.applyEdit(e.fleetWorkflows(m)); err != nil {
 				e.message = err.Error()
 				e.values = e.values[:len(e.values)-1]
 				return nil
@@ -282,7 +301,7 @@ func (p *fleetPage) updateWorkflowEditor(m *model, msg tea.Msg) tea.Cmd {
 	case "T":
 		return e.form("timeout", typed("Stage timeout (12h, 90m, 1h30m), 0 for the default of "+fleet.FormatTimeout(fleet.DefaultWorkflowStageTimeout)+": how long each stage may take before the run fails", stageTimeoutText(e.draft.StageTimeoutMinutes)))
 	case "a":
-		return e.form("add", choose("Agent definition", append(agents, notifyChoice)), typed("New stage ID", ""))
+		return e.form("add", addField(agents), typed(newStageID, ""))
 	case "n":
 		if e.original == "" {
 			return e.form("name", typed("Workflow name", e.draft.Name))
@@ -309,6 +328,26 @@ func (p *fleetPage) updateWorkflowEditor(m *model, msg tea.Msg) tea.Cmd {
 				return nil
 			}
 		}
+		if stage.Start != nil {
+			switch key.String() {
+			case "m":
+				target := choose("Workflow to start", e.startTargets(f.Settings.Workflows))
+				target.initial = stage.Start.Workflow
+				if !slices.Contains(target.choices, stage.Start.Workflow) {
+					target.hint = "It starts " + stage.Start.Workflow + " now, which the fleet does not have."
+				}
+				return e.form("target", target)
+			case "g", "D", "r", "f":
+				e.message = e.selected + " starts a workflow: it has no agent, and nothing decides on its result. m changes the workflow"
+				return nil
+			case "b":
+				e.message = e.selected + " starts a workflow: it takes no feedback from a previous round"
+				return nil
+			case "B":
+				e.message = e.selected + " starts a workflow: it has no way back"
+				return nil
+			}
+		}
 		switch key.String() {
 		case "g":
 			return e.form("agent", choose("Agent definition", agents))
@@ -325,7 +364,7 @@ func (p *fleetPage) updateWorkflowEditor(m *model, msg tea.Msg) tea.Cmd {
 			return e.form("previous", choose("Send a previous result back to "+e.selected, ids), typed("Read this feedback as", ""))
 		case "M":
 			options := make([]string, 0, len(workflowStageActions))
-			for _, action := range workflowStageActions {
+			for _, action := range e.stageActions() {
 				options = append(options, action.label)
 			}
 			return e.form("actions", choose("Actions for "+e.selected, options))
@@ -399,12 +438,39 @@ func switchField(s fleet.WorkflowStage) string {
 	return "output.decision"
 }
 
-func (e *workflowEditor) applyEdit() error {
+// giveFeedback lets stage to read from's result when from sends the run back to
+// it. A notify or start stage reads no feedback: it does the same each time.
+func (e *workflowEditor) giveFeedback(to, from string) {
+	target := e.draft.Stages[to]
+	ref := "previous." + from + ".output"
+	if target.Agentless() || slices.Contains(slices.Collect(maps.Values(target.ReturnInputs)), ref) {
+		return
+	}
+	if target.ReturnInputs == nil {
+		target.ReturnInputs = map[string]string{}
+	}
+	target.ReturnInputs[availableInputName(target, from)] = ref
+	e.draft.Stages[to] = target
+}
+
+// applyEdit applies the form to the draft. workflows are the fleet's.
+func (e *workflowEditor) applyEdit(workflows []fleet.Workflow) error {
 	v := e.values
 	id := e.selected
 	s := e.draft.Stages[id]
 	switch e.op {
 	case "name":
+		// Under a taken name, a stage that starts this workflow could not be
+		// told from one that starts the saved workflow.
+		if _, taken := fleet.FindWorkflow(workflows, v[0]); taken {
+			return fmt.Errorf("the fleet already has a workflow %q", v[0])
+		}
+		// A new workflow that starts itself still does under its new name.
+		for _, st := range e.draft.Stages {
+			if st.Start != nil && st.Start.Workflow == e.draft.Name {
+				st.Start.Workflow = v[0]
+			}
+		}
 		e.draft.Name = v[0]
 		return nil
 	case "memory":
@@ -421,14 +487,19 @@ func (e *workflowEditor) applyEdit() error {
 		}
 		e.draft.StageTimeoutMinutes = minutes
 		return nil
-	case "add":
-		id = v[1]
+	case "add", "notify", "start":
+		id = v[len(v)-1]
 		if _, dup := e.draft.Stages[id]; dup {
 			return fmt.Errorf("stage %s already exists", id)
 		}
-		s = fleet.WorkflowStage{Agent: v[0], Inputs: map[string]string{}}
-		if v[0] == notifyChoice {
-			s = fleet.WorkflowStage{Inputs: map[string]string{}, Notify: &fleet.WorkflowNotify{}}
+		s = fleet.WorkflowStage{Inputs: map[string]string{}}
+		switch e.op {
+		case "notify":
+			s.Notify = &fleet.WorkflowNotify{}
+		case "start":
+			s.Start = &fleet.WorkflowStart{Workflow: v[0]}
+		default:
+			s.Agent = v[0]
 		}
 		if len(e.draft.Stages) == 0 {
 			e.draft.EntryStage = id
@@ -439,6 +510,8 @@ func (e *workflowEditor) applyEdit() error {
 		s.Agent = v[0]
 	case "message":
 		s.Notify = &fleet.WorkflowNotify{Message: v[0]}
+	case "target":
+		s.Start = &fleet.WorkflowStart{Workflow: v[0]}
 	case "connect", "payload", "previous":
 		var ref, k string
 		switch e.op {
@@ -500,15 +573,7 @@ func (e *workflowEditor) applyEdit() error {
 		if len(s.Routes) > 0 || !slices.Contains(e.returnTargets(), v[0]) {
 			return fmt.Errorf("choose an earlier stage for this new decision")
 		}
-		target := e.draft.Stages[v[0]]
-		if target.ReturnInputs == nil {
-			target.ReturnInputs = map[string]string{}
-		}
-		ref := "previous." + id + ".output"
-		if !slices.Contains(slices.Collect(maps.Values(target.ReturnInputs)), ref) {
-			target.ReturnInputs[availableInputName(target, id)] = ref
-		}
-		e.draft.Stages[v[0]] = target
+		e.giveFeedback(v[0], id)
 		s.SwitchOn = "output.decision"
 		s.Routes = map[string]fleet.WorkflowRoute{
 			"approve": {Finish: "succeeded"},
@@ -539,15 +604,7 @@ func (e *workflowEditor) applyEdit() error {
 			}
 			e.draft.Stages[was] = t
 		}
-		target := e.draft.Stages[v[0]]
-		// A notify stage reads no feedback: it says what it says each time.
-		if target.Notify == nil && !slices.Contains(slices.Collect(maps.Values(target.ReturnInputs)), ref) {
-			if target.ReturnInputs == nil {
-				target.ReturnInputs = map[string]string{}
-			}
-			target.ReturnInputs[availableInputName(target, id)] = ref
-		}
-		e.draft.Stages[v[0]] = target
+		e.giveFeedback(v[0], id)
 		return nil
 	case "return", "finish":
 		route := fleet.WorkflowRoute{}

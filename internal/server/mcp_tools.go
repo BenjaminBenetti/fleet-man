@@ -137,8 +137,8 @@ func registerMCPTools(srv *mcp.Server, s *service) {
 		Name:        "fleet_automation_list",
 		Description: "Read a fleet's automation agents, workflows and triggers. Returns the definitions and references; each agent also says how many of its runs are queued and running, and login: why the automation login check refuses its firings (a Kubernetes agent whose tool was never logged in for the fleet on its cluster), absent when they may run.",
 	}, s.mcpAutomationList)
-	mcp.AddTool(srv, &mcp.Tool{Name: "fleet_workflow_apply", Description: "Create or update a named workflow using its YAML definition and the fleet's existing agents."}, s.mcpWorkflowApply)
-	mcp.AddTool(srv, &mcp.Tool{Name: "fleet_workflow_delete", Description: "Remove a workflow definition from a fleet. Triggers referencing it must be updated first."}, s.mcpWorkflowDelete)
+	mcp.AddTool(srv, &mcp.Tool{Name: "fleet_workflow_apply", Description: "Create or update a named workflow using its YAML definition and the fleet's existing agents. A stage runs an agent, or has a notify block (sends a notification) or a start block (starts another workflow the fleet already has, with the stage's inputs as its trigger payload, without waiting for it) instead."}, s.mcpWorkflowApply)
+	mcp.AddTool(srv, &mcp.Tool{Name: "fleet_workflow_delete", Description: "Remove a workflow definition from a fleet. Triggers and other workflows' start stages referencing it must be updated first."}, s.mcpWorkflowDelete)
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "fleet_agent_create",

@@ -15,7 +15,9 @@ The file holds:
 
 - the workflow, as `fleet workflow show` prints it;
 - each agent a stage runs, with its command, system prompt and where it runs.
-  Notify stages run no agent;
+  Notify and Start workflow stages run no agent. A workflow that a stage
+  [starts](start.md) is not in the file, only its name, and the fleet you import
+  into must have it already;
 - each trigger that starts the workflow, with its type, schedule, webhook,
   filter, script, prompt and whether it is paused. A trigger in the file always
   starts the workflow it comes with, so the file names no target.

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/BenjaminBenetti/fleet-man/internal/fleet"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -79,7 +80,7 @@ func (p *fleetPage) viewWorkflowEditor(m *model) string {
 	if e.history.open {
 		e.history.draw(&panel)
 	} else {
-		e.drawEditor(&panel)
+		e.drawEditor(&panel, e.fleetWorkflows(m))
 	}
 	e.hits = panel.hits
 	body := strings.Join(panel.lines[:min(len(panel.lines), panel.height)], "\n")
@@ -95,7 +96,8 @@ func (p *fleetPage) viewWorkflowEditor(m *model) string {
 	return lipgloss.JoinHorizontal(lipgloss.Top, tree, frame)
 }
 
-func (e *workflowEditor) drawEditor(p *workflowPanel) {
+// drawEditor draws the draft or its open form. workflows are the fleet's.
+func (e *workflowEditor) drawEditor(p *workflowPanel, workflows []fleet.Workflow) {
 	header := dialogTitle.Render("Workflow  /  " + e.draft.Name)
 	if e.dirty {
 		header += dimStyle.Render("  unsaved")
@@ -103,7 +105,7 @@ func (e *workflowEditor) drawEditor(p *workflowPanel) {
 	p.line(header)
 	if e.op != "" {
 		e.drawForm(p)
-		e.drawGraph(p, p.height-len(p.lines))
+		e.drawGraph(p, p.height-len(p.lines), workflows)
 		return
 	}
 	buttons := []workflowButton{{"+ Stage", "a"}}
@@ -148,15 +150,18 @@ func (e *workflowEditor) drawEditor(p *workflowPanel) {
 	available := p.height - len(p.lines)
 	graphHeight := min(max(3, available*3/5), max(0, available-2))
 	graphStart := len(p.lines)
-	e.drawGraph(p, graphHeight)
+	e.drawGraph(p, graphHeight, workflows)
 	// Leave a small gap below short graphs. Tall graphs pan with stage selection.
 	if len(p.lines) > graphStart {
 		p.line("")
 	}
 	if st, ok := e.draft.Stages[e.selected]; ok {
-		title := e.selected + "  ·  " + st.Agent
+		title := e.selected + "  ·  " + agentLabel(st.Agent)
 		if st.Notify != nil {
 			title = e.selected + "  ·  ✉ notify"
+		}
+		if st.Start != nil {
+			title = e.selected + "  ·  " + startChoice
 		}
 		if e.selected == e.draft.EntryStage {
 			title += "  ·  entry stage"
@@ -179,6 +184,14 @@ func (e *workflowEditor) drawEditor(p *workflowPanel) {
 				message = dimStyle.Render("(empty: says the run reached " + e.selected + ")")
 			}
 			p.line(dimStyle.Render("Message: ") + message)
+		}
+		if st.Start != nil {
+			p.line(dimStyle.Render("Starts: ") + st.Start.Workflow)
+			if !slices.Contains(e.startTargets(workflows), st.Start.Workflow) {
+				for _, line := range strings.Split(wrapToWidth("missing: the fleet has no such workflow", p.width), "\n") {
+					p.line(messageStyle.PaddingTop(0).Render(line))
+				}
+			}
 		}
 		if prompt := strings.TrimSpace(st.Prompt); prompt != "" {
 			first, _, more := strings.Cut(prompt, "\n")
@@ -223,7 +236,9 @@ func (e *workflowEditor) drawEditor(p *workflowPanel) {
 	}
 	if len(p.lines)+1 < p.height {
 		p.line("")
-		if st, ok := e.draft.Stages[e.selected]; ok && st.Notify != nil {
+		if st := e.draft.Stages[e.selected]; st.Start != nil {
+			p.hint("↑↓ stage   a add   c connect   m workflow   M actions   I single instance   L memory   T timeout   s save   esc close")
+		} else if st.Notify != nil {
 			p.hint("↑↓ stage   a add   c connect   m message   B back   M actions   I single instance   L memory   T timeout   s save   esc close")
 		} else {
 			p.hint("↑↓ stage   a add   c connect   D decision   B back   M actions   I single instance   L memory   T timeout   s save   esc close")
@@ -242,10 +257,18 @@ func (e *workflowEditor) drawForm(p *workflowPanel) {
 		if e.op == "previous" {
 			source, target = target, source
 		}
-		p.hint(fmt.Sprintf("%s gets %s’s result under this name. Accept %q or type the key the agent expects.", target, source, e.input.Placeholder))
+		reader := "agent"
+		if e.draft.Stages[target].Start != nil {
+			reader = "started workflow"
+		}
+		p.hint(fmt.Sprintf("%s gets %s’s result under this name. Accept %q or type the key the %s expects.", target, source, e.input.Placeholder, reader))
 	}
 	if e.op == "rename" && len(e.values) == 1 {
-		p.hint("This is the key the receiving agent reads in its input JSON.")
+		if e.draft.Stages[e.selected].Start != nil {
+			p.hint("This is the key the started workflow reads in its trigger payload.")
+		} else {
+			p.hint("This is the key the receiving agent reads in its input JSON.")
+		}
 	}
 	if f.choices == nil {
 		e.input.Width = max(1, p.width-2)

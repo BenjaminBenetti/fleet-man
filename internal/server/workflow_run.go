@@ -50,6 +50,11 @@ type workflowRun struct {
 	SharedInstance bool `json:"shared_instance,omitempty"`
 	// Notifications include notify-stage messages and reported question episodes.
 	Notifications []workflowNotification `json:"notifications,omitempty"`
+	// StartedBy is the start stage that started this run, if one did.
+	StartedBy *workflowStarter `json:"started_by,omitempty"`
+	// Depth counts the runs that started each other up to this one: 1 is a run
+	// no other run started.
+	Depth int `json:"depth,omitempty"`
 }
 
 type workflowVisit struct {
@@ -102,6 +107,8 @@ func readWorkflowRun(id string) (*workflowRun, error) {
 	if err = json.Unmarshal(b, &r); err != nil {
 		return nil, err
 	}
+	// A run from before start stages was started by no other.
+	r.Depth = max(r.Depth, 1)
 	return &r, nil
 }
 
@@ -130,47 +137,61 @@ func (s *service) StartWorkflow(_ context.Context, req *fleetgrpc.StartWorkflowR
 	return &fleetgrpc.StartWorkflowReply{RunId: id}, nil
 }
 
+// startWorkflow starts a run that no other run started, and returns its ID.
 func (s *service) startWorkflow(fleetName, name, trigger, prompt string, input []byte) (string, error) {
-	if !json.Valid(input) || len(input) > maxWebhookBodySize {
-		return "", status.Error(codes.InvalidArgument, "input must be valid JSON of at most 1 MiB")
-	}
-	st, err := state.Load()
-	if err != nil {
-		return "", err
-	}
-	f := st.Fleets[fleetName]
-	if f == nil {
-		return "", status.Errorf(codes.NotFound, "fleet %q not found", fleetName)
-	}
-	w, ok := fleet.FindWorkflow(f.Settings.Workflows, name)
-	if !ok {
-		return "", status.Errorf(codes.NotFound, "workflow %q not found", name)
-	}
-	if err := w.Validate(f.Settings.Agents); err != nil {
-		return "", status.Error(codes.InvalidArgument, err.Error())
-	}
 	var nonce [12]byte
 	if _, err := rand.Read(nonce[:]); err != nil {
 		return "", err
 	}
-	r := &workflowRun{ID: hex.EncodeToString(nonce[:]), Fleet: fleetName, Workflow: name, Trigger: trigger, Prompt: prompt, Status: "running", Started: time.Now().UTC(), Round: 1, Payload: input, Definition: w, Agents: map[string]fleet.Agent{}, Current: map[string]int{}, Returns: map[string]int32{}, SharedInstance: !w.InstancePerStage}
+	r := &workflowRun{ID: hex.EncodeToString(nonce[:]), Fleet: fleetName, Workflow: name, Trigger: trigger, Prompt: prompt, Payload: input, Depth: 1}
+	if err := s.startWorkflowRun(r); err != nil {
+		return "", err
+	}
+	return r.ID, nil
+}
+
+// startWorkflowRun starts r, which says its ID, its fleet and workflow, its
+// payload and what started it: the rest is filled in from the workflow as it is
+// saved now. InvalidArgument and NotFound mean it cannot be started as asked.
+func (s *service) startWorkflowRun(r *workflowRun) error {
+	if !json.Valid(r.Payload) || len(r.Payload) > maxWebhookBodySize {
+		return status.Error(codes.InvalidArgument, "input must be valid JSON of at most 1 MiB")
+	}
+	st, err := state.Load()
+	if err != nil {
+		return err
+	}
+	f := st.Fleets[r.Fleet]
+	if f == nil {
+		return status.Errorf(codes.NotFound, "fleet %q not found", r.Fleet)
+	}
+	w, ok := fleet.FindWorkflow(f.Settings.Workflows, r.Workflow)
+	if !ok {
+		return status.Errorf(codes.NotFound, "workflow %q not found", r.Workflow)
+	}
+	if err := w.Validate(f.Settings.Agents); err != nil {
+		return status.Error(codes.InvalidArgument, err.Error())
+	}
+	r.Status, r.Started, r.Round = "running", time.Now().UTC(), 1
+	r.Definition, r.SharedInstance = w, !w.InstancePerStage
+	r.Agents, r.Current, r.Returns = map[string]fleet.Agent{}, map[string]int{}, map[string]int32{}
 	for _, stage := range w.Stages {
-		if stage.Notify != nil {
+		if stage.Agentless() {
 			continue
 		}
 		a, _ := fleet.FindAgent(f.Settings.Agents, stage.Agent)
 		r.Agents[a.Name] = a
 	}
 	if err := os.MkdirAll(workflowDir(), 0700); err != nil {
-		return "", err
+		return err
 	}
 	r.ready("", nil)
 	if err := r.save(); err != nil {
-		return "", err
+		return err
 	}
 	s.noteWorkflowRun(r)
 	s.trackWorkflow(r.ID)
-	return r.ID, nil
+	return nil
 }
 
 func (s *service) GetWorkflowRun(req *fleetgrpc.GetWorkflowRunRequest, stream fleetgrpc.FleetService_GetWorkflowRunServer) error {
@@ -367,8 +388,8 @@ func (r *workflowRun) ready(target string, feedback map[string]json.RawMessage) 
 		}
 		n := len(r.Visits)
 		v := &workflowVisit{Stage: id, Agent: stage.Agent, Round: r.Round, Instance: fmt.Sprintf("wf-%s-%d", r.ID, n+1), Status: "pending", Inputs: inputs, Started: time.Now().UTC()}
-		if stage.Notify != nil {
-			// It runs nowhere: the run's actor does what it says (notifyStages).
+		if stage.Agentless() {
+			// It runs nowhere: the run's actor does it (agentlessStages).
 			v.Instance = ""
 		} else if r.SharedInstance {
 			// A stage runs once a round, so its session is the stage's that round.
@@ -530,6 +551,7 @@ func (r *workflowRun) end(outcome string) {
 			v.Status = "cancelled"
 			v.Finished = &now
 			v.Questions = nil
+			v.Waiting = ""
 		}
 	}
 }
@@ -648,6 +670,7 @@ func (r *workflowRun) goBack(v *workflowVisit, key string, route fleet.WorkflowR
 				old.Status = "cancelled"
 				old.Finished = &now
 				old.Questions = nil
+				old.Waiting = ""
 			}
 			delete(r.Current, id)
 		}
@@ -719,7 +742,7 @@ func (s *service) restoreWorkflows() {
 		needed := r.Status == "running"
 		for _, v := range r.Visits {
 			if v.Instance == "" {
-				// A notify stage's: it holds nothing.
+				// A notify or start stage's: it holds nothing.
 				continue
 			}
 			inst := findInstance(st, r.Fleet, v.Instance)

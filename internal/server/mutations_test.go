@@ -504,3 +504,35 @@ func TestGroupLayoutsIsolateSameNamedInstances(t *testing.T) {
 		t.Fatal("legacy layout did not resolve its fleet")
 	}
 }
+
+// TestSetFleetSettingsRefusesADanglingStart: a client that replaces the whole
+// settings cannot leave a start stage naming a workflow the fleet does not
+// have, whatever the order of the workflows it sends.
+func TestSetFleetSettingsRefusesADanglingStart(t *testing.T) {
+	isolateFleetDir(t)
+	svc := newService()
+	if err := state.Save(&state.State{Fleets: map[string]*fleet.Fleet{"alpha": {Name: "alpha"}}}); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	inputs := map[string]string{"event": "run.trigger_payload"}
+	plan := &fleetgrpc.Workflow{Name: "plan", EntryStage: "go", Stages: map[string]*fleetgrpc.WorkflowStage{"go": {Inputs: inputs, Start: &fleetgrpc.WorkflowStart{Workflow: "implement"}}}}
+	implement := &fleetgrpc.Workflow{Name: "implement", EntryStage: "tell", Stages: map[string]*fleetgrpc.WorkflowStage{"tell": {Inputs: inputs, Notify: &fleetgrpc.WorkflowNotify{}}}}
+	set := func(workflows ...*fleetgrpc.Workflow) error {
+		_, err := svc.SetFleetSettings(context.Background(), &fleetgrpc.SetFleetSettingsRequest{Fleet: "alpha", Settings: &fleetgrpc.FleetSettings{Workflows: workflows}})
+		return err
+	}
+	if err := set(plan, implement); err != nil {
+		t.Fatalf("a start of a later workflow: %v", err)
+	}
+	err := set(plan)
+	if status.Code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), `"implement"`) || !strings.Contains(err.Error(), `"plan"`) {
+		t.Fatalf("a dangling start: %v, want InvalidArgument naming both workflows", err)
+	}
+	st, err := state.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(st.Fleets["alpha"].Settings.Workflows); n != 2 {
+		t.Fatalf("the refused settings were saved: %d workflows", n)
+	}
+}

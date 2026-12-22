@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { nextFires, oneLineCommand, parseEvents, triggerSummary } from "./automation";
-import type { Trigger } from "../api/proto.gen";
+import { nextFires, oneLineCommand, parseEvents, startedBy, triggerSummary } from "./automation";
+import type { FleetSettings, Trigger } from "../api/proto.gen";
 
 describe("nextFires", () => {
   const from = new Date(2026, 10, 30, 8, 30); // a Monday
@@ -23,6 +23,14 @@ describe("parseEvents", () => {
     expect(ev[1]!.outcomes).toEqual(["2026-11-30T09:00:01Z a: instance x (Devcontainer)"]);
     expect(parseEvents("")).toEqual([]);
   });
+});
+
+it("names the other workflows' stages that start a workflow", () => {
+  const stages = { go: { start: { workflow: "ship" } }, work: { agent: "ship" } };
+  const s = { workflows: [{ name: "plan", stages }, { name: "ship", stages }, { name: "other", stages: {} }] } as unknown as FleetSettings;
+  expect(startedBy(s, "ship")).toEqual(['"plan" stage go']);
+  expect(startedBy(s, "plan")).toEqual([]);
+  expect(startedBy(undefined, "ship")).toEqual([]);
 });
 
 it("summarizes triggers", () => {

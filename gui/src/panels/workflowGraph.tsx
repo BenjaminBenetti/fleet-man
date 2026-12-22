@@ -6,7 +6,7 @@ import {
   useConnection, useNodesInitialized, useNodesState, useReactFlow, useUpdateNodeInternals, type Connection, type Edge, type EdgeProps, type Node, type NodeProps,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { ArrowRight, Bell, Bot, CornerDownLeft, FileText, Flag, GitFork, Hand, Plus, Split, SquareTerminal, Zap } from "lucide-react";
+import { ArrowRight, Bell, Bot, CornerDownLeft, FileText, Flag, GitFork, Hand, Plus, Rocket, Split, SquareTerminal, Zap } from "lucide-react";
 import { createContext, memo, useContext, useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
 import type { Workflow, WorkflowCase, WorkflowStage } from "../api/proto.gen";
 import * as wf from "../lib/workflow";
@@ -56,9 +56,9 @@ export interface GraphProps {
   onDropAgent?: (agent: string, at: XY) => void;
   /** The palette's decision was dropped: on a stage, or on the canvas at `at`. */
   onDropDecision?: (at: XY, stage?: string) => void;
-  /** The palette's notify stage was dropped at `at`: on a stage or a
+  /** The palette's notify or start stage was dropped at `at`: on a stage or a
    * decision (`on`), or on the canvas. */
-  onDropNotify?: (at: XY, on?: string) => void;
+  onDropAgentless?: (kind: wf.Agentless, at: XY, on?: string) => void;
   /** A case being added to a decision: its value is typed in the node. */
   newCase?: { decision: string; preset: Partial<WorkflowCase>; key: number };
   /** A decision's "+ case" was clicked. */
@@ -83,8 +83,9 @@ export interface StageState {
 interface StageData extends Record<string, unknown> {
   id: string;
   agent: string;
-  /** A notify stage's message; unset for an agent's stage. */
-  notify?: string;
+  /** What it is and does when no agent runs it: a notify stage's message, or
+   * the workflow a start stage starts. */
+  agentless?: { kind: wf.Agentless; text: string };
   entry: boolean;
   prompt: boolean;
   guard?: string;
@@ -106,6 +107,17 @@ interface DecisionData extends Record<string, unknown> {
   dim: boolean;
   editable: boolean;
 }
+
+const agentlessOf = (s: WorkflowStage): StageData["agentless"] => {
+  const kind = wf.agentless(s);
+  return kind && { kind, text: (kind === "notify" ? s.notify?.message : s.start?.workflow) ?? "" };
+};
+/** How a stage without an agent is drawn, what it says with no text yet, and
+ * its state once it is done. */
+export const AGENTLESS = {
+  notify: { Icon: Bell, blank: "notifies you", done: "notified" },
+  start: { Icon: Rocket, blank: "starts no workflow yet", done: "started" },
+};
 
 /** What nodes edit in place, always the graph's latest props. */
 const Edit = createContext<RefObject<GraphProps> | undefined>(undefined);
@@ -139,15 +151,16 @@ const StageNode = memo(function StageNode({ data, selected }: NodeProps<Node<Sta
   const cases = Object.entries(data.routes).sort(([a], [b]) => (a < b ? -1 : 1));
   const st = data.state?.state ?? "";
   const asking = data.state?.asking;
-  const notify = data.notify !== undefined;
+  const { kind, text = "" } = data.agentless ?? {};
+  const Icon = kind ? AGENTLESS[kind].Icon : Bot;
   return (
-    <div className={cx("wf-node", notify && "is-notify", selected && "is-selected", data.dim && "is-dim", st && `is-${st}`)}>
+    <div className={cx("wf-node", kind && `is-agentless is-${kind}`, selected && "is-selected", data.dim && "is-dim", st && `is-${st}`)}>
       <Handle type="target" position={Position.Left} id="in" isConnectable={data.editable} />
       <div className="wf-head">
-        <span className="wf-mark">{asking ? <Hand size={14} className="question-mark" aria-label="Waiting for user" role="img" data-tip="Waiting for user" /> : st === "running" || st === "creating" || st === "recovering" ? <Spinner size={13} /> : notify ? <Bell size={14} /> : <Bot size={14} />}</span>
+        <span className="wf-mark">{asking ? <Hand size={14} className="question-mark" aria-label="Waiting for user" role="img" data-tip="Waiting for user" /> : st === "running" || st === "creating" || st === "recovering" ? <Spinner size={13} /> : <Icon size={14} />}</span>
         <span className="grow">
           <b className="truncate">{data.id}</b>
-          <small className="truncate" data-tip={notify && data.notify ? data.notify : undefined}>{notify ? data.notify || "notifies you" : data.agent}</small>
+          <small className="truncate" data-tip={text || undefined}>{!kind ? data.agent : !text ? AGENTLESS[kind].blank : kind === "start" ? `starts ${text}` : text}</small>
         </span>
         {data.prompt && <span className="wf-tag" data-tip="Has instructions of its own"><FileText size={11} /></span>}
         {data.entry && <span className="wf-tag" data-tip="Entry stage"><Zap size={11} /></span>}
@@ -162,7 +175,7 @@ const StageNode = memo(function StageNode({ data, selected }: NodeProps<Node<Sta
             </button>
           ))}
         </div>
-      ) : st && <div className="wf-state">{notify && st === "succeeded" ? "notified" : st}</div>}
+      ) : st && <div className="wf-state">{kind && st === "succeeded" ? AGENTLESS[kind].done : st}</div>}
       {!st && data.guard && <div className="wf-state">when {data.guard}</div>}
       {cases.length > 0 && (
         <div className="wf-cases">
@@ -178,7 +191,7 @@ const StageNode = memo(function StageNode({ data, selected }: NodeProps<Node<Sta
         </div>
       )}
       <Handle type="source" position={Position.Right} id="out" isConnectable={data.editable} data-tip={data.editable ? "Drag to a stage that should get this result" : undefined} />
-      {!notify && <Handle type="source" position={Position.Bottom} id="loop" isConnectable={data.editable} className="wf-loop" style={{ left: "68%" }} data-tip={data.editable ? "Drag to an earlier stage to loop back" : undefined} />}
+      {!kind && <Handle type="source" position={Position.Bottom} id="loop" isConnectable={data.editable} className="wf-loop" style={{ left: "68%" }} data-tip={data.editable ? "Drag to an earlier stage to loop back" : undefined} />}
       {/* Never shown, so a way back only ends here. */}
       <Handle type="target" position={Position.Bottom} id="back" isConnectable={data.editable} isConnectableStart={false} className="wf-back" style={{ left: "32%" }} />
     </div>
@@ -420,7 +433,7 @@ function Canvas(p: GraphProps) {
         draggable: !!p.onMove,
         deletable: false,
         data: {
-          id, agent: s.agent, notify: s.notify?.message, entry: p.workflow.entryStage === id, prompt: !!s.prompt.trim(), guard: g.length ? wf.guardText(g) : undefined, switchOn: s.switchOn, routes: s.routes, state: p.states?.[id], dim: !!p.pickable && !p.pickable.includes(id), editable,
+          id, agent: s.agent, agentless: agentlessOf(s), entry: p.workflow.entryStage === id, prompt: !!s.prompt.trim(), guard: g.length ? wf.guardText(g) : undefined, switchOn: s.switchOn, routes: s.routes, state: p.states?.[id], dim: !!p.pickable && !p.pickable.includes(id), editable,
         } satisfies StageData,
       };
     });
@@ -503,7 +516,7 @@ function Canvas(p: GraphProps) {
     const d = dragged(e);
     if (d?.kind === "agent" && d.fleet === p.agentsOf) return p.onDropAgent && d;
     if (d?.kind === "decision" && d.fleet === p.agentsOf) return p.onDropDecision && d;
-    if (d?.kind === "notify" && d.fleet === p.agentsOf) return p.onDropNotify && d;
+    if ((d?.kind === "notify" || d?.kind === "start") && d.fleet === p.agentsOf) return p.onDropAgentless && d;
     return undefined;
   };
   const valid = (c: Connection | Edge) => !p.canConnect || p.canConnect(c.source === TRIGGER ? "" : c.source, c.target, c.sourceHandle === "loop", c.sourceHandle ?? undefined);
@@ -534,9 +547,9 @@ function Canvas(p: GraphProps) {
         if (d.kind === "agent") return p.onDropAgent?.(d.name, { x: at.x - WIDTH / 2, y: at.y - 30 });
         // On a stage, it decides on that stage's result.
         const on = (e.target as HTMLElement).closest<HTMLElement>(".react-flow__node")?.dataset["id"];
-        if (d.kind === "notify") {
+        if (d.kind !== "decision") {
           const target = on && on !== TRIGGER ? on : undefined;
-          return p.onDropNotify?.((target && beside(target, WIDTH)) || { x: at.x - WIDTH / 2, y: at.y - 30 }, target);
+          return p.onDropAgentless?.(d.kind, (target && beside(target, WIDTH)) || { x: at.x - WIDTH / 2, y: at.y - 30 }, target);
         }
         const stage = on && p.workflow.stages[on] ? on : undefined;
         p.onDropDecision?.((stage && beside(stage, DECISION_WIDTH)) || { x: at.x - DECISION_WIDTH / 2, y: at.y - 30 }, stage);
