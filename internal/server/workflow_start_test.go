@@ -1,10 +1,14 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -147,7 +151,7 @@ func TestWorkflowStartStageStartsAnother(t *testing.T) {
 	if next.Instance != "" || next.Session != "" || next.Status != "pending" {
 		t.Fatalf("a start stage runs nowhere: %+v", next)
 	}
-	if err := svc.agentlessStages(r); err != nil {
+	if _, err := svc.agentlessStages(r); err != nil {
 		t.Fatal(err)
 	}
 	child := startedBy(t, next)
@@ -190,7 +194,7 @@ func TestWorkflowStartStageStartsAnother(t *testing.T) {
 		t.Fatalf("shown %+v", shown)
 	}
 	// Done once: another pass starts nothing more.
-	if err := svc.agentlessStages(r); err != nil || len(runIDs(t)) != 2 {
+	if _, err := svc.agentlessStages(r); err != nil || len(runIDs(t)) != 2 {
 		t.Fatalf("again: %v, runs %v", err, runIDs(t))
 	}
 }
@@ -200,7 +204,7 @@ func TestWorkflowStartStageOnlyOnItsCase(t *testing.T) {
 	r := startingRun(t, startWorkflowYAML, buildWorkflowYAML)
 	svc := stillService(r, "next")
 	r.published(current(t, r, "review"), []byte(`{"verdict":"dropped"}`))
-	if err := svc.agentlessStages(r); err != nil {
+	if _, err := svc.agentlessStages(r); err != nil {
 		t.Fatal(err)
 	}
 	if ids := runIDs(t); r.Status != "succeeded" || len(ids) != 1 {
@@ -218,7 +222,7 @@ func TestWorkflowStartStageReplayStartsOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := stillService(r, "next").agentlessStages(r); err != nil {
+	if _, err := stillService(r, "next").agentlessStages(r); err != nil {
 		t.Fatal(err)
 	}
 	child := startedBy(t, current(t, r, "next"))
@@ -232,7 +236,7 @@ func TestWorkflowStartStageReplayStartsOnce(t *testing.T) {
 	}
 	svc, _, cleanup := newTestServer(t)
 	defer cleanup()
-	if err := svc.agentlessStages(r); err != nil {
+	if _, err := svc.agentlessStages(r); err != nil {
 		t.Fatal(err)
 	}
 	if again := startedBy(t, current(t, r, "next")); again.ID != child.ID || !again.Started.Equal(child.Started) || r.Status != "running" {
@@ -254,7 +258,7 @@ func TestWorkflowStartStageStartsAgainInALaterRound(t *testing.T) {
 	var children []*workflowRun
 	for range 2 {
 		r.published(current(t, r, "review"), []byte(`{"verdict":"approved"}`))
-		if err := svc.agentlessStages(r); err != nil {
+		if _, err := svc.agentlessStages(r); err != nil {
 			t.Fatal(err)
 		}
 		children = append(children, startedBy(t, current(t, r, "next")))
@@ -285,7 +289,7 @@ func TestWorkflowStartStageFailure(t *testing.T) {
 			r := startingRun(t, startWorkflowYAML, tc.others...)
 			r.Depth = tc.depth
 			r.published(current(t, r, "review"), []byte(tc.result))
-			if err := stillService(r, "next").agentlessStages(r); err != nil {
+			if _, err := stillService(r, "next").agentlessStages(r); err != nil {
 				t.Fatal(err)
 			}
 			kept, err := readWorkflowRun(r.ID)
@@ -336,7 +340,11 @@ stages:
 	if r, err = readWorkflowRun(r.ID); err != nil {
 		t.Fatal(err)
 	}
-	if r.Status != "running" || current(t, r, "next").Finished != nil || len(r.Notifications) != 1 || len(runIDs(t)) != 1 {
+	next := current(t, r, "next")
+	if !strings.HasPrefix(next.Waiting, `cannot start workflow "build" yet: `) || heldForMemory(next) || r.summary().GetWaiting() != "" {
+		t.Fatalf("waiting %q, the run's %q", next.Waiting, r.summary().GetWaiting())
+	}
+	if r.Status != "running" || next.Finished != nil || len(r.Notifications) != 1 || len(runIDs(t)) != 1 {
 		t.Fatalf("run %s %s, notifications %+v", r.Status, r.Failure, r.Notifications)
 	}
 	drainHub(svc.hub)
@@ -349,7 +357,210 @@ stages:
 	if done, err := svc.advanceWorkflow(r); err != nil || !done || r.Status != "succeeded" || len(r.Notifications) != 1 {
 		t.Fatalf("done %v, %v: run %s %s", done, err, r.Status, r.Failure)
 	}
-	startedBy(t, current(t, r, "next"))
+	if next = current(t, r, "next"); next.Waiting != "" {
+		t.Fatalf("started, and waiting %q", next.Waiting)
+	}
+	startedBy(t, next)
+}
+
+// blockedStart makes the journal of the run r's stage starts unreadable, so
+// that the start is tried again and again, and returns its path.
+func blockedStart(t *testing.T, r *workflowRun, stage string) string {
+	t.Helper()
+	file := filepath.Join(workflowDir(), startedRunID(r.ID, stage, 1)+".json")
+	if err := os.WriteFile(file, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return file
+}
+
+// stubCreates has instances created by a stub that takes until the test ends,
+// and returns the names of those asked for.
+func stubCreates(t *testing.T, svc *service) func() []string {
+	t.Helper()
+	orig := jobRunCreate
+	done := make(chan struct{})
+	var mu sync.Mutex
+	var names []string
+	jobRunCreate = func(_ context.Context, _, instance, _, _ string, _ bool, _ fleet.BackendType) error {
+		mu.Lock()
+		names = append(names, instance)
+		mu.Unlock()
+		<-done
+		return nil
+	}
+	t.Cleanup(func() {
+		close(done)
+		for _, s := range svc.jobs.summaries() {
+			<-svc.jobs.get(s.JobId).exited
+		}
+		jobRunCreate = orig
+	})
+	return func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(names)
+	}
+}
+
+// An unreadable journal of the run it started is neither replaced nor taken
+// for a failure. The stage says what it waits on, and the run's other stages
+// go on, their deadlines too.
+func TestWorkflowStartStageRetryHoldsUpNothingElse(t *testing.T) {
+	r := startingRun(t, `
+name: both
+entry_stage: next
+stages:
+  next:
+    start: {workflow: build}
+    inputs: {event: run.trigger_payload}
+  work:
+    agent: worker
+    inputs: {event: run.trigger_payload}
+`, buildWorkflowYAML)
+	svc := stillService(r, "next")
+	stubCreates(t, svc)
+	child := blockedStart(t, r, "next")
+	pass := func() os.FileInfo {
+		t.Helper()
+		var err error
+		if r, err = readWorkflowRun(r.ID); err != nil {
+			t.Fatal(err)
+		}
+		if done, err := svc.advanceWorkflow(r); err == nil || done {
+			t.Fatalf("done %v, %v", done, err)
+		}
+		if r, err = readWorkflowRun(r.ID); err != nil {
+			t.Fatal(err)
+		}
+		if b, err := os.ReadFile(child); err != nil || string(b) != "{" {
+			t.Fatalf("the started run's journal: %q, %v", b, err)
+		}
+		info, err := os.Stat(filepath.Join(workflowDir(), r.ID+".json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info
+	}
+	first := pass()
+	next, work := current(t, r, "next"), current(t, r, "work")
+	if r.Status != "running" || next.Status != "pending" || !strings.HasPrefix(next.Waiting, `cannot start workflow "build" yet: `) || r.summary().GetWaiting() != "" {
+		t.Fatalf("run %s %s, next %+v", r.Status, r.Failure, next)
+	}
+	if work.Status != "creating" {
+		t.Fatalf("the other stage: %+v", work)
+	}
+	// Nothing new: the journal is not written again.
+	if again := pass(); !os.SameFile(first, again) {
+		t.Fatal("the journal was saved though nothing changed")
+	}
+	current(t, r, "work").Started = time.Now().Add(-1000 * time.Hour)
+	if err := r.save(); err != nil {
+		t.Fatal(err)
+	}
+	pass()
+	if next := current(t, r, "next"); r.Status != "failed" || !strings.Contains(r.Failure, "stage work") || next.Status != "cancelled" || next.Waiting != "" {
+		t.Fatalf("run %s %s, next %+v", r.Status, r.Failure, next)
+	}
+}
+
+// Stopping a run whose start is being tried again cancels the start.
+func TestWorkflowStopCancelsAStartBeingRetried(t *testing.T) {
+	r := startingRun(t, startWorkflowYAML, buildWorkflowYAML)
+	svc := stillService(r, "next")
+	r.published(current(t, r, "review"), []byte(`{"verdict":"approved"}`))
+	r = reread(t, r)
+	child := blockedStart(t, r, "next")
+	if _, err := svc.advanceWorkflow(r); err == nil || current(t, r, "next").Waiting == "" {
+		t.Fatalf("%v: %+v", err, current(t, r, "next"))
+	}
+	// It could start now, but for the stop.
+	if err := os.Remove(child); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(workflowStopPath(r.ID), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r, err := readWorkflowRun(r.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.advanceWorkflow(r); err != nil {
+		t.Fatal(err)
+	}
+	if r, err = readWorkflowRun(r.ID); err != nil {
+		t.Fatal(err)
+	}
+	if next := current(t, r, "next"); r.Status != "stopped" || next.Status != "cancelled" || next.Waiting != "" {
+		t.Fatalf("run %s, next %+v", r.Status, next)
+	}
+	if ids := runIDs(t); len(ids) != 1 {
+		t.Fatalf("runs %v", ids)
+	}
+}
+
+// A daemon that starts again follows both runs, and the starting one, whose
+// journal is from before the start, takes the other for its own.
+func TestWorkflowRestoreTakesTheStartedRun(t *testing.T) {
+	r := startingRun(t, `
+name: hand
+entry_stage: next
+stages:
+  next:
+    start: {workflow: work}
+    inputs: {event: run.trigger_payload}
+`, `
+name: work
+entry_stage: work
+stages:
+  work:
+    agent: worker
+    inputs: {event: run.trigger_payload}
+`)
+	before, err := os.ReadFile(filepath.Join(workflowDir(), r.ID+".json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stillService(r, "next").agentlessStages(r); err != nil {
+		t.Fatal(err)
+	}
+	child := startedBy(t, current(t, r, "next"))
+	if err := os.WriteFile(filepath.Join(workflowDir(), r.ID+".json"), before, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	svc := newService()
+	ctx, cancel := context.WithCancel(context.Background())
+	svc.bgCtx = ctx
+	creates := stubCreates(t, svc)
+	tracked := func() []string {
+		svc.workflowMu.Lock()
+		defer svc.workflowMu.Unlock()
+		return slices.Sorted(maps.Keys(svc.workflowWorkers))
+	}
+	// Runs before the stub's: no actor is left when it goes.
+	t.Cleanup(func() {
+		cancel()
+		for len(tracked()) > 0 {
+			time.Sleep(10 * time.Millisecond)
+		}
+	})
+	svc.restoreWorkflows()
+	r = waitForRun(t, r.ID)
+	if r.Status != "succeeded" || startedBy(t, current(t, r, "next")).ID != child.ID || len(runIDs(t)) != 2 {
+		t.Fatalf("run %s %s, runs %v", r.Status, r.Failure, runIDs(t))
+	}
+	for deadline := time.Now().Add(20 * time.Second); !slices.Equal(tracked(), []string{child.ID}) || len(creates()) == 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("tracked %v, creates %v", tracked(), creates())
+		}
+	}
+	if got := creates(); !slices.Equal(got, []string{"wf-" + child.ID}) {
+		t.Fatalf("creates %v", got)
+	}
+	if now, err := readWorkflowRun(child.ID); err != nil || !now.Started.Equal(child.Started) || now.Status != "running" {
+		t.Fatalf("the started run %+v, %v", now, err)
+	}
 }
 
 // Stopping the run leaves the one it started alone.
@@ -357,7 +568,7 @@ func TestWorkflowStopLeavesTheStartedRun(t *testing.T) {
 	r := startingRun(t, startWorkflowYAML, buildWorkflowYAML)
 	svc := stillService(r, "next")
 	r.published(current(t, r, "review"), []byte(`{"verdict":"approved"}`))
-	if err := svc.agentlessStages(r); err != nil {
+	if _, err := svc.agentlessStages(r); err != nil {
 		t.Fatal(err)
 	}
 	child := startedBy(t, current(t, r, "next"))
@@ -390,7 +601,7 @@ stages:
     inputs: {run: stages.astart.output}
 `, buildWorkflowYAML)
 	svc := stillService(r, "astart")
-	if err := svc.agentlessStages(r); err != nil {
+	if _, err := svc.agentlessStages(r); err != nil {
 		t.Fatal(err)
 	}
 	if child := startedBy(t, current(t, r, "astart")); string(child.Payload) != `{"said":{"message":"starting"}}` {

@@ -551,6 +551,7 @@ func (r *workflowRun) end(outcome string) {
 			v.Status = "cancelled"
 			v.Finished = &now
 			v.Questions = nil
+			v.Waiting = ""
 		}
 	}
 }
@@ -669,6 +670,7 @@ func (r *workflowRun) goBack(v *workflowVisit, key string, route fleet.WorkflowR
 				old.Status = "cancelled"
 				old.Finished = &now
 				old.Questions = nil
+				old.Waiting = ""
 			}
 			delete(r.Current, id)
 		}

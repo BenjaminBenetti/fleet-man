@@ -33,12 +33,12 @@ func startedRunID(parent, stage string, round int) string {
 // as it is ready. Their results are published at once, so the stages after them
 // may start.
 //
-// A start that may work later leaves its stage pending. What the other stages
-// did is kept, and the error returned: the actor's next pass tries it again.
-func (s *service) agentlessStages(r *workflowRun) error {
+// A start that may work later leaves its stage pending, waiting on the reason,
+// and is returned as retry: the actor's next pass tries it again. What the
+// other stages did is kept. After err the journal and r may differ.
+func (s *service) agentlessStages(r *workflowRun) (retry, err error) {
 	var said []workflowNotification
-	var retry error
-	done := false
+	changed := false
 	// Such a stage may make another one ready: the loop takes it too.
 	for i := 0; i < len(r.Visits) && r.Status == "running"; i++ {
 		v := r.Visits[i]
@@ -58,35 +58,39 @@ func (s *service) agentlessStages(r *workflowRun) error {
 			case codes.OK:
 			case codes.InvalidArgument, codes.NotFound:
 				// Trying again would not help.
-				v.Released = true
+				v.Released, v.Waiting = true, ""
 				r.fail(v, fmt.Errorf("start workflow %q: %s", st.Start.Workflow, status.Convert(err).Message()))
-				done = true
+				changed = true
 				continue
 			default:
 				retry = errors.Join(retry, fmt.Errorf("stage %s: start workflow %q: %w", v.Stage, st.Start.Workflow, err))
+				if why := fmt.Sprintf("cannot start workflow %q yet: %v", st.Start.Workflow, err); v.Waiting != why {
+					v.Waiting = why
+					changed = true
+				}
 				continue
 			}
 			result = map[string]string{"workflow": st.Start.Workflow, "run_id": id}
 		}
 		out, err := json.Marshal(result)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		v.Released = true
+		v.Released, v.Waiting = true, ""
 		r.published(v, out)
-		done = true
+		changed = true
 	}
-	if done {
+	if changed {
 		// Kept before it is told, so a daemon that stops in between tells it
 		// from the journal when it starts.
 		if err := r.save(); err != nil {
-			return err
+			return nil, err
 		}
 		if len(said) > 0 {
 			s.addWorkflowNotes(r.notes(said))
 		}
 	}
-	return retry
+	return retry, nil
 }
 
 // startFromStage starts the workflow a start stage's visit names, once, and

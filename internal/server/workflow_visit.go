@@ -71,7 +71,9 @@ func (s *service) advanceWorkflow(r *workflowRun) (bool, error) {
 		return false, err
 	}
 	s.noteWorkflowRun(r)
-	if err := s.agentlessStages(r); err != nil {
+	// A start to try again does not hold up the run's other stages.
+	retry, err := s.agentlessStages(r)
+	if err != nil {
 		return false, err
 	}
 	st, err := state.Load()
@@ -194,7 +196,7 @@ func (s *service) advanceWorkflow(r *workflowRun) (bool, error) {
 			s.addWorkflowNotes(r.notes(said))
 		}
 	}
-	return r.Status != "running" && count == 0 && reaping == 0, nil
+	return r.Status != "running" && count == 0 && reaping == 0, retry
 }
 
 func (s *service) advanceVisit(r *workflowRun, obs *workflowObservation, inst *fleet.Instance, share visitShare) error {
