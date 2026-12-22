@@ -119,6 +119,10 @@ At most 10 runs may start each other in a row. The first one is the run that you
 or a trigger started. In the 10th, a start stage fails. The limit is not a
 setting.
 
+The limit is on the length of a chain, not on the number of runs. A run with
+several start stages starts several chains: a workflow that starts itself twice
+can reach 1,023 runs. Use only one start stage in a cycle.
+
 ## Deleting, exporting and importing
 
 - A workflow that another one starts cannot be deleted. The message names the

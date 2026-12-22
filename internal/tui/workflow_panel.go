@@ -186,11 +186,12 @@ func (e *workflowEditor) drawEditor(p *workflowPanel, workflows []fleet.Workflow
 			p.line(dimStyle.Render("Message: ") + message)
 		}
 		if st.Start != nil {
-			target := st.Start.Workflow
-			if !slices.Contains(e.startTargets(workflows), target) {
-				target += messageStyle.PaddingTop(0).Render(" (missing: the fleet has no such workflow)")
+			p.line(dimStyle.Render("Starts: ") + st.Start.Workflow)
+			if !slices.Contains(e.startTargets(workflows), st.Start.Workflow) {
+				for _, line := range strings.Split(wrapToWidth("missing: the fleet has no such workflow", p.width), "\n") {
+					p.line(messageStyle.PaddingTop(0).Render(line))
+				}
 			}
-			p.line(dimStyle.Render("Starts: ") + target)
 		}
 		if prompt := strings.TrimSpace(st.Prompt); prompt != "" {
 			first, _, more := strings.Cut(prompt, "\n")

@@ -156,7 +156,6 @@ func (e *workflowEditor) fleetWorkflows(m *model) []fleet.Workflow {
 }
 
 // Agent display names may contain characters that a stage ID cannot use.
-
 func suggestedStageID(w fleet.Workflow, agent string) string {
 	base := strings.Map(func(r rune) rune {
 		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' {

@@ -228,12 +228,55 @@ func TestNewWorkflowStartsItself(t *testing.T) {
 	}
 }
 
+// A new workflow cannot take the name of one the fleet has: its stages that
+// start itself would start that one after a rename.
+func TestNewWorkflowRefusesATakenName(t *testing.T) {
+	d := startEditor(t)
+	d.m.fleetPage.openWorkflowEditor(&d.m, "alpha", -1)
+	name := func(name string) {
+		t.Helper()
+		d.e.input.SetValue(name)
+		d.enter()
+	}
+	name("Implement")
+	if d.e.op != "name" || d.e.draft.Name != "" {
+		t.Fatalf("took the name: op %q, draft %q", d.e.op, d.e.draft.Name)
+	}
+	d.shows(`the fleet already has a workflow "Implement"`)
+	name("Loop")
+	d.key("a")
+	d.pick(startChoice)
+	d.pick("Loop")
+	d.enter()
+	d.key("n")
+	name("Implement")
+	if d.e.op != "name" || d.e.draft.Name != "Loop" || d.e.draft.Stages["start"].Start.Workflow != "Loop" {
+		t.Fatalf("renamed: op %q, draft %+v", d.e.op, d.e.draft)
+	}
+	// Its name is taken by a workflow saved meanwhile.
+	f := d.m.st.Fleets["alpha"]
+	f.Settings.Workflows = append(f.Settings.Workflows, fleet.Workflow{Name: "Loop"})
+	name("Again")
+	if d.e.op != "" || d.e.draft.Name != "Again" || d.e.draft.Stages["start"].Start.Workflow != "Again" {
+		t.Fatalf("after the rename: op %q, draft %+v", d.e.op, d.e.draft)
+	}
+}
+
 func TestWorkflowStartStageWithAMissingTarget(t *testing.T) {
 	d := startEditor(t)
 	d.e.draft.Stages["go"] = fleet.WorkflowStage{Start: &fleet.WorkflowStart{Workflow: "Gone"}, Inputs: map[string]string{"plan": "stages.write.output"}}
 	d.e.draft.Stages["review"] = fleet.WorkflowStage{Agent: "reviewer", Inputs: map[string]string{"plan": "stages.write.output"}}
 	d.e.selected = "go"
-	d.shows("✗ Gone ─", "Starts: Gone (missing: the fleet has no such workflow)")
+	d.shows("✗ Gone ─", "Starts: Gone ", "missing: the fleet has no such workflow")
+	d.m.width = 34
+	var words []string
+	for _, line := range strings.Split(d.view(), "\n") {
+		words = append(words, strings.Fields(strings.Trim(line, "│ "))...)
+	}
+	if text := strings.Join(words, " "); !strings.Contains(text, "Starts: Gone missing: the fleet has no such workflow") {
+		t.Fatalf("cut in a narrow panel\n%s", d.view())
+	}
+	d.m.width = 118
 	d.key("s")
 	if !strings.Contains(d.e.message, `starts workflow "Gone", which the fleet does not have`) {
 		t.Fatalf("saved: %s", d.e.message)

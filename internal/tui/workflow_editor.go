@@ -460,12 +460,15 @@ func (e *workflowEditor) applyEdit(workflows []fleet.Workflow) error {
 	s := e.draft.Stages[id]
 	switch e.op {
 	case "name":
+		// Under a taken name, a stage that starts this workflow could not be
+		// told from one that starts the saved workflow.
+		if _, taken := fleet.FindWorkflow(workflows, v[0]); taken {
+			return fmt.Errorf("the fleet already has a workflow %q", v[0])
+		}
 		// A new workflow that starts itself still does under its new name.
-		if _, saved := fleet.FindWorkflow(workflows, e.draft.Name); !saved {
-			for _, st := range e.draft.Stages {
-				if st.Start != nil && st.Start.Workflow == e.draft.Name {
-					st.Start.Workflow = v[0]
-				}
+		for _, st := range e.draft.Stages {
+			if st.Start != nil && st.Start.Workflow == e.draft.Name {
+				st.Start.Workflow = v[0]
 			}
 		}
 		e.draft.Name = v[0]
