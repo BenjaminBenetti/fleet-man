@@ -234,6 +234,9 @@ func normalizeFleetSettings(settings fleet.FleetSettings) (fleet.FleetSettings, 
 		if err := w.Validate(settings.Agents); err != nil {
 			return settings, status.Errorf(codes.InvalidArgument, "invalid workflow %q: %v", w.Name, err)
 		}
+		if err := w.ValidateStarts(settings.Workflows); err != nil {
+			return settings, status.Errorf(codes.InvalidArgument, "invalid workflow %q: %v", w.Name, err)
+		}
 	}
 	normalizedTriggers, err := fleet.NormalizeTriggers(settings.Triggers, settings.Agents, settings.Workflows...)
 	if err != nil {

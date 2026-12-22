@@ -99,7 +99,7 @@ func FormatTimeout(d time.Duration) string {
 }
 
 type WorkflowStage struct {
-	// Agent runs the stage; empty for a notify stage.
+	// Agent runs the stage; empty for a notify or start stage.
 	Agent string `json:"agent,omitempty" yaml:"agent,omitempty"`
 	// Prompt is this stage's own instructions, added to the task of each of its
 	// visits. It is the workflow's, not the agent's: two stages run by one agent
@@ -112,6 +112,9 @@ type WorkflowStage struct {
 	// Notify makes it a notify stage, which tells the user instead of running
 	// an agent (workflow_notify.go).
 	Notify *WorkflowNotify `json:"notify,omitempty" yaml:"notify,omitempty"`
+	// Start makes it a start stage, which starts another workflow instead of
+	// running an agent (workflow_start.go).
+	Start *WorkflowStart `json:"start,omitempty" yaml:"start,omitempty"`
 	// Back sends the run back every time the stage is done.
 	Back *WorkflowBack `json:"back,omitempty" yaml:"back,omitempty"`
 }
@@ -321,7 +324,11 @@ func (w Workflow) Validate(agents []Agent) error {
 		if !workflowID.MatchString(id) {
 			return fmt.Errorf("invalid stage id %q", id)
 		}
-		if st.Notify != nil {
+		if st.Start != nil {
+			if err := validateStart(id, st); err != nil {
+				return err
+			}
+		} else if st.Notify != nil {
 			if err := validateNotify(id, st); err != nil {
 				return err
 			}
@@ -443,6 +450,9 @@ func (w Workflow) validateDecisions(feeds returnFeeds) error {
 		if w.Stages[d.From].Notify != nil {
 			return fmt.Errorf("decision %s decides on %s, a notify stage: its result is only what it said", id, d.From)
 		}
+		if w.Stages[d.From].Start != nil {
+			return fmt.Errorf("decision %s decides on %s, a start stage: its result is only which run it started", id, d.From)
+		}
 		if b := w.Stages[d.From].Back; b != nil {
 			return fmt.Errorf("stage %s goes back to %s every time, so decision %s on its result would never be read: make the way back a case of %s", d.From, b.To, id, id)
 		}
@@ -531,6 +541,9 @@ func UpsertWorkflow(s FleetSettings, w Workflow) (FleetSettings, error) {
 	if err := w.Validate(s.Agents); err != nil {
 		return s, err
 	}
+	if err := w.ValidateStarts(s.Workflows); err != nil {
+		return s, err
+	}
 	s.Workflows = slices.Clone(s.Workflows)
 	for i, old := range s.Workflows {
 		if old.Name == w.Name {
@@ -546,6 +559,16 @@ func DeleteWorkflow(s FleetSettings, name string) (FleetSettings, error) {
 	for _, t := range s.Triggers {
 		if t.Workflow == name {
 			return s, fmt.Errorf("workflow %q is referenced by trigger %q", name, t.Name)
+		}
+	}
+	for _, w := range s.Workflows {
+		if w.Name == name {
+			continue
+		}
+		for _, id := range slices.Sorted(maps.Keys(w.Stages)) {
+			if start := w.Stages[id].Start; start != nil && start.Workflow == name {
+				return s, fmt.Errorf("workflow %q is started by workflow %q stage %s", name, w.Name, id)
+			}
 		}
 	}
 	for i, w := range s.Workflows {
@@ -571,6 +594,10 @@ func (w Workflow) Clone() Workflow {
 		if s.Notify != nil {
 			n := *s.Notify
 			s.Notify = &n
+		}
+		if s.Start != nil {
+			start := *s.Start
+			s.Start = &start
 		}
 		w.Stages[id] = s
 	}

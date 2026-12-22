@@ -12,8 +12,9 @@ import (
 // same.
 func TestWorkflowWireRoundTrip(t *testing.T) {
 	pinArity[fleet.Workflow](t, 7)
-	pinArity[fleet.WorkflowStage](t, 8)
+	pinArity[fleet.WorkflowStage](t, 9)
 	pinArity[fleet.WorkflowNotify](t, 1)
+	pinArity[fleet.WorkflowStart](t, 1)
 	pinArity[fleet.WorkflowBack](t, 3)
 	pinArity[fleet.WorkflowRoute](t, 4)
 	pinArity[fleet.WorkflowDecision](t, 3)
@@ -26,6 +27,7 @@ func TestWorkflowWireRoundTrip(t *testing.T) {
 			"legacy":   {Agent: "a", Inputs: map[string]string{"x": "stages.book.output"}, SwitchOn: "output.decision", Routes: map[string]fleet.WorkflowRoute{"r": {ReturnTo: "classify", MaxReturns: 2, OnLimit: "failed"}}},
 			"tell":     {Inputs: map[string]string{"triage": "stages.classify.output"}, Notify: &fleet.WorkflowNotify{Message: "Look at {{triage.why}}"}},
 			"ping":     {Inputs: map[string]string{"triage": "stages.classify.output"}, Notify: &fleet.WorkflowNotify{}},
+			"go":       {Inputs: map[string]string{"triage": "stages.classify.output"}, Start: &fleet.WorkflowStart{Workflow: "plain"}},
 		},
 		Decisions: map[string]fleet.WorkflowDecision{"next_step": {From: "classify", Field: "triage.next", Cases: map[string]fleet.WorkflowCase{
 			"book":  {Meaning: "ready", To: "book"},
@@ -40,7 +42,7 @@ func TestWorkflowWireRoundTrip(t *testing.T) {
 	if !reflect.DeepEqual(in, out) {
 		t.Fatalf("round trip:\n%+v\n%+v", in, out)
 	}
-	if p := WorkflowsToProto(in[1:])[0]; p.GetDecisions() != nil || p.GetStages()["a"].GetPrompt() != "" || p.GetInstancePerStage() || p.GetMemoryLimitGb() != 0 || p.GetStageTimeoutMinutes() != 0 || p.GetStages()["a"].GetNotify() != nil || p.GetStages()["a"].GetBack() != nil {
+	if p := WorkflowsToProto(in[1:])[0]; p.GetDecisions() != nil || p.GetStages()["a"].GetPrompt() != "" || p.GetInstancePerStage() || p.GetMemoryLimitGb() != 0 || p.GetStageTimeoutMinutes() != 0 || p.GetStages()["a"].GetNotify() != nil || p.GetStages()["a"].GetBack() != nil || p.GetStages()["a"].GetStart() != nil {
 		t.Fatalf("a plain workflow gained fields: %v", p)
 	}
 }

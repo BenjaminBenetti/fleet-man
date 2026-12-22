@@ -19,6 +19,8 @@ import (
 // trigger the fleet has already is not added again; the user may choose
 // otherwise for each (WorkflowImport). A bare workflow's YAML, as `fleet
 // workflow show` prints it, imports as an export without agents or triggers.
+// A workflow that a stage starts is not in the export, only its name: the fleet
+// must have it already.
 
 // WorkflowExportKind is the kind of a workflow export file.
 const WorkflowExportKind = "fleet-workflow"
@@ -44,7 +46,7 @@ type WorkflowExport struct {
 func (w Workflow) UsedAgents() []string {
 	set := map[string]bool{}
 	for _, st := range w.Stages {
-		if st.Notify == nil {
+		if !st.Agentless() {
 			set[st.Agent] = true
 		}
 	}
@@ -254,7 +256,7 @@ func PlanWorkflowImport(s FleetSettings, x WorkflowExport) (WorkflowImportPlan, 
 	_, p.Taken = FindWorkflow(s.Workflows, x.Workflow.Name)
 	stages := map[string][]string{}
 	for _, id := range slices.Sorted(maps.Keys(x.Workflow.Stages)) {
-		if st := x.Workflow.Stages[id]; st.Notify == nil {
+		if st := x.Workflow.Stages[id]; !st.Agentless() {
 			stages[st.Agent] = append(stages[st.Agent], id)
 		}
 	}
@@ -449,9 +451,13 @@ func ImportWorkflow(s FleetSettings, x WorkflowExport, c WorkflowImport) (FleetS
 	w := x.Workflow.Clone()
 	w.Name = name
 	for id, st := range w.Stages {
-		if st.Notify == nil {
+		if !st.Agentless() {
 			st.Agent = runBy[st.Agent]
 			w.Stages[id] = st
+		}
+		// One that starts itself still does under its new name.
+		if st.Start != nil && st.Start.Workflow == x.Workflow.Name {
+			st.Start.Workflow = name
 		}
 	}
 	if s, err = UpsertWorkflow(s, w); err != nil {
