@@ -283,3 +283,66 @@ func TestMCPWorkflowDefinitionAndTrigger(t *testing.T) {
 	callJSON(t, cs, "fleet_trigger_delete", map[string]any{"fleet": "alpha", "name": "nightly"}, nil)
 	callJSON(t, cs, "fleet_workflow_delete", map[string]any{"fleet": "alpha", "name": "Digest"}, nil)
 }
+
+// TestMCPAutomationStageWithoutInputs covers a stage with no inputs, whose nil
+// map the tools' output schema refuses as null (both reads and writes return
+// the workflows), and a trigger starting a workflow, which has no agents.
+func TestMCPAutomationStageWithoutInputs(t *testing.T) {
+	isolateFleetDir(t)
+	if err := state.Save(&state.State{Fleets: map[string]*fleet.Fleet{
+		"alpha": {Name: "alpha", Settings: fleet.FleetSettings{
+			Workflows: []fleet.Workflow{{Name: "Hello", EntryStage: "greet", Stages: map[string]fleet.WorkflowStage{
+				"greet": {Notify: &fleet.WorkflowNotify{Message: "hi"}},
+			}}},
+			Triggers: []fleet.Trigger{{Name: "nightly", Type: fleet.TriggerSchedule, Cron: "0 0 * * *", Workflow: "Hello"}},
+		}},
+	}}); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	cs := mcpConnect(t, newService())
+
+	for _, call := range []struct {
+		name string
+		args map[string]any
+	}{
+		{"fleet_automation_list", map[string]any{"fleet": "alpha"}},
+		{"fleet_workflow_apply", map[string]any{"fleet": "alpha", "definition": "name: Bye\nentry_stage: wave\nstages:\n  wave:\n    notify: {message: bye}"}},
+		{"fleet_agent_create", map[string]any{"fleet": "alpha", "name": "worker"}},
+	} {
+		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: call.name, Arguments: call.args})
+		if err != nil {
+			t.Errorf("%s: %v", call.name, err)
+		} else if res.IsError {
+			t.Errorf("%s: %s", call.name, toolText(res))
+		}
+	}
+
+	// The write is persisted, and the stored stage keeps its absent inputs:
+	// only the tool output fills them in.
+	st, err := state.Load()
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	got := st.Fleets["alpha"].Settings.Workflows
+	if len(got) != 2 {
+		t.Fatalf("workflows = %+v", got)
+	}
+	for _, w := range got {
+		for id, stage := range w.Stages {
+			if stage.Inputs != nil {
+				t.Errorf("%s stage %s: stored inputs = %#v, want nil", w.Name, id, stage.Inputs)
+			}
+		}
+	}
+}
+
+func TestToMCPAutomationLeavesSettingsUnchanged(t *testing.T) {
+	settings := fleet.FleetSettings{Workflows: []fleet.Workflow{{Name: "Hello", Stages: map[string]fleet.WorkflowStage{"greet": {}}}}}
+	out := toMCPAutomation(settings)
+	if out.Workflows[0].Stages["greet"].Inputs == nil {
+		t.Error("output inputs are nil")
+	}
+	if settings.Workflows[0].Stages["greet"].Inputs != nil {
+		t.Error("toMCPAutomation changed the shared settings")
+	}
+}

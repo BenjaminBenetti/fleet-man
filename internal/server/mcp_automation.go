@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
 	"github.com/BenjaminBenetti/fleet-man/internal/fleet"
@@ -75,8 +77,25 @@ func withWarnings(out AutomationOutput, warnings []string) AutomationOutput {
 	return out
 }
 
+// outputWorkflows is workflows with every stage's inputs an object: a stage
+// with none has a nil map, which marshals as null and fails the tools' output
+// schema. It copies what it changes; the settings stay as they are.
+func outputWorkflows(workflows []fleet.Workflow) []fleet.Workflow {
+	out := slices.Clone(workflows)
+	for i := range out {
+		out[i].Stages = maps.Clone(out[i].Stages)
+		for id, stage := range out[i].Stages {
+			if stage.Inputs == nil {
+				stage.Inputs = map[string]string{}
+				out[i].Stages[id] = stage
+			}
+		}
+	}
+	return out
+}
+
 func toMCPAutomation(s fleet.FleetSettings) AutomationOutput {
-	out := AutomationOutput{Workflows: s.Workflows, Agents: []mcpAgent{}, Triggers: []mcpTrigger{}}
+	out := AutomationOutput{Workflows: outputWorkflows(s.Workflows), Agents: []mcpAgent{}, Triggers: []mcpTrigger{}}
 	for _, a := range s.Agents {
 		out.Agents = append(out.Agents, mcpAgent{
 			Name:         a.Name,

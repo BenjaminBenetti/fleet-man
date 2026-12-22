@@ -463,7 +463,9 @@ func TestCleanCloseAbortsWhatIsNotHeld(t *testing.T) {
 		t.Fatal("the plain command's stream survived the close")
 	}
 	select {
-	case <-held.Detached():
+	// Not Detached: it is nil until the client has seen the drop, which may
+	// come after the plain command's.
+	case <-held.DetachSignal():
 	case <-time.After(5 * time.Second):
 		t.Fatal("the resumable command was not detached")
 	}

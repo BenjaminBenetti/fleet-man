@@ -11,7 +11,8 @@ on:
 jobs:
   unit:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # A usual run takes 8 to 10 minutes; a slow runner needs more.
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
 
@@ -98,7 +99,7 @@ jobs:
           sudo FLEET_PODAGENT_REQUIRE_ROOT=1 "$RUNNER_TEMP/podagent.test" -test.run 'AsRoot' -test.v
 
   # The unit suite under the race detector, beside the unit job rather than in
-  # its 10 minutes (about 5 minutes of tests on a 4-core runner, plus the
+  # its 15 minutes (about 5 minutes of tests on a 4-core runner, plus the
   # race build).
   race:
     runs-on: ubuntu-latest
