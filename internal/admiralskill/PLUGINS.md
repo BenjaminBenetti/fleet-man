@@ -281,7 +281,8 @@ module, similar ones.
   spoken in the user's name and the agent acts with their rights, so open it
   only from something they clicked, and put in it only what they would read
   and agree with: point at a guide file of your plugin for anything long.
-  Without an agent it tells the user so.
+  Without an agent it tells the user so. A tab whose agent ended, also with the
+  GUI, offers to resume its conversation when the agent is Claude Code or Codex.
 
 ### The active instance
 

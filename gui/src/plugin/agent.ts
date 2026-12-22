@@ -3,6 +3,7 @@
 // through.
 import { dockApi, kindOf } from "../dock/dock";
 import { openLocal } from "../dock/open";
+import { startOver } from "../lib/agentTab";
 import { data } from "../store/data";
 import { notify, selectedRef, ui } from "../store/ui";
 import { openPane } from "./open";
@@ -18,8 +19,9 @@ export const NO_AGENT = "It needs a coding agent on this machine: Claude Code, C
  * absolute folder of the app's machine: the user's home unless one is given.
  */
 export function openAgent(title: string, prompt: string, opts: { dir?: string } = {}): void {
-  if (!data().app?.agent) return notify("warning", NO_AGENT);
-  openLocal(KIND, title, JSON.stringify({ prompt, dir: opts.dir ?? "" }));
+  const agent = data().app?.agent;
+  if (!agent) return notify("warning", NO_AGENT);
+  openLocal(KIND, title, startOver(JSON.stringify({ prompt, dir: opts.dir ?? "" }), agent));
 }
 
 /** `parts` under `dir`, with the separator `dir` has. */

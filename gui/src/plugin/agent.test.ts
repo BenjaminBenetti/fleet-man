@@ -23,8 +23,26 @@ beforeEach(() => {
 
 const sent = () => {
   const [kind, title, arg] = local.mock.calls[0]!;
-  return { kind, title, ...(JSON.parse(arg as string) as { prompt: string; dir: string }) };
+  const { session, agent: _, ...rest } = JSON.parse(arg as string) as { prompt: string; dir: string; agent?: string; session?: string };
+  ids.push(session);
+  return { kind, title, ...rest };
 };
+const ids: (string | undefined)[] = [];
+
+it("gives each tab a conversation of its own, of an agent that can resume it", () => {
+  ids.length = 0;
+  openAgent("One", "Go.");
+  sent();
+  local.mockClear();
+  openAgent("Two", "Go.");
+  sent();
+  local.mockClear();
+  state.agent = "Codex";
+  openAgent("Three", "Go.");
+  sent();
+  expect(ids).toEqual([expect.any(String), expect.any(String), undefined]);
+  expect(ids[0]).not.toBe(ids[1]);
+});
 
 it("opens the agent with a prompt of the caller's, in the user's home unless a folder is named", () => {
   openAgent("Set up the brief", "Guide me through it.");

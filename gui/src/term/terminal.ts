@@ -87,8 +87,10 @@ export class FleetTerminal {
   onFocus?: () => void;
   onTitle?: (t: string) => void;
   onActivity?: () => void;
+  /** The conversation a coding agent of this machine is in, whenever it is another one. */
+  onSession?: (id: string) => void;
 
-  constructor(readonly source: Source) {
+  constructor(public source: Source) {
     const p = ui().prefs;
     this.element = document.createElement("div");
     this.element.className = "term";
@@ -223,7 +225,7 @@ export class FleetTerminal {
     if (this.disposed) return;
     this.set({ state: "connecting" });
     let ended = false;
-    const stream = bridge().stream<{ exit?: Exit; ready?: boolean }>(
+    const stream = bridge().stream<{ exit?: Exit; ready?: boolean; session?: string }>(
       this.source.method,
       { ...this.source.params, size: { cols: this.term.cols, rows: this.term.rows }, images: ui().prefs.termImages },
       {
@@ -234,6 +236,7 @@ export class FleetTerminal {
           this.onActivity?.();
         },
         event: (e) => {
+          if (e.session && this.stream === stream) this.onSession?.(e.session);
           if (!e.exit) return;
           ended = true;
           this.set({ state: "exited", exit: e.exit });
@@ -254,8 +257,9 @@ export class FleetTerminal {
     );
   }
 
-  /** Attaches again after the PTY ended. */
-  reconnect(): void {
+  /** Attaches again after the PTY ended; with params, to what they name. */
+  reconnect(params?: Source["params"]): void {
+    if (params) this.source = { ...this.source, params };
     this.stream?.cancel();
     this.stream = undefined;
     this.kitty.reset();
