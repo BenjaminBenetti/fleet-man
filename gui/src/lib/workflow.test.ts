@@ -157,6 +157,14 @@ describe("notify stages", () => {
     expect(wf.setDecisionFrom(workflow, id, "combine").decisions[id]!.from).toBe("combine");
   });
 
+  it("gets no feedback from a case that goes back to it", () => {
+    const w = wf.connect(wf.addStage(wf.connect(wf.addNotify(review(), "tell"), "combine", "tell").workflow, "check", "a"), "tell", "check").workflow;
+    const { workflow, id } = wf.addDecision(w, "check");
+    const back = wf.setCase(workflow, id, "again", { returnTo: "tell" }, undefined, true);
+    expect(back.decisions[id]!.cases.again!.returnTo).toBe("tell");
+    expect(back.stages.tell!.returnInputs).toEqual({});
+  });
+
   it("is kept by normalize and a run's definition, and nothing loops back from it", () => {
     const w = wf.addNotify(review(), "tell");
     expect(wf.normalize(w).stages.tell!.notify).toEqual({ message: "" });
@@ -237,6 +245,33 @@ describe("start stages", () => {
     const run: wf.Run = { id: "r", fleet: "f", workflow: "w", status: "running", started: "", round: 1, definition: { name: "w", entry_stage: "go", stages: { go: { start: { workflow: "ship" }, inputs: { e: wf.PAYLOAD } }, a: { agent: "x" } } } };
     expect(wf.runWorkflow(run).stages.go).toEqual({ ...wf.newStage(""), inputs: { e: wf.PAYLOAD }, start: { workflow: "ship" } });
     expect(wf.runWorkflow(run).stages.a).not.toHaveProperty("start");
+  });
+
+  it("follows a new workflow's name when it starts itself", () => {
+    // Types each name in turn, as the editor's field does.
+    const type = (w: Workflow, names: string[], fleet: string[]) => {
+      let last = "";
+      for (const name of names) ({ workflow: w, last } = wf.renameWorkflow(w, name, fleet, last));
+      return w;
+    };
+    const w = wf.addStart(wf.addStart({ ...review(), name: "a" }, "again", "a"), "other", "ship");
+    const targets = (n: Workflow) => [n.name, n.stages.again!.start!.workflow, n.stages.other!.start!.workflow];
+    expect(targets(type(w, ["ab", "abc "], ["ship"]))).toEqual(["abc ", "abc", "ship"]);
+    // Cleared, and through the name of a workflow the fleet has.
+    expect(targets(type(w, ["", " ", "b"], ["ship"]))).toEqual(["b", "b", "ship"]);
+    expect(targets(type(w, ["shi", "ship"], ["ship"]))).toEqual(["ship", "shi", "ship"]);
+    expect(targets(type(w, ["shi", "ship", "ships"], ["ship"]))).toEqual(["ships", "ships", "ship"]);
+    // The fleet's workflow of the old name is the one it starts.
+    expect(targets(type(w, ["b"], ["a", "ship"]))).toEqual(["b", "a", "ship"]);
+    // One that starts nothing yet stays so.
+    expect(type(wf.addStart(wf.emptyWorkflow(), "go"), ["x"], []).stages.go!.start).toEqual({ workflow: "" });
+    expect(w.name).toBe("a");
+  });
+
+  it("keeps what it starts when it or an input of it is renamed", () => {
+    const w = wf.renameInput(wf.renameStage(starting(), "go", "ship_it"), "ship_it", "combine", "plan");
+    expect(w.stages.go).toBeUndefined();
+    expect(w.stages.ship_it).toMatchObject({ inputs: { plan: wf.stageRef("combine") }, start: { workflow: "ship" } });
   });
 
   it("says which run a visit started, once it has", () => {

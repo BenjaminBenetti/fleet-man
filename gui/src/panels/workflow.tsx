@@ -59,6 +59,8 @@ export function WorkflowPanel({ params, api }: IDockviewPanelProps<{ fleet: stri
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState(false);
   const saving = useRef(false);
+  // The last name of a new workflow that the stages starting it can have.
+  const lastName = useRef("");
   const [pick, setPick] = useState<Picking>();
   // A case being added on the canvas, until its value is typed.
   const [typing, setTyping] = useState<{ decision: string; preset: Partial<WorkflowCase>; key: number }>();
@@ -114,7 +116,7 @@ export function WorkflowPanel({ params, api }: IDockviewPanelProps<{ fleet: stri
 
   useEffect(() => {
     if (!edited || !Object.keys(draft.stages).length) return setProblem("");
-    const h = setTimeout(() => void bridge().call<{ error: string }>("workflow.validate", { fleet: params.fleet, item: { ...draft, name: draft.name || "new" } }).then((r) => setProblem(r.error), () => undefined), 200);
+    const h = setTimeout(() => void bridge().call<{ error: string }>("workflow.validate", { fleet: params.fleet, item: { ...draft, name: draft.name.trim() || "new" } }).then((r) => setProblem(r.error), () => undefined), 200);
     return () => clearTimeout(h);
   }, [draft, edited, agents, workflows]);
 
@@ -144,12 +146,18 @@ export function WorkflowPanel({ params, api }: IDockviewPanelProps<{ fleet: stri
       return false;
     }
   };
+  /** `w` under another name: what starts it follows (wf.renameWorkflow). */
+  const named = (w: Workflow, name: string): Workflow => {
+    const r = wf.renameWorkflow(w, name, (workflows ?? []).map((x) => x.name), lastName.current);
+    lastName.current = r.last;
+    return r.workflow;
+  };
   const undo = () => {
     const prev = past.at(-1);
     if (!prev) return;
     setFuture((x) => [draft, ...x]);
     setPast(past.slice(0, -1));
-    setDraft({ ...prev, name: draft.name });
+    setDraft(named(prev, draft.name));
     setPick(undefined);
   };
   const redo = () => {
@@ -157,7 +165,7 @@ export function WorkflowPanel({ params, api }: IDockviewPanelProps<{ fleet: stri
     if (!next) return;
     setPast((x) => [...x, draft]);
     setFuture(future.slice(1));
-    setDraft({ ...next, name: draft.name });
+    setDraft(named(next, draft.name));
     setPick(undefined);
   };
   const move = (p: Record<string, XY>) => setPrefs({ workflowPositions: { ...ui().prefs.workflowPositions, [posKey]: { ...ui().prefs.workflowPositions[posKey], ...p } } });
@@ -434,7 +442,7 @@ export function WorkflowPanel({ params, api }: IDockviewPanelProps<{ fleet: stri
       if (!name) return;
     }
     const sent = live.current.draft;
-    const item = { ...sent, name };
+    const item = named(sent, name);
     // Trigger changes are saved with the graph, or neither is.
     const linked = live.current.links;
     saving.current = true;
@@ -738,7 +746,7 @@ export function WorkflowPanel({ params, api }: IDockviewPanelProps<{ fleet: stri
           ) : (
             <div className="item-body">
               <Field label="Workflow name" hint={base ? "Triggers name it, so it stays" : undefined}>
-                <Input value={draft.name} disabled={!!base} placeholder="workflow-name" maxLength={1024} onValue={(v) => setDraft({ ...draft, name: v })} />
+                <Input value={draft.name} disabled={!!base} placeholder="workflow-name" maxLength={1024} onValue={(v) => setDraft(named(draft, v))} />
               </Field>
               <SwitchRow
                 label="Single instance"

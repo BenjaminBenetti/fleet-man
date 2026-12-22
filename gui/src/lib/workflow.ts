@@ -158,6 +158,21 @@ export function setStartWorkflow(w: Workflow, id: string, name: string): Workflo
   return edit(w, (n) => void (n.stages[id]!.start = { workflow: name }));
 }
 
+/** Names a workflow that is not saved yet; the stages that start it follow.
+ * `last` is the name they had when the workflow's own could not be theirs: it
+ * was cleared, or is that of one of the fleet's `workflows`, which they would
+ * start instead. Pass what the call before returned. */
+export function renameWorkflow(w: Workflow, name: string, workflows: string[], last = ""): { workflow: Workflow; last: string } {
+  const own = (n: string) => !!n && !workflows.includes(n);
+  const from = own(w.name.trim()) ? w.name.trim() : last;
+  const to = name.trim();
+  const workflow = edit(w, (n) => {
+    n.name = name;
+    if (own(from) && own(to)) for (const s of Object.values(n.stages)) if (s.start?.workflow === from) s.start.workflow = to;
+  });
+  return { workflow, last: from };
+}
+
 /** What a start stage may start: the fleet's workflows and the one being
  * edited, `name`, saved or not. `target`, what it starts now, stays listed when
  * the fleet does not have it. */
@@ -581,7 +596,7 @@ export function caseOf(c: Partial<WorkflowCase>): WorkflowCase {
 
 /** Adds a case, or changes the one called `was`. A case that runs a stage
  * gives that stage the deciding stage's result when it has none, so it can
- * act on it; one that goes back act on it; one that goes back gives its stage the result as feedback when
+ * act on it; one that goes back gives its stage the result as feedback when
  * `feedback` is set and the stage has an agent to read it. */
 export function setCase(w: Workflow, id: string, value: string, c: Partial<WorkflowCase>, was?: string, feedback = false): Workflow {
   const d = decisionOf(w, id);
