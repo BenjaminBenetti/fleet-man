@@ -153,7 +153,9 @@
 
 /* Workflows */
 .workflow { display: flex; flex-direction: column; height: 100%; outline: none; container-type: inline-size; }
-.wf-tools { display: flex; align-items: center; gap: 4px; padding: 7px 10px; border-bottom: 1px solid var(--border-soft); }
+.wf-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 7px 10px; border-bottom: 1px solid var(--border-soft); }
+/* Save stays at the right when the tools take two rows. */
+.wf-tools > .btn-primary { margin-left: auto; }
 .wf-tools .badge { margin-right: 4px; }
 .wf-toggle { display: inline-flex; align-items: center; gap: 6px; margin-left: 8px; color: var(--muted); font-size: 12px; white-space: nowrap; cursor: pointer; }
 .workflow > .callout { margin: 8px 10px; }
@@ -373,13 +375,17 @@
 .badge.notified { display: inline-flex; align-items: center; gap: 3px; }
 .badge.notified.is-unread { font-weight: 650; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warning) 55%, transparent); }
 .activity-row.has-unread .grow, .run-row.has-unread .faint.mono { color: var(--text); font-weight: 600; }
-/* A notify stage: it tells the user, in the warning hue the bell's alerts share. */
-.wf-node.is-notify { border-color: color-mix(in srgb, var(--warning) 45%, var(--border)); }
-.wf-node.is-notify .wf-mark { background: var(--warning-soft); color: var(--warning); }
-.wf-node.is-notify.is-selected { border-color: var(--accent); }
-.wf-node.is-notify.is-succeeded { border-color: var(--success); }
-.wf-node.is-notify .wf-head small { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; white-space: normal; }
-.wf-palette > button.wf-palette-notify { border-style: dashed; color: var(--warning); }
+/* A stage without an agent: a notify stage tells the user, in the warning hue
+   the bell's alerts share; a start stage starts another workflow. */
+.is-notify { --kind: var(--warning); --kind-soft: var(--warning-soft); }
+.is-start { --kind: var(--merged); --kind-soft: var(--merged-soft); }
+.wf-node.is-agentless { border-color: color-mix(in srgb, var(--kind) 45%, var(--border)); }
+.wf-node.is-agentless .wf-mark { background: var(--kind-soft); color: var(--kind); }
+.wf-node.is-agentless.is-selected { border-color: var(--accent); }
+.wf-node.is-agentless.is-succeeded { border-color: var(--success); }
+.wf-node.is-agentless.is-failed { border-color: var(--danger); }
+.wf-node.is-agentless .wf-head small { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; white-space: normal; }
+.wf-palette > button.is-agentless { border-style: dashed; color: var(--kind); }
 .wf-placeholders { display: flex; flex-wrap: wrap; gap: 4px; }
 .wf-placeholders button { padding: 1px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--card); color: var(--accent-text); font: 11px var(--mono); cursor: pointer; }
 .wf-placeholders button:hover { background: var(--accent-soft); }

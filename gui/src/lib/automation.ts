@@ -13,6 +13,10 @@ export function agentRefs(s: FleetSettings | undefined, agent: string): { trigge
 
 export const workflowRefs = (s: FleetSettings | undefined, workflow: string) => (s?.triggers ?? []).filter((t) => t.workflow === workflow).map((t) => t.name);
 
+/** The stages of other workflows that start a workflow, as `"workflow" stage id`. */
+export const startedBy = (s: FleetSettings | undefined, workflow: string) =>
+  (s?.workflows ?? []).filter((w) => w.name !== workflow).flatMap((w) => Object.keys(w.stages).sort().filter((id) => w.stages[id]!.start?.workflow === workflow).map((id) => `"${w.name}" stage ${id}`));
+
 export function triggerSummary(t: Trigger): string {
   switch (t.type || "schedule") {
     case "schedule":

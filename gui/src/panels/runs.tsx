@@ -1,6 +1,6 @@
 // The runs of a workflow: what each stage got, published and decided.
 import type { IDockviewPanelProps } from "dockview-react";
-import { Bell, Hand, MemoryStick, Play, RefreshCw, RotateCcw, Square, SquareTerminal, Workflow } from "lucide-react";
+import { Bell, Hand, MemoryStick, Play, RefreshCw, Rocket, RotateCcw, Square, SquareTerminal, Workflow } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { bridge, errorText, rpc } from "../api/client";
 import type { Workflow as Definition, WorkflowRunSummary } from "../api/proto.gen";
@@ -15,7 +15,7 @@ import { openQuestion, openRuns } from "../dock/open";
 import { markRunRead, useUnread } from "../store/notifications";
 import { Badge, Button, Callout, cx, Dot, Empty, Field, IconButton, Spinner, TextArea } from "../ui/basic";
 import { confirm, Dialog, Loading } from "../ui/overlay";
-import { WorkflowGraph, type StageState } from "./workflowGraph";
+import { AGENTLESS, WorkflowGraph, type StageState } from "./workflowGraph";
 
 const TONE: Record<string, Tone> = { running: "info", succeeded: "success", needs_attention: "warning", failed: "danger", stopped: "neutral", cancelled: "neutral", pending: "neutral", creating: "info", recovering: "warning", waiting: "neutral" };
 
@@ -250,6 +250,7 @@ function RunView({ fleet, id, visible, onStatus }: { fleet: string; id: string; 
   }, [visible, unread, id]);
   if (problem && !run) return <Callout tone="danger">{problem}</Callout>;
   if (!run || !definition) return <Loading what="Loading…" />;
+  const by = run.started_by;
   const visits = (run.visits ?? []).filter((v) => !stage || v.stage === stage);
   const stop = async () => {
     if (!(await confirm({ title: "Stop this run", body: "Its stages that have not finished are cancelled, their agents stop, and the run's instances are destroyed with any work in them that was not pushed.", confirm: "Stop", danger: true }))) return;
@@ -282,6 +283,7 @@ function RunView({ fleet, id, visible, onStatus }: { fleet: string; id: string; 
         <span>round {run.round}</span>
         <span className="faint">{new Date(run.started).toLocaleString()} · {duration(run.started, run.finished)}</span>
         {run.trigger && <span className="faint truncate">by {run.trigger}</span>}
+        {by && <span className="faint truncate" data-started-by>started by <button type="button" className="link" data-tip={`Open the run that started it: stage ${by.stage}${by.round > 1 ? `, round ${by.round}` : ""} of ${by.run_id}`} onClick={() => openRuns(fleet, by.workflow, by.run_id)}>{by.workflow}</button></span>}
         <span className="spacer" />
         {running && <Button size="sm" variant="ghost" icon={<Square size={13} />} busy={stopping} data-stop-run onClick={() => void stop()}>Stop</Button>}
         <Button size="sm" variant="ghost" icon={<RotateCcw size={13} />} onClick={() => void again()}>Run again</Button>
@@ -339,20 +341,29 @@ function ledTo(w: Definition, v: wf.Visit): string {
 }
 
 function VisitCard({ run, v, w }: { run: wf.Run; v: wf.Visit; w: Definition }) {
-  if (!v.instance) return <NotifyVisit v={v} />;
+  const kind = wf.agentless(w.stages[v.stage]);
+  if (kind) return <AgentlessVisit run={run} v={v} kind={kind} />;
   return <AgentVisit run={run} v={v} w={w} />;
 }
 
-/** A notify stage's visit: what it said is its result. */
-function NotifyVisit({ v }: { v: wf.Visit }) {
-  const said = (v.output as { message?: string } | undefined)?.message;
+/** The visit of a stage without an agent. Its result is what a notify stage
+ * said, or the run a start stage started. */
+function AgentlessVisit({ run, v, kind }: { run: wf.Run; v: wf.Visit; kind: wf.Agentless }) {
+  const { Icon, done } = AGENTLESS[kind];
+  const said = kind === "notify" ? (v.output as { message?: string } | undefined)?.message : undefined;
+  const started = kind === "start" ? wf.startedRun(v) : undefined;
   return (
     <section className="visit">
       <div className="row">
-        <Badge tone={TONE[v.status] ?? "neutral"}>{v.status === "succeeded" ? "notified" : v.status}</Badge>
+        <Badge tone={TONE[v.status] ?? "neutral"}>{v.status === "succeeded" ? done : v.status}</Badge>
         <b className="truncate">{v.stage}</b>
-        <span className="faint">round {v.round} · <Bell size={11} /> notify</span>
+        <span className="faint">round {v.round} · <Icon size={11} /> {kind}</span>
+        <span className="spacer" />
+        {started && <Button size="sm" data-open-started icon={<Rocket size={13} />} onClick={() => openRuns(run.fleet, started.workflow, started.run_id)}>Open the run it started</Button>}
       </div>
+      {started && <p className="faint row"><span className="truncate">{started.workflow}</span><span className="mono truncate">{started.run_id}</span></p>}
+      {v.error && <Callout tone="danger">{v.error}</Callout>}
+      {v.waiting && <Callout tone="warning">{v.waiting}</Callout>}
       {said !== undefined && <p className="wrap-text">{said}</p>}
       {v.inputs && Object.keys(v.inputs).length > 0 && <Json title="Inputs" value={v.inputs} />}
     </section>

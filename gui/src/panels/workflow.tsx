@@ -2,8 +2,8 @@
 // dragging, decisions route on a stage's result, and the side panel edits what
 // the selected stage reads and is told, or the selected decision's cases.
 import type { IDockviewPanelProps } from "dockview-react";
-import { Bell, Bot, Code2, Crosshair, Download, FileText, GitFork, History, LayoutGrid, Play, Plus, Redo2, RotateCcw, Save, Split, Trash2, Undo2, X, Zap } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { Bell, Bot, Code2, Crosshair, Download, FileText, GitFork, History, LayoutGrid, Play, Plus, Redo2, Rocket, RotateCcw, Save, Split, Trash2, Undo2, X, Zap } from "lucide-react";
+import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { bridge, errorText } from "../api/client";
 import type { Agent, MutationReply, Workflow, WorkflowBack, WorkflowCase } from "../api/proto.gen";
 import { agentDialogs, deleteItem } from "../actions/automation";
@@ -22,13 +22,19 @@ import { openDialog } from "../store/ui";
 import { AgentDialog } from "./automation";
 import { SwitchRow } from "./fleet";
 import { startRun } from "./runs";
-import { WorkflowGraph, type EdgeInfo, type XY } from "./workflowGraph";
+import { AGENTLESS, WorkflowGraph, type EdgeInfo, type XY } from "./workflowGraph";
 import { WorkflowTriggers } from "./workflowTriggers";
 
 const OUTCOME: Record<wf.Outcome, string> = { succeeded: "Succeeded", needs_attention: "Needs attention", failed: "Failed" };
 const outcomes = wf.OUTCOMES.map((value) => ({ value, label: OUTCOME[value] }));
 const outcomesAfter = (["needs_attention", "failed", "succeeded"] as const).map((value) => ({ value, label: OUTCOME[value] }));
 const backOutcomes = [...outcomesAfter.map((o) => ({ ...o, label: `end it: ${o.label.toLowerCase()}` })), { value: "continue", label: "go on past it" }];
+
+/** The stages the palette, the toolbar and the menus add without an agent. */
+const ADD: { kind: wf.Agentless; label: string; menu: string; heading: string; tip: string; drag: string; does: string; next: string }[] = [
+  { kind: "notify", label: "Notify", menu: "Notify me", heading: "Tell you", tip: "A stage that sends you a desktop notification", drag: "A desktop notification. Drag onto a decision to notify on one of its cases, onto a stage to notify once it is done, or onto the canvas", does: "notifies you", next: "Write what it says beside the graph." },
+  { kind: "start", label: "Start workflow", menu: "Start workflow", heading: "Hand over", tip: "A stage that starts another workflow of this fleet", drag: "Starts another workflow of this fleet. Drag onto a decision to start it on one of its cases, onto a stage to start it once that stage is done, or onto the canvas", does: "starts a workflow", next: "Choose which one beside the graph." },
+];
 
 /** Asking for a stage, answered by a click on the canvas. */
 interface Picking {
@@ -41,6 +47,7 @@ export function WorkflowPanel({ params, api }: IDockviewPanelProps<{ fleet: stri
   const f = useFleet(params.fleet);
   const stored = f?.settings?.workflows.find((w) => w.name === params.name);
   const agents = f?.settings?.agents ?? [];
+  const workflows = f?.settings?.workflows;
   const [base, setBase] = useState<Workflow | undefined>(() => (stored ? wf.normalize(stored) : undefined));
   const [draft, setDraft] = useState<Workflow>(() => base ?? wf.emptyWorkflow());
   const [past, setPast] = useState<Workflow[]>([]);
@@ -109,7 +116,7 @@ export function WorkflowPanel({ params, api }: IDockviewPanelProps<{ fleet: stri
     if (!edited || !Object.keys(draft.stages).length) return setProblem("");
     const h = setTimeout(() => void bridge().call<{ error: string }>("workflow.validate", { fleet: params.fleet, item: { ...draft, name: draft.name || "new" } }).then((r) => setProblem(r.error), () => undefined), 200);
     return () => clearTimeout(h);
-  }, [draft, edited, agents]);
+  }, [draft, edited, agents, workflows]);
 
   // The command palette's New agent, while this editor is the active panel.
   const paletteAgent = useRef(() => {});
@@ -174,32 +181,34 @@ export function WorkflowPanel({ params, api }: IDockviewPanelProps<{ fleet: stri
     if (decision && value === undefined) return addCase(decision, { to: id });
     setSelected(value !== undefined ? decision : id);
   };
-  /** Adds a notify stage: from the handle `handle` of `from` when a
+  /** Adds a notify or start stage: from the handle `handle` of `from` when a
    * connection was dropped on the canvas, or the palette's was dropped on it.
-   * It reads the result it follows, so its message can quote it. */
-  const addNotifyStage = (at?: XY, from?: string, handle?: string) => {
+   * It reads the result it follows: its message can quote it, or the workflow
+   * it starts gets it. */
+  const addAgentless = (kind: wf.Agentless, at?: XY, from?: string, handle?: string) => {
     const draft = live.current.draft;
-    const id = wf.suggestedNotifyId(draft);
+    const { does, next } = ADD.find((a) => a.kind === kind)!;
+    const id = kind === "notify" ? wf.suggestedNotifyId(draft) : wf.suggestedStartId(draft);
     const decision = from && draft.decisions[from] ? from : undefined;
     const value = decision && handle?.startsWith("case:") ? handle.slice(5) : undefined;
     const source = decision ? draft.decisions[decision]!.from : from;
     const ok = apply((w) => {
-      let n = wf.addNotify(w, id);
+      let n = kind === "notify" ? wf.addNotify(w, id) : wf.addStart(w, id);
       if (source && n.stages[source]) n = wf.bind(n, id, wf.inputNameFor(n.stages[id]!, source), wf.stageRef(source));
       if (!decision) return n;
       const c = value === undefined ? undefined : n.decisions[decision]?.cases[value];
       return c ? wf.setCase(n, decision, value!, { meaning: c.meaning, to: id }, value) : n;
-    }, value !== undefined ? `"${value}" now notifies you, by ${id}. Write what it says beside the graph.` : from && !decision ? `${id} notifies you once ${from} is done. Write what it says beside the graph.` : `Added ${id}: it notifies you. Write what it says beside the graph.`);
+    }, value !== undefined ? `"${value}" now ${does}, by ${id}. ${next}` : from && !decision ? `${id} ${does} once ${from} is done. ${next}` : `Added ${id}: it ${does}. ${next}`);
     if (!ok) return;
     if (at) move({ [id]: at });
     if (decision && value === undefined) return addCase(decision, { to: id });
     setSelected(value !== undefined ? decision : id);
   };
-  /** The palette's notify stage, dropped on a stage (it follows that stage),
-   * on a decision (a new case runs it) or on the canvas. */
-  const dropNotify = (at: XY, on?: string) => {
+  /** The palette's notify or start stage, dropped on a stage (it follows that
+   * stage), on a decision (a new case runs it) or on the canvas. */
+  const dropAgentless = (kind: wf.Agentless, at: XY, on?: string) => {
     const draft = live.current.draft;
-    addNotifyStage(at, on && (draft.stages[on] || draft.decisions[on]) ? on : undefined);
+    addAgentless(kind, at, on && (draft.stages[on] || draft.decisions[on]) ? on : undefined);
   };
   /** The agent form over the editor, which stays as it is; then, once the
    * agent is added, what it was asked for. */
@@ -217,7 +226,7 @@ export function WorkflowPanel({ params, api }: IDockviewPanelProps<{ fleet: stri
       { separator: true },
       { label: "New agent…", icon: <Plus size={14} />, run: make },
       { separator: true },
-      { label: "Notify me", icon: <Bell size={14} />, tip: "A stage that sends you a desktop notification", run: () => addNotifyStage(at, from, handle) },
+      ...ADD.map((a) => ({ label: a.menu, icon: iconOf(a.kind, 14), tip: a.tip, run: () => addAgentless(a.kind, at, from, handle) })),
       ...(decide ? [{ separator: true }, decide] : []),
     ]);
   };
@@ -225,7 +234,7 @@ export function WorkflowPanel({ params, api }: IDockviewPanelProps<{ fleet: stri
    * or, from the canvas, on a stage to be clicked. */
   const decisionItem = (draft: Workflow, at?: XY, from?: string): MenuItem | undefined => {
     if (!from) return { label: "Decision…", icon: <Split size={14} />, run: () => placeDecision(at) };
-    if (!draft.stages[from] || wf.isNotify(draft.stages[from])) return undefined;
+    if (!draft.stages[from] || wf.isAgentless(draft.stages[from])) return undefined;
     const have = wf.decisionAfter(draft, from);
     const legacy = Object.keys(draft.stages[from]!.routes).length > 0;
     return {
@@ -275,8 +284,9 @@ export function WorkflowPanel({ params, api }: IDockviewPanelProps<{ fleet: stri
   /** The decision on a stage's result, added when it has none. */
   const decisionFor = (stage: string): string | undefined => {
     const draft = live.current.draft;
-    if (wf.isNotify(draft.stages[stage])) {
-      setHint({ text: wf.notifyDecides(stage), bad: true });
+    const why = wf.undecidable(stage, draft.stages[stage]);
+    if (why) {
+      setHint({ text: why, bad: true });
       return undefined;
     }
     if (Object.keys(draft.stages[stage]!.routes).length) {
@@ -331,14 +341,15 @@ export function WorkflowPanel({ params, api }: IDockviewPanelProps<{ fleet: stri
     return id;
   };
   /** The stages a new decision may read. */
-  const undecided = (draft: Workflow) => wf.stageOrder(draft).filter((s) => !wf.isNotify(draft.stages[s]) && !wf.decisionAfter(draft, s) && !Object.keys(draft.stages[s]!.routes).length);
+  const undecided = (draft: Workflow) => wf.stageOrder(draft).filter((s) => !wf.isAgentless(draft.stages[s]) && !wf.decisionAfter(draft, s) && !Object.keys(draft.stages[s]!.routes).length);
   const noUndecided = (draft: Workflow) => setHint({ text: Object.keys(draft.stages).length ? "Every stage's result is decided already" : "Add a stage first: a decision routes on a stage's result", bad: true });
   /** A decision dropped on a stage decides on its result. Dropped elsewhere,
    * it goes where it was dropped, on the stage clicked next. */
   const placeDecision = (at?: XY, stage?: string) => {
     const draft = live.current.draft;
     if (stage) {
-      if (wf.isNotify(draft.stages[stage])) return setHint({ text: wf.notifyDecides(stage), bad: true });
+      const why = wf.undecidable(stage, draft.stages[stage]);
+      if (why) return setHint({ text: why, bad: true });
       const have = wf.decisionAfter(draft, stage);
       if (have) return setSelected(have), setHint({ text: `${stage}'s result is decided by ${have}: add a case to it` });
       return void addDecisionOn(stage);
@@ -351,7 +362,8 @@ export function WorkflowPanel({ params, api }: IDockviewPanelProps<{ fleet: stri
   const addDecision = () => {
     const draft = live.current.draft;
     const free = undecided(draft);
-    if (selected && wf.isNotify(draft.stages[selected])) return setHint({ text: wf.notifyDecides(selected), bad: true });
+    const why = selected && wf.undecidable(selected, draft.stages[selected]);
+    if (why) return setHint({ text: why, bad: true });
     if (selected && draft.stages[selected]) {
       const have = wf.decisionAfter(draft, selected);
       if (have) return setSelected(have), setHint({ text: `${selected}'s result is decided by ${have}: add a case to it` });
@@ -468,9 +480,9 @@ export function WorkflowPanel({ params, api }: IDockviewPanelProps<{ fleet: stri
     if (draft.decisions[id]) return decisionMenu(e, id);
     const s = draft.stages[id]!;
     const forward = wf.connectable(draft, id);
-    if (wf.isNotify(s)) {
+    if (wf.isAgentless(s)) {
       return openMenu(e, [
-        { label: "Send what it said to", icon: <Zap size={14} />, disabled: !forward.length, items: forward.map((t) => ({ label: t, run: () => connectTo(id, t, false) })) },
+        { label: wf.isStart(s) ? "Send which run it started to" : "Send what it said to", icon: <Zap size={14} />, disabled: !forward.length, items: forward.map((t) => ({ label: t, run: () => connectTo(id, t, false) })) },
         { label: "Receive the trigger payload", disabled: Object.values(s.inputs).includes(wf.PAYLOAD), run: () => connectTo("", id, false) },
         { label: "Make entry stage", disabled: draft.entryStage === id, run: () => apply((w) => wf.setEntry(w, id)) },
         { separator: true },
@@ -597,6 +609,14 @@ export function WorkflowPanel({ params, api }: IDockviewPanelProps<{ fleet: stri
 
   const stage = selected ? draft.stages[selected] : undefined;
   const decision = selected ? draft.decisions[selected] : undefined;
+  const pane: StagePaneProps | undefined = stage && selected ? {
+    w: draft, id: selected, apply, onPick: setPick, onSelect: setSelected, onDelete: () => void deleteStage(selected),
+    onRename: (to) => {
+      if (!apply((w) => wf.renameStage(w, selected, to))) return;
+      if (positions[selected]) move({ [to]: positions[selected] });
+      setSelected(to);
+    },
+  } : undefined;
   const stray = wf.strayReturnInputs(draft);
   const nStages = Object.keys(draft.stages).length;
   const nDecisions = Object.keys(draft.decisions).length;
@@ -607,7 +627,9 @@ export function WorkflowPanel({ params, api }: IDockviewPanelProps<{ fleet: stri
       <div className="wf-tools">
         <Button size="sm" data-add icon={<Plus size={14} />} onClick={(e) => askStage(e.currentTarget)} tip="Add a stage (a)">Stage</Button>
         <Button size="sm" data-add-decision icon={<Split size={14} />} onClick={addDecision} tip="Route on a stage's result (D)">Decision</Button>
-        <Button size="sm" data-add-notify icon={<Bell size={14} />} onClick={() => addNotifyStage(undefined, selected && (draft.stages[selected] || draft.decisions[selected]) ? selected : undefined)} tip="A stage that sends you a desktop notification: after the selected stage, or on a new case of the selected decision">Notify</Button>
+        {ADD.map((a) => (
+          <Button key={a.kind} size="sm" {...{ [`data-add-${a.kind}`]: true }} icon={iconOf(a.kind, 14)} onClick={() => addAgentless(a.kind, undefined, selected)} tip={`${a.tip}: after the selected stage, or on a new case of the selected decision`}>{a.label}</Button>
+        ))}
         <IconButton size="sm" tip="Undo (Ctrl+Z)" icon={<Undo2 size={14} />} disabled={!past.length} onClick={undo} />
         <IconButton size="sm" tip="Redo (Ctrl+Shift+Z)" icon={<Redo2 size={14} />} disabled={!future.length} onClick={redo} />
         <IconButton size="sm" tip="Arrange automatically" icon={<LayoutGrid size={14} />} onClick={() => setPrefs({ workflowPositions: { ...ui().prefs.workflowPositions, [posKey]: {} } })} />
@@ -646,10 +668,14 @@ export function WorkflowPanel({ params, api }: IDockviewPanelProps<{ fleet: stri
           <button type="button" className="wf-palette-decision" draggable data-tip="Drag onto a stage to decide on its result" onDragStart={(e) => startDrag(e, { kind: "decision", fleet: f.name }, "Decision")} onDragEnd={endDrag} onClick={addDecision}>
             <Split size={13} /> <span className="truncate">Decision</span>
           </button>
-          <p className="faint">Tell you</p>
-          <button type="button" className="wf-palette-notify" draggable data-palette-notify data-tip="A desktop notification. Drag onto a decision to notify on one of its cases, onto a stage to notify once it is done, or onto the canvas" onDragStart={(e) => startDrag(e, { kind: "notify", fleet: f.name }, "Notify")} onDragEnd={endDrag} onDoubleClick={() => addNotifyStage()}>
-            <Bell size={13} /> <span className="truncate">Notify</span>
-          </button>
+          {ADD.map((a) => (
+            <Fragment key={a.kind}>
+              <p className="faint">{a.heading}</p>
+              <button type="button" className={`is-agentless is-${a.kind}`} draggable {...{ [`data-palette-${a.kind}`]: true }} data-tip={a.drag} onDragStart={(e) => startDrag(e, { kind: a.kind, fleet: f.name }, a.label)} onDragEnd={endDrag} onDoubleClick={() => addAgentless(a.kind)}>
+                {iconOf(a.kind, 13)} <span className="truncate">{a.label}</span>
+              </button>
+            </Fragment>
+          ))}
         </aside>
         <div className="wf-stage">
           <WorkflowGraph
@@ -677,7 +703,7 @@ export function WorkflowPanel({ params, api }: IDockviewPanelProps<{ fleet: stri
                 const was = handle?.startsWith("case:") ? d.cases[handle.slice(5)] : undefined;
                 return was?.to === to || wf.forwardTargets(draft, from).includes(to) || back;
               }
-              if (draft.decisions[to]) return !loop && !wf.isNotify(draft.stages[from]);
+              if (draft.decisions[to]) return !loop && !wf.isAgentless(draft.stages[from]);
               return loop ? wf.returnTargets(draft, from).includes(to) : wf.connectable(draft, from).includes(to) || wf.returnTargets(draft, from).includes(to);
             }}
             onConnect={connectTo}
@@ -686,7 +712,7 @@ export function WorkflowPanel({ params, api }: IDockviewPanelProps<{ fleet: stri
             agentsOf={f.name}
             onDropAgent={addStage}
             onDropDecision={placeDecision}
-            onDropNotify={dropNotify}
+            onDropAgentless={dropAgentless}
             newCase={typing && draft.decisions[typing.decision] ? typing : undefined}
             onAddCase={(id) => addCase(id)}
             onCaseValue={caseValue}
@@ -703,10 +729,12 @@ export function WorkflowPanel({ params, api }: IDockviewPanelProps<{ fleet: stri
           <WorkflowTriggers f={f} stored={base?.name} name={draft.name.trim()} links={links} onLinks={onLinks} current={() => live.current.links} say={(text, bad) => setHint({ text, bad })} />
           {decision && selected ? (
             <DecisionPane key={selected} w={draft} id={selected} apply={apply} onRename={(to) => (apply((w) => wf.renameDecision(w, selected, to)) && (positions[selected] && move({ [to]: positions[selected] }), setSelected(to)))} onCase={(preset, was) => askCase(selected, preset, was)} onReview={() => openDialog((close) => <ReviewDialog w={draft} decision={selected} onApply={apply} onClose={close} />)} onSelect={setSelected} onDelete={() => void deleteDecision(selected)} />
-          ) : stage && selected && wf.isNotify(stage) ? (
-            <NotifyPane key={selected} w={draft} id={selected} apply={apply} onRename={(to) => (apply((w) => wf.renameStage(w, selected, to)) && (positions[selected] && move({ [to]: positions[selected] }), setSelected(to)))} onPick={setPick} onSelect={setSelected} onDelete={() => void deleteStage(selected)} />
-          ) : stage && selected ? (
-            <StagePane key={selected} w={draft} id={selected} agents={agents} apply={apply} onNewAgent={() => newAgent((a) => runBy(selected, a), `It runs ${selected}. The workflow stays as it is.`)} onRename={(to) => (apply((w) => wf.renameStage(w, selected, to)) && (positions[selected] && move({ [to]: positions[selected] }), setSelected(to)))} onPick={setPick} onSelect={setSelected} onDelete={() => void deleteStage(selected)} onDecide={() => void addDecisionOn(selected)} onConvert={() => convert(selected)} />
+          ) : pane && wf.isNotify(stage) ? (
+            <NotifyPane key={selected} {...pane} />
+          ) : pane && wf.isStart(stage) ? (
+            <StartPane key={selected} {...pane} workflows={(workflows ?? []).map((w) => w.name)} onOpen={(name) => openWorkflow(f.name, name)} />
+          ) : pane && selected ? (
+            <StagePane key={selected} {...pane} agents={agents} onNewAgent={() => newAgent((a) => runBy(selected, a), `It runs ${selected}. The workflow stays as it is.`)} onDecide={() => void addDecisionOn(selected)} onConvert={() => convert(selected)} />
           ) : (
             <div className="item-body">
               <Field label="Workflow name" hint={base ? "Triggers name it, so it stays" : undefined}>
@@ -751,7 +779,7 @@ export function WorkflowPanel({ params, api }: IDockviewPanelProps<{ fleet: stri
                 />
               </Field>
               <p className="muted">{nStages === 1 ? "1 stage" : `${nStages} stages`}{nDecisions ? `, ${nDecisions === 1 ? "1 decision" : `${nDecisions} decisions`}` : ""}{draft.entryStage && `, starting with ${wf.starts(draft).join(", ")}`}. Select one to edit it.</p>
-              <p className="faint">Drag from a stage's right edge to send its result on. Add a decision to run one of several stages depending on what the agent answers: click its “+ case” to add one, and drag each case's port to the stage it runs. A Notify stage sends you a desktop notification, often on one case of a decision. Dropping on the empty canvas adds a stage, a notify stage or a decision.</p>
+              <p className="faint">Drag from a stage's right edge to send its result on. Add a decision to run one of several stages depending on what the agent answers: click its “+ case” to add one, and drag each case's port to the stage it runs. A Notify stage sends you a desktop notification, often on one case of a decision; a Start workflow stage starts another workflow of the fleet. Dropping on the empty canvas adds any of them.</p>
             </div>
           )}
         </aside>
@@ -767,13 +795,29 @@ export function WorkflowPanel({ params, api }: IDockviewPanelProps<{ fleet: stri
 
 const NONE: Record<string, XY> = {};
 
+const iconOf = (kind: wf.Agentless, size: number) => {
+  const { Icon } = AGENTLESS[kind];
+  return <Icon size={size} />;
+};
+
 
 type Apply = (edit: (w: Workflow) => Workflow, done?: string | (() => string)) => boolean;
 
 /** The stage agent select's choice that opens the agent form: agent names are trimmed, so none is this. */
 const NEW_AGENT = " new agent";
 
-function StagePane({ w, id, agents, apply, onRename, onPick, onSelect, onDelete, onDecide, onConvert, onNewAgent }: { w: Workflow; id: string; agents: Agent[]; apply: Apply; onRename: (to: string) => void; onPick: (p: Picking) => void; onSelect: (id: string) => void; onDelete: () => void; onDecide: () => void; onConvert: () => void; onNewAgent: () => void }) {
+/** What the pane of any stage gets. */
+interface StagePaneProps {
+  w: Workflow;
+  id: string;
+  apply: Apply;
+  onRename: (to: string) => void;
+  onPick: (p: Picking) => void;
+  onSelect: (id: string) => void;
+  onDelete: () => void;
+}
+
+function StagePane({ w, id, agents, apply, onRename, onPick, onSelect, onDelete, onDecide, onConvert, onNewAgent }: StagePaneProps & { agents: Agent[]; onDecide: () => void; onConvert: () => void; onNewAgent: () => void }) {
   const s = w.stages[id]!;
   const order = wf.stageOrder(w);
   const loops = wf.returnTargets(w, id);
@@ -920,13 +964,14 @@ function BackRule({ w, id, apply }: { w: Workflow; id: string; apply: Apply }) {
         <span className="faint">times, then</span>
         <Select value={b.onLimit} options={backOutcomes} onValue={(x) => set({ onLimit: x })} />
       </div>
-      <p className="faint">{b.to === id ? "It gets its own" : `${b.to} gets its`} result as feedback. A decision that leads here ends the loop by choosing another case. To go back only on some results, remove this and decide on its result.</p>
+      <p className="faint">{!wf.isAgentless(w.stages[b.to]) && `${b.to === id ? "It gets its own" : `${b.to} gets its`} result as feedback. `}A decision that leads here ends the loop by choosing another case. To go back only on some results, remove this and decide on its result.</p>
     </div>
   );
 }
 
-/** A notify stage: what it says, and what it reads to say it. */
-function NotifyPane({ w, id, apply, onRename, onPick, onSelect, onDelete }: { w: Workflow; id: string; apply: Apply; onRename: (to: string) => void; onPick: (p: Picking) => void; onSelect: (id: string) => void; onDelete: () => void }) {
+/** The pane of a stage without an agent: what it does, `children`, and what it
+ * reads to do it. `said` is what to say of an input just added. */
+function AgentlessPane({ w, id, apply, onRename, onPick, onSelect, onDelete, kind, verb, said, about, children }: StagePaneProps & { kind: wf.Agentless; verb: string; said: (input: string) => string; about: string; children: ReactNode }) {
   const s = w.stages[id]!;
   const order = wf.stageOrder(w);
   const upstream = order.filter((x) => x !== id && id !== w.entryStage && !wf.ancestors(w, x).has(id));
@@ -938,21 +983,48 @@ function NotifyPane({ w, id, apply, onRename, onPick, onSelect, onDelete }: { w:
     apply((n) => {
       name = wf.inputNameFor(wf.stageOf(n, id), wf.sourceStage(source).stage || "event");
       return wf.bind(n, id, name, source);
-    }, () => `${id} reads it as "${name}": say {{${name}}} in its message`);
+    }, () => said(name));
   };
-  // The latest message, which a field being typed in may have just changed.
-  const insert = (name: string) => apply((n) => wf.setMessage(n, id, `${(n.stages[id]?.notify?.message ?? "").trimEnd()} {{${name}}}`.trimStart()), `Inserted {{${name}}}: add a field after it, like {{${name}.summary}}`);
-  const example = names[0] ? `${names[0]} needs you: {{${names[0]}.summary}}` : "The run needs you";
   return (
     <div className="item-body">
       <div className="row">
-        <Bell size={15} />
+        {iconOf(kind, 15)}
         <b className="grow truncate">{id}</b>
         {w.entryStage === id ? <Badge tone="accent">entry</Badge> : <Button size="sm" variant="ghost" onClick={() => apply((n) => wf.setEntry(n, id))}>Make entry</Button>}
         <IconButton size="sm" variant="danger" tip="Remove stage (d)" icon={<Trash2 size={14} />} onClick={onDelete} />
       </div>
-      <GuardNote verb="Notifies" guards={guards} onSelect={onSelect} />
+      <GuardNote verb={verb} guards={guards} onSelect={onSelect} />
       <Field label="Stage ID"><CommitInput value={id} onCommit={(v) => onRename(v.trim())} /></Field>
+      {children}
+
+      <h4>Receives</h4>
+      {names.map((k) => <InputRow key={k} name={k} from={s.inputs[k]!} onRename={(to) => apply((n) => wf.renameInput(n, id, k, to))} onRemove={() => apply((n) => wf.removeInput(n, id, k))} onSelect={onSelect} />)}
+      {names.length === 0 && <p className="muted">{guards.length ? "Nothing but the decision that runs it" : "Nothing yet"}</p>}
+      <div className="row">
+        <Select value="" options={[{ value: "", label: "Add an input…" }, ...sources]} onValue={(v) => v && addInput(v)} />
+        <IconButton size="sm" tip="Pick on the canvas" icon={<Crosshair size={14} />} disabled={!upstream.length} onClick={() => onPick({ options: upstream, what: `${id} reads the result of…`, done: (x) => addInput(wf.stageRef(x)) })} />
+      </div>
+      <p className="faint">{about}</p>
+      {s.back && (
+        <>
+          <h4>After it</h4>
+          <BackRule w={w} id={id} apply={apply} />
+        </>
+      )}
+    </div>
+  );
+}
+
+/** A notify stage: what it says, and what it reads to say it. */
+function NotifyPane(p: StagePaneProps) {
+  const { w, id, apply } = p;
+  const s = w.stages[id]!;
+  const names = Object.keys(s.inputs).sort();
+  // The latest message, which a field being typed in may have just changed.
+  const insert = (name: string) => apply((n) => wf.setMessage(n, id, `${(n.stages[id]?.notify?.message ?? "").trimEnd()} {{${name}}}`.trimStart()), `Inserted {{${name}}}: add a field after it, like {{${name}.summary}}`);
+  const example = names[0] ? `${names[0]} needs you: {{${names[0]}.summary}}` : "The run needs you";
+  return (
+    <AgentlessPane {...p} kind="notify" verb="Notifies" said={(name) => `${id} reads it as "${name}": say {{${name}}} in its message`} about={'It needs no agent or instance: it is done as soon as it runs. What it said is its result, {"message": "…"}, for the stages that read it.'}>
       <Field
         label={<><Bell size={13} /> Message</>}
         hint={`A desktop notification titled ${w.name || "with the workflow's name"}, also kept with the run. {{name}} is one of the inputs below, {{name.field}} a field of it. Empty, it says the run reached ${id}.`}
@@ -966,22 +1038,30 @@ function NotifyPane({ w, id, apply, onRename, onPick, onSelect, onDelete }: { w:
           {names.map((n) => <button key={n} type="button" onClick={() => insert(n)}>{`{{${n}}}`}</button>)}
         </div>
       )}
+    </AgentlessPane>
+  );
+}
 
-      <h4>Receives</h4>
-      {names.map((k) => <InputRow key={k} name={k} from={s.inputs[k]!} onRename={(to) => apply((n) => wf.renameInput(n, id, k, to))} onRemove={() => apply((n) => wf.removeInput(n, id, k))} onSelect={onSelect} />)}
-      {names.length === 0 && <p className="muted">{guards.length ? "Nothing but the decision that runs it" : "Nothing yet"}</p>}
-      <div className="row">
-        <Select value="" options={[{ value: "", label: "Add an input…" }, ...sources]} onValue={(v) => v && addInput(v)} />
-        <IconButton size="sm" tip="Pick on the canvas" icon={<Crosshair size={14} />} disabled={!upstream.length} onClick={() => onPick({ options: upstream, what: `${id} reads the result of…`, done: (x) => addInput(wf.stageRef(x)) })} />
-      </div>
-      <p className="faint">It needs no agent or instance: it is done as soon as it runs. What it said is its result, {"{\"message\": \"…\"}"}, for the stages that read it.</p>
-      {s.back && (
-        <>
-          <h4>After it</h4>
-          <BackRule w={w} id={id} apply={apply} />
-        </>
-      )}
-    </div>
+/** A start stage: the workflow it starts, one of the fleet's `workflows` or
+ * this one, and what it hands to it. */
+function StartPane({ workflows, onOpen, ...p }: StagePaneProps & { workflows: string[]; onOpen: (workflow: string) => void }) {
+  const { w, id, apply } = p;
+  const target = w.stages[id]!.start?.workflow ?? "";
+  const self = target === w.name.trim();
+  const there = workflows.includes(target);
+  return (
+    <AgentlessPane {...p} kind="start" verb="Starts it" said={(name) => `${target || "The workflow it starts"} gets it as "${name}" in its trigger payload`} about={'It needs no agent or instance, and does not wait for the run it starts: it is done once that run has started. Its result says which run that is, {"workflow": "…", "run_id": "…"}, for the stages that read it.'}>
+      <Field
+        label={<><Rocket size={13} /> Workflow it starts</>}
+        hint="A workflow of this fleet. Its trigger payload is the inputs below, as one JSON object."
+        error={!target ? "Choose one: it cannot be saved without" : !self && !there ? `This fleet has no workflow "${target}": choose another, or it cannot be saved` : undefined}
+      >
+        <div className="row">
+          <Select data-start-workflow value={target} options={wf.startOptions(workflows, w.name, target)} onValue={(x) => apply((n) => wf.setStartWorkflow(n, id, x), `${id} starts ${x}`)} />
+          {there && !self && <Button size="sm" variant="ghost" onClick={() => onOpen(target)}>Open</Button>}
+        </div>
+      </Field>
+    </AgentlessPane>
   );
 }
 
@@ -1158,7 +1238,7 @@ function CaseDialog({ w, decision, preset, was, onApply, onClose }: { w: Workflo
             <Field label="At most"><Input inputMode="numeric" value={f.max} onValue={(v) => set({ max: v })} /></Field>
             <Field label="Then the run ends as"><Select value={f.onLimit} options={outcomesAfter} onValue={(v) => set({ onLimit: v })} /></Field>
           </div>
-          <label className="check-line"><input type="checkbox" checked={f.feedback} onChange={(e) => set({ feedback: e.target.checked })} /> Give {f.returnTo || "it"} this result as feedback</label>
+          {!wf.isAgentless(w.stages[f.returnTo]) && <label className="check-line"><input type="checkbox" checked={f.feedback} onChange={(e) => set({ feedback: e.target.checked })} /> Give {f.returnTo || "it"} this result as feedback</label>}
         </>
       )}
     </Dialog>

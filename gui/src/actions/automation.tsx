@@ -1,7 +1,7 @@
 // Actions on agents, triggers and workflows.
 import { bridge, errorText } from "../api/client";
 import type { Agent, MutationReply } from "../api/proto.gen";
-import { agentRefs, agentStatus, workflowRefs } from "../lib/automation";
+import { agentRefs, agentStatus, startedBy, workflowRefs } from "../lib/automation";
 import { targetLabel, withWarnings, isRunning, isFailed, type Ref } from "../lib/instance";
 import { data, onSwitch } from "../store/data";
 import { notify, ui } from "../store/ui";
@@ -39,6 +39,8 @@ export async function deleteItem(fleet: string, kind: Kind, name: string): Promi
   if (kind === "workflow") {
     const t = workflowRefs(s, name)[0];
     if (t) return notify("warning", `Workflow "${name}" is used by trigger "${t}" — change it there first`), false;
+    const by = startedBy(s, name)[0];
+    if (by) return notify("warning", `Workflow "${name}" is started by workflow ${by} — change it there first`), false;
   }
   if (!(await confirm({ title: `Delete ${kind}`, body: `Remove ${kind} "${name}" from ${fleet}?`, confirm: "Delete", danger: true }))) return false;
   return saved(bridge().call(`${kind}.delete`, { fleet, name }), `Deleted ${kind} "${name}"`, "Delete failed: ");

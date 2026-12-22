@@ -75,13 +75,35 @@ export function newStage(agent: string): WorkflowStage {
   return { agent, prompt: "", inputs: {}, returnInputs: {}, switchOn: "", routes: {} };
 }
 
+// ---- stages without an agent -------------------------------------------------------
+
+/** What a stage the daemon does itself is (fleet.WorkflowStage.Agentless). */
+export type Agentless = "notify" | "start";
+export const agentless = (s: WorkflowStage | undefined): Agentless | undefined => (s?.start ? "start" : s?.notify ? "notify" : undefined);
+/** It has no agent, instructions or feedback, and needs no instance. */
+export const isAgentless = (s: WorkflowStage | undefined): boolean => !!agentless(s);
+
+/** Why nothing decides on a stage's result, or "". */
+export function undecidable(stage: string, s: WorkflowStage | undefined): string {
+  switch (agentless(s)) {
+    case "notify":
+      return `${stage} notifies you: its result is only what it said, so nothing decides on it`;
+    case "start":
+      return `${stage} starts a workflow: its result is only which run it started, so nothing decides on it`;
+  }
+  return "";
+}
+
+const refuseDecision = (w: Workflow, stage: string) => {
+  const why = undecidable(stage, stageOf(w, stage));
+  if (why) throw new EditError(why);
+};
+
 // ---- notify stages -----------------------------------------------------------------
 
 /** A notify stage tells the user instead of running an agent
  * (internal/fleet/workflow_notify.go). */
 export const isNotify = (s: WorkflowStage | undefined): boolean => !!s?.notify;
-/** Why nothing decides on a notify stage's result. */
-export const notifyDecides = (stage: string) => `${stage} notifies you: its result is only what it said, so nothing decides on it`;
 export const MAX_MESSAGE = 1024;
 const PLACEHOLDER = /\{\{\s*([^{}\s.]+)((?:\.[^{}\s.]+)*)\s*\}\}/g;
 
@@ -112,6 +134,41 @@ export function addNotify(w: Workflow, id: string, message = ""): Workflow {
 }
 
 export const setMessage = (w: Workflow, id: string, message: string) => edit(w, (n) => void (stageOf(n, id).notify = { message: message.trim() ? message : "" }));
+
+// ---- start stages ------------------------------------------------------------------
+
+/** A start stage starts another workflow of the fleet instead of running an
+ * agent, and does not wait for it (internal/fleet/workflow_start.go). */
+export const isStart = (s: WorkflowStage | undefined): boolean => !!s?.start;
+
+export function suggestedStartId(w: Workflow): string {
+  return unique("start", taken(w));
+}
+
+/** Adds a start stage: `workflow` is the one it starts, "" until it is chosen. */
+export function addStart(w: Workflow, id: string, workflow = ""): Workflow {
+  const next = addStage(w, id, "");
+  next.stages[id]!.start = { workflow };
+  return next;
+}
+
+/** Sets which workflow a start stage starts. */
+export function setStartWorkflow(w: Workflow, id: string, name: string): Workflow {
+  if (!isStart(stageOf(w, id))) throw new EditError(`${id} starts no workflow`);
+  return edit(w, (n) => void (n.stages[id]!.start = { workflow: name }));
+}
+
+/** What a start stage may start: the fleet's workflows and the one being
+ * edited, `name`, saved or not. `target`, what it starts now, stays listed when
+ * the fleet does not have it. */
+export function startOptions(workflows: string[], name: string, target: string): { value: string; label: string; disabled?: boolean }[] {
+  const self = name.trim();
+  const names = self && !workflows.includes(self) ? [...workflows, self] : workflows;
+  return [
+    ...(!target ? [{ value: "", label: "Choose a workflow…", disabled: true }] : names.includes(target) ? [] : [{ value: target, label: `${target} (missing)` }]),
+    ...names.map((n) => ({ value: n, label: n === self ? `${n} (this workflow)` : n })),
+  ];
+}
 
 /** What a case does: run a stage, finish the run, or go back a bounded number
  * of times. */
@@ -206,10 +263,10 @@ export function connectable(w: Workflow, from: string): string[] {
   return stageOrder(w).filter((s) => s !== w.entryStage && !up.has(s));
 }
 
-/** The stages a decision of `from` may loop back to; none from a notify
- * stage, as nothing decides on its result. */
+/** The stages a decision of `from` may loop back to; none from a stage
+ * without an agent, as nothing decides on its result. */
 export function returnTargets(w: Workflow, from: string): string[] {
-  if (isNotify(w.stages[from])) return [];
+  if (isAgentless(w.stages[from])) return [];
   const up = ancestors(w, from);
   return stageOrder(w).filter((s) => s !== from && up.has(s));
 }
@@ -223,9 +280,10 @@ export function forwardTargets(w: Workflow, decision: string): string[] {
   return stageOrder(w).filter((s) => s !== w.entryStage && !up.has(s));
 }
 
-/** The stages a stage's way back may go to: itself or one before it. */
+/** The stages a stage's way back may go to: itself or one before it; none from
+ * a start stage. */
 export function backTargets(w: Workflow, from: string): string[] {
-  if (!w.stages[from]) return [];
+  if (!w.stages[from] || isStart(w.stages[from])) return [];
   const up = ancestors(w, from);
   return stageOrder(w).filter((s) => up.has(s));
 }
@@ -301,6 +359,7 @@ export function bind(w: Workflow, stage: string, name: string, source: string): 
   if (!key) throw new EditError("Enter a name");
   if (key in s.inputs) throw new EditError(`input ${key} exists; unlink it to replace it`);
   if (key in s.returnInputs) throw new EditError(`return input ${key} already exists`);
+  if (source.startsWith("previous.") && isAgentless(s)) throw new EditError(`${stage} ${isStart(s) ? "starts a workflow" : "notifies you"}, so it takes no feedback`);
   return edit(w, (n) => {
     const target = n.stages[stage]!;
     if (source.startsWith("previous.")) target.returnInputs[key] = source;
@@ -376,6 +435,7 @@ export function backText(from: string, b: WorkflowBack): string {
 export function setBack(w: Workflow, from: string, to: string, opts: { maxReturns?: number; onLimit?: string } = {}): Workflow {
   const s = stageOf(w, from);
   if (!w.stages[to]) throw new EditError(`stage ${to} no longer exists`);
+  if (isStart(s)) throw new EditError(`${from} starts a workflow, so it has no way back`);
   if (!backTargets(w, from).includes(to)) throw new EditError(`${to} runs after ${from}: a way back goes to ${from} or a stage before it`);
   const decided = decisionAfter(w, from);
   if (decided) throw new EditError(`${from}'s result is decided by ${decided}: add a case that goes back instead`);
@@ -389,8 +449,8 @@ export function setBack(w: Workflow, from: string, to: string, opts: { maxReturn
   // Moved elsewhere: the feedback it gave where it went before is no longer set.
   if (was && was !== to) for (const x of strayReturnInputs(n)) if (x.stage === was && n.stages[was]!.returnInputs[x.name] === previousRef(from)) n = removeInput(n, was, x.name);
   const target = n.stages[to]!;
-  // A notify stage reads no feedback: it says what it says each time.
-  if (!isNotify(target) && !Object.values(target.returnInputs).includes(previousRef(from))) n = bind(n, to, inputNameFor(target, from), previousRef(from));
+  // A stage without an agent reads no feedback: it does the same each time.
+  if (!isAgentless(target) && !Object.values(target.returnInputs).includes(previousRef(from))) n = bind(n, to, inputNameFor(target, from), previousRef(from));
   return n;
 }
 
@@ -465,7 +525,7 @@ export function decisionOf(w: Workflow, id: string): WorkflowDecision {
 
 /** Adds a decision on a stage's result, with no cases yet. */
 export function addDecision(w: Workflow, from: string): { workflow: Workflow; id: string } {
-  if (isNotify(stageOf(w, from))) throw new EditError(notifyDecides(from));
+  refuseDecision(w, from);
   const have = decisionAfter(w, from);
   if (have) throw new EditError(`${from}'s result is already decided by ${have}: add a case to it`);
   if (Object.keys(w.stages[from]!.routes).length) throw new EditError(`${from} has routes of its own: convert them to a decision`);
@@ -487,7 +547,7 @@ export function renameDecision(w: Workflow, from: string, to: string): Workflow 
 /** Moves a decision to another stage's result: cases that would run a stage
  * before it are kept but flagged by the daemon until they are changed. */
 export function setDecisionFrom(w: Workflow, id: string, from: string): Workflow {
-  if (isNotify(stageOf(w, from))) throw new EditError(notifyDecides(from));
+  refuseDecision(w, from);
   const other = decisionAfter(w, from);
   if (other && other !== id) throw new EditError(`${from}'s result is already decided by ${other}`);
   if (Object.keys(w.stages[from]!.routes).length) throw new EditError(`${from} has routes of its own: convert them to a decision`);
@@ -521,8 +581,8 @@ export function caseOf(c: Partial<WorkflowCase>): WorkflowCase {
 
 /** Adds a case, or changes the one called `was`. A case that runs a stage
  * gives that stage the deciding stage's result when it has none, so it can
- * act on it; one that goes back gives its stage the result as feedback when
- * `feedback` is set. */
+ * act on it; one that goes back act on it; one that goes back gives its stage the result as feedback when
+ * `feedback` is set and the stage has an agent to read it. */
 export function setCase(w: Workflow, id: string, value: string, c: Partial<WorkflowCase>, was?: string, feedback = false): Workflow {
   const d = decisionOf(w, id);
   const problem = caseValueProblem(d, value, was);
@@ -549,7 +609,7 @@ export function setCase(w: Workflow, id: string, value: string, c: Partial<Workf
   }
   if (next.returnTo && feedback) {
     const target = n.stages[next.returnTo]!;
-    if (!Object.values(target.returnInputs).includes(previousRef(d.from))) n = bind(n, next.returnTo, inputNameFor(target, d.from), previousRef(d.from));
+    if (!isAgentless(target) && !Object.values(target.returnInputs).includes(previousRef(d.from))) n = bind(n, next.returnTo, inputNameFor(target, d.from), previousRef(d.from));
   }
   return n;
 }
@@ -640,6 +700,7 @@ export function normalize(w: Partial<Workflow>): Workflow {
           switchOn: s.switchOn ?? "",
           routes: Object.fromEntries(Object.entries(s.routes ?? {}).map(([v, r]) => [v, route(r)])),
           ...(s.notify ? { notify: { message: s.notify.message ?? "" } } : {}),
+          ...(s.start ? { start: { workflow: s.start.workflow ?? "" } } : {}),
           ...(s.back ? { back: { to: s.back.to ?? "", maxReturns: s.back.maxReturns ?? 0, onLimit: s.back.onLimit ?? "" } } : {}),
         },
       ]),
@@ -663,15 +724,16 @@ interface RawStage {
   switch_on?: string;
   routes?: Record<string, { finish?: string; return_to?: string; max_returns?: number; on_limit?: string }>;
   notify?: { message?: string };
+  start?: { workflow?: string };
   back?: { to?: string; max_returns?: number; on_limit?: string };
 }
 
 export interface Visit {
   stage: string;
-  /** Empty for a notify stage's. */
+  /** Empty for a notify or start stage's. */
   agent: string;
   round: number;
-  /** Empty for a notify stage's: it runs nowhere. */
+  /** Empty for a notify or start stage's: it runs nowhere. */
   instance: string;
   status: "pending" | "creating" | "recovering" | "running" | "succeeded" | "failed" | "cancelled";
   started?: string;
@@ -716,6 +778,15 @@ export interface Run {
   shared_instance?: boolean;
   /** Workflow notifications, in order. */
   notifications?: RunNotification[];
+  /** The start stage's visit that started it, in another run; unset for a run
+   * that no run started. */
+  started_by?: { run_id: string; workflow: string; stage: string; round: number };
+}
+
+/** The run a start stage's visit started, once it has. */
+export function startedRun(v: Visit): { workflow: string; run_id: string } | undefined {
+  const o = v.output as { workflow?: string; run_id?: string } | null | undefined;
+  return o?.workflow && o.run_id ? { workflow: o.workflow, run_id: o.run_id } : undefined;
 }
 
 export interface RunNotification {
@@ -757,6 +828,7 @@ export function runWorkflow(r: Run): Workflow {
           agent: s.agent ?? "",
           prompt: s.prompt ?? "",
           notify: s.notify && { message: s.notify.message ?? "" },
+          start: s.start && { workflow: s.start.workflow ?? "" },
           back: s.back && { to: s.back.to ?? "", maxReturns: s.back.max_returns ?? 0, onLimit: s.back.on_limit ?? "" },
           inputs: s.inputs ?? {},
           returnInputs: s.return_inputs ?? {},

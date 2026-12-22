@@ -103,3 +103,35 @@ func TestWorkflowDecisionsThroughTheBridge(t *testing.T) {
 		t.Fatalf("saved a way back to a later stage: %v", werr)
 	}
 }
+
+// A stage that starts another workflow goes through YAML and back, and the
+// editor hears of a workflow the fleet does not have before it is saved.
+func TestWorkflowStartStageThroughTheBridge(t *testing.T) {
+	_, c := triggerFleet(t)
+	draft := newWorkflow("Hand over")
+	stages := draft["stages"].(map[string]any)
+	starting := func(name string) {
+		stages["go"] = map[string]any{"start": map[string]string{"workflow": name}, "inputs": map[string]string{"plan": "stages.triage.output"}}
+	}
+	for name, want := range map[string]string{"Other": "", "Hand over": "", "Gone": `stage go starts workflow \"Gone\", which the fleet does not have`} {
+		starting(name)
+		res, werr := c.call("workflow.validate", map[string]any{"fleet": "alpha", "item": draft})
+		if werr != nil || string(res) != `{"error":"`+want+`"}` {
+			t.Fatalf("%s: %s %v", name, res, werr)
+		}
+	}
+	starting("Gone")
+	if _, werr := c.call("workflow.save", map[string]any{"fleet": "alpha", "item": draft, "base": nil}); werr == nil || !strings.Contains(werr.Message, "the fleet does not have") {
+		t.Fatalf("saved a start of a missing workflow: %v", werr)
+	}
+	starting("Other")
+	res, werr := c.call("workflow.yaml", map[string]any{"item": draft})
+	var y struct{ YAML string }
+	if werr != nil || json.Unmarshal(res, &y) != nil || !strings.Contains(y.YAML, "start:\n      workflow: Other\n") {
+		t.Fatalf("yaml: %s %v", res, werr)
+	}
+	res, werr = c.call("workflow.parse", map[string]any{"yaml": y.YAML})
+	if werr != nil || !strings.Contains(string(res), `"start":{"workflow":"Other"}`) {
+		t.Fatalf("parsed: %s %v", res, werr)
+	}
+}
