@@ -1832,6 +1832,7 @@ export interface Workflow {
   instancePerStage: boolean;
   memoryLimitGb: number;
   stageTimeoutMinutes: number;
+  returns: Record<string, string>;
 }
 
 export interface WorkflowBack {
@@ -1910,6 +1911,7 @@ export interface WorkflowStage {
 
 export interface WorkflowStart {
   workflow: string;
+  wait: boolean;
 }
 
 export interface UnaryMethods {

@@ -707,8 +707,13 @@ type Workflow struct {
 	// stage_timeout_minutes is how long each stage of a run may take before the
 	// run fails. 0 is the daemon's default (12 hours).
 	StageTimeoutMinutes int32 `protobuf:"varint,7,opt,name=stage_timeout_minutes,json=stageTimeoutMinutes,proto3" json:"stage_timeout_minutes,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	// returns is what a run ends with as its result: each name's value is the
+	// result of a stage, or the trigger payload, as in a stage's inputs. A stage
+	// that did not run is left out. Empty: the result of the stage that ended
+	// the run.
+	Returns       map[string]string `protobuf:"bytes,8,rep,name=returns,proto3" json:"returns,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Workflow) Reset() {
@@ -790,6 +795,13 @@ func (x *Workflow) GetStageTimeoutMinutes() int32 {
 	return 0
 }
 
+func (x *Workflow) GetReturns() map[string]string {
+	if x != nil {
+		return x.Returns
+	}
+	return nil
+}
+
 type WorkflowStage struct {
 	state        protoimpl.MessageState    `protogen:"open.v1"`
 	Agent        string                    `protobuf:"bytes,1,opt,name=agent,proto3" json:"agent,omitempty"`
@@ -808,8 +820,8 @@ type WorkflowStage struct {
 	// Unset for a stage with no way back of its own.
 	Back *WorkflowBack `protobuf:"bytes,8,opt,name=back,proto3" json:"back,omitempty"`
 	// start makes it a start stage: no agent and no instance, it starts another
-	// workflow of the fleet and does not wait for it, and its result is the run
-	// it started. Unset for any other stage.
+	// workflow of the fleet. Its result is the run it started and, when it waits
+	// for that run, how it ended. Unset for any other stage.
 	Start         *WorkflowStart `protobuf:"bytes,9,opt,name=start,proto3" json:"start,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1022,8 +1034,12 @@ func (x *WorkflowNotify) GetMessage() string {
 // same fleet, with the stage's inputs, as one JSON object, for its trigger
 // payload.
 type WorkflowStart struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Workflow      string                 `protobuf:"bytes,1,opt,name=workflow,proto3" json:"workflow,omitempty"`
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Workflow string                 `protobuf:"bytes,1,opt,name=workflow,proto3" json:"workflow,omitempty"`
+	// wait makes the stage last as long as the run it starts, and its result say
+	// how that run ended: {workflow, run_id, status, result, failure}. Only then
+	// may a decision read it.
+	Wait          bool `protobuf:"varint,2,opt,name=wait,proto3" json:"wait,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1063,6 +1079,13 @@ func (x *WorkflowStart) GetWorkflow() string {
 		return x.Workflow
 	}
 	return ""
+}
+
+func (x *WorkflowStart) GetWait() bool {
+	if x != nil {
+		return x.Wait
+	}
+	return false
 }
 
 type WorkflowRoute struct {
@@ -1969,7 +1992,7 @@ const file_domain_proto_rawDesc = "" +
 	"\x14_prefer_fleet_launchB\x11\n" +
 	"\x0f_coder_templateB\x0f\n" +
 	"\r_coder_presetB\x17\n" +
-	"\x15_coder_workspace_name\"\xf4\x03\n" +
+	"\x15_coder_workspace_name\"\xec\x04\n" +
 	"\bWorkflow\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1f\n" +
 	"\ventry_stage\x18\x02 \x01(\tR\n" +
@@ -1978,13 +2001,17 @@ const file_domain_proto_rawDesc = "" +
 	"\tdecisions\x18\x04 \x03(\v2\".fleetgrpc.Workflow.DecisionsEntryR\tdecisions\x12,\n" +
 	"\x12instance_per_stage\x18\x05 \x01(\bR\x10instancePerStage\x12&\n" +
 	"\x0fmemory_limit_gb\x18\x06 \x01(\x01R\rmemoryLimitGb\x122\n" +
-	"\x15stage_timeout_minutes\x18\a \x01(\x05R\x13stageTimeoutMinutes\x1aS\n" +
+	"\x15stage_timeout_minutes\x18\a \x01(\x05R\x13stageTimeoutMinutes\x12:\n" +
+	"\areturns\x18\b \x03(\v2 .fleetgrpc.Workflow.ReturnsEntryR\areturns\x1aS\n" +
 	"\vStagesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12.\n" +
 	"\x05value\x18\x02 \x01(\v2\x18.fleetgrpc.WorkflowStageR\x05value:\x028\x01\x1aY\n" +
 	"\x0eDecisionsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x121\n" +
-	"\x05value\x18\x02 \x01(\v2\x1b.fleetgrpc.WorkflowDecisionR\x05value:\x028\x01\"\x88\x05\n" +
+	"\x05value\x18\x02 \x01(\v2\x1b.fleetgrpc.WorkflowDecisionR\x05value:\x028\x01\x1a:\n" +
+	"\fReturnsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x88\x05\n" +
 	"\rWorkflowStage\x12\x14\n" +
 	"\x05agent\x18\x01 \x01(\tR\x05agent\x12<\n" +
 	"\x06inputs\x18\x02 \x03(\v2$.fleetgrpc.WorkflowStage.InputsEntryR\x06inputs\x12O\n" +
@@ -2010,9 +2037,10 @@ const file_domain_proto_rawDesc = "" +
 	"maxReturns\x12\x19\n" +
 	"\bon_limit\x18\x03 \x01(\tR\aonLimit\"*\n" +
 	"\x0eWorkflowNotify\x12\x18\n" +
-	"\amessage\x18\x01 \x01(\tR\amessage\"+\n" +
+	"\amessage\x18\x01 \x01(\tR\amessage\"?\n" +
 	"\rWorkflowStart\x12\x1a\n" +
-	"\bworkflow\x18\x01 \x01(\tR\bworkflow\"\x80\x01\n" +
+	"\bworkflow\x18\x01 \x01(\tR\bworkflow\x12\x12\n" +
+	"\x04wait\x18\x02 \x01(\bR\x04wait\"\x80\x01\n" +
 	"\rWorkflowRoute\x12\x16\n" +
 	"\x06finish\x18\x01 \x01(\tR\x06finish\x12\x1b\n" +
 	"\treturn_to\x18\x02 \x01(\tR\breturnTo\x12\x1f\n" +
@@ -2130,7 +2158,7 @@ func file_domain_proto_rawDescGZIP() []byte {
 }
 
 var file_domain_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_domain_proto_msgTypes = make([]protoimpl.MessageInfo, 26)
+var file_domain_proto_msgTypes = make([]protoimpl.MessageInfo, 27)
 var file_domain_proto_goTypes = []any{
 	(InstanceStatus)(0),           // 0: fleetgrpc.InstanceStatus
 	(BackendType)(0),              // 1: fleetgrpc.BackendType
@@ -2154,16 +2182,17 @@ var file_domain_proto_goTypes = []any{
 	nil,                           // 19: fleetgrpc.FleetSettings.CustomMountHostFoldersEntry
 	nil,                           // 20: fleetgrpc.Workflow.StagesEntry
 	nil,                           // 21: fleetgrpc.Workflow.DecisionsEntry
-	nil,                           // 22: fleetgrpc.WorkflowStage.InputsEntry
-	nil,                           // 23: fleetgrpc.WorkflowStage.ReturnInputsEntry
-	nil,                           // 24: fleetgrpc.WorkflowStage.RoutesEntry
-	nil,                           // 25: fleetgrpc.WorkflowDecision.CasesEntry
-	nil,                           // 26: fleetgrpc.State.FleetsEntry
-	nil,                           // 27: fleetgrpc.State.GroupLayoutsEntry
-	(*timestamppb.Timestamp)(nil), // 28: google.protobuf.Timestamp
+	nil,                           // 22: fleetgrpc.Workflow.ReturnsEntry
+	nil,                           // 23: fleetgrpc.WorkflowStage.InputsEntry
+	nil,                           // 24: fleetgrpc.WorkflowStage.ReturnInputsEntry
+	nil,                           // 25: fleetgrpc.WorkflowStage.RoutesEntry
+	nil,                           // 26: fleetgrpc.WorkflowDecision.CasesEntry
+	nil,                           // 27: fleetgrpc.State.FleetsEntry
+	nil,                           // 28: fleetgrpc.State.GroupLayoutsEntry
+	(*timestamppb.Timestamp)(nil), // 29: google.protobuf.Timestamp
 }
 var file_domain_proto_depIdxs = []int32{
-	28, // 0: fleetgrpc.Instance.created_at:type_name -> google.protobuf.Timestamp
+	29, // 0: fleetgrpc.Instance.created_at:type_name -> google.protobuf.Timestamp
 	0,  // 1: fleetgrpc.Instance.status:type_name -> fleetgrpc.InstanceStatus
 	1,  // 2: fleetgrpc.Instance.backend:type_name -> fleetgrpc.BackendType
 	13, // 3: fleetgrpc.FleetSettings.layout_presets:type_name -> fleetgrpc.LayoutPreset
@@ -2174,29 +2203,30 @@ var file_domain_proto_depIdxs = []int32{
 	4,  // 8: fleetgrpc.FleetSettings.workflows:type_name -> fleetgrpc.Workflow
 	20, // 9: fleetgrpc.Workflow.stages:type_name -> fleetgrpc.Workflow.StagesEntry
 	21, // 10: fleetgrpc.Workflow.decisions:type_name -> fleetgrpc.Workflow.DecisionsEntry
-	22, // 11: fleetgrpc.WorkflowStage.inputs:type_name -> fleetgrpc.WorkflowStage.InputsEntry
-	23, // 12: fleetgrpc.WorkflowStage.return_inputs:type_name -> fleetgrpc.WorkflowStage.ReturnInputsEntry
-	24, // 13: fleetgrpc.WorkflowStage.routes:type_name -> fleetgrpc.WorkflowStage.RoutesEntry
-	7,  // 14: fleetgrpc.WorkflowStage.notify:type_name -> fleetgrpc.WorkflowNotify
-	6,  // 15: fleetgrpc.WorkflowStage.back:type_name -> fleetgrpc.WorkflowBack
-	8,  // 16: fleetgrpc.WorkflowStage.start:type_name -> fleetgrpc.WorkflowStart
-	25, // 17: fleetgrpc.WorkflowDecision.cases:type_name -> fleetgrpc.WorkflowDecision.CasesEntry
-	1,  // 18: fleetgrpc.Agent.backend:type_name -> fleetgrpc.BackendType
-	3,  // 19: fleetgrpc.Fleet.settings:type_name -> fleetgrpc.FleetSettings
-	2,  // 20: fleetgrpc.Fleet.instances:type_name -> fleetgrpc.Instance
-	26, // 21: fleetgrpc.State.fleets:type_name -> fleetgrpc.State.FleetsEntry
-	27, // 22: fleetgrpc.State.group_layouts:type_name -> fleetgrpc.State.GroupLayoutsEntry
-	5,  // 23: fleetgrpc.Workflow.StagesEntry.value:type_name -> fleetgrpc.WorkflowStage
-	10, // 24: fleetgrpc.Workflow.DecisionsEntry.value:type_name -> fleetgrpc.WorkflowDecision
-	9,  // 25: fleetgrpc.WorkflowStage.RoutesEntry.value:type_name -> fleetgrpc.WorkflowRoute
-	11, // 26: fleetgrpc.WorkflowDecision.CasesEntry.value:type_name -> fleetgrpc.WorkflowCase
-	16, // 27: fleetgrpc.State.FleetsEntry.value:type_name -> fleetgrpc.Fleet
-	17, // 28: fleetgrpc.State.GroupLayoutsEntry.value:type_name -> fleetgrpc.GroupLayout
-	29, // [29:29] is the sub-list for method output_type
-	29, // [29:29] is the sub-list for method input_type
-	29, // [29:29] is the sub-list for extension type_name
-	29, // [29:29] is the sub-list for extension extendee
-	0,  // [0:29] is the sub-list for field type_name
+	22, // 11: fleetgrpc.Workflow.returns:type_name -> fleetgrpc.Workflow.ReturnsEntry
+	23, // 12: fleetgrpc.WorkflowStage.inputs:type_name -> fleetgrpc.WorkflowStage.InputsEntry
+	24, // 13: fleetgrpc.WorkflowStage.return_inputs:type_name -> fleetgrpc.WorkflowStage.ReturnInputsEntry
+	25, // 14: fleetgrpc.WorkflowStage.routes:type_name -> fleetgrpc.WorkflowStage.RoutesEntry
+	7,  // 15: fleetgrpc.WorkflowStage.notify:type_name -> fleetgrpc.WorkflowNotify
+	6,  // 16: fleetgrpc.WorkflowStage.back:type_name -> fleetgrpc.WorkflowBack
+	8,  // 17: fleetgrpc.WorkflowStage.start:type_name -> fleetgrpc.WorkflowStart
+	26, // 18: fleetgrpc.WorkflowDecision.cases:type_name -> fleetgrpc.WorkflowDecision.CasesEntry
+	1,  // 19: fleetgrpc.Agent.backend:type_name -> fleetgrpc.BackendType
+	3,  // 20: fleetgrpc.Fleet.settings:type_name -> fleetgrpc.FleetSettings
+	2,  // 21: fleetgrpc.Fleet.instances:type_name -> fleetgrpc.Instance
+	27, // 22: fleetgrpc.State.fleets:type_name -> fleetgrpc.State.FleetsEntry
+	28, // 23: fleetgrpc.State.group_layouts:type_name -> fleetgrpc.State.GroupLayoutsEntry
+	5,  // 24: fleetgrpc.Workflow.StagesEntry.value:type_name -> fleetgrpc.WorkflowStage
+	10, // 25: fleetgrpc.Workflow.DecisionsEntry.value:type_name -> fleetgrpc.WorkflowDecision
+	9,  // 26: fleetgrpc.WorkflowStage.RoutesEntry.value:type_name -> fleetgrpc.WorkflowRoute
+	11, // 27: fleetgrpc.WorkflowDecision.CasesEntry.value:type_name -> fleetgrpc.WorkflowCase
+	16, // 28: fleetgrpc.State.FleetsEntry.value:type_name -> fleetgrpc.Fleet
+	17, // 29: fleetgrpc.State.GroupLayoutsEntry.value:type_name -> fleetgrpc.GroupLayout
+	30, // [30:30] is the sub-list for method output_type
+	30, // [30:30] is the sub-list for method input_type
+	30, // [30:30] is the sub-list for extension type_name
+	30, // [30:30] is the sub-list for extension extendee
+	0,  // [0:30] is the sub-list for field type_name
 }
 
 func init() { file_domain_proto_init() }
@@ -2214,7 +2244,7 @@ func file_domain_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_domain_proto_rawDesc), len(file_domain_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   26,
+			NumMessages:   27,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

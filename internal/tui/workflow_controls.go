@@ -33,7 +33,7 @@ var workflowStageActions = []workflowButton{
 
 // startStageActions are workflowStageActions for a start stage: it has no agent
 // to change, takes no feedback and has no way back.
-var startStageActions = append([]workflowButton{{"Change the workflow it starts", "m"}},
+var startStageActions = append([]workflowButton{{"Change the workflow it starts", "m"}, {"Wait for the run it starts, or not", "W"}},
 	slices.DeleteFunc(slices.Clone(workflowStageActions), func(a workflowButton) bool { return strings.Contains("gbB", a.key) })...)
 
 func (e *workflowEditor) stageActions() []workflowButton {
@@ -350,6 +350,46 @@ func stageTimeoutText(minutes int) string {
 		return "0"
 	}
 	return fleet.FormatTimeout(time.Duration(minutes) * time.Minute)
+}
+
+// returnNothing is the returns form's choice that takes a name away.
+const returnNothing = "nothing: stop returning it"
+
+// returnChoices are what a run may return under a name, and the reference each
+// stands for, "" for nothing.
+func (e *workflowEditor) returnChoices() (labels []string, refs map[string]string) {
+	refs = map[string]string{}
+	add := func(label, ref string) {
+		labels = append(labels, label)
+		refs[label] = ref
+	}
+	for _, id := range workflowStageOrder(e.draft) {
+		add("the result of "+id, "stages."+id+".output")
+	}
+	add("the trigger payload", "run.trigger_payload")
+	add(returnNothing, "")
+	return labels, refs
+}
+
+// returnsText says what the draft returns, in one line.
+func (e *workflowEditor) returnsText() string {
+	var out []string
+	for _, k := range slices.Sorted(maps.Keys(e.draft.Returns)) {
+		from := "the trigger payload"
+		if src, ok := fleet.WorkflowSource(e.draft.Returns[k], "stages"); ok {
+			from = src
+		}
+		out = append(out, k+" ← "+from)
+	}
+	return strings.Join(out, ", ")
+}
+
+// returnsButton labels the editor's returns button.
+func (e *workflowEditor) returnsButton() string {
+	if n := len(e.draft.Returns); n > 0 {
+		return fmt.Sprintf("Returns: %d", n)
+	}
+	return "Returns: last stage"
 }
 
 // stageTimeoutButton labels the editor's stage timeout button.

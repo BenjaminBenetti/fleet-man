@@ -131,7 +131,7 @@ func TestWorkflowStartStageThroughTheBridge(t *testing.T) {
 		t.Fatalf("yaml: %s %v", res, werr)
 	}
 	res, werr = c.call("workflow.parse", map[string]any{"yaml": y.YAML})
-	if werr != nil || !strings.Contains(string(res), `"start":{"workflow":"Other"}`) {
+	if werr != nil || !strings.Contains(string(res), `"start":{"workflow":"Other","wait":false}`) {
 		t.Fatalf("parsed: %s %v", res, werr)
 	}
 }

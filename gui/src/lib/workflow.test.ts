@@ -195,8 +195,8 @@ describe("start stages", () => {
 
   it("changes what it starts, and only on a start stage", () => {
     const w = starting();
-    expect(wf.setStartWorkflow(w, "go", "w").stages.go!.start).toEqual({ workflow: "w" });
-    expect(w.stages.go!.start).toEqual({ workflow: "ship" });
+    expect(wf.setStartWorkflow(w, "go", "w").stages.go!.start).toEqual({ workflow: "w", wait: false });
+    expect(w.stages.go!.start).toEqual({ workflow: "ship", wait: false });
     expect(() => wf.setStartWorkflow(w, "combine", "ship")).toThrow(/combine starts no workflow/);
     expect(() => wf.setStartWorkflow(w, "gone", "ship")).toThrow(/no longer exists/);
   });
@@ -239,11 +239,11 @@ describe("start stages", () => {
   it("is kept by normalize and a run's definition", () => {
     const w = starting();
     expect(wf.normalize(w)).toEqual(w);
-    expect(wf.normalize({ stages: { go: { start: {} } } } as never).stages.go!.start).toEqual({ workflow: "" });
+    expect(wf.normalize({ stages: { go: { start: {} } } } as never).stages.go!.start).toEqual({ workflow: "", wait: false });
     expect(wf.normalize(review()).stages.combine).not.toHaveProperty("start");
     expect(wf.same(w, wf.setStartWorkflow(w, "go", "w"))).toBe(false);
-    const run: wf.Run = { id: "r", fleet: "f", workflow: "w", status: "running", started: "", round: 1, definition: { name: "w", entry_stage: "go", stages: { go: { start: { workflow: "ship" }, inputs: { e: wf.PAYLOAD } }, a: { agent: "x" } } } };
-    expect(wf.runWorkflow(run).stages.go).toEqual({ ...wf.newStage(""), inputs: { e: wf.PAYLOAD }, start: { workflow: "ship" } });
+    const run: wf.Run = { id: "r", fleet: "f", workflow: "w", status: "running", started: "", round: 1, definition: { name: "w", entry_stage: "go", stages: { go: { start: { workflow: "ship", wait: false }, inputs: { e: wf.PAYLOAD } }, a: { agent: "x" } } } };
+    expect(wf.runWorkflow(run).stages.go).toEqual({ ...wf.newStage(""), inputs: { e: wf.PAYLOAD }, start: { workflow: "ship", wait: false } });
     expect(wf.runWorkflow(run).stages.a).not.toHaveProperty("start");
   });
 
@@ -264,7 +264,7 @@ describe("start stages", () => {
     // The fleet's workflow of the old name is the one it starts.
     expect(targets(type(w, ["b"], ["a", "ship"]))).toEqual(["b", "a", "ship"]);
     // One that starts nothing yet stays so.
-    expect(type(wf.addStart(wf.emptyWorkflow(), "go"), ["x"], []).stages.go!.start).toEqual({ workflow: "" });
+    expect(type(wf.addStart(wf.emptyWorkflow(), "go"), ["x"], []).stages.go!.start).toEqual({ workflow: "", wait: false });
     expect(w.name).toBe("a");
   });
 
@@ -276,8 +276,48 @@ describe("start stages", () => {
 
   it("says which run a visit started, once it has", () => {
     const v = { stage: "go", agent: "", round: 1, instance: "", status: "succeeded" } as wf.Visit;
-    expect(wf.startedRun({ ...v, output: { workflow: "ship", run_id: "abc" } })).toEqual({ workflow: "ship", run_id: "abc" });
-    for (const output of [undefined, null, "ship", { message: "hi" }, { workflow: "ship" }]) expect(wf.startedRun({ ...v, output })).toBeUndefined();
+    const r = { definition: { name: "w", entry_stage: "go", stages: { go: { start: { workflow: "ship", wait: true } } } } } as unknown as wf.Run;
+    expect(wf.startedRun(r, { ...v, output: { workflow: "ship", run_id: "abc" } })).toEqual({ workflow: "ship", run_id: "abc" });
+    for (const output of [undefined, null, "ship", { message: "hi" }, { workflow: "ship" }]) expect(wf.startedRun(r, { ...v, output })).toBeUndefined();
+    // One that waits says it before it is done, and then how that run ended.
+    expect(wf.startedRun(r, { ...v, status: "running", started_run: "abc" })).toEqual({ workflow: "ship", run_id: "abc" });
+    const ended = { workflow: "ship", run_id: "abc", status: "failed", failure: "no", result: { n: 1 } };
+    expect(wf.startedRun(r, { ...v, started_run: "abc", output: ended })).toEqual(ended);
+  });
+});
+
+describe("waiting for a started run", () => {
+  const waiting = () => wf.setStartWait(wf.addStart(wf.addStage(wf.emptyWorkflow("w"), "plan", "a"), "go", "ship"), "go", true);
+
+  it("lets a decision read how it ended", () => {
+    expect(() => wf.addDecision(wf.setStartWait(waiting(), "go", false), "go")).toThrow(/without waiting/);
+    const { workflow, id } = wf.addDecision(waiting(), "go");
+    expect(workflow.decisions[id]).toMatchObject({ from: "go", field: "status" });
+    expect(() => wf.setStartWait(workflow, "go", false)).toThrow(/remove it first/);
+    expect(() => wf.setStartWait(workflow, "plan", true)).toThrow(/starts no workflow/);
+  });
+
+  it("goes on waiting when it starts another workflow", () => {
+    expect(wf.setStartWorkflow(waiting(), "go", "other").stages.go!.start).toEqual({ workflow: "other", wait: true });
+  });
+});
+
+describe("what a run returns", () => {
+  const returning = () => wf.addReturn(wf.addReturn(wf.addStage(wf.addStage(wf.emptyWorkflow("w"), "plan", "a"), "build", "a"), wf.stageRef("plan")), wf.PAYLOAD);
+
+  it("is named after its stage, and follows it", () => {
+    const w = returning();
+    expect(w.returns).toEqual({ plan: wf.stageRef("plan"), event: wf.PAYLOAD });
+    expect(wf.addReturn(w, wf.stageRef("plan")).returns.plan_2).toBe(wf.stageRef("plan"));
+    expect(wf.renameStage(w, "plan", "think").returns.plan).toBe(wf.stageRef("think"));
+    expect(wf.removeStage(w, "plan").returns).toEqual({ event: wf.PAYLOAD });
+  });
+
+  it("is renamed and removed", () => {
+    const w = wf.renameReturn(returning(), "plan", "the_plan");
+    expect(w.returns).toEqual({ the_plan: wf.stageRef("plan"), event: wf.PAYLOAD });
+    expect(() => wf.renameReturn(w, "the_plan", "event")).toThrow(/already returned/);
+    expect(wf.removeReturn(w, "event").returns).toEqual({ the_plan: wf.stageRef("plan") });
   });
 });
 

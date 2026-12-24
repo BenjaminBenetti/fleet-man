@@ -76,13 +76,14 @@ func (s *service) noteWorkflowRun(r *workflowRun) {
 }
 
 // runInProgress says whether a stage of the running run is in progress: being
-// created, recovered, run or published, not waiting.
+// created, recovered, run or published, not waiting. A start stage that waits
+// for its run is: that run ends, and this one goes on.
 func runInProgress(r *workflowRun) bool {
 	if r.Status != "running" {
 		return false
 	}
 	for _, v := range r.Visits {
-		if v.Finished == nil && v.Instance != "" && v.Status != "pending" {
+		if v.Finished == nil && (v.Instance != "" || v.StartedRun != "") && v.Status != "pending" {
 			return true
 		}
 	}

@@ -164,3 +164,74 @@ func TestStartStageCloneAndYAML(t *testing.T) {
 		t.Fatalf("as documented: %v %+v", err, back.Stages["go"])
 	}
 }
+
+func waiting(w Workflow) Workflow {
+	w = w.Clone()
+	for _, st := range w.Stages {
+		if st.Start != nil {
+			st.Start.Wait = true
+		}
+	}
+	return w
+}
+
+// Only a start stage that waits has a result to decide on.
+func TestDecisionOnAStartStage(t *testing.T) {
+	w := startFlow("plan", "implement")
+	w.Decisions["ended"] = WorkflowDecision{From: "start", Field: "status", Cases: map[string]WorkflowCase{"succeeded": {Finish: "succeeded"}, "failed": {ReturnTo: "plan", MaxReturns: 1, OnLimit: "failed"}}}
+	agents := []Agent{{Name: "worker"}}
+	if err := w.Validate(agents); err == nil || !strings.Contains(err.Error(), "does not wait") {
+		t.Errorf("without waiting: %v", err)
+	}
+	if err := waiting(w).Validate(agents); err != nil {
+		t.Errorf("with waiting: %v", err)
+	}
+}
+
+// Workflows may start each other in a cycle, but not wait for each other in one.
+func TestWaitLoop(t *testing.T) {
+	a, b, c := startFlow("a", "b"), startFlow("b", "c"), startFlow("c", "a")
+	for name, tc := range map[string]struct {
+		w      Workflow
+		others []Workflow
+		want   string
+	}{
+		"itself":              {waiting(startFlow("a", "a")), nil, "a → a"},
+		"through others":      {waiting(a), []Workflow{waiting(b), waiting(c)}, "a → b → c → a"},
+		"one does not wait":   {waiting(a), []Workflow{b, waiting(c)}, ""},
+		"the saved one did":   {a, []Workflow{waiting(a), waiting(b), waiting(c)}, ""},
+		"another loop's past": {waiting(startFlow("x", "a")), []Workflow{waiting(a), waiting(b), waiting(c)}, ""},
+		"no loop":             {waiting(a), []Workflow{waiting(b), plainFlow("c")}, ""},
+	} {
+		err := tc.w.ValidateStarts(append(tc.others, plainFlow("d")))
+		if (err == nil) != (tc.want == "") || err != nil && !strings.Contains(err.Error(), "("+tc.want+")") {
+			t.Errorf("%s: %v, want %q", name, err, tc.want)
+		}
+	}
+}
+
+func TestWorkflowReturns(t *testing.T) {
+	agents := []Agent{{Name: "worker"}}
+	w := waiting(startFlow("plan", "implement"))
+	w.Returns = map[string]string{"plan": "stages.plan.output", "event": "run.trigger_payload"}
+	if err := w.Validate(agents); err != nil {
+		t.Fatal(err)
+	}
+	b, err := yaml.Marshal(w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	back, err := ParseWorkflow(b)
+	if err != nil || !reflect.DeepEqual(back.Returns, w.Returns) || !back.Stages["start"].Start.Wait {
+		t.Fatalf("YAML %s: %v %+v", b, err, back)
+	}
+	if got := w.WithoutStage("plan").Returns; !reflect.DeepEqual(got, map[string]string{"event": "run.trigger_payload"}) || len(w.Returns) != 2 {
+		t.Errorf("without the stage it returns: %v, of %v", got, w.Returns)
+	}
+	for ref, name := range map[string]string{"stages.gone.output": "x", "previous.plan.output": "y", "run.trigger_payload": " "} {
+		w.Returns = map[string]string{name: ref}
+		if err := w.Validate(agents); err == nil || !strings.Contains(err.Error(), "returns") {
+			t.Errorf("%q: %q: %v", name, ref, err)
+		}
+	}
+}

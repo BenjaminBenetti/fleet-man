@@ -120,7 +120,7 @@ func (e *workflowEditor) drawEditor(p *workflowPanel, workflows []fleet.Workflow
 	if e.draft.MemoryLimitGB > 0 {
 		memory = "Memory: " + formatGB(e.draft.MemoryLimitGB) + " GB"
 	}
-	buttons = append(buttons, workflowButton{single, "I"}, workflowButton{memory, "L"}, workflowButton{stageTimeoutButton(e.draft.StageTimeoutMinutes), "T"}, workflowButton{"Save", "s"})
+	buttons = append(buttons, workflowButton{single, "I"}, workflowButton{memory, "L"}, workflowButton{stageTimeoutButton(e.draft.StageTimeoutMinutes), "T"}, workflowButton{e.returnsButton(), "R"}, workflowButton{"Save", "s"})
 	if e.original != "" {
 		buttons = append(buttons, workflowButton{"Runs", "H"})
 	}
@@ -192,6 +192,11 @@ func (e *workflowEditor) drawEditor(p *workflowPanel, workflows []fleet.Workflow
 					p.line(messageStyle.PaddingTop(0).Render(line))
 				}
 			}
+			if st.Start.Wait {
+				p.line(dimStyle.Render("Waits until that run has ended"))
+			} else {
+				p.line(dimStyle.Render("Does not wait for that run"))
+			}
 		}
 		if prompt := strings.TrimSpace(st.Prompt); prompt != "" {
 			first, _, more := strings.Cut(prompt, "\n")
@@ -237,11 +242,11 @@ func (e *workflowEditor) drawEditor(p *workflowPanel, workflows []fleet.Workflow
 	if len(p.lines)+1 < p.height {
 		p.line("")
 		if st := e.draft.Stages[e.selected]; st.Start != nil {
-			p.hint("↑↓ stage   a add   c connect   m workflow   M actions   I single instance   L memory   T timeout   s save   esc close")
+			p.hint("↑↓ stage   a add   c connect   m workflow   W wait   M actions   I single instance   L memory   T timeout   R returns   s save   esc close")
 		} else if st.Notify != nil {
-			p.hint("↑↓ stage   a add   c connect   m message   B back   M actions   I single instance   L memory   T timeout   s save   esc close")
+			p.hint("↑↓ stage   a add   c connect   m message   B back   M actions   I single instance   L memory   T timeout   R returns   s save   esc close")
 		} else {
-			p.hint("↑↓ stage   a add   c connect   D decision   B back   M actions   I single instance   L memory   T timeout   s save   esc close")
+			p.hint("↑↓ stage   a add   c connect   D decision   B back   M actions   I single instance   L memory   T timeout   R returns   s save   esc close")
 		}
 	}
 }

@@ -44,6 +44,11 @@ type Workflow struct {
 	// it starts, before the run fails. Zero, the default, takes the daemon's
 	// default, DefaultWorkflowStageTimeout.
 	StageTimeoutMinutes int `json:"stage_timeout_minutes,omitempty" yaml:"stage_timeout_minutes,omitempty"`
+	// Returns is what a run ends with as its result: for each name, the result
+	// of a stage or the trigger payload, as in a stage's inputs. A stage that
+	// did not run is left out. Empty, the default, the result is that of the
+	// stage that ended the run.
+	Returns map[string]string `json:"returns,omitempty" yaml:"returns,omitempty"`
 }
 
 // MaxWorkflowMemoryLimitGB is the largest memory limit a workflow takes.
@@ -318,6 +323,19 @@ func (w Workflow) Validate(agents []Agent) error {
 			}
 		}
 	}
+	for _, k := range slices.Sorted(maps.Keys(w.Returns)) {
+		if strings.TrimSpace(k) == "" {
+			return fmt.Errorf("returns: empty name")
+		}
+		ref := w.Returns[k]
+		if ref == "run.trigger_payload" {
+			continue
+		}
+		src, ok := WorkflowSource(ref, "stages")
+		if _, exists := w.Stages[src]; !ok || !exists {
+			return fmt.Errorf("returns %s: invalid source %q", k, ref)
+		}
+	}
 	feeds := returnFeeds{}
 	for _, id := range slices.Sorted(maps.Keys(w.Stages)) {
 		st := w.Stages[id]
@@ -450,8 +468,8 @@ func (w Workflow) validateDecisions(feeds returnFeeds) error {
 		if w.Stages[d.From].Notify != nil {
 			return fmt.Errorf("decision %s decides on %s, a notify stage: its result is only what it said", id, d.From)
 		}
-		if w.Stages[d.From].Start != nil {
-			return fmt.Errorf("decision %s decides on %s, a start stage: its result is only which run it started", id, d.From)
+		if start := w.Stages[d.From].Start; start != nil && !start.Wait {
+			return fmt.Errorf("decision %s decides on %s, a start stage that does not wait: its result is only which run it started", id, d.From)
 		}
 		if b := w.Stages[d.From].Back; b != nil {
 			return fmt.Errorf("stage %s goes back to %s every time, so decision %s on its result would never be read: make the way back a case of %s", d.From, b.To, id, id)
@@ -582,6 +600,7 @@ func DeleteWorkflow(s FleetSettings, name string) (FleetSettings, error) {
 
 // Clone isolates an editable graph from the saved definition.
 func (w Workflow) Clone() Workflow {
+	w.Returns = maps.Clone(w.Returns)
 	w.Stages = maps.Clone(w.Stages)
 	for id, s := range w.Stages {
 		s.Inputs = maps.Clone(s.Inputs)
@@ -635,10 +654,12 @@ func (w Workflow) ReturnsTo(stage string) bool {
 }
 
 // WithoutStage removes a stage and every reference to it: inputs, returns,
-// ways back, the decision on it and the cases that lead to it.
+// ways back, the decision on it, the cases that lead to it and what the
+// workflow returns of it.
 func (w Workflow) WithoutStage(id string) Workflow {
 	w = w.Clone()
 	delete(w.Stages, id)
+	maps.DeleteFunc(w.Returns, func(_, ref string) bool { return ref == "stages."+id+".output" })
 	for other, t := range w.Stages {
 		for k, ref := range t.Inputs {
 			if ref == "stages."+id+".output" {
