@@ -11,10 +11,10 @@ import (
 // and whether its stages share an instance crosses the wire and comes back the
 // same.
 func TestWorkflowWireRoundTrip(t *testing.T) {
-	pinArity[fleet.Workflow](t, 7)
+	pinArity[fleet.Workflow](t, 8)
 	pinArity[fleet.WorkflowStage](t, 9)
 	pinArity[fleet.WorkflowNotify](t, 1)
-	pinArity[fleet.WorkflowStart](t, 1)
+	pinArity[fleet.WorkflowStart](t, 2)
 	pinArity[fleet.WorkflowBack](t, 3)
 	pinArity[fleet.WorkflowRoute](t, 4)
 	pinArity[fleet.WorkflowDecision](t, 3)
@@ -27,7 +27,7 @@ func TestWorkflowWireRoundTrip(t *testing.T) {
 			"legacy":   {Agent: "a", Inputs: map[string]string{"x": "stages.book.output"}, SwitchOn: "output.decision", Routes: map[string]fleet.WorkflowRoute{"r": {ReturnTo: "classify", MaxReturns: 2, OnLimit: "failed"}}},
 			"tell":     {Inputs: map[string]string{"triage": "stages.classify.output"}, Notify: &fleet.WorkflowNotify{Message: "Look at {{triage.why}}"}},
 			"ping":     {Inputs: map[string]string{"triage": "stages.classify.output"}, Notify: &fleet.WorkflowNotify{}},
-			"go":       {Inputs: map[string]string{"triage": "stages.classify.output"}, Start: &fleet.WorkflowStart{Workflow: "plain"}},
+			"go":       {Inputs: map[string]string{"triage": "stages.classify.output"}, Start: &fleet.WorkflowStart{Workflow: "plain", Wait: true}},
 		},
 		Decisions: map[string]fleet.WorkflowDecision{"next_step": {From: "classify", Field: "triage.next", Cases: map[string]fleet.WorkflowCase{
 			"book":  {Meaning: "ready", To: "book"},
@@ -36,7 +36,7 @@ func TestWorkflowWireRoundTrip(t *testing.T) {
 			"ask":   {Meaning: "needs a person", To: "tell"},
 		}}},
 	}, {Name: "plain", EntryStage: "a", Stages: map[string]fleet.WorkflowStage{"a": {Agent: "x", Inputs: map[string]string{"e": "run.trigger_payload"}}}}, {
-		Name: "apart", EntryStage: "a", InstancePerStage: true, MemoryLimitGB: 12.5, StageTimeoutMinutes: 150, Stages: map[string]fleet.WorkflowStage{"a": {Agent: "x", Inputs: map[string]string{"e": "run.trigger_payload"}}},
+		Name: "apart", EntryStage: "a", InstancePerStage: true, MemoryLimitGB: 12.5, StageTimeoutMinutes: 150, Returns: map[string]string{"a": "stages.a.output"}, Stages: map[string]fleet.WorkflowStage{"a": {Agent: "x", Inputs: map[string]string{"e": "run.trigger_payload"}}},
 	}}
 	out := WorkflowsFromProto(WorkflowsToProto(in))
 	if !reflect.DeepEqual(in, out) {

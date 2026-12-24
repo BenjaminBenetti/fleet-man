@@ -242,7 +242,7 @@ export function WorkflowPanel({ params, api }: IDockviewPanelProps<{ fleet: stri
    * or, from the canvas, on a stage to be clicked. */
   const decisionItem = (draft: Workflow, at?: XY, from?: string): MenuItem | undefined => {
     if (!from) return { label: "Decision…", icon: <Split size={14} />, run: () => placeDecision(at) };
-    if (!draft.stages[from] || wf.isAgentless(draft.stages[from])) return undefined;
+    if (!draft.stages[from] || wf.undecidable(from, draft.stages[from])) return undefined;
     const have = wf.decisionAfter(draft, from);
     const legacy = Object.keys(draft.stages[from]!.routes).length > 0;
     return {
@@ -340,7 +340,7 @@ export function WorkflowPanel({ params, api }: IDockviewPanelProps<{ fleet: stri
       const r = wf.addDecision(w, stage);
       id = r.id;
       return r.workflow;
-    }, () => `Decision ${id} reads ${stage}'s result. Add a case for each value its agent may choose.`);
+    }, () => `Decision ${id} reads ${stage}'s result. ${wf.waits(live.current.draft.stages[stage]) ? `Add a case for each way that run may end: ${wf.ENDINGS.join(", ")}` : "Add a case for each value its agent may choose"}.`);
     if (!ok) return undefined;
     const next = positions[stage];
     const place = at ?? (next && { x: next.x + 300, y: next.y });
@@ -349,7 +349,7 @@ export function WorkflowPanel({ params, api }: IDockviewPanelProps<{ fleet: stri
     return id;
   };
   /** The stages a new decision may read. */
-  const undecided = (draft: Workflow) => wf.stageOrder(draft).filter((s) => !wf.isAgentless(draft.stages[s]) && !wf.decisionAfter(draft, s) && !Object.keys(draft.stages[s]!.routes).length);
+  const undecided = (draft: Workflow) => wf.stageOrder(draft).filter((s) => !wf.undecidable(s, draft.stages[s]) && !wf.decisionAfter(draft, s) && !Object.keys(draft.stages[s]!.routes).length);
   const noUndecided = (draft: Workflow) => setHint({ text: Object.keys(draft.stages).length ? "Every stage's result is decided already" : "Add a stage first: a decision routes on a stage's result", bad: true });
   /** A decision dropped on a stage decides on its result. Dropped elsewhere,
    * it goes where it was dropped, on the stage clicked next. */
@@ -490,8 +490,9 @@ export function WorkflowPanel({ params, api }: IDockviewPanelProps<{ fleet: stri
     const forward = wf.connectable(draft, id);
     if (wf.isAgentless(s)) {
       return openMenu(e, [
-        { label: wf.isStart(s) ? "Send which run it started to" : "Send what it said to", icon: <Zap size={14} />, disabled: !forward.length, items: forward.map((t) => ({ label: t, run: () => connectTo(id, t, false) })) },
+        { label: wf.waits(s) ? "Send how that run ended to" : wf.isStart(s) ? "Send which run it started to" : "Send what it said to", icon: <Zap size={14} />, disabled: !forward.length, items: forward.map((t) => ({ label: t, run: () => connectTo(id, t, false) })) },
         { label: "Receive the trigger payload", disabled: Object.values(s.inputs).includes(wf.PAYLOAD), run: () => connectTo("", id, false) },
+        ...(wf.waits(s) && !wf.decisionAfter(draft, id) ? [{ label: "Decide on how that run ended", icon: <Split size={14} />, run: () => void addDecisionOn(id) }] : []),
         { label: "Make entry stage", disabled: draft.entryStage === id, run: () => apply((w) => wf.setEntry(w, id)) },
         { separator: true },
         { label: "Remove stage…", icon: <Trash2 size={14} />, hint: "d", danger: true, run: () => void deleteStage(id) },
@@ -711,7 +712,7 @@ export function WorkflowPanel({ params, api }: IDockviewPanelProps<{ fleet: stri
                 const was = handle?.startsWith("case:") ? d.cases[handle.slice(5)] : undefined;
                 return was?.to === to || wf.forwardTargets(draft, from).includes(to) || back;
               }
-              if (draft.decisions[to]) return !loop && !wf.isAgentless(draft.stages[from]);
+              if (draft.decisions[to]) return !loop && !wf.undecidable(from, draft.stages[from]);
               return loop ? wf.returnTargets(draft, from).includes(to) : wf.connectable(draft, from).includes(to) || wf.returnTargets(draft, from).includes(to);
             }}
             onConnect={connectTo}
@@ -786,6 +787,7 @@ export function WorkflowPanel({ params, api }: IDockviewPanelProps<{ fleet: stri
                   }}
                 />
               </Field>
+              <ReturnsField w={draft} apply={apply} onSelect={setSelected} />
               <p className="muted">{nStages === 1 ? "1 stage" : `${nStages} stages`}{nDecisions ? `, ${nDecisions === 1 ? "1 decision" : `${nDecisions} decisions`}` : ""}{draft.entryStage && `, starting with ${wf.starts(draft).join(", ")}`}. Select one to edit it.</p>
               <p className="faint">Drag from a stage's right edge to send its result on. Add a decision to run one of several stages depending on what the agent answers: click its “+ case” to add one, and drag each case's port to the stage it runs. A Notify stage sends you a desktop notification, often on one case of a decision; a Start workflow stage starts another workflow of the fleet. Dropping on the empty canvas adds any of them.</p>
             </div>
@@ -1054,10 +1056,13 @@ function NotifyPane(p: StagePaneProps) {
 function StartPane({ workflows, onOpen, ...p }: StagePaneProps & { workflows: string[]; onOpen: (workflow: string) => void }) {
   const { w, id, apply } = p;
   const target = w.stages[id]!.start?.workflow ?? "";
+  const wait = wf.waits(w.stages[id]);
   const self = target === w.name.trim();
   const there = workflows.includes(target);
   return (
-    <AgentlessPane {...p} kind="start" verb="Starts it" said={(name) => `${target || "The workflow it starts"} gets it as "${name}" in its trigger payload`} about={'It needs no agent or instance, and does not wait for the run it starts: it is done once that run has started. Its result says which run that is, {"workflow": "…", "run_id": "…"}, for the stages that read it.'}>
+    <AgentlessPane {...p} kind="start" verb="Starts it" said={(name) => `${target || "The workflow it starts"} gets it as "${name}" in its trigger payload`} about={wait
+      ? 'It needs no agent or instance. It is done once the run it started has ended, however it ended, or fails at the stage timeout. Its result is {"workflow": "…", "run_id": "…", "status": "succeeded", "result": {…}}: a decision may read its status, or a field of its result.'
+      : 'It needs no agent or instance, and does not wait for the run it starts: it is done once that run has started. Its result says which run that is, {"workflow": "…", "run_id": "…"}, for the stages that read it.'}>
       <Field
         label={<><Rocket size={13} /> Workflow it starts</>}
         hint="A workflow of this fleet. Its trigger payload is the inputs below, as one JSON object."
@@ -1068,7 +1073,28 @@ function StartPane({ workflows, onOpen, ...p }: StagePaneProps & { workflows: st
           {there && !self && <Button size="sm" variant="ghost" onClick={() => onOpen(target)}>Open</Button>}
         </div>
       </Field>
+      <SwitchRow
+        label="Wait for it to end"
+        hint={wait ? `${id} is done once that run has ended, and gets what it returns. Stopping this run stops that one too.` : `${id} is done as soon as that run has started. The two runs go on separately.`}
+        checked={wait}
+        onChange={(on) => void apply((n) => wf.setStartWait(n, id, on), on ? `${id} waits for the run it starts` : `${id} does not wait for the run it starts`)}
+      />
     </AgentlessPane>
+  );
+}
+
+/** What a run ends with as its result: what a stage of another workflow that
+ * waits for the run gets. */
+function ReturnsField({ w, apply, onSelect }: { w: Workflow; apply: Apply; onSelect: (id: string) => void }) {
+  const names = Object.keys(w.returns).sort();
+  const sources = [...wf.stageOrder(w).map((x) => ({ value: wf.stageRef(x), label: `Result of ${x}` })), { value: wf.PAYLOAD, label: "Trigger payload" }];
+  return (
+    <Field label="Returns" hint={`${names.length ? "A run's result is these, by name; a stage that did not run is left out." : "A run's result is that of the stage that ends it. Choose results here to return those instead."} A stage of another workflow that waits for the run gets it.`}>
+      <div className="col" data-returns>
+      {names.map((k) => <InputRow key={k} name={k} from={w.returns[k]!} onRename={(to) => apply((n) => wf.renameReturn(n, k, to))} onRemove={() => apply((n) => wf.removeReturn(n, k), `A run no longer returns ${k}`)} onSelect={onSelect} />)}
+      <Select value="" options={[{ value: "", label: "Return a result…" }, ...sources]} onValue={(v) => v && apply((n) => wf.addReturn(n, v), "Added to what a run returns")} />
+      </div>
+    </Field>
   );
 }
 
@@ -1117,7 +1143,7 @@ function DecisionPane({ w, id, apply, onRename, onCase, onReview, onSelect, onDe
           {w.stages[d.from] && <Button size="sm" variant="ghost" onClick={() => onSelect(d.from)}>Open</Button>}
         </div>
       </Field>
-      <Field label="Field its agent sets" hint={<>Its result must hold <code className="mono">{JSON.stringify(example)}</code> with one of the values below.</>}>
+      <Field label={wf.waits(w.stages[d.from]) ? "Field of its result" : "Field its agent sets"} hint={wf.waits(w.stages[d.from]) ? <><code className="mono">status</code> is how the run ended: {wf.ENDINGS.join(", ")}. <code className="mono">result.…</code> is a field of what it returned.</> : <>Its result must hold <code className="mono">{JSON.stringify(example)}</code> with one of the values below.</>}>
         <CommitInput className="mono" data-decision-field value={d.field} validate={(v) => (wf.FIELD.test(v.trim().replace(/^output\./, "")) ? "" : "Use a name like next_step, or a path like triage.next_step")} onCommit={(v) => void apply((n) => wf.setField(n, id, v))} />
       </Field>
 

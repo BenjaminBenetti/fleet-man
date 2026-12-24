@@ -348,21 +348,23 @@ function VisitCard({ run, v, w }: { run: wf.Run; v: wf.Visit; w: Definition }) {
 }
 
 /** The visit of a stage without an agent. Its result is what a notify stage
- * said, or the run a start stage started. */
+ * said, or the run a start stage started and, if it waited, how that ended. */
 function AgentlessVisit({ run, v, kind }: { run: wf.Run; v: wf.Visit; kind: wf.Agentless }) {
   const { Icon, done } = AGENTLESS[kind];
   const said = kind === "notify" ? (v.output as { message?: string } | undefined)?.message : undefined;
-  const started = kind === "start" ? wf.startedRun(v) : undefined;
+  const started = kind === "start" ? wf.startedRun(run, v) : undefined;
   return (
     <section className="visit">
       <div className="row">
-        <Badge tone={TONE[v.status] ?? "neutral"}>{v.status === "succeeded" ? done : v.status}</Badge>
+        <Badge tone={started?.status ? "neutral" : TONE[v.status] ?? "neutral"}>{v.status === "succeeded" ? (started?.status ? "ended" : done) : v.status === "running" ? "waiting" : v.status}</Badge>
         <b className="truncate">{v.stage}</b>
         <span className="faint">round {v.round} · <Icon size={11} /> {kind}</span>
         <span className="spacer" />
         {started && <Button size="sm" data-open-started icon={<Rocket size={13} />} onClick={() => openRuns(run.fleet, started.workflow, started.run_id)}>Open the run it started</Button>}
       </div>
-      {started && <p className="faint row"><span className="truncate">{started.workflow}</span><span className="mono truncate">{started.run_id}</span></p>}
+      {started && <p className="faint row"><span className="truncate">{started.workflow}</span><span className="mono truncate">{started.run_id}</span>{started.status && <Badge tone={TONE[started.status] ?? "neutral"}>{started.status.replace("_", " ")}</Badge>}{v.decision && <Badge tone="accent">decided {v.decision}</Badge>}</p>}
+      {started?.failure && <Callout tone="warning">{started.failure}</Callout>}
+      {started?.result !== undefined && <Json title="What it returned" value={started.result} />}
       {v.error && <Callout tone="danger">{v.error}</Callout>}
       {v.waiting && <Callout tone="warning">{v.waiting}</Callout>}
       {said !== undefined && <p className="wrap-text">{said}</p>}

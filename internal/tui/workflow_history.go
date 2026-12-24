@@ -190,7 +190,9 @@ func workflowRunLines(data []byte) ([]string, string) {
 			Stage, Instance, Session, Status, Error, Decision, Waiting string
 			Round                                                      int
 			Output                                                     json.RawMessage
-			Questions                                                  []json.RawMessage
+			// StartedRun is the run a start stage waits for.
+			StartedRun string `json:"started_run"`
+			Questions  []json.RawMessage
 		}
 	}
 	if err := json.Unmarshal(data, &r); err != nil {
@@ -220,13 +222,25 @@ func workflowRunLines(data []byte) ([]string, string) {
 		output := string(v.Output)
 		if start := r.Definition.Stages[v.Stage].Start; start != nil {
 			where = "  ▶ start stage for workflow " + start.Workflow
-			// Its result only says which run it started, once it did.
+			// Its result says which run it started, once it did and, if it
+			// waited, how that run ended.
 			var started struct {
-				RunID string `json:"run_id"`
+				RunID           string `json:"run_id"`
+				Status, Failure string
+				Result          json.RawMessage
 			}
 			if json.Unmarshal(v.Output, &started) == nil && started.RunID != "" {
 				where = "  ▶ started workflow " + start.Workflow + "   run " + started.RunID
 				output = ""
+				if started.Status != "" {
+					where += "   " + started.Status
+					output = strings.TrimSpace(started.Failure + " " + string(started.Result))
+				}
+			} else if v.StartedRun != "" {
+				where = "  ▶ started workflow " + start.Workflow + "   run " + v.StartedRun
+				if v.Status == "running" {
+					where += "   waiting for it to end"
+				}
 			}
 		} else if v.Instance == "" {
 			where = "  notify stage"

@@ -8,7 +8,7 @@ import (
 func WorkflowsToProto(in []fleet.Workflow) []*fleetgrpc.Workflow {
 	var out []*fleetgrpc.Workflow
 	for _, w := range in {
-		p := &fleetgrpc.Workflow{Name: w.Name, EntryStage: w.EntryStage, Stages: map[string]*fleetgrpc.WorkflowStage{}, InstancePerStage: w.InstancePerStage, MemoryLimitGb: w.MemoryLimitGB, StageTimeoutMinutes: int32(w.StageTimeoutMinutes)}
+		p := &fleetgrpc.Workflow{Name: w.Name, EntryStage: w.EntryStage, Stages: map[string]*fleetgrpc.WorkflowStage{}, InstancePerStage: w.InstancePerStage, MemoryLimitGb: w.MemoryLimitGB, StageTimeoutMinutes: int32(w.StageTimeoutMinutes), Returns: w.Returns}
 		for id, s := range w.Stages {
 			st := &fleetgrpc.WorkflowStage{Agent: s.Agent, Prompt: s.Prompt, Inputs: s.Inputs, ReturnInputs: s.ReturnInputs, SwitchOn: s.SwitchOn}
 			if b := s.Back; b != nil {
@@ -18,7 +18,7 @@ func WorkflowsToProto(in []fleet.Workflow) []*fleetgrpc.Workflow {
 				st.Notify = &fleetgrpc.WorkflowNotify{Message: s.Notify.Message}
 			}
 			if s.Start != nil {
-				st.Start = &fleetgrpc.WorkflowStart{Workflow: s.Start.Workflow}
+				st.Start = &fleetgrpc.WorkflowStart{Workflow: s.Start.Workflow, Wait: s.Start.Wait}
 			}
 			for k, r := range s.Routes {
 				if st.Routes == nil {
@@ -46,7 +46,7 @@ func WorkflowsToProto(in []fleet.Workflow) []*fleetgrpc.Workflow {
 func WorkflowsFromProto(in []*fleetgrpc.Workflow) []fleet.Workflow {
 	var out []fleet.Workflow
 	for _, p := range in {
-		w := fleet.Workflow{Name: p.GetName(), EntryStage: p.GetEntryStage(), Stages: map[string]fleet.WorkflowStage{}, InstancePerStage: p.GetInstancePerStage(), MemoryLimitGB: p.GetMemoryLimitGb(), StageTimeoutMinutes: int(p.GetStageTimeoutMinutes())}
+		w := fleet.Workflow{Name: p.GetName(), EntryStage: p.GetEntryStage(), Stages: map[string]fleet.WorkflowStage{}, InstancePerStage: p.GetInstancePerStage(), MemoryLimitGB: p.GetMemoryLimitGb(), StageTimeoutMinutes: int(p.GetStageTimeoutMinutes()), Returns: p.GetReturns()}
 		for id, st := range p.GetStages() {
 			s := fleet.WorkflowStage{Agent: st.GetAgent(), Prompt: st.GetPrompt(), Inputs: st.GetInputs(), ReturnInputs: st.GetReturnInputs(), SwitchOn: st.GetSwitchOn()}
 			if b := st.GetBack(); b != nil {
@@ -56,7 +56,7 @@ func WorkflowsFromProto(in []*fleetgrpc.Workflow) []fleet.Workflow {
 				s.Notify = &fleet.WorkflowNotify{Message: n.GetMessage()}
 			}
 			if start := st.GetStart(); start != nil {
-				s.Start = &fleet.WorkflowStart{Workflow: start.GetWorkflow()}
+				s.Start = &fleet.WorkflowStart{Workflow: start.GetWorkflow(), Wait: start.GetWait()}
 			}
 			for k, r := range st.GetRoutes() {
 				if s.Routes == nil {

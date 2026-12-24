@@ -85,7 +85,7 @@ interface StageData extends Record<string, unknown> {
   agent: string;
   /** What it is and does when no agent runs it: a notify stage's message, or
    * the workflow a start stage starts. */
-  agentless?: { kind: wf.Agentless; text: string };
+  agentless?: { kind: wf.Agentless; text: string; waits: boolean };
   entry: boolean;
   prompt: boolean;
   guard?: string;
@@ -110,7 +110,7 @@ interface DecisionData extends Record<string, unknown> {
 
 const agentlessOf = (s: WorkflowStage): StageData["agentless"] => {
   const kind = wf.agentless(s);
-  return kind && { kind, text: (kind === "notify" ? s.notify?.message : s.start?.workflow) ?? "" };
+  return kind && { kind, text: (kind === "notify" ? s.notify?.message : s.start?.workflow) ?? "", waits: wf.waits(s) };
 };
 /** How a stage without an agent is drawn, what it says with no text yet, and
  * its state once it is done. */
@@ -151,7 +151,7 @@ const StageNode = memo(function StageNode({ data, selected }: NodeProps<Node<Sta
   const cases = Object.entries(data.routes).sort(([a], [b]) => (a < b ? -1 : 1));
   const st = data.state?.state ?? "";
   const asking = data.state?.asking;
-  const { kind, text = "" } = data.agentless ?? {};
+  const { kind, text = "", waits } = data.agentless ?? {};
   const Icon = kind ? AGENTLESS[kind].Icon : Bot;
   return (
     <div className={cx("wf-node", kind && `is-agentless is-${kind}`, selected && "is-selected", data.dim && "is-dim", st && `is-${st}`)}>
@@ -160,7 +160,7 @@ const StageNode = memo(function StageNode({ data, selected }: NodeProps<Node<Sta
         <span className="wf-mark">{asking ? <Hand size={14} className="question-mark" aria-label="Waiting for user" role="img" data-tip="Waiting for user" /> : st === "running" || st === "creating" || st === "recovering" ? <Spinner size={13} /> : <Icon size={14} />}</span>
         <span className="grow">
           <b className="truncate">{data.id}</b>
-          <small className="truncate" data-tip={text || undefined}>{!kind ? data.agent : !text ? AGENTLESS[kind].blank : kind === "start" ? `starts ${text}` : text}</small>
+          <small className="truncate" data-tip={text || undefined}>{!kind ? data.agent : !text ? AGENTLESS[kind].blank : kind === "start" ? `${waits ? "waits for" : "starts"} ${text}` : text}</small>
         </span>
         {data.prompt && <span className="wf-tag" data-tip="Has instructions of its own"><FileText size={11} /></span>}
         {data.entry && <span className="wf-tag" data-tip="Entry stage"><Zap size={11} /></span>}
@@ -175,7 +175,7 @@ const StageNode = memo(function StageNode({ data, selected }: NodeProps<Node<Sta
             </button>
           ))}
         </div>
-      ) : st && <div className="wf-state">{kind && st === "succeeded" ? AGENTLESS[kind].done : st}</div>}
+      ) : st && <div className="wf-state">{kind && st === "succeeded" ? (waits ? "ended" : AGENTLESS[kind].done) : waits && st === "running" ? "waiting" : st}</div>}
       {!st && data.guard && <div className="wf-state">when {data.guard}</div>}
       {cases.length > 0 && (
         <div className="wf-cases">

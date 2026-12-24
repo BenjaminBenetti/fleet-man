@@ -9,12 +9,17 @@ import (
 
 // A start stage starts another workflow of the fleet instead of running an
 // agent. The new run's trigger payload is the stage's inputs as one JSON
-// object. It needs no instance and is done as soon as that run has started: it
-// does not wait for it. Its result is which run it started, so nothing decides
-// on it.
+// object. It needs no instance.
+//
+// It is done as soon as that run has started, and its result is only which run
+// that is, so nothing decides on it. One that waits is done when that run has
+// ended, however it ended, and its result says how and with what result: a
+// decision may read it.
 type WorkflowStart struct {
 	// Workflow is the name of the workflow it starts, which may be its own.
 	Workflow string `json:"workflow" yaml:"workflow"`
+	// Wait makes the stage wait for the run it starts.
+	Wait bool `json:"wait,omitempty" yaml:"wait,omitempty"`
 }
 
 // MaxWorkflowChain bounds the runs that start each other in a row, the first
@@ -48,7 +53,9 @@ func validateStart(id string, st WorkflowStage) error {
 }
 
 // ValidateStarts checks that each workflow w's stages start is one of
-// workflows, the fleet's, or w itself. Validate knows only the agents.
+// workflows, the fleet's, or w itself, and that w does not wait for itself,
+// directly or through others: with a memory limit, a run that waits could hold
+// the memory that the run it waits for needs. Validate knows only the agents.
 func (w Workflow) ValidateStarts(workflows []Workflow) error {
 	for _, id := range slices.Sorted(maps.Keys(w.Stages)) {
 		start := w.Stages[id].Start
@@ -59,5 +66,37 @@ func (w Workflow) ValidateStarts(workflows []Workflow) error {
 			return fmt.Errorf("stage %s starts workflow %q, which the fleet does not have", id, start.Workflow)
 		}
 	}
+	if loop := w.waitLoop(workflows); loop != nil {
+		return fmt.Errorf("workflow %s would wait for itself (%s): let one of these stages start its workflow without waiting", w.Name, strings.Join(loop, " → "))
+	}
 	return nil
+}
+
+// waitLoop is a chain of workflows that wait for each other from w back to w,
+// or nil. w stands for the saved workflow of its name.
+func (w Workflow) waitLoop(workflows []Workflow) []string {
+	seen := map[string]bool{}
+	var walk func(Workflow) []string
+	walk = func(at Workflow) []string {
+		for _, id := range slices.Sorted(maps.Keys(at.Stages)) {
+			start := at.Stages[id].Start
+			if start == nil || !start.Wait {
+				continue
+			}
+			if start.Workflow == w.Name {
+				return []string{at.Name, w.Name}
+			}
+			if seen[start.Workflow] {
+				continue
+			}
+			seen[start.Workflow] = true
+			if next, ok := FindWorkflow(workflows, start.Workflow); ok {
+				if loop := walk(next); loop != nil {
+					return append([]string{at.Name}, loop...)
+				}
+			}
+		}
+		return nil
+	}
+	return walk(w)
 }

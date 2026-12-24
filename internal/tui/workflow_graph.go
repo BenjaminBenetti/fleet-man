@@ -74,9 +74,13 @@ func (g graphGrid) line(x, y, xx, yy int) {
 }
 
 // startBorder is the bottom border of a start stage's node, width cells wide. It
-// names the workflow the stage starts, after ✗ if the fleet does not have it.
-func startBorder(target string, missing bool, width int) string {
+// names the workflow the stage starts, after ⇄ if it waits for it and
+// after ✗ if the fleet does not have it.
+func startBorder(target string, waits, missing bool, width int) string {
 	mark := "→ "
+	if waits {
+		mark = "⇄ "
+	}
 	if missing {
 		mark = "✗ "
 	}
@@ -215,7 +219,7 @@ func (e *workflowEditor) drawGraph(panel *workflowPanel, height int, workflows [
 					}
 				}
 			} else if y == n.y+2 && start != nil {
-				label = startBorder(start.Workflow, !slices.Contains(e.startTargets(workflows), start.Workflow), nodeWidth)
+				label = startBorder(start.Workflow, start.Wait, !slices.Contains(e.startTargets(workflows), start.Workflow), nodeWidth)
 			} else if y == n.y+2 {
 				label = "╰" + strings.Repeat("─", nodeWidth-2) + "╯"
 			} else {

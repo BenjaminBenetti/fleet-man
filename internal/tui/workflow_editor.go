@@ -300,6 +300,13 @@ func (p *fleetPage) updateWorkflowEditor(m *model, msg tea.Msg) tea.Cmd {
 		return e.form("memory", typed("Memory limit in GB, 0 for none: while this workflow's runs use more, new runs and stages that need an instance wait", formatGB(e.draft.MemoryLimitGB)))
 	case "T":
 		return e.form("timeout", typed("Stage timeout (12h, 90m, 1h30m), 0 for the default of "+fleet.FormatTimeout(fleet.DefaultWorkflowStageTimeout)+": how long each stage may take before the run fails", stageTimeoutText(e.draft.StageTimeoutMinutes)))
+	case "R":
+		labels, _ := e.returnChoices()
+		hint := "Now the result is that of the stage that ends the run. A run returns only the names given here once there is one."
+		if len(e.draft.Returns) > 0 {
+			hint = "Returns now: " + e.returnsText()
+		}
+		return e.form("returns", workflowField{label: "Name in the result a run ends with", hint: hint}, choose("Its value", labels))
 	case "a":
 		return e.form("add", addField(agents), typed(newStageID, ""))
 	case "n":
@@ -337,8 +344,24 @@ func (p *fleetPage) updateWorkflowEditor(m *model, msg tea.Msg) tea.Cmd {
 					target.hint = "It starts " + stage.Start.Workflow + " now, which the fleet does not have."
 				}
 				return e.form("target", target)
+			case "W":
+				if d, _, ok := e.draft.DecisionAfter(e.selected); ok && stage.Start.Wait {
+					e.message = "Decision " + d + " reads how that run ended: remove it in fleet gui or with fleet workflow apply first"
+					return nil
+				}
+				stage.Start = &fleet.WorkflowStart{Workflow: stage.Start.Workflow, Wait: !stage.Start.Wait}
+				e.draft.Stages[e.selected] = stage
+				e.dirty = true
+				e.message = e.selected + " is done as soon as " + stage.Start.Workflow + " has started"
+				if stage.Start.Wait {
+					e.message = e.selected + " waits until " + stage.Start.Workflow + " has ended, and gets its result"
+				}
+				return nil
 			case "g", "D", "r", "f":
 				e.message = e.selected + " starts a workflow: it has no agent, and nothing decides on its result. m changes the workflow"
+				if stage.Start.Wait {
+					e.message = e.selected + " starts a workflow: it has no agent. Decide on its result in fleet gui or with fleet workflow apply"
+				}
 				return nil
 			case "b":
 				e.message = e.selected + " starts a workflow: it takes no feedback from a previous round"
@@ -487,6 +510,20 @@ func (e *workflowEditor) applyEdit(workflows []fleet.Workflow) error {
 		}
 		e.draft.StageTimeoutMinutes = minutes
 		return nil
+	case "returns":
+		_, refs := e.returnChoices()
+		if refs[v[1]] == "" {
+			if _, ok := e.draft.Returns[v[0]]; !ok {
+				return fmt.Errorf("a run returns no %q", v[0])
+			}
+			delete(e.draft.Returns, v[0])
+			return nil
+		}
+		if e.draft.Returns == nil {
+			e.draft.Returns = map[string]string{}
+		}
+		e.draft.Returns[v[0]] = refs[v[1]]
+		return nil
 	case "add", "notify", "start":
 		id = v[len(v)-1]
 		if _, dup := e.draft.Stages[id]; dup {
@@ -511,7 +548,7 @@ func (e *workflowEditor) applyEdit(workflows []fleet.Workflow) error {
 	case "message":
 		s.Notify = &fleet.WorkflowNotify{Message: v[0]}
 	case "target":
-		s.Start = &fleet.WorkflowStart{Workflow: v[0]}
+		s.Start = &fleet.WorkflowStart{Workflow: v[0], Wait: s.Start != nil && s.Start.Wait}
 	case "connect", "payload", "previous":
 		var ref, k string
 		switch e.op {

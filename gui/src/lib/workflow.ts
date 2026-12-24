@@ -68,7 +68,7 @@ export function parseStageTimeout(text: string): number | string {
 export const stageTimeoutText = (w: Workflow): string => (w.stageTimeoutMinutes > 0 ? formatMinutes(w.stageTimeoutMinutes) : "");
 
 export function emptyWorkflow(name = ""): Workflow {
-  return { name, entryStage: "", stages: {}, decisions: {}, instancePerStage: false, memoryLimitGb: 0, stageTimeoutMinutes: 0 };
+  return { name, entryStage: "", stages: {}, decisions: {}, instancePerStage: false, memoryLimitGb: 0, stageTimeoutMinutes: 0, returns: {} };
 }
 
 export function newStage(agent: string): WorkflowStage {
@@ -89,7 +89,7 @@ export function undecidable(stage: string, s: WorkflowStage | undefined): string
     case "notify":
       return `${stage} notifies you: its result is only what it said, so nothing decides on it`;
     case "start":
-      return `${stage} starts a workflow: its result is only which run it started, so nothing decides on it`;
+      return s!.start!.wait ? "" : `${stage} starts a workflow without waiting for it: its result is only which run it started, so nothing decides on it`;
   }
   return "";
 }
@@ -138,8 +138,12 @@ export const setMessage = (w: Workflow, id: string, message: string) => edit(w, 
 // ---- start stages ------------------------------------------------------------------
 
 /** A start stage starts another workflow of the fleet instead of running an
- * agent, and does not wait for it (internal/fleet/workflow_start.go). */
+ * agent, and may wait for it (internal/fleet/workflow_start.go). */
 export const isStart = (s: WorkflowStage | undefined): boolean => !!s?.start;
+/** It is done once the run it started has ended, and its result says how. */
+export const waits = (s: WorkflowStage | undefined): boolean => !!s?.start?.wait;
+/** How a run that a stage waited for may have ended: its result's `status`. */
+export const ENDINGS = ["succeeded", "needs_attention", "failed", "stopped"];
 
 export function suggestedStartId(w: Workflow): string {
   return unique("start", taken(w));
@@ -148,15 +152,40 @@ export function suggestedStartId(w: Workflow): string {
 /** Adds a start stage: `workflow` is the one it starts, "" until it is chosen. */
 export function addStart(w: Workflow, id: string, workflow = ""): Workflow {
   const next = addStage(w, id, "");
-  next.stages[id]!.start = { workflow };
+  next.stages[id]!.start = { workflow, wait: false };
   return next;
 }
 
 /** Sets which workflow a start stage starts. */
 export function setStartWorkflow(w: Workflow, id: string, name: string): Workflow {
   if (!isStart(stageOf(w, id))) throw new EditError(`${id} starts no workflow`);
-  return edit(w, (n) => void (n.stages[id]!.start = { workflow: name }));
+  return edit(w, (n) => void (n.stages[id]!.start!.workflow = name));
 }
+
+/** Sets whether a start stage waits for the run it starts. */
+export function setStartWait(w: Workflow, id: string, wait: boolean): Workflow {
+  if (!isStart(stageOf(w, id))) throw new EditError(`${id} starts no workflow`);
+  const by = decisionAfter(w, id);
+  if (!wait && by) throw new EditError(`${by} decides on how that run ended: remove it first`);
+  return edit(w, (n) => void (n.stages[id]!.start!.wait = wait));
+}
+
+// ---- what a run returns --------------------------------------------------------------
+
+/** Has a run's result hold `source`, a stage's result or the trigger payload,
+ * under a name. Without any, the result is that of the stage that ends the run. */
+export function addReturn(w: Workflow, source: string): Workflow {
+  const base = sourceStage(source).stage || "event";
+  return edit(w, (n) => void (n.returns[unique(base, (k) => Object.hasOwn(n.returns, k))] = source));
+}
+export function renameReturn(w: Workflow, from: string, to: string): Workflow {
+  const name = to.trim();
+  if (name === from) return w;
+  if (!name) throw new EditError("Enter a name");
+  if (Object.hasOwn(w.returns, name)) throw new EditError(`"${name}" is already returned`);
+  return edit(w, (n) => void (n.returns = Object.fromEntries(Object.entries(n.returns).map(([k, src]) => [k === from ? name : k, src]))));
+}
+export const removeReturn = (w: Workflow, name: string) => edit(w, (n) => void delete n.returns[name]);
 
 /** Names a workflow that is not saved yet; the stages that start it follow.
  * `last` is the name they had when the workflow's own could not be theirs: it
@@ -489,6 +518,7 @@ export function removeStage(w: Workflow, id: string): Workflow {
       if (dec.from === id) delete n.decisions[d];
       else for (const [v, c] of Object.entries(dec.cases)) if (c.to === id || c.returnTo === id) delete dec.cases[v];
     }
+    for (const [k, src] of Object.entries(n.returns)) if (src === stageRef(id)) delete n.returns[k];
     if (n.entryStage === id) n.entryStage = stageOrder(n)[0] ?? "";
   });
 }
@@ -514,6 +544,7 @@ export function renameStage(w: Workflow, from: string, to: string): Workflow {
         if (c.returnTo === from) c.returnTo = to;
       }
     }
+    for (const [k, src] of Object.entries(n.returns)) if (src === stageRef(from)) n.returns[k] = stageRef(to);
     if (n.entryStage === from) n.entryStage = to;
   });
 }
@@ -546,7 +577,7 @@ export function addDecision(w: Workflow, from: string): { workflow: Workflow; id
   if (Object.keys(w.stages[from]!.routes).length) throw new EditError(`${from} has routes of its own: convert them to a decision`);
   if (w.stages[from]!.back) throw new EditError(backDecides(from, w.stages[from]!.back!));
   const id = unique("next_step", taken(w));
-  return { workflow: edit(w, (n) => void (n.decisions[id] = { from, field: "next_step", cases: {} })), id };
+  return { workflow: edit(w, (n) => void (n.decisions[id] = { from, field: waits(n.stages[from]) ? "status" : "next_step", cases: {} })), id };
 }
 
 export function renameDecision(w: Workflow, from: string, to: string): Workflow {
@@ -715,7 +746,7 @@ export function normalize(w: Partial<Workflow>): Workflow {
           switchOn: s.switchOn ?? "",
           routes: Object.fromEntries(Object.entries(s.routes ?? {}).map(([v, r]) => [v, route(r)])),
           ...(s.notify ? { notify: { message: s.notify.message ?? "" } } : {}),
-          ...(s.start ? { start: { workflow: s.start.workflow ?? "" } } : {}),
+          ...(s.start ? { start: { workflow: s.start.workflow ?? "", wait: s.start.wait ?? false } } : {}),
           ...(s.back ? { back: { to: s.back.to ?? "", maxReturns: s.back.maxReturns ?? 0, onLimit: s.back.onLimit ?? "" } } : {}),
         },
       ]),
@@ -726,6 +757,7 @@ export function normalize(w: Partial<Workflow>): Workflow {
     instancePerStage: w.instancePerStage ?? false,
     memoryLimitGb: w.memoryLimitGb ?? 0,
     stageTimeoutMinutes: w.stageTimeoutMinutes ?? 0,
+    returns: w.returns ?? {},
   };
 }
 
@@ -739,7 +771,7 @@ interface RawStage {
   switch_on?: string;
   routes?: Record<string, { finish?: string; return_to?: string; max_returns?: number; on_limit?: string }>;
   notify?: { message?: string };
-  start?: { workflow?: string };
+  start?: { workflow?: string; wait?: boolean };
   back?: { to?: string; max_returns?: number; on_limit?: string };
 }
 
@@ -766,6 +798,8 @@ export interface Visit {
   session?: string;
   /** Unanswered questions in this visit. The text stays in its terminal. */
   questions?: { id: string; pane: string }[];
+  /** The run a start stage's visit waits for, or waited for. */
+  started_run?: string;
 }
 
 export interface Run {
@@ -780,7 +814,7 @@ export interface Run {
   finished?: string;
   round: number;
   trigger_payload?: unknown;
-  definition: { name: string; entry_stage: string; stages: Record<string, RawStage>; decisions?: Record<string, RawDecision>; instance_per_stage?: boolean; memory_limit_gb?: number; stage_timeout_minutes?: number };
+  definition: { name: string; entry_stage: string; stages: Record<string, RawStage>; decisions?: Record<string, RawDecision>; instance_per_stage?: boolean; memory_limit_gb?: number; stage_timeout_minutes?: number; returns?: Record<string, string> };
   current?: Record<string, number>;
   returns?: Record<string, number>;
   visits?: Visit[];
@@ -798,10 +832,20 @@ export interface Run {
   started_by?: { run_id: string; workflow: string; stage: string; round: number };
 }
 
-/** The run a start stage's visit started, once it has. */
-export function startedRun(v: Visit): { workflow: string; run_id: string } | undefined {
-  const o = v.output as { workflow?: string; run_id?: string } | null | undefined;
-  return o?.workflow && o.run_id ? { workflow: o.workflow, run_id: o.run_id } : undefined;
+/** The run a start stage's visit started, once it has; and how it ended, when
+ * the stage waited for that. */
+export interface StartedRun {
+  workflow: string;
+  run_id: string;
+  status?: string;
+  result?: unknown;
+  failure?: string;
+}
+export function startedRun(r: Run, v: Visit): StartedRun | undefined {
+  const o = v.output as Partial<StartedRun> | null | undefined;
+  if (o?.workflow && o.run_id) return { ...o, workflow: o.workflow, run_id: o.run_id };
+  const workflow = r.definition.stages[v.stage]?.start?.workflow;
+  return workflow && v.started_run ? { workflow, run_id: v.started_run } : undefined;
 }
 
 export interface RunNotification {
@@ -843,7 +887,7 @@ export function runWorkflow(r: Run): Workflow {
           agent: s.agent ?? "",
           prompt: s.prompt ?? "",
           notify: s.notify && { message: s.notify.message ?? "" },
-          start: s.start && { workflow: s.start.workflow ?? "" },
+          start: s.start && { workflow: s.start.workflow ?? "", wait: !!s.start.wait },
           back: s.back && { to: s.back.to ?? "", maxReturns: s.back.max_returns ?? 0, onLimit: s.back.on_limit ?? "" },
           inputs: s.inputs ?? {},
           returnInputs: s.return_inputs ?? {},
@@ -861,6 +905,7 @@ export function runWorkflow(r: Run): Workflow {
     instancePerStage: !!r.definition.instance_per_stage,
     memoryLimitGb: r.definition.memory_limit_gb ?? 0,
     stageTimeoutMinutes: r.definition.stage_timeout_minutes ?? 0,
+    returns: r.definition.returns ?? {},
   });
 }
 

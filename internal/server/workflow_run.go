@@ -81,6 +81,9 @@ type workflowVisit struct {
 	// from a replacement container cannot be attributed to this visit.
 	QuestionContainerID string             `json:"question_container_id,omitempty"`
 	Questions           []workflowQuestion `json:"questions,omitempty"`
+	// StartedRun is the run that a start stage's visit waits for or waited for.
+	// Released then means that run is over, or was never started.
+	StartedRun string `json:"started_run,omitempty"`
 }
 
 func workflowDir() string { return filepath.Join(state.FleetDir(), "automation", "workflows") }
@@ -537,6 +540,22 @@ func (r *workflowRun) skippedStages() []string {
 func (r *workflowRun) finish(outcome string, v *workflowVisit) {
 	r.end(outcome)
 	r.Result = v.Output
+	if len(r.Definition.Returns) == 0 {
+		return
+	}
+	returned := map[string]json.RawMessage{}
+	for k, ref := range r.Definition.Returns {
+		if value, ok := r.resolve(ref); ok {
+			returned[k] = value
+		}
+	}
+	b, err := json.Marshal(returned)
+	if err != nil {
+		// Every value is JSON that was read before.
+		flog.Warn("workflow result", "run", r.ID, "err", err)
+		return
+	}
+	r.Result = b
 }
 
 // end ends the run with outcome and cancels its unfinished visits. The
@@ -742,7 +761,9 @@ func (s *service) restoreWorkflows() {
 		needed := r.Status == "running"
 		for _, v := range r.Visits {
 			if v.Instance == "" {
-				// A notify or start stage's: it holds nothing.
+				// A notify or start stage's: it holds nothing, but the run it
+				// waited for may be left to stop.
+				needed = needed || r.awaits(v) && !v.Released
 				continue
 			}
 			inst := findInstance(st, r.Fleet, v.Instance)

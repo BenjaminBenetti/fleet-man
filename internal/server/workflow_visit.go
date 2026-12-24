@@ -80,6 +80,10 @@ func (s *service) advanceWorkflow(r *workflowRun) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	stopping, err := s.stopAwaitedRuns(r)
+	if err != nil {
+		return false, err
+	}
 	timeout := stageTimeout(st, r)
 	launched := map[string]bool{}
 	held := map[string]bool{}
@@ -196,7 +200,7 @@ func (s *service) advanceWorkflow(r *workflowRun) (bool, error) {
 			s.addWorkflowNotes(r.notes(said))
 		}
 	}
-	return r.Status != "running" && count == 0 && reaping == 0, retry
+	return r.Status != "running" && count == 0 && reaping == 0 && !stopping, retry
 }
 
 func (s *service) advanceVisit(r *workflowRun, obs *workflowObservation, inst *fleet.Instance, share visitShare) error {

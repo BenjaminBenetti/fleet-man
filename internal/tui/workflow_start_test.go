@@ -358,3 +358,70 @@ func TestWorkflowRunLinesShowStartedRuns(t *testing.T) {
 		})
 	}
 }
+
+// A start stage may wait for the run it starts, also when it starts another
+// workflow instead.
+func TestWorkflowStartStageWaitsInTheEditor(t *testing.T) {
+	d := startEditor(t)
+	d.e.draft.Stages["go"] = fleet.WorkflowStage{Start: &fleet.WorkflowStart{Workflow: "Implement"}, Inputs: map[string]string{"plan": "stages.write.output"}}
+	d.e.selected = "go"
+	d.shows("Does not wait for that run")
+	d.key("W")
+	if !d.e.draft.Stages["go"].Start.Wait || !d.e.dirty {
+		t.Fatalf("not waiting: %s", d.e.message)
+	}
+	d.shows("Waits until that run has ended", "⇄ Implement")
+	d.key("m")
+	d.pick("Review")
+	if s := d.e.draft.Stages["go"].Start; s.Workflow != "Review" || !s.Wait {
+		t.Fatalf("after another workflow %+v", s)
+	}
+	d.e.draft.Decisions = map[string]fleet.WorkflowDecision{"ended": {From: "go", Field: "status", Cases: map[string]fleet.WorkflowCase{"failed": {Finish: "failed"}}}}
+	d.key("W")
+	if !d.e.draft.Stages["go"].Start.Wait || !strings.Contains(d.e.message, "Decision ended") {
+		t.Fatalf("a decision reads it: %s", d.e.message)
+	}
+	d.e.draft.Decisions = nil
+	d.key("W")
+	if d.e.draft.Stages["go"].Start.Wait {
+		t.Fatal("still waiting")
+	}
+}
+
+func TestWorkflowReturnsInTheEditor(t *testing.T) {
+	d := startEditor(t)
+	d.shows("Returns: last stage")
+	d.key("R")
+	d.e.input.SetValue("draft")
+	d.enter()
+	d.pick("the result of write")
+	if got := d.e.draft.Returns; !reflect.DeepEqual(got, map[string]string{"draft": "stages.write.output"}) || !d.e.dirty {
+		t.Fatalf("returns %v: %s", got, d.e.message)
+	}
+	d.shows("Returns: 1")
+	d.key("R")
+	d.shows("draft ← write")
+	d.e.input.SetValue("draft")
+	d.enter()
+	d.pick(returnNothing)
+	if len(d.e.draft.Returns) != 0 {
+		t.Fatalf("returns %v", d.e.draft.Returns)
+	}
+}
+
+func TestWorkflowHistoryOfAWait(t *testing.T) {
+	text := func(visit string) string {
+		lines, problem := workflowRunLines([]byte(`{"status":"running","definition":{"stages":{"go":{"start":{"workflow":"ship","wait":true}}}},"visits":[` + visit + `]}`))
+		if problem != "" {
+			t.Fatal(problem)
+		}
+		return strings.Join(lines, "\n")
+	}
+	if got := text(`{"stage":"go","status":"running","started_run":"abc"}`); !strings.Contains(got, "run abc   waiting for it to end") {
+		t.Fatal(got)
+	}
+	got := text(`{"stage":"go","status":"succeeded","started_run":"abc","output":{"workflow":"ship","run_id":"abc","status":"failed","failure":"stage x","result":{"n":1}}}`)
+	if !strings.Contains(got, "run abc   failed") || !strings.Contains(got, `stage x {"n":1}`) {
+		t.Fatal(got)
+	}
+}
