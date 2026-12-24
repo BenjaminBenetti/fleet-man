@@ -53,6 +53,8 @@ export interface Prefs {
   docks: Record<string, unknown>;
   expanded: Record<string, boolean>;
   collapsedFleets: Record<string, boolean>;
+  /** Fleet names in Explorer order, by daemon endpoint. */
+  fleetOrder: Record<string, string[]>;
   automationMode: Record<string, boolean>;
   /** The first-run check was read. */
   welcomed: boolean;
@@ -99,6 +101,7 @@ export const DEFAULT_PREFS: Prefs = {
   docks: {},
   expanded: {},
   collapsedFleets: {},
+  fleetOrder: {},
   automationMode: {},
   welcomed: false,
   welcomePending: false,

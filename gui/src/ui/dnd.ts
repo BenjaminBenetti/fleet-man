@@ -48,6 +48,13 @@ export function zoneOf(e: DragEvent, el: HTMLElement): Zone {
   return d < 0.28 ? zone : "center";
 }
 
+/** Restores a saved order, keeping new items at the end in their original order. */
+export function inSavedOrder<T extends { name: string }>(items: T[], order: string[] | undefined): T[] {
+  if (!Array.isArray(order) || !order.length) return items;
+  const rank = new Map(order.map((name, i) => [name, i]));
+  return items.toSorted((a, b) => (rank.get(a.name) ?? order.length) - (rank.get(b.name) ?? order.length));
+}
+
 /** Where `name` goes when it is dropped on `target`: its place. */
 export function dropOn(names: string[], name: string, target: string): string[] {
   const to = names.indexOf(target);
