@@ -16,7 +16,7 @@ import { savedLayouts, useData, useFleets } from "../store/data";
 import { rowKey, rowsUp } from "../lib/selection";
 import { groupKey, select, setPrefs, ui, useActiveKey, usePref, useUI, type Selection } from "../store/ui";
 import { Badge, Button, cx, Dot, Empty, IconButton, Input, Spinner } from "../ui/basic";
-import { dragged, endDrag, hasFiles, startDrag } from "../ui/dnd";
+import { dragged, dropOn, endDrag, hasFiles, inSavedOrder, startDrag } from "../ui/dnd";
 import { openMenu } from "../ui/overlay";
 import { BackendIcon } from "../dialogs/instance";
 import { PrBadges } from "./pr";
@@ -39,10 +39,14 @@ export function toggleInstanceRow(r: Ref): void {
 }
 
 export function ExplorerPanel() {
-  const fleets = useFleets();
+  const all = useFleets();
   const runtime = useData((s) => s.runtime);
   const state = useData((s) => s.state);
   const conn = useData((s) => s.conn);
+  const endpoint = conn?.endpoint.key ?? "";
+  const order = usePref("fleetOrder")?.[endpoint];
+  const fleets = useMemo(() => inSavedOrder(all, order), [all, order]);
+  const drag = useFleetDrag(endpoint, fleets);
   const collapsed = usePref("collapsedFleets");
   const expanded = usePref("expanded");
   const auto = usePref("automationMode");
@@ -166,7 +170,7 @@ export function ExplorerPanel() {
       )}
       <div className="tree" role="tree">
         {visible.map((f) => (
-          <FleetRows key={f.name} fleet={f} open={!collapsed[f.name] || !!query} selection={selection} />
+          <FleetRows key={f.name} fleet={f} open={!collapsed[f.name] || !!query} selection={selection} drag={visible.length > 1 ? drag : undefined} />
         ))}
         {state && fleets.length === 0 && (
           <Empty icon={<Network size={22} />} title="No fleets yet" actions={<Button variant="primary" icon={<Plus size={15} />} onClick={() => newFleet()}>New fleet</Button>}>
@@ -197,19 +201,69 @@ function Totals() {
   );
 }
 
-function FleetRows({ fleet: f, open, selection }: { fleet: Fleet; open: boolean; selection: Selection | undefined }) {
+/** Drag a header onto a whole fleet. A filtered tree still orders the full list. */
+function useFleetDrag(endpoint: string, fleets: Fleet[]) {
+  const [over, setOver] = useState<{ name: string; side: "before" | "after" }>();
+  const list = `fleets:${endpoint}`;
+  const names = useMemo(() => fleets.map((f) => f.name), [fleets]);
+  const end = (e: DragEvent) => {
+    setOver(undefined);
+    endDrag();
+    // Scroll anchoring can leave the moved header outside the viewport.
+    if (e.dataTransfer.dropEffect === "move") e.currentTarget.scrollIntoView({ block: "nearest" });
+  };
+  const target = (name: string) => {
+    const source = (e: DragEvent) => {
+      const d = dragged(e);
+      if (d?.kind === "order" && d.list === list && d.name !== name && names.includes(d.name)) return d.name;
+    };
+    const hover = (e: DragEvent) => {
+      const from = source(e);
+      if (!from) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "move";
+      if (over?.name !== name) setOver({ name, side: names.indexOf(from) < names.indexOf(name) ? "after" : "before" });
+    };
+    return {
+      "data-drop": over?.name === name ? over.side : undefined,
+      onDragEnter: hover,
+      onDragOver: hover,
+      onDragLeave(e: DragEvent) {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver((prev) => prev?.name === name ? undefined : prev);
+      },
+      onDrop(e: DragEvent) {
+        const from = source(e);
+        if (!from) return;
+        e.preventDefault();
+        setOver(undefined);
+        setPrefs({ fleetOrder: { ...ui().prefs.fleetOrder, [endpoint]: dropOn(names, from, name) } });
+      },
+    };
+  };
+  return { list, target, end };
+}
+
+function FleetRows({ fleet: f, open, selection, drag }: {
+  fleet: Fleet;
+  open: boolean;
+  selection: Selection | undefined;
+  drag?: ReturnType<typeof useFleetDrag>;
+}) {
   const auto = usePref("automationMode")[f.name];
   const sel = selection?.kind === "fleet" && selection.fleet === f.name;
   // In its stead where its instances are not listed.
   const active = selection?.fleet === f.name && "instance" in selection && (!open || auto);
   const running = f.instances.filter(isRunning).length;
   return (
-    <div className="tree-fleet">
+    <div className="tree-fleet" {...drag?.target(f.name)}>
       <div
         data-row={`f:${f.name}`}
         role="treeitem"
         aria-expanded={open}
         className={cx("tree-row fleet-row", sel && "is-selected", active && "is-active")}
+        draggable={!!drag}
+        onDragStart={(e) => drag && startDrag(e, { kind: "order", list: drag.list, name: f.name }, f.name)}
+        onDragEnd={drag?.end}
         onClick={() => {
           select({ kind: "fleet", fleet: f.name });
           toggleFleet(f.name);
@@ -220,7 +274,7 @@ function FleetRows({ fleet: f, open, selection }: { fleet: Fleet; open: boolean;
         }}
       >
         <ChevronRight size={13} className={cx("chevron", open && "is-open")} />
-        <span className="truncate">{f.name}</span>
+        <span className="truncate" data-tip={drag && "Drag to reorder fleets"}>{f.name}</span>
         {!auto && <span className="faint fleet-count">{running ? `${running}/${f.instances.length}` : f.instances.length}</span>}
         <span className="spacer" />
         <span className="row-actions" onClick={(e) => e.stopPropagation()}>

@@ -262,10 +262,11 @@ can be open side by side, and sessions and their pane layouts are shared.
   browser*, or choose it from the **+** menu. The panel follows the active
   instance and opens in its workspace. Press Space to preview a file. Copy
   and paste or drag files between folders and your desktop file manager.
-- **Drag and drop.** Drag an instance or a session from the explorer to where it
-  should open, a pane to another place or session, an agent onto a workflow or a
-  trigger, and layouts, triggers and remotes into order. Drop files on a
-  terminal or an instance to copy them in.
+- **Drag and drop.** Drag a fleet name onto another fleet in Explorer to reorder
+  them. The GUI remembers the order for each daemon. Drag an instance or a
+  session to where it should open, a pane to another place or session, an agent
+  onto a workflow or a trigger, and layouts, triggers and remotes into order.
+  Drop files on a terminal or an instance to copy them in.
 - **Images for agents.** Paste a screenshot (`Ctrl+V` or `Ctrl+Shift+V`) or drop
   an image on a terminal, and the coding agent in it gets it as an attachment.
   Shells and editors keep their own `Ctrl+V`.
