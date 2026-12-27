@@ -1,29 +1,27 @@
-// Package admiralskill installs the "Fleet Admiral" Claude Code skill into the
-// user's personal skills directory (~/.claude/skills/fleet-admiral) on client
-// startup.
+// Package admiralskill installs the Fleet Admiral skill for Claude Code and
+// for Yap Man, when present, on client startup.
 //
-// Its SKILL.md teaches a coding agent to act as an orchestrator: spinning up
-// fleet instances and delegating work to the agents inside them via fleet's MCP
-// tools (registered in Claude Code by the companion package
-// internal/admiralmcp). Beside it, PLUGINS.md is the guide to writing panes for
-// the desktop GUI, which SKILL.md refers to: an agent reads it only when that is
-// what it is asked for. They are embedded into the fleet binary at build time
-// (//go:embed) so deployment is just the binary — there is no separate asset to
-// ship.
+// SKILL.md teaches agents to spin up instances and delegate work through the
+// MCP tools registered by internal/admiralmcp. It refers to PLUGINS.md, the
+// guide to writing panes for the desktop GUI. Both ship in the fleet binary.
 //
 // Installation is hash-gated to keep startup cheap: a .hash file alongside the
 // installed files records the sha256 of the content that was written. On each
-// startup we compare the embedded content's hash to that file and only rewrite
-// when they differ (a fresh install, or a fleet upgrade that changed the skill).
-// The common case — already installed, unchanged — costs one small file read.
+// startup we compare the embedded content's hash to that file and check for
+// missing files before deciding to rewrite.
 package admiralskill
 
 import (
 	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
+	"errors"
 	"os"
 	"path/filepath"
+	"sync"
+
+	"github.com/BenjaminBenetti/fleet-man/internal/atomicfile"
+	"github.com/BenjaminBenetti/fleet-man/internal/yapman"
 )
 
 // ===========================================
@@ -31,7 +29,7 @@ import (
 // ===========================================
 
 // skillName is both the skill's frontmatter name and its install directory
-// basename under ~/.claude/skills.
+// basename under each agent's skills directory.
 const skillName = "fleet-admiral"
 
 // skillFile is the canonical Claude Code skill manifest filename.
@@ -63,8 +61,8 @@ var pluginGuide []byte
 // Public API
 // ===========================================
 
-// EnsureInstalled writes the Fleet Admiral skill into ~/.claude/skills if it is
-// missing or out of date, and is a cheap no-op otherwise.
+// EnsureInstalled refreshes ~/.claude/skills and, when Yap Man is detected,
+// ~/yap/skills. A failure in one directory never prevents the other install.
 //
 // It is best-effort: any failure is returned, never propagated as a fatal
 // startup error — a skill-install hiccup must never stop `fleet` from running.
@@ -72,23 +70,41 @@ var pluginGuide []byte
 // does not log via the server-owned event log; it just returns the error and
 // lets the caller decide. The startup caller swallows it.
 func EnsureInstalled() error {
-	dir, err := skillDir()
+	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
 	}
 
-	var all []byte
-	for _, f := range Files() {
-		all = append(all, f.Content...)
+	err = install(filepath.Join(home, ".claude", "skills"), 0o755)
+	if dirs, ok := yapman.Detect(home); ok {
+		err = errors.Join(err, install(dirs.Skills, 0o750))
 	}
-	want := contentHash(all)
+	return err
+}
 
-	// Fast path: already installed with the exact content we'd write.
-	if got, err := os.ReadFile(filepath.Join(dir, hashFile)); err == nil && string(got) == want {
+// InstalledIn reports whether the current skill is installed under skills.
+// The marker can outlive a file removed between launches.
+func InstalledIn(skills string) bool {
+	dir := filepath.Join(skills, skillName)
+	if got, err := os.ReadFile(filepath.Join(dir, hashFile)); err != nil || string(got) != skillHash() {
+		return false
+	}
+	for _, f := range Files() {
+		info, err := os.Stat(filepath.Join(dir, f.Name))
+		if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func install(skills string, mode os.FileMode) error {
+	if InstalledIn(skills) {
 		return nil
 	}
 
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	dir := filepath.Join(skills, skillName)
+	if err := os.MkdirAll(dir, mode); err != nil {
 		return err
 	}
 
@@ -96,11 +112,11 @@ func EnsureInstalled() error {
 	// the hash is absent/stale and we simply rewrite next startup — the skill
 	// is never recorded as current until it is actually on disk.
 	for _, f := range Files() {
-		if err := os.WriteFile(filepath.Join(dir, f.Name), f.Content, 0o644); err != nil {
+		if err := atomicfile.Write(filepath.Join(dir, f.Name), f.Content, 0o644); err != nil {
 			return err
 		}
 	}
-	return os.WriteFile(filepath.Join(dir, hashFile), []byte(want), 0o644)
+	return atomicfile.Write(filepath.Join(dir, hashFile), []byte(skillHash()), 0o644)
 }
 
 // Name is the skill's name (its frontmatter name and directory basename).
@@ -133,18 +149,11 @@ func PluginGuide() []byte {
 // Internal helpers
 // ===========================================
 
-// skillDir is ~/.claude/skills/fleet-admiral, the personal-skills location
-// Claude Code loads on startup.
-func skillDir() (string, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
+// The embedded files are the same for every installation and status check.
+var skillHash = sync.OnceValue(func() string {
+	hash := sha256.New()
+	for _, f := range Files() {
+		hash.Write(f.Content)
 	}
-	return filepath.Join(home, ".claude", "skills", skillName), nil
-}
-
-// contentHash returns the hex sha256 of b, used as the .hash file contents.
-func contentHash(b []byte) string {
-	sum := sha256.Sum256(b)
-	return hex.EncodeToString(sum[:])
-}
+	return hex.EncodeToString(hash.Sum(nil))
+})

@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
+	"github.com/BenjaminBenetti/fleet-man/internal/admiralmcp"
 	"github.com/BenjaminBenetti/fleet-man/internal/flog"
 	"github.com/BenjaminBenetti/fleet-man/internal/state"
 	"github.com/charmbracelet/bubbles/spinner"
@@ -100,6 +101,28 @@ func TestSettingsSectionIncludesRemoteMcp(t *testing.T) {
 	}
 	if !strings.Contains(out, "Public MCP URL") {
 		t.Fatal("settings view missing the computed Public MCP URL row when enabled")
+	}
+}
+
+func TestSettingsYapManStatus(t *testing.T) {
+	sp := newSettingsPage()
+	m := &model{config: state.DefaultConfig(), toolStatus: allToolsFound(), spinner: spinner.New(), width: 120}
+	sp.cursor = settingsPositionOf(sp, m, settingsItemRemoteMcpCopyLocal)
+	msg := yapManStatusMsg{page: sp, status: admiralmcp.YapManStatus{State: "connected", Detail: "Fleet Admiral and local MCP"}}
+	if cmd := sp.Update(m, msg); cmd == nil {
+		t.Fatal("status will not refresh")
+	}
+	view := strings.Join(strings.Fields(ansi.Strip(sp.viewSettings(m))), " ")
+	if !strings.Contains(view, "Yap Man connected Fleet Admiral and local MCP") {
+		t.Error("missing Yap Man status in Fleet MCP settings")
+	}
+	sp.Update(m, tea.KeyMsg{Type: tea.KeyDown})
+	if sp.settingsCursorItem(m) != settingsItemRemoteMcpEnabled {
+		t.Error("read-only Yap Man status changed keyboard navigation")
+	}
+	other := newSettingsPage()
+	if cmd := other.Update(m, msg); cmd != nil || other.yapMan.State != "" {
+		t.Error("previous visit's status started a second refresh loop")
 	}
 }
 

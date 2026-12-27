@@ -1566,19 +1566,12 @@ func sortedFleetNames(fleets map[string]*fleet.Fleet) []string {
 
 // Run starts the TUI.
 func Run() error {
-	// Install (or refresh) the Fleet Admiral skill into ~/.claude/skills so the
-	// user's coding agent can orchestrate fleet. Best-effort and hash-gated:
-	// it's a cheap no-op once installed. The error is deliberately ignored — a
-	// skill-install hiccup must never block startup, and client code does not
-	// write the server-owned event log.
+	// Refresh Fleet Admiral for Claude Code and, when present, Yap Man.
+	// Both installs are best-effort and skip unchanged files.
 	_ = admiralskill.EnsureInstalled()
 
-	// Register the fleet MCP server in the user's Claude Code config
-	// (~/.claude.json) so an agent can actually CALL the tools that skill
-	// teaches. Backgrounded because on a cold start the endpoint files only
-	// appear once the auto-spawned daemon binds its MCP listener; the helper
-	// polls for them and gives up silently — same best-effort contract as the
-	// skill install, an MCP-install hiccup must never block (or slow) startup.
+	// On a cold start the endpoint files only appear once the auto-spawned
+	// daemon binds its MCP listener. Wait for them in the background.
 	go admiralmcp.EnsureInstalledEventually(30 * time.Second)
 
 	m := newModel()

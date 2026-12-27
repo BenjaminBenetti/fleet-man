@@ -16,7 +16,7 @@ import { audioNote, micChoices, micLabel, micStatusText, outputChoices, outputLa
 import { isRemote, useData, useFleets } from "../store/data";
 import { attempt, notify, setPrefs, usePref } from "../store/ui";
 import { allThemes, findTheme, useCurrentThemeId } from "../theme/current";
-import { Button, Callout, CommitInput, cx, IconButton, Segmented, Select, Spinner } from "../ui/basic";
+import { Badge, Button, Callout, CommitInput, cx, IconButton, Segmented, Select, Spinner } from "../ui/basic";
 import { Loading } from "../ui/overlay";
 import { ArmadaList } from "./armada";
 import { Section, SettingRow, SwitchRow } from "./fleet";
@@ -431,6 +431,33 @@ function StatusLines() {
 
 const copied = (what: string, text: string) => void copyText(text).then(() => notify("success", `${what} copied to clipboard`));
 
+function YapManRow() {
+  type Status = { state: string; detail: string };
+  const [status, setStatus] = useState<Status>();
+  useEffect(() => {
+    // The installer can still be waiting for the local daemon at startup.
+    let stopped = false;
+    let timer: number;
+    async function check() {
+      const next = await bridge().call<Status>("mcp.yapManStatus").catch(() => ({ state: "unavailable", detail: "Could not check Yap Man on this machine" }));
+      if (stopped) return;
+      setStatus(next);
+      timer = window.setTimeout(check, 5000);
+    }
+    void check();
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+    };
+  }, []);
+  const state = status?.state ?? "checking…";
+  return (
+    <SettingRow label="Yap Man" hint={status?.detail}>
+      <Badge tone={state === "connected" ? "success" : state === "not connected" ? "warning" : "neutral"}>{state}</Badge>
+    </SettingRow>
+  );
+}
+
 function Remote() {
   const r = useData((s) => s.config?.remoteMcp);
   const st = useData((s) => s.remoteMcp);
@@ -456,6 +483,7 @@ function Remote() {
     <NeedsConfig>
       <Section id="mcp" title="Fleet MCP" hint="Drive fleet from coding agents">
         <SettingRow label="Local MCP config" hint="mcp.json for the loopback server"><Button size="sm" icon={<Copy size={13} />} onClick={() => copyConfig(false)}>Copy</Button></SettingRow>
+        <YapManRow />
         {r?.enabled && (
           <SettingRow label="Remote MCP config" hint={st?.publicUrl ? "mcp.json with the public URL" : "connect to the gateway first to get a public URL"}>
             <Button size="sm" icon={<Copy size={13} />} onClick={() => (st?.publicUrl ? copyConfig(true) : notify("warning", "No public URL yet — connect to the gateway first"))}>Copy</Button>

@@ -37,6 +37,8 @@
 .setting-control > .field-error, .setting-control > p { width: 100%; }
 .setting-control .toggle { align-self: flex-end; }
 .setting-control .segmented { flex-wrap: wrap; justify-content: flex-end; }
+/* The MCP rows only need room for a badge or a Copy button. */
+#mcp .setting-control { flex: none; }
 .setting.is-wide { flex-direction: column; align-items: stretch; gap: 8px; }
 .setting.is-wide .setting-control { flex: none; align-items: stretch; text-align: left; }
 .setting.is-wide .setting-control > .row { justify-content: flex-start; }

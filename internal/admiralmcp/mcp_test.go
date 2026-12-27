@@ -18,9 +18,11 @@ func withHome(t *testing.T) string {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
+	t.Setenv("XDG_DATA_HOME", "")
 	// Endpoint selection must look local regardless of the developer's shell.
 	t.Setenv("FLEET_GATEWAY", "")
 	t.Setenv("FLEET_SERVER", "")
+	t.Setenv("FLEET_SSH", "")
 	return home
 }
 
@@ -160,6 +162,9 @@ func TestEnsureInstalledCreatesConfig(t *testing.T) {
 	}
 	if info.Mode().Perm() != 0o600 {
 		t.Errorf("new config mode = %v, want 0600", info.Mode().Perm())
+	}
+	if _, err := os.Stat(filepath.Join(home, "yap")); !errors.Is(err, os.ErrNotExist) {
+		t.Error("created ~/yap without Yap Man")
 	}
 }
 
@@ -405,6 +410,9 @@ func TestEnsureInstalledEventuallySkipsRemote(t *testing.T) {
 // the endpoint files appearing mid-wait still get installed.
 func TestEnsureInstalledEventuallyWaitsForEndpoint(t *testing.T) {
 	home := withHome(t)
+	if err := os.MkdirAll(filepath.Join(home, "yap", "skills"), 0o750); err != nil {
+		t.Fatal(err)
+	}
 
 	// Publish the endpoint files mid-wait, without t.Fatalf (which must not be
 	// called from a non-test goroutine); a failed write just times the test out.
@@ -420,4 +428,7 @@ func TestEnsureInstalledEventuallyWaitsForEndpoint(t *testing.T) {
 		t.Fatalf("EnsureInstalledEventually() = %v, want nil", err)
 	}
 	fleetEntry(t, readConfigTree(t, home))
+	if _, err := os.Stat(filepath.Join(home, "yap", "mcp", "fleet.json")); err != nil {
+		t.Fatalf("cold start missed Yap Man: %v", err)
+	}
 }
