@@ -1,22 +1,16 @@
 // Package admiralmcp registers the local fleet MCP server in the user's
-// Claude Code configuration (~/.claude.json) on client startup. It is the
-// companion to internal/admiralskill: the skill teaches an agent HOW to drive
-// fleet's MCP tools, this package makes those tools reachable by installing
-// the user-scope server entry Claude Code reads at session start.
+// Claude Code configuration (~/.claude.json) and, when detected, Yap Man
+// (~/yap/mcp/fleet.json) on client startup. The companion package
+// internal/admiralskill teaches agents how to use these tools.
 //
-// The entry is merged, never overwritten wholesale: ~/.claude.json is Claude
-// Code's primary state file, so the whole document is decoded, only
-// mcpServers.fleet is replaced, and the rest is re-encoded untouched (numbers
-// kept verbatim via json.Number so a float64 round-trip can't corrupt large
-// integers). A file that fails to parse is left alone — never write over a
-// config we couldn't read. Writes are atomic (temp file + rename next to the
-// symlink-resolved target) so a crash can't leave a truncated config behind,
-// and the rename is guarded by an optimistic recheck: if another writer (a
-// live Claude Code session, `claude mcp add`) changed the file since it was
-// read, the merge is redone from the fresh content instead of clobbering it.
-// Claude Code honors no locking protocol, so the residual read-to-rename race
-// cannot be closed entirely — but a lost update self-heals on the next
-// startup re-sync.
+// Only mcpServers.fleet is replaced. Keeping the other values as raw JSON
+// preserves large integers in Claude Code's state file and order-sensitive
+// tool permissions in Pi. A file that fails to parse is left alone.
+//
+// Writes are atomic. Just before renaming the temporary file over the
+// symlink-resolved target, check whether another writer changed the file
+// and redo the merge if so. Claude Code honors no locking protocol, so
+// the residual read-to-rename race cannot be closed entirely.
 //
 // Like the skill install this is idempotent and cheap: when the existing
 // entry already matches the live endpoint nothing is written. The endpoint
@@ -31,7 +25,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -41,6 +34,7 @@ import (
 
 	"github.com/BenjaminBenetti/fleet-man/internal/fleetclient"
 	"github.com/BenjaminBenetti/fleet-man/internal/fleetpaths"
+	"github.com/BenjaminBenetti/fleet-man/internal/yapman"
 )
 
 // ===========================================
@@ -58,8 +52,7 @@ const serverKey = "fleet"
 // servers, under its top-level "mcpServers" key.
 const configFile = ".claude.json"
 
-// mcpServersKey is the top-level ~/.claude.json key holding user-scope MCP
-// servers.
+// mcpServersKey is the top-level key both clients use for MCP servers.
 const mcpServersKey = "mcpServers"
 
 // retryInterval paces EnsureInstalledEventually's polling for the daemon's
@@ -88,19 +81,20 @@ const mergeRetryDelay = 50 * time.Millisecond
 // unlike every other error this package returns.
 var ErrNotReady = errors.New("fleet MCP endpoint not published yet")
 
-// errConcurrentChange reports that ~/.claude.json changed between read and
+// errConcurrentChange reports that the config changed between read and
 // rename; the merge must be redone from the fresh content.
-var errConcurrentChange = errors.New("claude config changed during merge")
+var errConcurrentChange = errors.New("MCP config changed during merge")
 
 // ===========================================
 // Public API
 // ===========================================
 
-// EnsureInstalled merges the live local MCP endpoint into ~/.claude.json as
-// the user-scope server "fleet", and is a no-op when the entry is already
-// current. It returns ErrNotReady while the daemon hasn't published its
-// endpoint files.
+// EnsureInstalled registers the local endpoint with each client independently.
+// It returns ErrNotReady while the daemon hasn't published its endpoint files.
 func EnsureInstalled() error {
+	if fleetclient.IsRemote() {
+		return nil
+	}
 	url, token, err := localMCPEndpoint()
 	if err != nil {
 		return err
@@ -110,8 +104,24 @@ func EnsureInstalled() error {
 	if err != nil {
 		return err
 	}
-	path := filepath.Join(home, configFile)
+	err = ensureEntry(filepath.Join(home, configFile), func(c *config) (map[string]any, error) {
+		want := serverEntry(url, token)
+		if c.private() && reflect.DeepEqual(c.fleetEntry(), want) {
+			return nil, nil
+		}
+		return want, nil
+	})
+	if dirs, ok := yapman.Detect(home); ok {
+		err = errors.Join(err, ensureYapMan(dirs.MCP, url, token))
+	}
+	return err
+}
 
+// An update returns the desired fleet entry, or nil if no write is needed.
+// Recompute it from the latest config on each merge attempt.
+type updateEntry func(*config) (map[string]any, error)
+
+func ensureEntry(path string, update updateEntry) error {
 	// ~/.claude.json may be a symlink (fleet's own Claude-config mount in
 	// instances, dotfile managers). Operate on the real target so the
 	// temp+rename write replaces the file behind the link instead of severing
@@ -124,7 +134,7 @@ func EnsureInstalled() error {
 	}
 
 	for attempt := 1; ; attempt++ {
-		err := mergeEntry(path, url, token)
+		err := mergeEntry(path, update)
 		if !errors.Is(err, errConcurrentChange) || attempt == mergeAttempts {
 			return err
 		}
@@ -138,14 +148,11 @@ func EnsureInstalled() error {
 // cold-start race: launching the TUI auto-spawns the daemon, and the endpoint
 // files only appear once the daemon's MCP listener binds.
 //
-// When the client is pointed at a remote daemon (FLEET_GATEWAY/FLEET_SERVER)
+// When the client is pointed at a remote daemon (gateway, SSH or TCP)
 // it does nothing: the local discovery files — if they exist at all —
 // describe a daemon the user isn't talking to. The remote MCP URL is surfaced
 // on the TUI settings page for manual configuration instead.
 func EnsureInstalledEventually(wait time.Duration) error {
-	if fleetclient.IsRemote() {
-		return nil
-	}
 	deadline := time.Now().Add(wait)
 	for {
 		err := EnsureInstalled()
@@ -225,102 +232,101 @@ func serverEntry(url, token string) map[string]any {
 // resolved) config path. It returns errConcurrentChange when the file changed
 // underneath the merge, and nil without writing when the entry is already
 // current.
-func mergeEntry(path, url, token string) error {
-	root, snapshot, mode, err := readClaudeConfig(path)
+func mergeEntry(path string, update updateEntry) error {
+	c, err := readConfig(path)
 	if err != nil {
 		return err
 	}
-
-	servers, ok := root[mcpServersKey].(map[string]any)
-	if !ok {
-		if existing, present := root[mcpServersKey]; present && existing != nil {
-			// A non-object mcpServers means the file is malformed; leave it
-			// for the user rather than guess at a repair.
-			return fmt.Errorf("%s: %q is not an object", path, mcpServersKey)
-		}
-		servers = map[string]any{}
+	entry, err := update(c)
+	if err != nil || entry == nil {
+		return err
 	}
-
-	want := serverEntry(url, token)
-	if reflect.DeepEqual(servers[serverKey], want) {
-		return nil
+	c.servers[serverKey], err = json.Marshal(entry)
+	if err != nil {
+		return err
 	}
-	servers[serverKey] = want
-	root[mcpServersKey] = servers
-
-	return writeClaudeConfig(path, root, mode, snapshot)
+	c.root[mcpServersKey], err = json.Marshal(c.servers)
+	if err != nil {
+		return err
+	}
+	return c.write(path)
 }
 
 // ===========================================
 // Config file I/O
 // ===========================================
 
-// readClaudeConfig decodes the config into a generic tree, also returning the
-// raw bytes it parsed (nil when the file doesn't exist — the snapshot for the
-// pre-rename concurrency check) and the file mode to use on rewrite. The mode
-// preserves the existing file's owner bits but always strips group/other: the
-// rewritten document embeds the MCP bearer token, and that token — not the
-// loopback port — is the MCP access boundary, so it must never be readable by
-// other users (0600 for a fresh file, matching the daemon's token files).
-// Numbers decode as json.Number so re-encoding reproduces them exactly
-// (Claude Code stores large integer timestamps a float64 round-trip would
-// mangle). A file that exists but doesn't parse as a single JSON document is
-// an error: the caller must not write over a config we couldn't read.
-func readClaudeConfig(path string) (root map[string]any, snapshot []byte, mode os.FileMode, err error) {
-	data, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return map[string]any{}, nil, 0o600, nil
-	}
-	if err != nil {
-		return nil, nil, 0, err
-	}
-
-	mode = 0o600
-	if info, statErr := os.Stat(path); statErr == nil {
-		mode = info.Mode().Perm() &^ 0o077
-	}
-
-	if len(bytes.TrimSpace(data)) == 0 {
-		return map[string]any{}, data, mode, nil
-	}
-
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.UseNumber()
-	root = map[string]any{}
-	if err := dec.Decode(&root); err != nil {
-		return nil, nil, 0, fmt.Errorf("parse %s: %w", path, err)
-	}
-	// A JSON `null` document decodes into a nil map WITHOUT an error; treat
-	// it like a blank file so the merge can't panic assigning into nil.
-	if root == nil {
-		root = map[string]any{}
-	}
-	// Anything after the first document (a second object, stray text) means
-	// this is not the single-JSON-object file we know how to merge into.
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return nil, nil, 0, fmt.Errorf("parse %s: trailing data after JSON document", path)
-	}
-	return root, data, mode, nil
+// Keep values outside the entry we're replacing as raw JSON. Decoding them
+// into Go maps would sort the keys in Pi's first-match toolExposure rules.
+type config struct {
+	root, servers map[string]json.RawMessage
+	snapshot      []byte
+	mode          os.FileMode
 }
 
-// writeClaudeConfig atomically replaces path with the re-encoded tree: encode
-// to a buffer, write a temp file in the same directory, then rename over the
-// original. Claude Code re-reads this file at session start; the rename
-// guarantees it can never observe a half-written document. Immediately before
-// the rename the current content is compared against the snapshot the merge
-// was computed from — a mismatch means another writer got in, and renaming
-// would silently revert their change, so errConcurrentChange asks the caller
-// to redo the merge on the fresh content instead.
-func writeClaudeConfig(path string, root map[string]any, mode os.FileMode, snapshot []byte) error {
+func (c *config) private() bool { return c.mode&0o077 == 0 }
+
+// A missing or non-object entry never matches a live HTTP endpoint.
+func (c *config) fleetEntry() map[string]any {
+	var entry map[string]any
+	_ = json.Unmarshal(c.servers[serverKey], &entry)
+	return entry
+}
+
+// Missing, blank and null values all represent an empty configuration.
+func decodeObject(raw []byte) (map[string]json.RawMessage, error) {
+	var obj map[string]json.RawMessage
+	if len(bytes.TrimSpace(raw)) != 0 {
+		if err := json.Unmarshal(raw, &obj); err != nil {
+			return nil, err
+		}
+	}
+	if obj == nil {
+		obj = make(map[string]json.RawMessage)
+	}
+	return obj, nil
+}
+
+// readConfig keeps the original bytes for the pre-rename check. Reject
+// malformed documents and non-object server lists to avoid overwriting data.
+func readConfig(path string) (*config, error) {
+	c := &config{mode: 0o600}
+	info, err := os.Stat(path)
+	if err == nil {
+		if !info.Mode().IsRegular() {
+			return nil, fmt.Errorf("%s is not a regular file", path)
+		}
+		c.mode = info.Mode().Perm()
+		c.snapshot, err = os.ReadFile(path)
+		if err != nil {
+			return nil, err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	c.root, err = decodeObject(c.snapshot)
+	if err != nil {
+		return nil, fmt.Errorf("parse %s: %w", path, err)
+	}
+	c.servers, err = decodeObject(c.root[mcpServersKey])
+	if err != nil {
+		return nil, fmt.Errorf("%s: %q is not an object", path, mcpServersKey)
+	}
+	return c, nil
+}
+
+// write atomically replaces path with the merged document. If the original
+// has changed, ask the caller to merge against the fresh content.
+func (c *config) write(path string) error {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
 	enc.SetIndent("", "  ")
-	if err := enc.Encode(root); err != nil {
+	if err := enc.Encode(c.root); err != nil {
 		return err
 	}
 
-	tmp, err := os.CreateTemp(filepath.Dir(path), configFile+".fleet-*")
+	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".fleet-*")
 	if err != nil {
 		return err
 	}
@@ -328,7 +334,8 @@ func writeClaudeConfig(path string, root map[string]any, mode os.FileMode, snaps
 	// Best-effort cleanup on any failure below; a no-op after the rename.
 	defer os.Remove(tmpPath)
 
-	if err := tmp.Chmod(mode); err != nil {
+	// The file carries a bearer token. Retain only the owner's permission bits.
+	if err := tmp.Chmod(c.mode &^ 0o077); err != nil {
 		tmp.Close()
 		return err
 	}
@@ -346,7 +353,7 @@ func writeClaudeConfig(path string, root map[string]any, mode os.FileMode, snaps
 	} else if err != nil {
 		return err
 	}
-	if !bytes.Equal(cur, snapshot) {
+	if !bytes.Equal(cur, c.snapshot) {
 		return errConcurrentChange
 	}
 	return os.Rename(tmpPath, path)

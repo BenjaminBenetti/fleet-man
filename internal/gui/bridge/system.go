@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
+	"github.com/BenjaminBenetti/fleet-man/internal/admiralmcp"
 	"github.com/BenjaminBenetti/fleet-man/internal/agent"
 	"github.com/BenjaminBenetti/fleet-man/internal/configutil"
 	"github.com/BenjaminBenetti/fleet-man/internal/deps"
@@ -507,6 +508,9 @@ func (b *Bridge) registerSystem() {
 			return nil, errors.New("No bearer token found (set FLEET_TOKEN or ~/.fleet/mcp.token)") //nolint:staticcheck // shown as is
 		}
 		return map[string]string{"token": token}, nil
+	})
+	b.on("mcp.yapManStatus", func(*Call, json.RawMessage) (any, error) {
+		return admiralmcp.CheckYapMan(), nil
 	})
 	b.on("mcp.config", func(_ *Call, raw json.RawMessage) (any, error) {
 		var p struct {

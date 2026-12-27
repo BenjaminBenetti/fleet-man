@@ -18,6 +18,8 @@ import (
 	"time"
 
 	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
+	"github.com/BenjaminBenetti/fleet-man/internal/admiralmcp"
+	"github.com/BenjaminBenetti/fleet-man/internal/admiralskill"
 	"github.com/BenjaminBenetti/fleet-man/internal/fleetclient"
 	"github.com/BenjaminBenetti/fleet-man/internal/version"
 	"github.com/gorilla/websocket"
@@ -342,6 +344,43 @@ func TestTokenGuardsTheBridge(t *testing.T) {
 			t.Errorf("focus with token %q: %s", token, resp.Status)
 		}
 	}
+}
+
+func TestYapManStatus(t *testing.T) {
+	startDaemon(t)
+	t.Setenv("XDG_DATA_HOME", "")
+	b, url := startBridge(t)
+	c := dial(t, b, url)
+	const token = "private-test-token"
+	check := func(want string) {
+		t.Helper()
+		body, werr := c.call("mcp.yapManStatus", nil)
+		var st admiralmcp.YapManStatus
+		if werr != nil || json.Unmarshal(body, &st) != nil || st.State != want {
+			t.Errorf("status = %q (%v), want %q", st.State, werr, want)
+		}
+		if strings.Contains(string(body), token) {
+			t.Fatal("status exposed the MCP token")
+		}
+	}
+	check("not detected")
+	home := os.Getenv("HOME")
+	if err := os.MkdirAll(filepath.Join(home, "yap", "mcp"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	for name, value := range map[string]string{"mcp.port": "6012", "mcp.token": token} {
+		if err := os.WriteFile(filepath.Join(home, ".fleet", name), []byte(value), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := admiralskill.EnsureInstalled(); err != nil {
+		t.Fatal(err)
+	}
+	check("not connected")
+	if err := admiralmcp.EnsureInstalled(); err != nil {
+		t.Fatal(err)
+	}
+	check("connected")
 }
 
 func TestFocus(t *testing.T) {

@@ -1,10 +1,15 @@
 package admiralskill
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // withHome points HOME (and USERPROFILE on Windows) at a temp dir so
@@ -15,6 +20,7 @@ func withHome(t *testing.T) string {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
+	t.Setenv("XDG_DATA_HOME", "")
 	return home
 }
 
@@ -43,6 +49,68 @@ func TestEnsureInstalledWritesSkillAndHash(t *testing.T) {
 	}
 	if string(hash) != installedHash() {
 		t.Errorf("hash file = %q, want %q", hash, installedHash())
+	}
+	if _, err := os.Stat(filepath.Join(home, "yap")); !errors.Is(err, os.ErrNotExist) {
+		t.Error("created ~/yap without Yap Man")
+	}
+}
+
+func TestEnsureInstalledYapMan(t *testing.T) {
+	home := withHome(t)
+	if err := os.MkdirAll(filepath.Join(home, ".local", "share", "yap-man", "agent"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	skills := filepath.Join(home, "yap", "skills")
+	dir := filepath.Join(skills, Name)
+	if err := EnsureInstalled(); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range Files() {
+		got, err := os.ReadFile(filepath.Join(dir, f.Name))
+		if err != nil || !bytes.Equal(got, f.Content) {
+			t.Fatalf("installed %s differs from the embedded copy, error %v", f.Name, err)
+		}
+	}
+	marker := filepath.Join(dir, hashFile)
+	if got, err := os.ReadFile(marker); err != nil || string(got) != installedHash() {
+		t.Fatalf("Yap Man skill hash = %q, %v", got, err)
+	}
+
+	manifest := filepath.Join(dir, skillFile)
+	old := time.Unix(12345, 0)
+	if err := os.Chtimes(manifest, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := EnsureInstalled(); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(manifest); err != nil || !info.ModTime().Equal(old) {
+		t.Error("rewrote the unchanged Yap Man skill")
+	}
+	if err := os.Remove(manifest); err != nil {
+		t.Fatal(err)
+	}
+	if InstalledIn(skills) {
+		t.Fatal("missing SKILL.md treated as installed")
+	}
+	if err := EnsureInstalled(); err != nil || !InstalledIn(skills) {
+		t.Fatalf("did not restore missing SKILL.md: %v", err)
+	}
+}
+
+func TestYapManSkillIndependentOfClaude(t *testing.T) {
+	home := withHome(t)
+	if err := os.MkdirAll(filepath.Join(home, "yap", "mcp"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".claude"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := EnsureInstalled(); err == nil {
+		t.Error("expected the Claude install to fail")
+	}
+	if !InstalledIn(filepath.Join(home, "yap", "skills")) {
+		t.Error("Claude error prevented Yap Man skill install")
 	}
 }
 
@@ -114,13 +182,13 @@ func installedHash() string {
 	for _, f := range Files() {
 		all = append(all, f.Content...)
 	}
-	return contentHash(all)
+	sum := sha256.Sum256(all)
+	return hex.EncodeToString(sum[:])
 }
 
 // The guide to GUI plugins is installed beside SKILL.md, which names it.
 func TestEnsureInstalledWritesPluginGuide(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
+	home := withHome(t)
 	if err := EnsureInstalled(); err != nil {
 		t.Fatal(err)
 	}

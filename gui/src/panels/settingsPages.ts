@@ -14,7 +14,7 @@ export const PAGES = [
   ["status", "Agent status lines", Bot, "claude codex mod"],
   ["plugins", "Plugins", Puzzle, "pane panel create custom extension agent"],
   ["registries", "Plugin Registries", Library, "plugin registry git repository catalog install update source team"],
-  ["remote", "Remote access", Network, "mcp gateway webhook registry token ssh grpc"],
+  ["remote", "Remote access", Network, "mcp gateway webhook registry token ssh grpc yap man fleet admiral"],
   ["armada", "Armada", Anchor, "remote fleets"],
   ["tools", "Tools", Wrench, "docker devcontainer gh coder"],
   ["daemon", "Daemon", Boxes, "logs restart fleetd"],

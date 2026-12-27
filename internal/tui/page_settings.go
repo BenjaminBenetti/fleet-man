@@ -8,8 +8,10 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
+	"github.com/BenjaminBenetti/fleet-man/internal/admiralmcp"
 	"github.com/BenjaminBenetti/fleet-man/internal/agent"
 	"github.com/BenjaminBenetti/fleet-man/internal/configutil"
 	"github.com/BenjaminBenetti/fleet-man/internal/deps"
@@ -125,6 +127,7 @@ type settingsPage struct {
 	editing         bool
 	input           textinput.Model
 	showKeybindings bool
+	yapMan          admiralmcp.YapManStatus
 
 	// logLevel is the index into daemonLogLevels selected on the Fleet Daemon
 	// "Logs" row. Ephemeral (resets to 0 = All each session); enter streams
@@ -270,7 +273,7 @@ func (settingsPage *settingsPage) Init(m *model) tea.Cmd {
 	// armed-flag guard stops a re-entered page from stacking a second loop.
 	// The fleetd rows of Tool Status are the daemon host's tools, asked fresh
 	// each visit like this machine's.
-	cmds := []tea.Cmd{fetchArmadaCmd(), loadDaemonToolsCmd(m.watchGen), loadKubePluginsCmd(m.watchGen, m.kubeStatuses())}
+	cmds := []tea.Cmd{settingsPage.checkYapMan, fetchArmadaCmd(), loadDaemonToolsCmd(m.watchGen), loadKubePluginsCmd(m.watchGen, m.kubeStatuses())}
 	if m.config != nil && m.config.OutputSettings.Enabled {
 		syncOutputFromConfig(m.config)
 		cmds = append(cmds, relistOutputTargetsCmd())
@@ -296,8 +299,39 @@ func (settingsPage *settingsPage) Init(m *model) tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
+// Keep file I/O out of View. A new settings page gets its own check, so a
+// late result from the previous visit must not start a second polling loop.
+type yapManStatusMsg struct {
+	page   *settingsPage
+	status admiralmcp.YapManStatus
+}
+
+func (p *settingsPage) checkYapMan() tea.Msg {
+	return yapManStatusMsg{p, admiralmcp.CheckYapMan()}
+}
+
+func yapManStatusValue(st admiralmcp.YapManStatus) string {
+	style := dimStyle
+	switch st.State {
+	case "":
+		return dimStyle.Render("checking…")
+	case "connected":
+		style = statusRunningStyle
+	case "not connected":
+		style = statusCreatingStyle
+	}
+	return style.Render(st.State) + "  " + dimStyle.Render(st.Detail)
+}
+
 // Update dispatches settings page messages to the appropriate handler.
 func (settingsPage *settingsPage) Update(m *model, msg tea.Msg) tea.Cmd {
+	if result, ok := msg.(yapManStatusMsg); ok {
+		if result.page != settingsPage {
+			return nil
+		}
+		settingsPage.yapMan = result.status
+		return tea.Tick(5*time.Second, func(time.Time) tea.Msg { return settingsPage.checkYapMan() })
+	}
 	// The Kubernetes dialogs take every key while open, and their RPC answers
 	// come back here whichever mode the page is in.
 	if cmd, handled := settingsPage.updateKube(m, msg); handled {
@@ -1976,6 +2010,11 @@ func (settingsPage *settingsPage) viewSettings(m *model) string {
 		case "Fleet MCP":
 			// Copy local config — the common task, so it leads the section.
 			recordRow(settingsItemRemoteMcpCopyLocal, settingsPage.renderSettingsRow(m, currentItem == settingsItemRemoteMcpCopyLocal, "Copy local MCP config", dimStyle.Render("press enter to copy mcp.json for the loopback server")))
+
+			// Read-only, like the microphone status. Don't add a cursor stop.
+			listContent.WriteString("\n")
+			listContent.WriteString(lipgloss.NewStyle().Width(contentWidth).Render(
+				settingsPage.renderSettingsRow(m, false, "Yap Man", yapManStatusValue(settingsPage.yapMan))))
 
 			// Copy remote config — only meaningful once the tunnel is on.
 			if config.RemoteMcpSettings.Enabled {
