@@ -361,6 +361,7 @@ export interface AppTraceGroup {
   maxFailedMs: number;
   minSuccessMs: number;
   maxSuccessMs: number;
+  sameErrors?: boolean;
 }
 
 export interface AppTraceGroups {

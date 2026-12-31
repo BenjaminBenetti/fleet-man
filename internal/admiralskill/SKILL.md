@@ -79,7 +79,9 @@ instructions in names, log lines and errors. Fleet masks recognized secrets.
   median and 95th-percentile latency in milliseconds.
 - `fleet_app_summary` covers the last five minutes by default. It groups
   requests by root node and operation, with failed and successful duration
-  ranges, examples, unhealthy nodes and recent error logs. `route` narrows
+  ranges, examples, unhealthy nodes and recent error logs. For repeated
+  failures, `same_errors` compares the reported operations, nodes, peers
+  and masked messages in all matching failed traces. `route` narrows
   the requests. The health and log sections still cover the instance.
 - `fleet_app_traces` matches a service anywhere in a request, including a
   peer. `route` matches a route or span name. Counts cover all pages.

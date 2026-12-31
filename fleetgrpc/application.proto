@@ -213,6 +213,9 @@ message AppTraceGroup {
   double max_failed_ms = 8;
   double min_success_ms = 9;
   double max_success_ms = 10;
+  // For two or more failures, whether all report the same set of
+  // errors by node, peer, operation and masked error message.
+  optional bool same_errors = 11;
 }
 
 message AppTraceGroups {

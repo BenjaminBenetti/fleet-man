@@ -129,9 +129,11 @@ Use **Turn on** or check the option again to resume.
 ## What agents can see
 
 Fleet MCP reads the same map and history. An agent can see a summary of
-failed and slow requests with `fleet_app_summary` and service IDs with
-`fleet_app_map`. The `service` filter in `fleet_app_traces` and the `nodes`
-filter in `fleet_app_logs` accept those IDs. A `trace_id` links a request’s
+failed and slow requests with `fleet_app_summary`. For repeated failures
+it shows whether the same operations reported the same errors.
+`fleet_app_map` lists service IDs. Both the `service` filter in
+`fleet_app_traces` and the `nodes` filter in `fleet_app_logs` accept
+those IDs. A `trace_id` links a request’s
 spans in `fleet_app_trace` to its logs. Nearby errors without a trace ID
 are marked separately. All five tools are read-only. They report when
 collection is off or no data has arrived.

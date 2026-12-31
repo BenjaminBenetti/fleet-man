@@ -36,6 +36,7 @@ type mcpAppRequest struct {
 	Name           string             `json:"name"`
 	Total          uint32             `json:"total"`
 	Failed         uint32             `json:"failed"`
+	SameErrors     *bool              `json:"same_errors,omitempty" jsonschema:"whether every failed trace reported the same errors by node, peer, operation and masked message"`
 	FailureMS      []float64          `json:"failure_range_ms,omitempty" jsonschema:"minimum and maximum failed duration"`
 	SuccessMS      []float64          `json:"success_range_ms,omitempty" jsonschema:"minimum and maximum successful duration"`
 	LatestFailure  *mcpAppTraceSample `json:"latest_failure,omitempty"`
@@ -78,7 +79,7 @@ func (s *service) requestSummary(ctx context.Context, in FleetAppSummaryInput, s
 	}
 	var out []mcpAppRequest
 	for i, g := range stats.GetByRoot().GetGroups() {
-		r := mcpAppRequest{Node: appview.MaskedText(g.Node), Name: appShort(g.Name, 160), Total: g.Total, Failed: g.Failed}
+		r := mcpAppRequest{Node: appview.MaskedText(g.Node), Name: appShort(g.Name, 160), Total: g.Total, Failed: g.Failed, SameErrors: g.SameErrors}
 		if g.Failed > 0 {
 			r.FailureMS = []float64{g.MinFailedMs, g.MaxFailedMs}
 		}

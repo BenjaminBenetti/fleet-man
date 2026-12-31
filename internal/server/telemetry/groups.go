@@ -2,6 +2,7 @@ package telemetry
 
 import (
 	"cmp"
+	"maps"
 	"slices"
 
 	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
@@ -18,6 +19,22 @@ type traceGroup struct {
 	minFailed, maxFailed int64
 	minOK, maxOK         int64
 	failure, slow        *entry
+	errors               map[spanError]bool
+	mixed                bool
+}
+
+// Ignore trace IDs, timing and repeated retries when comparing failures.
+// There is no need to compare more once two failures disagree.
+type spanError struct{ node, peer, name, message string }
+
+func reportedErrors(t *trace) map[spanError]bool {
+	out := make(map[spanError]bool)
+	for _, sp := range t.spans {
+		if s := sp.data; s.Error != "" {
+			out[spanError{s.Node, s.Peer, s.Name, s.Error}] = true
+		}
+	}
+	return out
 }
 
 func (groups traceGroups) add(e *entry) {
@@ -32,6 +49,14 @@ func (groups traceGroups) add(e *entry) {
 	d := t.end - e.at
 	if t.failed {
 		g.failed++
+		if g.failure != nil && !g.mixed {
+			if g.errors == nil {
+				g.errors = reportedErrors(g.failure.trace)
+			}
+			if !maps.Equal(g.errors, reportedErrors(t)) {
+				g.mixed, g.errors = true, nil
+			}
+		}
 		if g.failure == nil || d < g.minFailed {
 			g.minFailed = d
 		}
@@ -83,6 +108,10 @@ func (groups traceGroups) top() []*fleetgrpc.AppTraceGroup {
 			MinSuccessMs: float64(g.minOK) / 1e6, MaxSuccessMs: float64(g.maxOK) / 1e6}
 		if g.failure != nil {
 			r.LatestFailure = g.failure.trace.id
+		}
+		if g.failed > 1 {
+			same := !g.mixed
+			r.SameErrors = &same
 		}
 		if g.slow != nil {
 			r.SlowestSuccess = g.slow.trace.id

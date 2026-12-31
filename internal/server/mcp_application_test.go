@@ -149,6 +149,15 @@ func TestMCPApplicationTools(t *testing.T) {
 		if len(l1.Lines) != 1 || len(l2.Lines) != 1 || l1.Lines[0].Node == l2.Lines[0].Node || l2.NextCursor != "" {
 			t.Fatal("logs", l1, l2)
 		}
+		if summary.Requests[0].SameErrors != nil {
+			t.Fatal("nothing to compare with a single failed request")
+		}
+		shopSpan(t, p, appRoot, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "0000000000000006", "", "POST /checkout", "HTTP 502", now, 500)
+		var mixed FleetAppSummaryOutput
+		appTool(t, cs, "summary", nil, &mixed)
+		if g := mixed.Requests[0]; g.Failed != 2 || g.SameErrors == nil || *g.SameErrors {
+			t.Fatal("one example does not explain both failures", g)
+		}
 		a.collect(t, false)
 		var paused FleetAppLogsOutput
 		appTool(t, cs, "logs", map[string]any{"text": "previous"}, &paused)

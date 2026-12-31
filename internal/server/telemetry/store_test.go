@@ -785,17 +785,42 @@ func TestTraceGroups(t *testing.T) {
 		t.Fatal(out)
 	}
 	g := out.GetByRoot().GetGroups()[0]
-	if g.Total != 40 || g.Failed != 14 || g.LatestFailure != "39" || g.SlowestSuccess != "38" ||
+	if g.Total != 40 || g.Failed != 14 || !g.GetSameErrors() || g.LatestFailure != "39" || g.SlowestSuccess != "38" ||
 		g.MinFailedMs != 1 || g.MaxFailedMs != 40 || g.MinSuccessMs != 2 || g.MaxSuccessMs != 39 {
 		t.Fatal(g)
 	}
 	q.Nodes, q.ErrorsOnly, q.Since = []string{"db"}, true, 38
 	out = read(t, s, q)
-	if len(out.GetByRoot().GetGroups()) != 1 || out.GetByRoot().GetGroups()[0].Total != 1 || out.GetByRoot().GetGroups()[0].SlowestSuccess != "" || out.GetMatchingFailedTraces() != 1 {
+	if len(out.GetByRoot().GetGroups()) != 1 || out.GetByRoot().GetGroups()[0].Total != 1 || out.GetByRoot().GetGroups()[0].SameErrors != nil ||
+		out.GetByRoot().GetGroups()[0].SlowestSuccess != "" || out.GetMatchingFailedTraces() != 1 {
 		t.Fatal(out)
 	}
 	q.Text = "other"
 	if out = read(t, s, q); len(out.GetByRoot().GetGroups()) != 0 || out.GetMatchingFailedTraces() != 0 || out.GetFailedTraces() != 1 {
 		t.Fatal(out)
 	}
+}
+
+func TestTraceGroupComparesAllErrors(t *testing.T) {
+	s := New(DefaultBytes, now)
+	for _, id := range []string{"a", "b", "c"} {
+		s.Add(appview.Batch{Spans: []appview.ObservedSpan{
+			observed(id, "a", "", "api", "billing", 10, 500, true),
+			observed(id, "b", "a", "billing", "db", 12, 450, true),
+		}}, now)
+	}
+	check := func(want bool) {
+		t.Helper()
+		out := read(t, s, &fleetgrpc.QueryApplicationTelemetryRequest{GroupByRoot: proto.Bool(true), Limit: 1})
+		if same := out.ByRoot.Groups[0].SameErrors; same == nil || *same != want {
+			t.Fatalf("want same errors %t: %v", want, out)
+		}
+	}
+	check(true)
+	// A retry reports the same error, then a late span ties a different
+	// peer to just one request. Neither changes the root operation.
+	s.Add(appview.Batch{Spans: []appview.ObservedSpan{observed("b", "c", "a", "billing", "db", 15, 5, true)}}, now)
+	check(true)
+	s.Add(appview.Batch{Spans: []appview.ObservedSpan{observed("b", "d", "a", "billing", "other", 20, 5, true)}}, now)
+	check(false)
 }

@@ -1690,8 +1690,11 @@ type AppTraceGroup struct {
 	MaxFailedMs    float64                `protobuf:"fixed64,8,opt,name=max_failed_ms,json=maxFailedMs,proto3" json:"max_failed_ms,omitempty"`
 	MinSuccessMs   float64                `protobuf:"fixed64,9,opt,name=min_success_ms,json=minSuccessMs,proto3" json:"min_success_ms,omitempty"`
 	MaxSuccessMs   float64                `protobuf:"fixed64,10,opt,name=max_success_ms,json=maxSuccessMs,proto3" json:"max_success_ms,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// For two or more failures, whether all report the same set of
+	// errors by node, peer, operation and masked error message.
+	SameErrors    *bool `protobuf:"varint,11,opt,name=same_errors,json=sameErrors,proto3,oneof" json:"same_errors,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *AppTraceGroup) Reset() {
@@ -1792,6 +1795,13 @@ func (x *AppTraceGroup) GetMaxSuccessMs() float64 {
 		return x.MaxSuccessMs
 	}
 	return 0
+}
+
+func (x *AppTraceGroup) GetSameErrors() bool {
+	if x != nil && x.SameErrors != nil {
+		return *x.SameErrors
+	}
+	return false
 }
 
 type AppTraceGroups struct {
@@ -2487,7 +2497,7 @@ const file_application_proto_rawDesc = "" +
 	"page_bytes\x18\x0e \x01(\rH\x00R\tpageBytes\x88\x01\x01\x12'\n" +
 	"\rgroup_by_root\x18\x0f \x01(\bH\x01R\vgroupByRoot\x88\x01\x01B\r\n" +
 	"\v_page_bytesB\x10\n" +
-	"\x0e_group_by_root\"\xc9\x02\n" +
+	"\x0e_group_by_root\"\xff\x02\n" +
 	"\rAppTraceGroup\x12\x12\n" +
 	"\x04node\x18\x01 \x01(\tR\x04node\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x14\n" +
@@ -2499,7 +2509,10 @@ const file_application_proto_rawDesc = "" +
 	"\rmax_failed_ms\x18\b \x01(\x01R\vmaxFailedMs\x12$\n" +
 	"\x0emin_success_ms\x18\t \x01(\x01R\fminSuccessMs\x12$\n" +
 	"\x0emax_success_ms\x18\n" +
-	" \x01(\x01R\fmaxSuccessMs\"B\n" +
+	" \x01(\x01R\fmaxSuccessMs\x12$\n" +
+	"\vsame_errors\x18\v \x01(\bH\x00R\n" +
+	"sameErrors\x88\x01\x01B\x0e\n" +
+	"\f_same_errors\"B\n" +
 	"\x0eAppTraceGroups\x120\n" +
 	"\x06groups\x18\x01 \x03(\v2\x18.fleetgrpc.AppTraceGroupR\x06groups\"\x8d\x04\n" +
 	"\x1eQueryApplicationTelemetryReply\x12/\n" +
@@ -2615,6 +2628,7 @@ func file_application_proto_init() {
 	file_application_proto_msgTypes[7].OneofWrappers = []any{}
 	file_application_proto_msgTypes[13].OneofWrappers = []any{}
 	file_application_proto_msgTypes[15].OneofWrappers = []any{}
+	file_application_proto_msgTypes[16].OneofWrappers = []any{}
 	file_application_proto_msgTypes[18].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
