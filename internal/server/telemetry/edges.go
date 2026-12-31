@@ -28,7 +28,8 @@ type pair struct{ from, to string }
 type series [buckets]bucket
 type bucket struct {
 	epoch, count, failures int64
-	ms                     []float64
+	live                   []*span // bounded by the history budget
+	evicted                []float64
 }
 type statistics struct {
 	start  time.Time
@@ -36,22 +37,55 @@ type statistics struct {
 	missed bool
 }
 
-func (s *statistics) clear(sp *span) {
-	series := s.edges[sp.call]
+// A late parent can replace any retained measurement. Keep the live
+// spans in random order so that a prefix is a uniform sample, even after
+// removing calls. Deleting by duration from a reservoir could erase a
+// different call or exhaust the sample while the edge was still active.
+func (b *bucket) swap(i, j int) {
+	b.live[i], b.live[j] = b.live[j], b.live[i]
+	b.live[i].slot, b.live[j].slot = i, j
+}
+
+func (s *statistics) unlink(sp *span) *bucket {
+	h := s.edges[sp.call]
 	sp.call = pair{}
-	if series == nil {
+	if h == nil {
+		return nil
+	}
+	b := &h[sp.epoch%buckets]
+	if b.epoch != sp.epoch || sp.slot >= len(b.live) || b.live[sp.slot] != sp {
+		return nil
+	}
+	last := len(b.live) - 1
+	b.swap(sp.slot, last)
+	b.live[last] = nil
+	b.live = b.live[:last]
+	if cap(b.live) > maxLatencies && last < cap(b.live)/4 {
+		b.live = slices.Clone(b.live)
+	}
+	return b
+}
+
+func (s *statistics) clear(sp *span) {
+	if b := s.unlink(sp); b != nil {
+		b.count--
+		if sp.failed {
+			b.failures--
+		}
+	}
+}
+
+// Evicted calls can no longer be corrected. Retain only a fixed-size
+// reservoir of their durations and release all references to the span.
+func (s *statistics) evict(sp *span) {
+	b := s.unlink(sp)
+	if b == nil {
 		return
 	}
-	b := &series[sp.epoch%buckets]
-	if b.epoch != sp.epoch || b.count == 0 {
-		return
-	}
-	b.count--
-	if sp.failed {
-		b.failures--
-	}
-	if i := slices.Index(b.ms, sp.data.Duration); i >= 0 {
-		b.ms = slices.Delete(b.ms, i, i+1)
+	if len(b.evicted) < maxLatencies {
+		b.evicted = append(b.evicted, sp.data.Duration)
+	} else if i := rand.Int64N(b.count - int64(len(b.live))); i < maxLatencies {
+		b.evicted[i] = sp.data.Duration
 	}
 }
 
@@ -90,11 +124,8 @@ func (s *statistics) set(sp *span, from, to string, failed bool) {
 	if failed {
 		b.failures++
 	}
-	if len(b.ms) < maxLatencies {
-		b.ms = append(b.ms, sp.data.Duration)
-	} else if i := rand.Int64N(b.count); i < maxLatencies {
-		b.ms[i] = sp.data.Duration
-	}
+	b.live = append(b.live, sp)
+	b.swap(len(b.live)-1, rand.IntN(len(b.live)))
 }
 
 // A sample represents count/len(ms) observations in its time bucket.
@@ -145,8 +176,12 @@ func (s *statistics) snapshot(now time.Time) ([]*fleetgrpc.AppEdge, bool) {
 			}
 			count += b.count
 			failed += b.failures
-			for _, v := range b.ms {
-				ms = append(ms, latency{v, float64(b.count) / float64(len(b.ms))})
+			n := min(len(b.live), maxLatencies)
+			for _, sp := range b.live[:n] {
+				ms = append(ms, latency{sp.data.Duration, float64(len(b.live)) / float64(n)})
+			}
+			for _, v := range b.evicted {
+				ms = append(ms, latency{v, float64(b.count-int64(len(b.live))) / float64(len(b.evicted))})
 			}
 		}
 		if count == 0 {

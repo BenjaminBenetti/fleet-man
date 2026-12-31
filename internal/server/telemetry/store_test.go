@@ -511,3 +511,79 @@ func TestMessageDeliveries(t *testing.T) {
 		}
 	}
 }
+
+func TestLateParentsDoNotEraseOtherLatencies(t *testing.T) {
+	s := New(DefaultBytes, now)
+	// A remote batch arrives first. Every observed server took the
+	// same time, including one genuine root with no eventual parent.
+	for i := 0; i <= 2*maxLatencies; i++ {
+		a := observed(fmt.Sprint(i), "remote", "request", "api", "", 1001, 7, false)
+		a.Span.Kind, a.Caller = "server", "proxy"
+		s.Add(appview.Batch{Spans: []appview.ObservedSpan{a}}, now)
+	}
+	if !s.Summary(now).sampled {
+		t.Fatal("expected a sampled bucket")
+	}
+	for i := 0; i < 2*maxLatencies; i++ {
+		p := observed(fmt.Sprint(i), "request", "", "frontend", "api", 1000, 11, false)
+		s.Add(appview.Batch{Spans: []appview.ObservedSpan{p}}, now.Add(time.Second))
+	}
+	for _, e := range s.Summary(now.Add(5 * time.Second)).edges {
+		if e.From == "proxy" {
+			if e.GetRps() != .2 || e.GetP50() != 7 || e.GetP95() != 7 {
+				t.Fatal("lost the remaining root", e)
+			}
+			return
+		}
+	}
+	t.Fatal("lost original edge")
+}
+
+func TestRetiredBucketWithLateCalls(t *testing.T) {
+	s := New(DefaultBytes, now)
+	for i := range 4 {
+		item := observed(fmt.Sprint(i), "server", "unknown", "to", "", 1, 7, true)
+		item.Span.Kind, item.Caller = "server", "from"
+		s.Add(appview.Batch{Spans: []appview.ObservedSpan{item}}, now)
+	}
+	// A late caller resolution can recreate a series after its original
+	// measurements have aged out. Old entries do not belong to that series.
+	child := observed("other", "child", "parent", "to", "", 1, 8, false)
+	child.Span.Kind = "server"
+	s.Add(appview.Batch{Spans: []appview.ObservedSpan{child}}, now)
+	later := now.Add(2 * time.Minute)
+	if len(s.Summary(later).edges) != 0 {
+		t.Fatal("edge never aged out")
+	}
+	parent := observed("other", "parent", "", "from", "", 1, 3, false)
+	parent.Span.Kind = "internal"
+	s.Add(appview.Batch{Spans: []appview.ObservedSpan{parent}}, later)
+	for i := range 4 {
+		item := observed(fmt.Sprint(i), "unknown", "", "to", "", 1, 3, false)
+		s.Add(appview.Batch{Spans: []appview.ObservedSpan{item}}, later)
+	}
+	if len(s.Summary(later).edges) != 0 {
+		t.Fatal("reactivated a stale measurement")
+	}
+}
+
+func TestLatencySamplesReleaseEvictedSpans(t *testing.T) {
+	s := New(64<<10, now)
+	for i := range 10000 {
+		item := observed(fmt.Sprint(i), "call", "", "api", "db", int64(i), 15, i%5 == 0)
+		s.Add(appview.Batch{Spans: []appview.ObservedSpan{item}}, now)
+	}
+	m := s.Summary(now.Add(time.Second * 10))
+	if !m.sampled || len(m.edges) != 1 || m.edges[0].GetP50() != 15 || m.edges[0].GetErrors() != .2 || m.edges[0].GetRps() != 1000 {
+		t.Fatal("eviction changed the measured calls", m.edges)
+	}
+	b := s.stats.edges[pair{"api", "db"}][epoch(now)%buckets]
+	if len(b.live) != len(s.traces) || len(b.evicted) != maxLatencies {
+		t.Fatalf("retained %d live for %d traces, %d samples", len(b.live), len(s.traces), len(b.evicted))
+	}
+	for _, sp := range b.live[len(b.live):cap(b.live)] {
+		if sp != nil {
+			t.Fatal("retained an evicted span")
+		}
+	}
+}
