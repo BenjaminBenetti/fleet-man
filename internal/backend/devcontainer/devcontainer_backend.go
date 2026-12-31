@@ -438,6 +438,10 @@ func (devcontainerBackend *DevcontainerBackend) rawExec(workspaceDir string, com
 // EOF, so the StreamWriteScript `cat > tmp` reliably terminates here.
 func (devcontainerBackend *DevcontainerBackend) CopyFile(workspaceDir string, src io.Reader, remotePath string, mode int) error {
 	cmd := devcontainerBackend.ExecCommand(workspaceDir, backend.StreamWriteScript(remotePath, mode))
+	return copyFile(cmd, src, remotePath)
+}
+
+func copyFile(cmd *backend.Cmd, src io.Reader, remotePath string) error {
 	cmd.Stdin = src
 	if out, err := cmd.CombinedOutputWithTimeout(backend.CopyTimeout); err != nil {
 		return fmt.Errorf("copy into %q: %w (%s)", remotePath, err, strings.TrimSpace(string(out)))
