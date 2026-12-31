@@ -340,11 +340,13 @@ func (w *captureWatch) apply(v *View, engine engineUpdate) {
 			}
 			continue
 		}
+		// A cached list can still include our own failed probe. It
+		// never acquired the name, so do not report it as a receiver.
+		if w.retry[key].dns {
+			s.TelemetryDetail = "Fleet could not confirm that the receiver name is unused."
+			continue
+		}
 		if j != nil && !j.ready || j == nil && !engine.receivers[spec.name("")] {
-			if w.retry[key].dns {
-				s.TelemetryDetail = "Fleet could not confirm that the receiver name is unused."
-				continue
-			}
 			missing = true
 			continue
 		}
