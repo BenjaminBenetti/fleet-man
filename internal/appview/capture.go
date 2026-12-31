@@ -103,10 +103,15 @@ type captureWatch struct {
 	drivers  map[string]string
 	plan     capturePlan
 	jobs     map[string]*captureJob
-	retry    map[string]time.Time
+	retry    map[string]captureRetry
 	progress chan captureProgress
 	queue    *tap.Queue
 	console  *console
+}
+
+type captureRetry struct {
+	after time.Time
+	dns   bool
 }
 
 type captureJob struct {
@@ -124,7 +129,7 @@ type captureProgress struct {
 }
 
 func newCaptureWatch(ctx context.Context, wg *sync.WaitGroup) *captureWatch {
-	return &captureWatch{ctx: ctx, wg: wg, jobs: make(map[string]*captureJob), retry: make(map[string]time.Time),
+	return &captureWatch{ctx: ctx, wg: wg, jobs: make(map[string]*captureJob), retry: make(map[string]captureRetry),
 		progress: make(chan captureProgress, 16), queue: tap.NewQueue(), console: newConsole()}
 }
 
@@ -191,7 +196,8 @@ func (w *captureWatch) newNetwork(cs []container) bool {
 
 func (w *captureWatch) reconcile(engine engineUpdate) {
 	for key, s := range w.plan.specs {
-		if s.alias != "" && w.guard.draining(s) {
+		if s.alias != "" && (engine.reserved[networkName{s.network, s.alias}] ||
+			engine.reserved[networkName{s.network, ""}] || w.guard.draining(s)) {
 			delete(w.plan.specs, key)
 			w.plan.missing = true
 		}
@@ -225,7 +231,7 @@ func (w *captureWatch) reconcile(engine engineUpdate) {
 			continue
 		}
 		j := w.jobs[key]
-		if j == nil && !time.Now().Before(w.retry[key]) {
+		if j == nil && !time.Now().Before(w.retry[key].after) {
 			if s.alias != "" && (engine.receivers[s.name("")] || !w.observing(s)) {
 				continue
 			}
@@ -286,7 +292,11 @@ func (w *captureWatch) changed(c captureProgress, engine engineUpdate) {
 		delete(w.jobs, c.key)
 		// Relisting the engine after the event will establish whether the
 		// endpoint is still missing. Never race a user start on stale data.
-		w.retry[c.key] = time.Now().Add(2 * time.Second)
+		retry := captureRetry{after: time.Now().Add(2 * time.Second)}
+		if errors.Is(c.err, errDNS) {
+			retry = captureRetry{after: time.Now().Add(time.Minute), dns: true}
+		}
+		w.retry[c.key] = retry
 		if !c.canceled && !errors.Is(c.err, errReserved) && c.job.spec.alias == "" {
 			w.queue.Push(tap.Record{Missed: true})
 		}
@@ -318,12 +328,16 @@ func (w *captureWatch) apply(v *View, engine engineUpdate) {
 	for key, spec := range p.specs {
 		j := w.jobs[key]
 		if spec.alias == "" {
-			if !w.retry[key].IsZero() {
+			if !w.retry[key].after.IsZero() {
 				s.TelemetryDetail = "Fleet could not capture some traffic. Docker must allow NET_RAW."
 			}
 			continue
 		}
-		if (j == nil || !j.ready) && !engine.receivers[spec.name("")] {
+		if j != nil && !j.ready || j == nil && !engine.receivers[spec.name("")] {
+			if w.retry[key].dns {
+				s.TelemetryDetail = "Fleet could not confirm that the receiver name is unused."
+				continue
+			}
 			missing = true
 			continue
 		}

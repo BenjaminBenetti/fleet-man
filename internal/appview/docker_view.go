@@ -52,7 +52,7 @@ type dockerInspect struct {
 	HostConfig struct {
 		AutoRemove, PublishAllPorts bool
 		NetworkMode                 string
-		ExtraHosts                  []string
+		ExtraHosts, DNS, DNSSearch  []string
 		Memory                      int64
 		PortBindings                map[string][]dockerBinding
 		RestartPolicy               struct{ Name string }

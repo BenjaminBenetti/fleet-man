@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -35,8 +36,42 @@ func TestTapIsolation(t *testing.T) {
 			if hc["CapAdd"].([]string)[0] != "NET_RAW" || conf["NetworkingConfig"] != nil {
 				t.Fatal(conf)
 			}
-		} else if hc["CapAdd"] != nil || conf["NetworkingConfig"] == nil {
+		} else if hc["CapAdd"] != nil || conf["NetworkingConfig"] != nil {
 			t.Fatal(conf)
+		}
+	}
+}
+
+func TestAliasProbeBeforeClaim(t *testing.T) {
+	for _, missing := range []bool{false, true} {
+		client, server := net.Pipe()
+		_ = server.SetDeadline(time.Now().Add(3 * time.Second))
+		done := make(chan error, 1)
+		claimed := false
+		go func() {
+			defer client.Close()
+			done <- streamTap(t.Context(), client, tapSpec{alias: "otel"}, nil, func() error {
+				claimed = true
+				return errReserved
+			}, nil)
+		}()
+		var cmd tap.Control
+		if err := json.NewDecoder(server).Decode(&cmd); err != nil || cmd.Probe != "otel" || cmd.Scope != nil || cmd.Alias != "" {
+			t.Fatal(cmd, err)
+		}
+		var payload bytes.Buffer
+		if err := tap.Write(&payload, &tap.Record{Ready: missing}); err != nil {
+			t.Fatal(err)
+		}
+		header := [8]byte{1}
+		binary.BigEndian.PutUint32(header[4:], uint32(payload.Len()))
+		if _, err := server.Write(append(header[:], payload.Bytes()...)); err != nil {
+			t.Fatal(err)
+		}
+		server.Close()
+		err := <-done
+		if claimed != missing || !missing && !errors.Is(err, errDNS) || missing && !errors.Is(err, errReserved) {
+			t.Fatalf("missing=%t claimed=%t err=%v", missing, claimed, err)
 		}
 	}
 }
@@ -64,7 +99,9 @@ func TestDockerTapStream(t *testing.T) {
 	body := bytes.Repeat([]byte{42}, 123456)
 	got := make(chan tap.Record, 1)
 	done := make(chan error, 1)
-	go func() { done <- streamTap(ctx, client, tapSpec{scope: scope}, nil, func(r tap.Record) { got <- r }) }()
+	go func() {
+		done <- streamTap(ctx, client, tapSpec{scope: scope}, nil, nil, func(r tap.Record) { got <- r })
+	}()
 	decoder := json.NewDecoder(server)
 	var open tap.Control
 	if err := decoder.Decode(&open); err != nil || open.Scope == nil || !scope.Equal(*open.Scope) {

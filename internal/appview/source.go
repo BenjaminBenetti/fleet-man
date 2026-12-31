@@ -45,6 +45,7 @@ type target struct {
 type engineUpdate struct {
 	events                           bool
 	receivers                        map[string]bool
+	reserved                         map[networkName]bool
 	api                              *dockerAPI
 	userns                           bool
 	ID, Engine, User, Socket, Detail string

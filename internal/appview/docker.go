@@ -87,7 +87,42 @@ func watchDocker(ctx context.Context, config Config, publish func(engineUpdate))
 
 type dockerEntry struct {
 	container
-	cpu dockerCPU
+	cpu      dockerCPU
+	reserved []networkName
+}
+
+// A stopped container has no DNS entry, but Docker can restore its
+// aliases at any moment, including for one-offs omitted from the map.
+type networkName struct{ network, host string }
+
+func (i *dockerInspect) reservedNames() []networkName {
+	var names []networkName
+	for network, n := range i.NetworkSettings.Networks {
+		remember := func(host string) {
+			if host != "" {
+				names = append(names, networkName{network, strings.ToLower(host)})
+			}
+		}
+		remember(strings.TrimPrefix(i.Name, "/"))
+		remember(i.Config.Labels[dockerComposeLabel+"service"])
+		for _, host := range n.Aliases {
+			remember(host)
+		}
+		for _, host := range n.DNSNames {
+			remember(host)
+		}
+	}
+	return names
+}
+
+func (u *engineUpdate) exclude(c dockerSummary) {
+	if c.State != "running" {
+		// Docker list omits aliases. Do not inspect a hidden container
+		// to find out which names it could claim on restart.
+		for network := range c.NetworkSettings.Networks {
+			u.reserved[networkName{network, ""}] = true
+		}
+	}
 }
 
 type dockerView struct {
@@ -317,6 +352,7 @@ func (v *dockerView) refresh(ctx context.Context, dirty map[string]bool) error {
 	v.update.Other, v.update.Finished = 0, 0
 	v.update.Containers, v.update.Clusters = nil, nil
 	v.update.receivers = make(map[string]bool)
+	v.update.reserved = make(map[networkName]bool)
 	var ids []string
 	for _, c := range all {
 		if !dockerID.MatchString(c.ID) || c.ID == v.scope.self {
@@ -337,9 +373,11 @@ func (v *dockerView) refresh(ctx context.Context, dirty map[string]bool) error {
 			continue
 		}
 		if c.hidden() {
+			v.update.exclude(c)
 			continue
 		}
 		if node, ok := c.cluster(); ok {
+			v.update.exclude(c)
 			if !v.scope.host && node.Name != "" {
 				v.update.Clusters = append(v.update.Clusters, node)
 			}
@@ -368,6 +406,7 @@ func (v *dockerView) refresh(ctx context.Context, dirty map[string]bool) error {
 		e := &dockerEntry{}
 		next[j] = e
 		if i.finished(now) {
+			e.reserved = i.reservedNames()
 			return
 		}
 		var last container
@@ -392,6 +431,9 @@ func (v *dockerView) refresh(ctx context.Context, dirty map[string]bool) error {
 		v.entries[ids[j]] = e
 		if e.Node == nil {
 			v.update.Finished++
+			for _, k := range e.reserved {
+				v.update.reserved[k] = true
+			}
 		} else {
 			v.update.Containers = append(v.update.Containers, e.container)
 		}

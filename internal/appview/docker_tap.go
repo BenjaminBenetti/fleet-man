@@ -43,6 +43,7 @@ func (s tapSpec) name(token string) string {
 var (
 	errTap      = errors.New("could not start the telemetry helper")
 	errReserved = errors.New("telemetry name already in use")
+	errDNS      = errors.New("could not confirm that the telemetry name is missing")
 )
 
 // The engine create API with an empty image is equivalent to FROM scratch
@@ -63,10 +64,6 @@ func (s tapSpec) config(token string, userns bool) map[string]any {
 	}
 	if s.alias == "" {
 		host["CapAdd"] = []string{"NET_RAW"}
-	} else {
-		cfg["NetworkingConfig"] = map[string]any{"EndpointsConfig": map[string]any{
-			s.mode: map[string]any{"Aliases": []string{s.alias}},
-		}}
 	}
 	return cfg
 }
@@ -193,7 +190,7 @@ func (d *dockerAPI) runTap(ctx context.Context, s tapSpec, userns bool, changes 
 		// Release it at create, ahead of Docker's slower process cleanup,
 		// so the new collector can take the same address on start.
 		if s.alias != "" {
-			d.leaveNetwork(s.mode, made.ID)
+			_ = d.leaveNetwork(context.Background(), s.mode, made.ID)
 		}
 	})
 	defer func() {
@@ -207,7 +204,9 @@ func (d *dockerAPI) runTap(ctx context.Context, s tapSpec, userns bool, changes 
 	}
 	r.Body.Close()
 	cancel()
-	return streamTap(ctx, pipe, s, changes, emit)
+	return streamTap(ctx, pipe, s, changes, func() error {
+		return d.assignAlias(ctx, s, made.ID)
+	}, emit)
 }
 
 // Docker's non-TTY attach stream prefixes each write with an 8-byte
@@ -233,12 +232,27 @@ func (r *dockerStdout) Read(p []byte) (int, error) {
 	return n, err
 }
 
-func streamTap(ctx context.Context, pipe io.ReadWriteCloser, s tapSpec, changes <-chan tap.Scope, emit func(tap.Record)) error {
+func streamTap(ctx context.Context, pipe io.ReadWriteCloser, s tapSpec, changes <-chan tap.Scope, claim func() error, emit func(tap.Record)) error {
 	commands := json.NewEncoder(pipe)
+	counter := tap.NewCounter(&dockerStdout{r: bufio.NewReaderSize(pipe, 32<<10)})
+	if s.alias != "" {
+		if commands.Encode(tap.Control{Probe: s.alias}) != nil {
+			return errTap
+		}
+		answer, err := tap.Read(counter)
+		if err != nil {
+			return errTap
+		}
+		if !answer.Ready {
+			return errDNS
+		}
+		if err := claim(); err != nil {
+			return err
+		}
+	}
 	if err := commands.Encode(tap.Control{Scope: &s.scope, Alias: s.alias}); err != nil {
 		return errTap
 	}
-	counter := tap.NewCounter(&dockerStdout{r: bufio.NewReaderSize(pipe, 32<<10)})
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() {
@@ -272,11 +286,34 @@ func streamTap(ctx context.Context, pipe io.ReadWriteCloser, s tapSpec, changes 
 	}
 }
 
-func (d *dockerAPI) leaveNetwork(network, id string) {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+func (d *dockerAPI) leaveNetwork(ctx context.Context, network, id string) error {
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
 	body, _ := json.Marshal(map[string]any{"Container": id, "Force": true})
-	if r, err := d.tapRequest(ctx, http.MethodPost, "/networks/"+url.PathEscape(network)+"/disconnect", "application/json", bytes.NewReader(body)); err == nil {
-		r.Body.Close()
+	r, err := d.tapRequest(ctx, http.MethodPost, "/networks/"+url.PathEscape(network)+"/disconnect", "application/json", bytes.NewReader(body))
+	if err != nil {
+		return err
 	}
+	r.Body.Close()
+	return nil
+}
+
+// Docker sets aliases on connect. Reconnect only the helper we just
+// created, after its negative lookup on the same network. The process
+// verifies sole ownership again before it opens any listener.
+func (d *dockerAPI) assignAlias(ctx context.Context, s tapSpec, id string) error {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	if err := d.leaveNetwork(ctx, s.mode, id); err != nil {
+		return err
+	}
+	body, _ := json.Marshal(map[string]any{
+		"Container": id, "EndpointConfig": map[string]any{"Aliases": []string{s.alias}},
+	})
+	r, err := d.tapRequest(ctx, http.MethodPost, "/networks/"+url.PathEscape(s.mode)+"/connect", "application/json", bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	r.Body.Close()
+	return nil
 }

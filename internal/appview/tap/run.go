@@ -13,9 +13,10 @@ import (
 
 const Lease = 15 * time.Second
 
-// Control travels down stdin. Only the first message can choose the
-// stand-in role. Acknowledging data alone never renews the lease.
+// Control travels down stdin. A stand-in first probes its name before
+// the parent assigns the alias. Only a ping renews the lease.
 type Control struct {
+	Probe string `json:",omitempty"`
 	Scope *Scope `json:",omitempty"`
 	Alias string `json:",omitempty"`
 	Ack   uint64 `json:",omitempty"`
@@ -68,13 +69,22 @@ func Run(parent context.Context, input io.ReadCloser, output io.WriteCloser) err
 		in := bufio.NewScanner(input)
 		in.Buffer(nil, 1<<20)
 		first := true
+		var probed string
 		for in.Scan() {
 			var cmd Control
 			if json.Unmarshal(in.Bytes(), &cmd) != nil {
 				return
 			}
 			if first {
-				if cmd.Scope == nil {
+				if cmd.Probe != "" && probed == "" {
+					probed = cmd.Probe
+					missing := aliasMissing(ctx, probed)
+					if Write(w, &Record{Ready: missing}) != nil || !missing {
+						return
+					}
+					continue
+				}
+				if cmd.Scope == nil || cmd.Alias != probed {
 					return
 				}
 				open <- cmd

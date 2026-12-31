@@ -29,6 +29,16 @@ func TestExporterSettings(t *testing.T) {
 	if exporterSettings(&d).endpoints[0].alias {
 		t.Fatal("must respect /etc/hosts")
 	}
+	d.HostConfig.ExtraHosts = nil
+	d.HostConfig.DNSSearch = []string{"internal.test"}
+	if exporterSettings(&d).endpoints[0].alias {
+		t.Fatal("must respect search domains")
+	}
+	d.HostConfig.DNSSearch = nil
+	d.HostConfig.DNS = []string{"192.0.2.1"}
+	if exporterSettings(&d).endpoints[0].alias {
+		t.Fatal("must respect an explicit DNS server")
+	}
 	d.Config.Env = append(d.Config.Env, "OTEL_SDK_DISABLED=true")
 	if len(exporterSettings(&d).endpoints) != 0 {
 		t.Fatal("disabled exporter")

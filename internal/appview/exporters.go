@@ -75,15 +75,22 @@ func exporterSettings(i *dockerInspect) exporterConfig {
 			addr = "localhost"
 		}
 		e, ok := parseEndpoint(addr, protocol)
-		if !ok || slices.Contains(result.endpoints, e) {
+		if !ok {
 			continue
+		}
+		// The helper cannot prove a name is missing if the sender uses
+		// its own DNS server, search domains or hosts file entry.
+		if len(i.HostConfig.DNS) > 0 || len(i.HostConfig.DNSSearch) > 0 {
+			e.alias = false
 		}
 		for _, extra := range i.HostConfig.ExtraHosts {
 			if name, _, _ := strings.Cut(extra, ":"); strings.EqualFold(e.host, name) {
 				e.alias = false // explicit non-Docker resolution
 			}
 		}
-		result.endpoints = append(result.endpoints, e)
+		if !slices.Contains(result.endpoints, e) {
+			result.endpoints = append(result.endpoints, e)
+		}
 	}
 	return result
 }

@@ -153,3 +153,38 @@ func TestNoStandInWhileDraining(t *testing.T) {
 		t.Fatal("treated a reload as termination")
 	}
 }
+
+func TestHiddenDockerNames(t *testing.T) {
+	hidden, finished := strings.Repeat("e", 64), strings.Repeat("f", 64)
+	path := testDockerSocket(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/containers/json"):
+			fmt.Fprintf(w, `[{"Id":%q,"Labels":{"org.testcontainers":"true"},"State":"exited","NetworkSettings":{"Networks":{"test":{}}}},{"Id":%q,"State":"exited"}]`, hidden, finished)
+		case strings.HasSuffix(r.URL.Path, "/containers/"+finished+"/json"):
+			fmt.Fprintf(w, `{"Id":%q,"Name":"/Old","State":{"Status":"exited"},"NetworkSettings":{"Networks":{"app":{"Aliases":["OTEL"]}}}}`, finished)
+		default:
+			t.Errorf("unexpected inspection %s", r.URL.Path)
+		}
+	})
+	v := dockerView{api: newDockerAPI(path)}
+	defer v.api.client.CloseIdleConnections()
+	for _, dirty := range []map[string]bool{nil, {}} {
+		if err := v.refresh(t.Context(), dirty); err != nil {
+			t.Fatal(err)
+		}
+		if len(v.update.Containers) != 0 || v.update.Finished != 1 || !v.update.reserved[networkName{"app", "old"}] {
+			t.Fatal(v.update)
+		}
+		var wg sync.WaitGroup
+		w := newCaptureWatch(t.Context(), &wg)
+		w.plan.specs = map[string]tapSpec{
+			"stopped": {network: "app", alias: "otel"},
+			"hidden":  {network: "test", alias: "otel"},
+			"missing": {network: "app", alias: "absent"},
+		}
+		w.reconcile(v.update)
+		if len(w.plan.specs) != 1 || w.plan.specs["missing"].alias != "absent" || !w.plan.missing {
+			t.Fatal(w.plan)
+		}
+	}
+}
