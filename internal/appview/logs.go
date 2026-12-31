@@ -93,7 +93,7 @@ type logBuffer struct {
 	buf        []byte
 	cut        uint64
 	inKey      bool
-	pending    bool
+	secrets    logSecrets
 	tail       []byte
 	lastMarker string
 }
@@ -144,15 +144,7 @@ func (b *logBuffer) flush(stderr bool, source logSource, emit func(*fleetgrpc.Ap
 	if b.lastMarker != "" {
 		b.inKey = strings.EqualFold(b.lastMarker, "BEGIN")
 	}
-	next := pendingSecret(text)
-	if b.pending {
-		// A pretty-printed JSON value can follow its key in the next
-		// timestamped line. Never join stdout and stderr.
-		next = strings.TrimSpace(text) == ""
-		text = hidden
-	} else {
-		text = maskDetails(maskValues(strings.TrimRight(text, " \t")))
-	}
+	text = maskDetails(b.secrets.maskValues(strings.TrimRight(text, " \t")))
 	if n := utf8.RuneCountInString(text); n > maxLogChars {
 		b.cut += uint64(n - maxLogChars)
 		i := 0
@@ -169,7 +161,7 @@ func (b *logBuffer) flush(stderr bool, source logSource, emit func(*fleetgrpc.Ap
 			Previous: source.previous || at.Before(source.started),
 		})
 	}
-	*b = logBuffer{buf: b.buf[:0], inKey: b.inKey, pending: next}
+	*b = logBuffer{buf: b.buf[:0], inKey: b.inKey, secrets: b.secrets}
 	return true
 }
 

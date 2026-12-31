@@ -490,17 +490,39 @@ func TestTelemetryEscapedAndFlattenedCredentials(t *testing.T) {
 		`{"password":
  "` + marker + `"}`,
 		`{"\u0070ass\u0077ord":"` + marker + `"}`,
+		`{"process.environment": {
+   "PROFILE":"` + marker + `"
+ }}`,
+		`{"argv":
+ [
+   "worker", "text ] } with \"escaped quotes\"",
+   "` + marker + `"
+ ]}`,
+		`{"http.request.headers": {"X-Example": [
+   "` + marker + `"
+ ]}}`,
+		`{"argv": [
+   "worker"
+ ], "env": {
+   "PROFILE": "` + marker + `"
+ }}`,
+		`{"argv": [`,
 	} {
 		body, _ := logBody(&logs.LogRecord{Body: field("", msg).Value})
 		if strings.Contains(body, marker) || strings.Contains(telemetryText(msg), marker) {
 			t.Errorf("log or error leaked %q", msg)
 		}
-		if err := readLogStream(t.Context(), strings.NewReader(msg+"\n"), logSource{}, func(line *fleetgrpc.AppLogLine) {
+		var last string
+		if err := readLogStream(t.Context(), strings.NewReader(msg+"\nready\n"), logSource{}, func(line *fleetgrpc.AppLogLine) {
+			last = line.Text
 			if strings.Contains(line.Text, marker) {
 				t.Errorf("container output leaked %q", msg)
 			}
 		}); err != nil {
 			t.Fatal(err)
+		}
+		if last != "ready" {
+			t.Errorf("masked unrelated line after %q", msg)
 		}
 	}
 }

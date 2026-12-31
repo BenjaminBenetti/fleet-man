@@ -2,6 +2,7 @@ package appview
 
 import (
 	"encoding/json"
+	"io"
 	"regexp"
 	"slices"
 	"strings"
@@ -109,7 +110,8 @@ func maskPrivateKeys(text string, inside bool) (string, bool) {
 
 func maskText(text string) string {
 	text, _ = maskPrivateKeys(plainText(text), false)
-	return maskValues(text)
+	var secrets logSecrets
+	return secrets.maskValues(text)
 }
 
 func plainText(text string) string {
@@ -125,7 +127,56 @@ func plainText(text string) string {
 	}, text)
 }
 
-func maskValues(text string) string {
+// Pretty-printed values can span many timestamped lines. Keep just the
+// nesting depth per stream, never the contents of the private field.
+type logSecrets struct {
+	pending bool // field ended with a colon
+	depth   int  // inside a private JSON array or object
+}
+
+func (s *logSecrets) skipBlock(text string) string {
+	for i := 0; i < len(text); i++ {
+		switch text[i] {
+		case '"':
+			quoted, _, _ := quotedSecret(text[i:])
+			i += len(quoted) - 1
+		case '[', '{':
+			s.depth++
+		case ']', '}':
+			s.depth--
+			if s.depth == 0 {
+				return text[i+1:] // a sibling field can start on this line
+			}
+		}
+	}
+	return ""
+}
+
+func (s *logSecrets) maskValues(text string) string {
+	if s.pending || s.depth > 0 {
+		next := strings.TrimSpace(text)
+		if next == "" {
+			return hidden
+		}
+		switch {
+		case s.pending && next[0] != '[' && next[0] != '{':
+			// A scalar on the line after the colon.
+			s.pending = false
+			var raw json.RawMessage
+			if json.NewDecoder(strings.NewReader(next)).Decode(&raw) != nil ||
+				!strings.HasPrefix(strings.TrimSpace(next[len(raw):]), ",") {
+				return hidden
+			}
+			text = hidden + next[len(raw):]
+		case !s.pending && next == text && !strings.ContainsAny(next[:1], `"{}[],-0123456789`) &&
+			!strings.HasPrefix(next, "true") && !strings.HasPrefix(next, "false") && !strings.HasPrefix(next, "null"):
+			// An unindented non-JSON line after an interrupted record.
+			s.depth = 0
+		default:
+			s.pending = false
+			text = hidden + s.skipBlock(next)
+		}
+	}
 	text = redact.EnvText(text)
 	if keyRE.MatchString(text) {
 		text = keyRE.ReplaceAllString(text, hidden)
@@ -147,10 +198,10 @@ func maskValues(text string) string {
 	}
 	if hasSecretHint(text) {
 		if strings.ContainsAny(text, "=:") {
-			text = maskPairs(text, assignmentRE)
+			text = s.maskPairs(text, assignmentRE)
 		}
 		if strings.ContainsAny(text, " \t") {
-			text = maskPairs(text, optionRE)
+			text = s.maskPairs(text, optionRE)
 		}
 	}
 	if cardRE.MatchString(text) {
@@ -193,24 +244,11 @@ func fieldName(key string) string {
 	return key
 }
 
-func pendingSecret(text string) bool {
-	text = strings.TrimRight(text, " \t")
-	if !strings.HasSuffix(text, ":") {
-		return false
-	}
-	fields := assignmentRE.FindAllStringSubmatchIndex(text, -1)
-	if len(fields) == 0 {
-		return false
-	}
-	m := fields[len(fields)-1]
-	return m[1] == len(text) && privateAttribute(fieldName(text[m[2]:m[3]]))
-}
-
-func maskPairs(text string, rule *regexp.Regexp) string {
+func (s *logSecrets) maskPairs(text string, rule *regexp.Regexp) string {
 	var b strings.Builder
 	from := 0
 	for _, m := range rule.FindAllStringSubmatchIndex(text, -1) {
-		if m[0] < from || m[1] == len(text) {
+		if m[0] < from {
 			continue
 		}
 		key := fieldName(text[m[2]:m[3]])
@@ -220,6 +258,12 @@ func maskPairs(text string, rule *regexp.Regexp) string {
 			continue
 		}
 		rest := text[m[1]:]
+		if rest == "" {
+			if strings.HasSuffix(text, ":") {
+				s.pending = true
+			}
+			continue
+		}
 		value, open, close := quotedSecret(rest)
 		switch {
 		case value != "":
@@ -238,8 +282,10 @@ func maskPairs(text string, rule *regexp.Regexp) string {
 			value = rest
 			open, close = "\"", "\""
 			var raw json.RawMessage
-			if json.NewDecoder(strings.NewReader(rest)).Decode(&raw) == nil {
+			if err := json.NewDecoder(strings.NewReader(rest)).Decode(&raw); err == nil {
 				value = rest[:len(raw)]
+			} else if err == io.ErrUnexpectedEOF {
+				s.skipBlock(rest)
 			}
 		default:
 			end := " \t\n,;&\"'}])"
