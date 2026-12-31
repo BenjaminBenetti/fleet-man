@@ -1,6 +1,6 @@
 // The log of one container or several together.
 import { ArrowDown, ChevronDown, Copy, Ellipsis, Plus, Unplug, WrapText, Waypoints, X } from "lucide-react";
-import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { LogLine } from "../model";
 import { useDetail } from "./context";
 import { Button, copyText, cx, IconButton, notify, openMenu, Segmented, Spinner, Toggle, type MenuItem } from "../shared/kit";
@@ -49,7 +49,10 @@ export function Logs({ of, traceId, shown = [], available = [], onPick, remember
   const [seen, setSeen] = useState(before?.seen ?? 0);
   useEffect(() => { d.places.logs.set(remember, { follow, seen }); }, [remember, follow, seen, d.places]);
   const newest = useRef(0);
-  const [opened, setOpened] = useState<ReadonlySet<LogLine>>(new Set());
+  // Remember expansion across filtering and virtual scrolling without
+  // keeping discarded lines and their text alive for the whole session.
+  const [opened] = useState(() => new WeakSet<LogLine>());
+  const [, resize] = useReducer((n: number) => n + 1, 0);
   const set = (change: Partial<LogSettings>) => onSettings({ ...settings, ...change });
   const query = useDeferredValue(settings.query);
   const scope = JSON.stringify(shown);
@@ -77,7 +80,7 @@ export function Logs({ of, traceId, shown = [], available = [], onPick, remember
   let fresh = 0;
   if (!following && live) while (fresh < lines.length && lines[lines.length - 1 - fresh]!.time > seen) fresh++;
 
-  const open = useCallback((l: LogLine) => setOpened((o) => new Set(o).add(l)), []);
+  const open = useCallback((l: LogLine) => { opened.add(l); resize(); }, [opened]);
   // Show the line with its surroundings after the deferred query has cleared.
   const target = useRef<LogLine>(undefined);
   const around = (l: LogLine) => {

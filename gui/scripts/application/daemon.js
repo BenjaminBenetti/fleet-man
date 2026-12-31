@@ -76,7 +76,10 @@
     send(raw) {
       if (typeof raw !== "string") return;
       const { id, m, p, cancel } = JSON.parse(raw);
-      if (cancel) { active.delete(id); return; }
+      if (cancel) {
+        if (active.delete(id)) queueMicrotask(() => send({ id, end: true }));
+        return;
+      }
       if (!m) return;
       calls.push({ m, p });
       let r = {};
@@ -159,6 +162,12 @@
     },
     subscriptions: () => [...active.values()].sort(),
     visible: (visible) => listeners.forEach((fn) => fn({ visible })),
+    stack() {
+      for (const [id, method] of active) if (method === "ApplicationLogs") {
+        const text = "Request failed" + "\n at process()".repeat(15);
+        send({ id, ev: { dropped: 0, lines: [{ node: "api", time: String(Date.now() + ++nextLine), level: "error", text }] } });
+      }
+    },
     interruptLogs: () => {
       for (const [id, method] of active) if (method === "ApplicationLogs") {
         send({ id, ev: { dropped: 2, lines: [] } });

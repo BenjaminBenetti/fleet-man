@@ -139,6 +139,16 @@ try {
   await wait(".av-d-nothing:has-text('No line matches')");
   await click(".av-d-nothing button:has-text('Show every line')");
   await wait(".av-d-line");
+  await p.evaluate(() => fixture.stack());
+  const searchLog = p.locator("[aria-label='Search the log']");
+  await searchLog.fill("Request failed");
+  await click(".av-d-line button:has-text('Show all 16 rows')");
+  await searchLog.fill("line 8");
+  await p.locator(".av-d-line:has-text('Request failed')").waitFor({ state: "detached" });
+  await searchLog.fill("Request failed");
+  await wait(".av-d-line:has-text('Request failed')");
+  assert.equal(await p.locator(".av-d-line .is-cut").count(), 0);
+  await searchLog.fill("");
   await p.evaluate(() => fixture.interruptLogs());
   await wait(".av-d-log-warning:has-text('2 lines skipped')");
   await wait(".av-d-log-warning:has-text('Log read stopped')");
