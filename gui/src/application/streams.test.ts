@@ -1,0 +1,216 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { startBridge } from "../api/client";
+import type * as Wire from "../api/proto.gen";
+import { ApplicationWatch, recent } from "./streams";
+
+// Exercise the real bridge client, including its cancellation and late replies.
+interface Call { id: number; m: string; p: { method: string; request: Record<string, unknown> }; cancel?: boolean }
+class Daemon {
+  calls: Call[] = [];
+  onopen?: () => void;
+  onmessage?: (m: { data: string }) => void;
+  send(message: string) { this.calls.push(JSON.parse(message)); }
+  by(method: string) { return this.calls.filter((c) => c.p?.method === method); }
+  get map() { return this.by("WatchApplication").at(-1)!; }
+  log(id: string) { return this.by("ApplicationLogs").findLast((c) => c.p.request.node === id)!; }
+  reply(c: Call, fields: object) { this.onmessage!({ data: JSON.stringify({ id: c.id, ...fields }) }); }
+  frame(part: Partial<Wire.ApplicationFrame>, c = this.map) {
+    this.reply(c, { ev: {
+      groups: [], nodes: [], edges: [], removedGroups: [], removedNodes: [], removedEdges: [], snapshot: false, more: false, ...part,
+    } });
+  }
+  fail(c: Call, code: string) { this.reply(c, { e: { code, message: "failed password=hidden" } }); }
+  cancelled(c: Call) { return this.calls.some((item) => item.cancel && item.id === c.id); }
+  lines(c: Call, time: number, dropped = 0) {
+    this.reply(c, { ev: { dropped, lines: [{ node: c.p.request.node, text: "line " + time, time: String(time), level: "info", cut: 0 }] } });
+  }
+}
+
+const ref = { fleet: "tools", instance: "box" };
+const node = (id: string): Wire.AppNode => ({
+  id, name: id, kind: "service", group: "shop", product: "", runtime: "", status: "running", reason: "", cause: "", image: "",
+  ports: [], published: [], actions: ["logs", "stop", "restart"], since: "10000", restarts: 0,
+});
+const sources: Wire.AppSources = {
+  engine: "own", helper: "ready", detail: "", user: "", socket: "", files: [], clusters: [], otherContainers: 0, finishedContainers: 0,
+};
+const picture = { snapshot: true, sources, nodes: [node("api"), node("worker")] };
+let d: Daemon, w: ApplicationWatch, close: () => void;
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.stubGlobal("WebSocket", class extends Daemon { constructor() { super(); d = this; } });
+  startBridge("ws://test").connect();
+  d.onopen!();
+  w = new ApplicationWatch(ref);
+  close = w.attach(true);
+});
+afterEach(() => {
+  close();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+describe("a visible Application panel", () => {
+  it("cancels both streams, ignores late replies and waits for a fresh map on return", () => {
+    const watch = d.map;
+    expect(watch.p.request).toEqual({ ...ref, contexts: [] });
+    d.frame(picture);
+    w.requestLogs(["api"]);
+    const logs = d.log("api");
+    expect(logs.p.request).toMatchObject({ ...ref, follow: true, node: "api" });
+    close();
+    expect(d.cancelled(watch) && d.cancelled(logs)).toBe(true);
+    expect(w.ready).toBe(false);
+    d.frame({ snapshot: true }, watch);
+    d.lines(logs, 5);
+    vi.advanceTimersByTime(60_000);
+    expect(w.get().app.nodes).toHaveLength(2);
+    expect(w.get().logs).toHaveLength(0);
+    expect(d.by("WatchApplication")).toHaveLength(1);
+    close = w.attach(true);
+    d.frame({ ...picture, more: true });
+    expect(d.by("ApplicationLogs")).toHaveLength(1);
+    d.frame({});
+    expect(w.ready).toBe(true);
+    expect(d.by("ApplicationLogs")).toHaveLength(2);
+  });
+
+  it("keeps the old picture through a helper failure and skips stale mutations", async () => {
+    d.frame(picture);
+    w.requestLogs(["worker"]);
+    d.frame({ snapshot: true, sources: { ...sources, helper: "failed", detail: "disk full" } });
+    expect(w.get().sources).toMatchObject({ helper: "failed", detail: "disk full" });
+    expect(w.get().app.nodes).toHaveLength(2);
+    expect(d.cancelled(d.log("worker"))).toBe(true);
+    await w.act("stop", "worker");
+    expect(d.by("ApplicationAction")).toHaveLength(0);
+    w.refresh();
+    d.frame(picture);
+    expect(w.ready).toBe(true);
+  });
+
+  it("retries a lost stream, with no retry while covered or disconnected", async () => {
+    d.frame(picture);
+    d.fail(d.map, "Unavailable");
+    await vi.advanceTimersByTimeAsync(20);
+    expect(w.get().lost).toBeDefined();
+    expect(w.get().app.nodes).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(d.by("WatchApplication")).toHaveLength(2);
+    d.frame(picture);
+    expect(w.get().lost).toBeUndefined();
+    d.reply(d.map, { end: true });
+    await vi.advanceTimersByTimeAsync(20);
+    close();
+    close = w.attach(false);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(d.by("WatchApplication")).toHaveLength(2);
+    close();
+    close = w.attach(true);
+    expect(d.by("WatchApplication")).toHaveLength(3);
+  });
+
+  it("distinguishes an old daemon from a helper failure and does not retry forever", async () => {
+    d.fail(d.map, "Unimplemented");
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(w.get().unsupported).toBe(true);
+    expect(d.by("WatchApplication")).toHaveLength(1);
+    w.refresh();
+    d.fail(d.map, "PermissionDenied");
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(w.get().sources.helper).toBe("failed");
+    expect(w.get().sources.detail).not.toContain("hidden");
+    expect(d.by("WatchApplication")).toHaveLength(2);
+  });
+
+  it("lists remote contexts without using them until chosen, and can deselect", () => {
+    d.frame({ ...picture, sources: { ...sources, clusters: [{ context: "staging", name: "Stage", state: "remote", detail: "" }] } });
+    const first = d.map;
+    expect(first.p.request.contexts).toEqual([]);
+    w.toggleContext("staging");
+    expect(d.cancelled(first)).toBe(true);
+    expect(d.map.p.request.contexts).toEqual(["staging"]);
+    w.toggleContext("staging");
+    expect(d.map.p.request.contexts).toEqual([]);
+  });
+
+  it("sends actions only for advertised targets, once until the reply", async () => {
+    d.frame(picture);
+    await w.act("start", "api");
+    await w.act("restart", "missing");
+    const first = w.act("stop", "api");
+    expect(w.get().busy).toEqual({ api: "Stopping" });
+    await w.act("stop", "api");
+    const [call] = d.by("ApplicationAction");
+    expect(d.by("ApplicationAction")).toHaveLength(1);
+    expect(call!.p.request).toEqual({ ...ref, action: "stop", target: "api" });
+    d.reply(call!, { r: {} });
+    await first;
+    expect(w.get().busy).toEqual({});
+    d.frame({
+      groups: [{ id: "shop", kind: "compose", name: "shop", where: "", canForget: true }],
+      sources: { ...sources, files: [{ path: "other/compose.yaml", services: [], canStart: true }] },
+    });
+    const jobs = [w.act("start-file", "other/compose.yaml"), w.act("forget", "shop")];
+    for (const item of d.by("ApplicationAction").slice(1)) d.reply(item, { r: {} });
+    await Promise.all(jobs);
+    expect(d.by("ApplicationAction").map((c) => c.p.request.target)).toEqual(["api", "other/compose.yaml", "shop"]);
+  });
+});
+
+describe("log subscriptions", () => {
+  it("leaves the empty state visible while following a quiet container", () => {
+    d.frame(picture);
+    w.requestLogs(["api"]);
+    expect(w.get().loadingLogs).toBe(true);
+    vi.advanceTimersByTime(2000);
+    expect(w.get().loadingLogs).toBe(false);
+    d.lines(d.log("api"), 60);
+    vi.advanceTimersByTime(60);
+    expect(w.get().logs[0]?.time).toBe(60);
+  });
+
+  it("batches, sorts and bounds lines and reports drops and stream errors", async () => {
+    d.frame(picture);
+    w.requestLogs(["api", "worker", "other"]);
+    expect(d.by("ApplicationLogs")).toHaveLength(2);
+    d.lines(d.log("worker"), 90);
+    d.lines(d.log("api"), 75, 4);
+    expect(w.get().logs).toEqual([]);
+    vi.advanceTimersByTime(60);
+    expect(w.get().droppedLogs).toBe(4);
+    expect(w.get().logs.map((l) => l.time)).toEqual([75, 90]);
+    d.fail(d.log("api"), "NotFound");
+    await vi.advanceTimersByTimeAsync(100);
+    expect(w.get().logError).toContain("api");
+    expect(w.get().logError).not.toContain("hidden");
+    w.retryLogs();
+    expect(w.get().logError).toBeUndefined();
+    const lines = Array.from({ length: 5000 }, (_, time) => ({ ...w.get().logs[0]!, time }));
+    expect(recent(lines)[0]!.time).toBe(1000);
+    expect(recent(lines.map((l) => ({ ...l, text: "a".repeat(1000) })))).toHaveLength(2000);
+  });
+
+  it("keeps the other stream on a scope change and reattaches after a restart", async () => {
+    d.frame(picture);
+    w.requestLogs(["api", "worker"]);
+    const api = d.log("api"), worker = d.log("worker");
+    d.lines(api, 10);
+    d.lines(worker, 20);
+    vi.advanceTimersByTime(60);
+    w.requestLogs(["worker"]);
+    expect(d.cancelled(api)).toBe(true);
+    expect(d.cancelled(worker)).toBe(false);
+    d.frame({ nodes: [{ ...node("worker"), cpu: 5 }] });
+    expect(d.log("worker")).toBe(worker);
+    d.reply(worker, { end: true });
+    await vi.advanceTimersByTimeAsync(80);
+    d.frame({ nodes: [{ ...node("worker"), since: "30000" }] });
+    expect(d.log("worker")).not.toBe(worker);
+    d.lines(d.log("worker"), 30);
+    vi.advanceTimersByTime(60);
+    expect(w.get().logs.map((l) => l.time)).toEqual([30]);
+    w.requestLogs([]);
+    expect(d.cancelled(d.log("worker"))).toBe(true);
+  });
+});
