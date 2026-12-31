@@ -1,6 +1,8 @@
 package appview
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"maps"
 	"slices"
@@ -18,6 +20,27 @@ type View struct {
 	Nodes   map[string]*fleetgrpc.AppNode
 	Edges   map[string]*fleetgrpc.AppEdge
 	Sources *fleetgrpc.AppSources
+}
+
+func actionToken(fields ...string) string {
+	sum := sha256.Sum256([]byte(strings.Join(fields, "\x00")))
+	return hex.EncodeToString(sum[:])
+}
+
+// Check both in fleetd and again at the source, where a new generation
+// may already have replaced the one still visible to the viewer.
+func (v *View) AllowsCommand(cmd Command) bool {
+	switch cmd.Op {
+	case "logs":
+		return v.Allows("logs", cmd.Target)
+	case "action":
+		if cmd.Action == "logs" || !v.Allows(cmd.Action, cmd.Target) {
+			return false
+		}
+		token := v.Nodes[cmd.Target].GetActionToken()
+		return token == cmd.ActionToken
+	}
+	return false
 }
 
 func NewView(sources *fleetgrpc.AppSources) *View {

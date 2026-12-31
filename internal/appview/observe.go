@@ -228,17 +228,12 @@ func (r *requests) stop(id uint64) {
 }
 
 func (r *requests) begin(c Command, v *View, targets map[string]target, send func(Event) error) error {
-	action, id := c.Action, c.Target
-	switch {
-	case c.Op == "logs":
-		action = "logs"
-	case action == "start-file":
+	id := c.Target
+	if c.Op == "action" && c.Action == "start-file" {
 		id = fileTarget(id)
-	case action == "logs":
-		action = ""
 	}
 	t := targets[id]
-	if !v.Allows(action, c.Target) || c.Op == "logs" && t.Logs == nil || c.Op == "action" && t.Action == nil {
+	if !v.AllowsCommand(c) || c.Op == "logs" && t.Logs == nil || c.Op == "action" && t.Action == nil {
 		return send(Event{ID: c.ID, Done: true, Error: "This action is not available."})
 	}
 	if len(r.active) >= MaxRequests || c.Op == "logs" && len(r.active) >= MaxLogStreams || r.active[c.ID] != nil {
