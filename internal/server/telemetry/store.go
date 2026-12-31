@@ -109,6 +109,7 @@ type span struct {
 	start  int64
 	epoch  int64 // observation bucket, independent of SDK clock
 	call   pair
+	slot   int // position in the bucket while the trace is retained
 	failed bool
 }
 
@@ -123,7 +124,8 @@ func (s *Store) trim() {
 	for s.used > s.limit && len(s.history) > 0 {
 		old := heap.Pop(&s.history).(*entry)
 		if old.trace != nil {
-			for id := range old.trace.spans {
+			for id, sp := range old.trace.spans {
+				s.stats.evict(sp)
 				s.evicted.remember(spanID{old.trace.id, id})
 			}
 			delete(s.traces, old.trace.id)
