@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/BenjaminBenetti/fleet-man/internal/appview"
+	"github.com/BenjaminBenetti/fleet-man/internal/appview/tap"
 	"github.com/BenjaminBenetti/fleet-man/internal/fleet"
 )
 
@@ -162,7 +163,8 @@ func (s *applicationSource) serve(launch applicationLaunch, tryRoot bool) (out a
 	wg.Go(func() { <-s.ctx.Done(); _ = conn.Close() })
 	timeout := time.AfterFunc(appview.Lease, s.cancel)
 	defer timeout.Stop()
-	reader := appview.NewReader(conn)
+	counter := tap.NewCounter(conn)
+	reader := appview.NewReader(counter)
 	var hello appview.Event
 	if reader.Read(&hello) != nil || hello.Ready != appview.Protocol {
 		return out
@@ -173,7 +175,7 @@ func (s *applicationSource) serve(launch applicationLaunch, tryRoot bool) (out a
 		Socket: launch.socket, Workspace: launch.workspace,
 	}
 	open := appview.Command{Op: "open", Config: &cfg, History: s.load(), Contexts: s.w.selected()}
-	wg.Go(func() { s.write(conn, open) })
+	wg.Go(func() { s.write(conn, open, counter.Acks) })
 	timeout.Reset(appview.Lease + 5*time.Second)
 	for s.ctx.Err() == nil {
 		var e appview.Event
@@ -201,7 +203,7 @@ func (s *applicationSource) serve(launch applicationLaunch, tryRoot bool) (out a
 	return out
 }
 
-func (s *applicationSource) write(conn io.Writer, cmd appview.Command) {
+func (s *applicationSource) write(conn io.Writer, cmd appview.Command, acks <-chan uint64) {
 	defer s.cancel()
 	ping := time.NewTicker(appview.Lease / 3)
 	defer ping.Stop()
@@ -211,6 +213,8 @@ func (s *applicationSource) write(conn io.Writer, cmd appview.Command) {
 			return
 		case <-ping.C:
 			cmd = appview.Command{Op: "ping"}
+		case ack := <-acks:
+			cmd = appview.Command{Op: "ack", Ack: ack}
 		case <-s.w.changed:
 			cmd = appview.Command{Op: "contexts", Contexts: s.w.selected()}
 		case cmd = <-s.commands:

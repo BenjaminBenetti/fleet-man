@@ -11,10 +11,11 @@ import (
 	"time"
 
 	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
+	"github.com/BenjaminBenetti/fleet-man/internal/appview/tap"
 )
 
 const (
-	Protocol   = 1
+	Protocol   = 2
 	Lease      = 15 * time.Second
 	maxLine    = 160 << 10
 	MaxHistory = 4 << 20
@@ -26,7 +27,8 @@ const (
 )
 
 type Command struct {
-	Op       string          `json:"op"` // open, ping, contexts, action, logs, cancel
+	Op       string          `json:"op"` // open, ping, ack, contexts, action, logs, cancel
+	Ack      uint64          `json:"ack,omitempty"`
 	ID       uint64          `json:"id,omitempty"`
 	Config   *Config         `json:"config,omitempty"`
 	History  json.RawMessage `json:"history,omitempty"`
@@ -38,6 +40,7 @@ type Command struct {
 }
 
 type Event struct {
+	Export    *tap.Record                     `json:"-"`
 	Ready     int                             `json:"ready,omitempty"`
 	Workspace string                          `json:"workspace,omitempty"`
 	Pong      bool                            `json:"pong,omitempty"`
@@ -57,6 +60,9 @@ type chunk struct {
 }
 
 func Write(w io.Writer, value any) error {
+	if e, ok := value.(Event); ok && e.Export != nil {
+		return tap.Write(w, e.Export)
+	}
 	data, err := json.Marshal(value)
 	if err != nil {
 		return err
@@ -79,18 +85,30 @@ func Write(w io.Writer, value any) error {
 	return nil
 }
 
-type Reader struct{ scanner *bufio.Scanner }
+type Reader struct{ r *bufio.Reader }
 
 func NewReader(r io.Reader) *Reader {
-	s := bufio.NewScanner(r)
-	s.Buffer(nil, maxLine)
-	return &Reader{s}
+	return &Reader{bufio.NewReaderSize(r, maxLine)}
 }
 
 func (r *Reader) Read(value any) error {
+	// The high byte of a capture record's header length is always zero.
+	// Ordinary helper messages remain JSON lines in both directions.
+	if b, _ := r.r.Peek(1); len(b) == 1 && b[0] == 0 {
+		e, ok := value.(*Event)
+		if !ok {
+			return errors.New("unexpected capture record")
+		}
+		var err error
+		e.Export, err = tap.Read(r.r)
+		return err
+	}
 	var data []byte
-	for r.scanner.Scan() {
-		b := r.scanner.Bytes()
+	for {
+		b, err := r.r.ReadSlice('\n')
+		if err != nil {
+			return err
+		}
 		if len(data) == 0 && !bytes.HasPrefix(b, []byte(`{"chunk":`)) {
 			return json.Unmarshal(b, value)
 		}
@@ -103,10 +121,6 @@ func (r *Reader) Read(value any) error {
 			return json.Unmarshal(data, value)
 		}
 	}
-	if err := r.scanner.Err(); err != nil {
-		return err
-	}
-	return io.EOF
 }
 
 // RunHelper owns the streams. Closing either end, losing the daemon's
@@ -118,6 +132,7 @@ func RunHelper(ctx context.Context, input io.ReadCloser, output io.WriteCloser) 
 
 func serveHelper(parent context.Context, input io.ReadCloser, output io.WriteCloser, lease time.Duration) error {
 	ctx, cancel := context.WithCancel(parent)
+	window := tap.NewWindow(ctx, output)
 	commands := make(chan Command, 8)
 	var wg sync.WaitGroup
 	defer func() { cancel(); wg.Wait() }()
@@ -136,6 +151,10 @@ func serveHelper(parent context.Context, input io.ReadCloser, output io.WriteClo
 			if err := reader.Read(&cmd); err != nil {
 				return
 			}
+			if cmd.Op == "ack" {
+				window.Ack(cmd.Ack)
+				continue
+			}
 			if cmd.Op == "ping" {
 				timer.Reset(lease)
 			}
@@ -147,7 +166,7 @@ func serveHelper(parent context.Context, input io.ReadCloser, output io.WriteClo
 		}
 	})
 	send := func(e Event) error {
-		if err := Write(output, e); err != nil {
+		if err := Write(window, e); err != nil {
 			cancel()
 			return errors.New("application stream closed")
 		}
