@@ -84,7 +84,16 @@ export const imageName = (image: string): string => image.replace(/@.*$/, "").sp
 const versionOf = (image: string | undefined): string | undefined => /:v?(\d{1,3}(?:\.\d+)?)(?!\d)[^/]*$/.exec((image ?? "").replace(/@.*$/, ""))?.[1];
 
 /** What it is made of: "PostgreSQL 16", "Node.js". */
-const makerOf = (n: AppNode): string => (n.product ? [nameOf(n.product === "otel-collector" ? "opentelemetry" : n.product), versionOf(n.image)].filter(Boolean).join(" ") : n.runtime ? nameOf(n.runtime) : "");
+function makerOf(n: AppNode): string {
+  if (!n.product) return n.runtime ? nameOf(n.runtime) : "";
+  const product = n.product === "otel-collector" ? "opentelemetry" : n.product;
+  // A custom image, or a type the user corrected, can have a tag that
+  // describes something else entirely (e.g. node:22 is not Redis 22).
+  const repo = imageName(n.image ?? "").toLowerCase();
+  const matches = repo === product || (product === "postgresql" && repo === "postgres")
+    || (product === "mongodb" && repo === "mongo") || (product === "opentelemetry" && repo.startsWith("opentelemetry-collector"));
+  return [nameOf(product), matches ? versionOf(n.image) : undefined].filter(Boolean).join(" ");
+}
 
 /** What a thing is, in few words: its product or language, or else its image. */
 export const whatOf = (n: AppNode): string => makerOf(n) || (n.image ? imageName(n.image) : sentence(kindOf(n.kind)));

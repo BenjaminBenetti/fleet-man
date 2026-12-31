@@ -17,6 +17,11 @@ describe("numbers", () => {
 describe("whatIs", () => {
   it("names the product or the language", () => expect(["storefront/postgres", "payments/payments-api", "customers-db", "instance/admin"].map((id) => whatIs(node(id)))).toEqual(["PostgreSQL 16 database", "Go service", "PostgreSQL database", "Node.js process"]));
   it("does not guess", () => expect(whatIs({ id: "x", name: "x", kind: "unknown", status: "running" })).toBe("Not recognised"));
+  it("does not use another product's tag after correcting the type", () => {
+    const cache = { ...node("storefront/redis"), image: "example/node:22-alpine" };
+    expect(whatIs(cache)).toBe("Redis cache");
+    expect(whatIs({ ...cache, image: "example/redis:7-alpine" })).toBe("Redis 7 cache");
+  });
   it("does not say telemetry twice", () => expect(whatIs(node("platform/otel-collector"))).toBe("OpenTelemetry 0.121 collector"));
 });
 
