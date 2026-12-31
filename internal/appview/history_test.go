@@ -476,3 +476,30 @@ func TestComposeEditsReplaceDependencies(t *testing.T) {
 		t.Errorf("lost label-only dependencies: %v, %v", v.Edges, v.Nodes)
 	}
 }
+
+func TestComposeEditsReidentifyRemovedServices(t *testing.T) {
+	for _, editWhileRunning := range []bool{false, true} {
+		dir, now := t.TempDir(), time.Now()
+		file := writeCompose(t, dir, "services: {store: {image: redis}}")
+		c := serviceContainer(file, "store", now)
+		c.Node.Image, c.Node.Kind, c.Node.Product = "redis", "cache", "redis"
+		e := engineUpdate{ID: "docker", Engine: "own", Containers: []container{c}}
+		var h History
+		h.dockerPart(Config{}, e, true, now)
+		if !editWhileRunning {
+			e.Containers = nil
+			h.dockerPart(Config{}, e, true, now)
+		}
+		writeCompose(t, dir, "services: {store: {image: postgres:16}}")
+		if editWhileRunning {
+			if n := named(t, h.dockerPart(Config{}, e, true, now), "store"); n.Image != "redis" || n.Product != "redis" {
+				t.Fatalf("declaration changed a live product: %v", n)
+			}
+		}
+		e.Containers = nil
+		n := named(t, h.dockerPart(Config{}, e, true, now), "store")
+		if n.Status != "stopped" || n.Image != "postgres:16" || n.Kind != "database" || n.Product != "postgresql" {
+			t.Errorf("edit while running %v: %v", editWhileRunning, n)
+		}
+	}
+}
