@@ -49,7 +49,7 @@ function Dots({ lines, routes, view, lit, away, hold }: Pick<CanvasProps, "lines
     return () => f.clear();
   }, []);
   useEffect(() => {
-    if (away) flow.current?.clear();
+    if (away) flow.current?.hide();
     else flow.current?.sync(lines, routes, view, (l) => !lit || lit.lines.has(l.id), (l) => fails(l, lit));
   }, [lines, routes, view, lit, away]);
   useEffect(() => flow.current?.pause(hold), [hold]);
@@ -61,6 +61,7 @@ const NONE = {}, NOTHING: ReadonlyMap<string, number> = new Map();
 const FACTS = 120;
 /** Nothing moves after this long without a sign of the reader. */
 const REST = 45_000;
+const REDUCED = "(prefers-reduced-motion: reduce)";
 
 type Viewport = { x: number; y: number; zoom: number };
 
@@ -79,7 +80,7 @@ function Inner({ scene, world, lines, routes, selected, lit, look, quiet, still,
     const { view: v, auto, before } = now.current;
     onCamera?.({ ...flow.getViewport(), auto, ...before, yaw: v.yaw, pitch: v.pitch });
   }, [flow, onCamera]);
-  const motion = (duration: number) => stage.current?.ownerDocument.defaultView?.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : duration;
+  const motion = (duration: number) => stage.current?.ownerDocument.defaultView?.matchMedia(REDUCED).matches ? 0 : duration;
   const fitting = useCallback((at = now.current.view): Viewport | undefined => {
     const { world: w, routes: r, size, few: some } = now.current;
     return fitWorld(w, at, size.w - (some ? FACTS : 0), size.h, r.values(), some ? ZOOM.few : undefined, TOOLS);
@@ -175,7 +176,7 @@ function Inner({ scene, world, lines, routes, selected, lit, look, quiet, still,
   const turnTo = useCallback((to: Angle) => {
     const from = { yaw: now.current.view.yaw, pitch: now.current.view.pitch }, win = stage.current!.ownerDocument.defaultView!, begun = win.performance.now();
     cancelTurn();
-    if (win.matchMedia("(prefers-reduced-motion: reduce)").matches) { turn(to); settled(); return; }
+    if (win.matchMedia(REDUCED).matches) { turn(to); settled(); return; }
     setTurning(true);
     const tick = (t: number) => {
       const k = Math.min(1, Math.max(0, (t - begun) / 420)), e = 1 - (1 - k) ** 3;
@@ -217,7 +218,17 @@ function Inner({ scene, world, lines, routes, selected, lit, look, quiet, still,
 
   // ---- what moves by itself --------------------------------------------------------
   const [resting, setResting] = useState(false);
-  const moving = lines.some((l) => l.source === "traces" && l.rps);
+  // A hidden CSS layer would still run Web Animations. Consult the pop-out's
+  // own media query before creating any dots, and react to preference changes.
+  const [reduced, setReduced] = useState(true);
+  useLayoutEffect(() => {
+    const pref = stage.current!.ownerDocument.defaultView!.matchMedia(REDUCED);
+    const read = () => setReduced(pref.matches);
+    read();
+    pref.addEventListener("change", read);
+    return () => pref.removeEventListener("change", read);
+  }, []);
+  const moving = !reduced && lines.some((l) => l.source === "traces" && (l.rps ?? 0) > 0);
   useEffect(() => {
     if (!moving || still) return;
     const el = stage.current!, win = el.ownerDocument.defaultView!;
@@ -228,7 +239,7 @@ function Inner({ scene, world, lines, routes, selected, lit, look, quiet, still,
     for (const s of signs) el.addEventListener(s, wake, { passive: true });
     return () => { win.clearTimeout(t); for (const s of signs) el.removeEventListener(s, wake); };
   }, [selected?.item, selected?.line, moving, still]);
-  const hold = still || resting;
+  const hold = still || resting || reduced;
 
   // ---- keys --------------------------------------------------------------------------
   const show = useCallback((ids: readonly string[]) => {

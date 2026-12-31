@@ -37,7 +37,8 @@
 :is(.av-block, .av-base, .av-tag).is-faded { opacity: 0.38; }
 
 /* Lines */
-.av-line { fill: none; stroke-linecap: round; stroke-linejoin: round; color: var(--av-line); transition: opacity 0.15s; }
+.av-line { fill: none; stroke-linecap: round; stroke-linejoin: round; color: var(--av-line); }
+.av-stage:not(.is-still) .av-line { transition: opacity 0.15s; }
 /* A short edge where two lines cross that have nothing to do with each other. */
 .av-bed { fill: none; stroke: var(--av-plate); }
 .av-bed.is-street { stroke: var(--av-ground); }
