@@ -331,6 +331,11 @@ func (s *applicationSource) ingest(r *tap.Record) {
 	}
 	if len(r.Body) > 0 {
 		b := appview.DecodeOTLP(r, s.routes, now)
+		// A ratio sampler can be visible only in the exporter settings.
+		// Preserve that qualification when its traces outlive discovery.
+		if len(b.Spans) != 0 && s.view.Sources.GetSampled() {
+			b.Sampled = true
+		}
 		for i, span := range b.Spans {
 			if span.Caller != "" && s.view.Nodes[span.Caller] == nil {
 				b.Spans[i].Caller = "" // the route and map can change in separate frames
