@@ -245,3 +245,47 @@ func TestOTLPSignalWithoutHeaders(t *testing.T) {
 		t.Errorf("misclassified metric: %+v", b)
 	}
 }
+
+// A few hundred KiB can describe tens of thousands of empty submessages.
+// Check shape as well as byte size before building the protobuf object graph.
+func TestOTLPExpansionBounds(t *testing.T) {
+	s := otlpSpan()
+	s.Events = make([]*trace.Span_Event, 65537)
+	data := &trace.TracesData{ResourceSpans: []*trace.ResourceSpans{{ScopeSpans: []*trace.ScopeSpans{{Spans: []*trace.Span{s}}}}}}
+	jsonBody := `{"resourceLogs":[{"scopeLogs":[{"logRecords":[{"body":{"arrayValue":{"values":[` +
+		strings.Repeat("{},", 65536) + `{}]}}}]}]}]}`
+	for name, body := range map[string][]byte{
+		"many events":          otlpData(t, data, true),
+		"many log values":      []byte(jsonBody),
+		"many empty resources": []byte(`{"resourceSpans":[` + strings.Repeat("{},", 65536) + `{}]}`),
+	} {
+		b := DecodeOTLP(&tap.Record{Node: "api", Body: body}, nil, time.Now())
+		if !b.Missed || len(b.Spans)+len(b.Logs) != 0 {
+			t.Errorf("%s was not bounded and reported", name)
+		}
+	}
+	// A large opaque value is still a single field.
+	s.Events = nil
+	s.Attributes = append(s.Attributes, field("large", strings.Repeat("{,", 1<<19)))
+	b := DecodeOTLP(&tap.Record{Node: "api", Body: otlpData(t, data, false)}, nil, time.Now())
+	if b.Missed || len(b.Spans) != 1 || b.Spans[0].Span.Attributes["large"] != "…" {
+		t.Fatal("lost large but shallow record")
+	}
+}
+
+func TestOTLPBodyLimit(t *testing.T) {
+	body := append([]byte("{}"), bytes.Repeat([]byte{' '}, tap.MaxBody)...)
+	var compressed bytes.Buffer
+	w := gzip.NewWriter(&compressed)
+	if _, err := w.Write(body); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, raw := range [][]byte{body, compressed.Bytes()} {
+		if b := DecodeOTLP(&tap.Record{Node: "api", Body: raw}, nil, time.Now()); !b.Missed {
+			t.Error("oversize request not reported")
+		}
+	}
+}

@@ -53,6 +53,9 @@ func DecodeOTLP(r *tap.Record, routes *Routes, now time.Time) Batch {
 		return Batch{}
 	}
 	b := r.Body
+	if len(b) > tap.MaxBody {
+		return Batch{Missed: true}
+	}
 	if bytes.HasPrefix(b, []byte{0x1f, 0x8b}) {
 		z, err := gzip.NewReader(bytes.NewReader(b))
 		if err != nil {
@@ -155,11 +158,10 @@ func signalOf(b []byte) string {
 }
 
 func (d *decoder) binary(b []byte, signal string) error {
-	options := proto.UnmarshalOptions{DiscardUnknown: true, RecursionLimit: 32}
 	count := 0
 	return records(b, 0, func(item []byte) error {
 		count++
-		if len(item) > tap.MaxBody || count > 65536 {
+		if count > maxRecords {
 			return errInvalidExport
 		}
 		if signal == "" {
@@ -168,14 +170,14 @@ func (d *decoder) binary(b []byte, signal string) error {
 		switch signal {
 		case "traces":
 			var span trace.Span
-			if options.Unmarshal(item, &span) != nil {
+			if decodeRecord(item, &span) != nil {
 				d.Missed = true
 				return nil // The next record has its own length prefix.
 			}
 			d.span(&span)
 		case "logs":
 			var record logs.LogRecord
-			if options.Unmarshal(item, &record) != nil {
+			if decodeRecord(item, &record) != nil {
 				d.Missed = true
 				return nil
 			}
@@ -223,7 +225,7 @@ func (d *decoder) json(b []byte) error {
 			ScopeLogs []struct{ LogRecords []json.RawMessage }
 		}
 	}
-	if json.Unmarshal(b, &envelope) != nil {
+	if !boundedJSON(b) || json.Unmarshal(b, &envelope) != nil {
 		return errInvalidExport
 	}
 	count := 0
@@ -231,7 +233,7 @@ func (d *decoder) json(b []byte) error {
 		for _, scope := range resource.ScopeSpans {
 			for _, raw := range scope.Spans {
 				count++
-				if count > 65536 {
+				if count > maxRecords {
 					return errInvalidExport
 				}
 				var span trace.Span
@@ -247,7 +249,7 @@ func (d *decoder) json(b []byte) error {
 		for _, scope := range resource.ScopeLogs {
 			for _, raw := range scope.LogRecords {
 				count++
-				if count > 65536 {
+				if count > maxRecords {
 					return errInvalidExport
 				}
 				var record logs.LogRecord
