@@ -60,6 +60,7 @@ type applicationWatch struct {
 	main, siblings, view *appview.View
 	store                *telemetry.Store
 	summary              telemetry.Summary
+	corrections          map[string]applicationKind
 }
 
 type applicationViewer struct {
@@ -245,7 +246,7 @@ func (w *applicationWatch) publishLocked() {
 			}
 		}
 	}
-	w.view = v
+	w.view = w.corrected(v)
 	for viewer := range w.viewers {
 		select {
 		case viewer.wake <- struct{}{}:

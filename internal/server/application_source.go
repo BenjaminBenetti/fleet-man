@@ -98,6 +98,7 @@ func (s *applicationSource) accept(e appview.Event) error {
 }
 
 func (w *applicationWatch) run() {
+	w.loadCorrections()
 	var sibling sync.WaitGroup
 	sibling.Go(w.refreshTelemetry)
 	if w.inst.Backend == "" || w.inst.Backend == fleet.BackendDevcontainer {
