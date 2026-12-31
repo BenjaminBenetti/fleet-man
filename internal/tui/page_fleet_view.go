@@ -554,6 +554,7 @@ func (fleetPage *fleetPage) viewFleetList(m *model) string {
 		b.WriteString("\n")
 	}
 
+	dialogStart := b.Len()
 	b.WriteString(fleetPage.viewActiveDialog(m))
 
 	if m.message != "" {
@@ -565,7 +566,13 @@ func (fleetPage *fleetPage) viewFleetList(m *model) string {
 	// it's focus mode, after all.
 	showHelp := m.config == nil || m.config.GeneralSettings.ShowHelpTextEnabled()
 	if showHelp && fleetPage.focusedFleet == "" && fleetPage.mode != viewWorkflow {
-		b.WriteString(renderHelp(m.width, fleetPage.contextualHelpKeys(m)))
+		help := renderHelp(m.width, fleetPage.contextualHelpKeys(m))
+		// The editor has its own key hints. On short terminals the list
+		// shortcuts below it would push its title and first rows offscreen.
+		if fleetPage.mode != viewEditFleet || m.height <= 0 ||
+			strings.Count(b.String()[dialogStart:], "\n")+lipgloss.Height(help) <= m.height {
+			b.WriteString(help)
+		}
 	}
 
 	return b.String()

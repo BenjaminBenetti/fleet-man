@@ -752,8 +752,8 @@ func TestEditFleetDialogFleetMCPWarningDoesNotShiftTheLayout(t *testing.T) {
 
 	height := -1
 	for _, on := range []bool{false, true} {
-		for _, row := range []int{editFleetRowAgents, editFleetRowFleetMCP} {
-			fp.editFleet.fleetMCP, fp.dlg.row = on, row
+		for _, row := range []int{editFleetRowAgents, editFleetRowFleetMCP, editFleetRowAutoStartTelemetry} {
+			fp.editFleet.fleetMCP, fp.editFleet.autoStartTelemetry, fp.dlg.row = on, on, row
 			dlg := fp.renderEditFleetDialog(m)
 			if n := strings.Count(dlg, "\n"); height < 0 {
 				height = n
@@ -767,9 +767,11 @@ func TestEditFleetDialogFleetMCPWarningDoesNotShiftTheLayout(t *testing.T) {
 			selected := "> ▶ Agents"
 			if row == editFleetRowFleetMCP {
 				selected = "> " + box + " Fleet MCP  ⚠ exposes full control"
+			} else if row == editFleetRowAutoStartTelemetry {
+				selected = "> " + box + " Auto-start telemetry"
 			}
-			if v := visible(); !strings.Contains(v, box+" Fleet MCP  ⚠ exposes full control") || !strings.Contains(v, selected) {
-				t.Fatalf("on=%v row=%d: the toggle with its warning, and the selected row, should be on screen:\n%s", on, row, v)
+			if v := visible(); !strings.Contains(v, "Edit fleet") || !strings.Contains(v, box+" Fleet MCP  ⚠ exposes full control") || !strings.Contains(v, selected) {
+				t.Fatalf("on=%v row=%d: the title, warning and selected row should be on screen:\n%s", on, row, v)
 			}
 		}
 	}
