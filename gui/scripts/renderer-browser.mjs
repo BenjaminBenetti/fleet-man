@@ -7,7 +7,7 @@ import { join, resolve, extname, sep } from "node:path";
 import { tmpdir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 
-export async function walkthrough(fixture, run) {
+export async function walkthrough(fixture, run, platform) {
   const [chrome, app, proof] = process.argv.slice(2);
   if (!chrome || !app || !proof) throw Error("Expected Chromium executable, built renderer and evidence directory");
   const root = resolve(app);
@@ -85,6 +85,7 @@ export async function walkthrough(fixture, run) {
     // routing and :focus checks must exercise this tab in the foreground.
     await send("Emulation.setFocusEmulationEnabled", { enabled: true });
     await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+    if (platform) await send("Emulation.setUserAgentOverride", { userAgent: await evaluate("navigator.userAgent"), platform });
     await send("Page.navigate", { url: "http://127.0.0.1:" + server.address().port + "/" });
     await run({ proof, errors, until, send, evaluate, exists, cursor, shown, click, snap });
   } catch (e) {

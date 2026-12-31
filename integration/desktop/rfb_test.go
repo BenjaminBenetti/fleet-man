@@ -2,7 +2,6 @@ package desktop_test
 
 import (
 	"bytes"
-	"context"
 	"encoding/binary"
 	"io"
 	"time"
@@ -14,42 +13,44 @@ type size struct {
 	width, height uint16
 }
 
-func (c instance) checkSize(id string, want size) {
+func (c instance) checkSize(s desktop.Session, want size) {
 	c.t.Helper()
-	if got := c.view(id, size{}); got != want {
-		c.t.Fatalf("session %s: viewer reported %v, want %v", id, got, want)
+	if got := c.view(s); got != want {
+		c.t.Fatalf("session %s: viewer reported %v, want %v", s.Name, got, want)
+	}
+	c.checkGuestSize(s, want)
+}
+
+// A guest application, including wl-paste's temporary window, may need
+// keyboard focus. Dismiss GNOME's startup overview as a user would.
+func (c instance) focusDesktop(s desktop.Session) size {
+	c.t.Helper()
+	return c.withViewer(s, func(send func([]byte)) {
+		if s.Environment == "gnome" {
+			sendKey(send, 0xff1b) // Escape
+		}
+	})
+}
+
+func sendKey(send func([]byte), keysym uint16) {
+	for _, down := range []byte{1, 0} {
+		send([]byte{4, down, 0, 0, 0, 0, byte(keysym >> 8), byte(keysym)})
 	}
 }
 
 // view is a minimal RFB 3.8 client. Attach over the actual helper's stdin and
-// stdout, get pixels, optionally resize the display, then disconnect. Reading
-// the size on the next attach tests isolation without a host X server or any
-// test-only tools in the image.
-func (c instance) view(id string, resize size) size {
+// stdout, get pixels, optionally resize the display, then disconnect.
+func (c instance) view(s desktop.Session, resizes ...size) size {
+	c.t.Helper()
+	return c.withViewer(s, nil, resizes...)
+}
+
+func (c instance) withViewer(s desktop.Session, interact func(send func([]byte)), resizes ...size) size {
 	t := c.t
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
-	defer cancel()
-	cmd := c.command(ctx, "desk", desktop.AttachArgs(id))
-	in, err := cmd.StdinPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	out, err := cmd.StdoutPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		_ = in.Close()
-		if err := cmd.Wait(); err != nil {
-			t.Errorf("detach %s: %v: %s", id, err, &stderr)
-		}
-	}()
+	id := s.ID
+	out, in, closeStream := c.stream(desktop.AttachArgs(id), 15*time.Second+time.Duration(len(resizes))*10*time.Second)
+	defer closeStream()
 	read := func(n int) []byte {
 		t.Helper()
 		buf := make([]byte, n)
@@ -90,8 +91,8 @@ func (c instance) view(id string, resize size) size {
 	request := []byte{3, 0, 0, 0, 0, 0, 0, 64, 0, 64}
 	send(request)
 	var screen []byte
-	var pixels, sent, resized bool
-	for !pixels || resize != (size{}) && !resized {
+	var pixels, pending bool
+	for !pixels || len(resizes) != 0 {
 		switch msg := read(1)[0]; msg {
 		case 2: // Bell
 			continue
@@ -121,32 +122,36 @@ func (c instance) view(id string, resize size) size {
 				}
 				screen = read(16)
 				if u16(rect) == 1 { // Client-initiated resize response.
-					if u16(rect[2:]) == 1 { // Resize prohibited by the server.
-						return current
+					if !pending {
+						t.Fatal("unexpected RFB resize response")
 					}
-					if u16(rect[2:]) != 0 || (size{w, h}) != resize {
-						t.Fatalf("resize to %v failed: %v", resize, rect)
+					if u16(rect[2:]) != 0 || (size{w, h}) != resizes[0] {
+						t.Fatalf("resize to %v failed: %v", resizes[0], rect)
 					}
-					current = resize
-					resized = true
+					current, resizes, pending = resizes[0], resizes[1:], false
+					c.checkGuestSize(s, current)
 				}
 			default:
 				t.Fatalf("unexpected RFB encoding %d", encoding)
 			}
 		}
-		if pixels && screen != nil && resize != (size{}) && !sent {
+		if pixels && screen != nil && len(resizes) != 0 && !pending {
+			resize := resizes[0]
 			msg := []byte{251, 0, 0, 0, 0, 0, 1, 0}
 			binary.BigEndian.PutUint16(msg[2:], resize.width)
 			binary.BigEndian.PutUint16(msg[4:], resize.height)
 			copy(screen[8:12], msg[2:6]) // Preserve screen ID and flags.
 			send(append(msg, screen...))
-			sent = true
+			pending = true
 		}
 		// TigerVNC waits for a request before reporting the resize result.
-		if !pixels || sent && !resized {
+		if !pixels || pending {
 			request[1] = 1 // Incremental, to avoid another layout report.
 			send(request)
 		}
+	}
+	if interact != nil {
+		interact(send)
 	}
 	return current
 }
