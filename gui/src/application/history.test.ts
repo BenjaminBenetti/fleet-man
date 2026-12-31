@@ -102,6 +102,37 @@ describe("retained application telemetry", () => {
     stop();
   });
 
+  it("fills in a fresh trace when the remaining services flush their spans later", async () => {
+    const history = new History(ref, { traceId: "a" });
+    const stop = history.start();
+    const child = { ...trace("a", false, "child"), time: String(Date.now()) };
+    await reply(0, { traces: [child] });
+    expect(history.get().traces[0]!.spans).toHaveLength(1);
+    const complete = { ...child, spans: [...trace("a").spans, ...child.spans] };
+    for (let i = 1; i < 4; i++) {
+      await vi.advanceTimersByTimeAsync(2_000);
+      await reply(i, { traces: [complete] });
+    }
+    expect(history.get().traces[0]!.spans).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(calls).toHaveLength(4);
+    stop();
+  });
+
+  it("honours Load more during a background refresh", async () => {
+    const history = new History(ref, {});
+    const stop = history.start();
+    await reply(0, { traces: [trace("a")], nextCursor: "older" });
+    await vi.advanceTimersByTimeAsync(2_000);
+    history.get().more!();
+    expect(calls[2]).toEqual({ id: calls[1]!.id, cancel: true });
+    expect(calls[3]!.p.request).toMatchObject({ cursor: "older" });
+    await reply(3, { traces: [trace("b")] });
+    await reply(1, { traces: [trace("c")] });
+    expect(history.get().traces.map((t) => t.id)).toEqual(["a", "b"]);
+    stop();
+  });
+
   it("reads trace logs in time order, retaining repeated lines but removing overlapping live copies", async () => {
     const request = readPage(ref, { kind: "logs", traceId: "a", since: 1, until: 5 }, new AbortController().signal);
     expect(calls[0]!.p.request).toMatchObject({ kind: "logs", traceId: "a", since: "1", until: "5" });

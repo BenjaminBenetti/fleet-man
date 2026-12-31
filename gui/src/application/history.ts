@@ -113,6 +113,7 @@ export class History {
 
   start = () => {
     this.active = true;
+    this.lookups = 0;
     if (this.query.text) {
       if (this.value === EMPTY) this.update({ loading: true });
       this.timer = setTimeout(this.retry, 180);
@@ -126,7 +127,14 @@ export class History {
   };
 
   private retry = () => void this.load();
-  private more = () => void this.load(this.cursor);
+  private more = () => {
+    if (!this.cursor || this.value.fetching) return;
+    // A quiet refresh can be in flight while Load more is still enabled.
+    // Follow the cursor the reader saw, then resume refreshing the head.
+    this.request?.abort();
+    this.request = undefined;
+    void this.load(this.cursor);
+  };
 
   private async load(cursor?: string) {
     if (!this.active || this.request) return;
@@ -152,8 +160,12 @@ export class History {
       if (!this.older || cursor) this.cursor = page.cursor;
       this.update({ traces, lines: reuseLines(this.value.lines, page.lines), loading: false, fetching: false, retry: this.retry,
         more: this.cursor ? this.more : undefined });
-      // Console lines can precede the batch that contains their spans.
-      if (!single || (!traces.length && ++this.lookups < 4)) this.timer = setTimeout(this.retry, 2_000);
+      // Each service exports its own batch. A console line, or a child
+      // span, may arrive several seconds before the root and its siblings.
+      // Give a fresh trace time to fill in, then leave the waterfall still.
+      const trace = traces[0];
+      const recent = !trace || Date.now() - (trace.time + trace.duration) < 10_000;
+      if (!single || (recent && ++this.lookups < 4)) this.timer = setTimeout(this.retry, 2_000);
     } catch (error) {
       if (!signal.aborted) this.update({ error: cleanText(errorText(error)), loading: false, fetching: false,
         retry: cursor ? this.more : this.retry });
