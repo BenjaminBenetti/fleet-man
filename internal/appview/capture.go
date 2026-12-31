@@ -1,0 +1,299 @@
+package appview
+
+import (
+	"context"
+	"errors"
+	"maps"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/BenjaminBenetti/fleet-man/internal/appview/tap"
+)
+
+// The Docker event reader can revoke a receiver without waiting for the
+// map debounce, a stats request, the next heartbeat or a writable stdout.
+type withdrawal struct {
+	spec   tapSpec
+	cancel context.CancelFunc
+}
+
+type withdrawalGuard struct {
+	current atomic.Pointer[[]withdrawal]
+}
+
+func (g *withdrawalGuard) event(ctx context.Context, d *dockerAPI, e dockerEvent) {
+	active := g.current.Load()
+	if active == nil || len(*active) == 0 {
+		return
+	}
+	switch e.Action {
+	case "kill", "stop", "die", "disconnect", "destroy":
+		for _, w := range *active {
+			if w.spec.members[e.ID] {
+				w.cancel()
+			}
+		}
+	case "create":
+		// Docker includes network aliases in inspect even before start.
+		// Inspect only the names, never the new process's env or argv.
+		ctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+		defer cancel()
+		var created struct {
+			dockerMeta
+			Name string
+		}
+		if d.get(ctx, "/containers/"+e.ID+"/json", &created) != nil || created.ID != e.ID {
+			return
+		}
+		for _, w := range *active {
+			n, ok := created.NetworkSettings.Networks[w.spec.network]
+			if !ok {
+				n, ok = created.NetworkSettings.Networks[w.spec.mode]
+			}
+			if ok && (n.named(w.spec.alias) || strings.EqualFold(strings.TrimPrefix(created.Name, "/"), w.spec.alias) ||
+				strings.EqualFold(e.Actor.Attributes[dockerComposeLabel+"service"], w.spec.alias)) {
+				w.cancel()
+			}
+		}
+	}
+}
+
+type captureWatch struct {
+	ctx      context.Context
+	wg       *sync.WaitGroup
+	guard    withdrawalGuard
+	api      *dockerAPI
+	drivers  map[string]string
+	plan     capturePlan
+	jobs     map[string]*captureJob
+	retry    map[string]time.Time
+	progress chan captureProgress
+	queue    *tap.Queue
+}
+
+type captureJob struct {
+	spec    tapSpec
+	cancel  context.CancelFunc
+	changes chan tap.Scope
+	ready   bool
+}
+
+type captureProgress struct {
+	key             string
+	job             *captureJob
+	ready, canceled bool
+	err             error
+}
+
+func newCaptureWatch(ctx context.Context, wg *sync.WaitGroup) *captureWatch {
+	return &captureWatch{ctx: ctx, wg: wg, jobs: make(map[string]*captureJob), retry: make(map[string]time.Time),
+		progress: make(chan captureProgress, 16), queue: tap.NewQueue()}
+}
+
+func (w *captureWatch) update(enabled bool, engine engineUpdate) {
+	if !enabled || engine.Engine != "own" || w.api != engine.api {
+		for key, job := range w.jobs {
+			job.cancel()
+			delete(w.jobs, key)
+		}
+		w.guard.current.Store(nil)
+		w.api = nil
+		w.drivers = nil
+		w.plan = capturePlan{}
+		clear(w.retry)
+		w.queue = tap.NewQueue()
+	}
+	if !enabled {
+		return
+	}
+	switch engine.Engine {
+	case "own":
+		w.api = engine.api
+	case "shared":
+		w.plan.detail = "Fleet cannot isolate telemetry on this shared Docker engine."
+		return
+	default:
+		w.plan.detail = "Telemetry needs an accessible Docker engine in the instance."
+		return
+	}
+	if w.api == nil {
+		return
+	}
+	if w.newNetwork(engine.Containers) {
+		var networks []struct{ ID, Driver string }
+		ctx, cancel := context.WithTimeout(w.ctx, time.Second)
+		err := w.api.get(ctx, "/networks", &networks)
+		cancel()
+		if err == nil {
+			w.drivers = make(map[string]string)
+			for _, n := range networks {
+				w.drivers[n.ID] = n.Driver
+			}
+		}
+	}
+	now := time.Now()
+	tables := readTables("/proc", engine.Containers, now)
+	w.plan = captureFor(engine.Containers, tables, w.drivers, w.plan.owners, now)
+	w.reconcile(engine)
+}
+
+func (w *captureWatch) newNetwork(cs []container) bool {
+	for _, c := range cs {
+		for _, n := range c.Networks {
+			if n.NetworkID != "" && w.drivers[n.NetworkID] == "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (w *captureWatch) reconcile(engine engineUpdate) {
+	// Running scopes are replaced in place, preserving open TCP streams.
+	// A joined namespace or different set of listening ports needs a restart.
+	for key, j := range w.jobs {
+		next, ok := w.plan.specs[key]
+		if !ok || next.alias != "" && (!slices.Equal(j.spec.scope.Ports, next.scope.Ports) || !engine.events) {
+			j.cancel()
+			delete(w.jobs, key)
+			continue
+		}
+		if !j.spec.scope.Equal(next.scope) {
+			select {
+			case <-j.changes:
+			default:
+			}
+			j.changes <- next.scope
+		}
+		j.spec = next
+	}
+	for key := range w.retry {
+		if _, ok := w.plan.specs[key]; !ok {
+			delete(w.retry, key)
+		}
+	}
+	var active []withdrawal
+	for key, s := range w.plan.specs {
+		if s.alias != "" && !engine.events {
+			continue
+		}
+		j := w.jobs[key]
+		if j == nil && !time.Now().Before(w.retry[key]) {
+			if s.alias != "" && (engine.receivers[s.name("")] || !w.observing(s)) {
+				continue
+			}
+			j = w.start(key, s, engine.userns)
+			w.jobs[key] = j
+		}
+		if s.alias != "" && j != nil {
+			active = append(active, withdrawal{s, j.cancel})
+		}
+	}
+	w.guard.current.Store(&active)
+}
+
+// Wait for the passive tap before acknowledging any export ourselves.
+func (w *captureWatch) observing(s tapSpec) bool {
+	for _, j := range w.jobs {
+		if j.spec.alias != "" || !j.ready {
+			continue
+		}
+		for ip := range s.scope.Sources {
+			if j.spec.scope.Sources[ip] != "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (w *captureWatch) start(key string, s tapSpec, userns bool) *captureJob {
+	ctx, cancel := context.WithCancel(w.ctx)
+	j := &captureJob{spec: s, cancel: cancel, changes: make(chan tap.Scope, 1)}
+	api, q := w.api, w.queue
+	w.wg.Go(func() {
+		defer cancel()
+		report := publisher(w.ctx, w.progress)
+		err := api.runTap(ctx, s, userns, j.changes, func(r tap.Record) {
+			if r.Ready {
+				report(captureProgress{key: key, job: j, ready: true})
+				return
+			}
+			if ctx.Err() == nil {
+				q.Push(r)
+			}
+		})
+		report(captureProgress{key: key, job: j, canceled: ctx.Err() != nil, err: err})
+	})
+	return j
+}
+
+func (w *captureWatch) changed(c captureProgress, engine engineUpdate) {
+	if w.jobs[c.key] != c.job {
+		return
+	}
+	if c.ready {
+		c.job.ready = true
+		delete(w.retry, c.key)
+	} else {
+		delete(w.jobs, c.key)
+		// Relisting the engine after the event will establish whether the
+		// endpoint is still missing. Never race a user start on stale data.
+		w.retry[c.key] = time.Now().Add(2 * time.Second)
+		if !c.canceled && !errors.Is(c.err, errReserved) && c.job.spec.alias == "" {
+			w.queue.Push(tap.Record{Missed: true})
+		}
+	}
+	w.reconcile(engine)
+}
+
+func (w *captureWatch) valid(r tap.Record) bool {
+	if r.Missed && r.Node == "" && len(r.Body) == 0 {
+		return true
+	}
+	for _, j := range w.jobs {
+		if j.ready && j.spec.alias == "" && r.Node != "" && j.spec.scope.Sources[r.Source] == r.Node &&
+			slices.Contains(j.spec.scope.Ports, r.Destination.Port()) {
+			return true
+		}
+	}
+	return false
+}
+
+func (w *captureWatch) apply(v *View, engine engineUpdate) {
+	p := &w.plan
+	v.sockets(p.links)
+	s := v.Sources
+	s.Telemetry = "none-seen"
+	s.Sampled = p.sampled
+	s.TelemetryDetail = p.detail
+	missing := p.missing
+	receivers := make(map[string]bool)
+	for key, spec := range p.specs {
+		j := w.jobs[key]
+		if spec.alias == "" {
+			if !w.retry[key].IsZero() {
+				s.TelemetryDetail = "Fleet could not capture some traffic. Docker must allow NET_RAW."
+			}
+			continue
+		}
+		if (j == nil || !j.ready) && !engine.receivers[spec.name("")] {
+			missing = true
+			continue
+		}
+		for _, port := range spec.scope.Ports {
+			receivers[spec.alias+":"+strconv.Itoa(int(port))] = true
+		}
+	}
+	s.StandIn = display(strings.Join(slices.Sorted(maps.Keys(receivers)), ", "))
+	switch {
+	case p.encrypted:
+		s.Telemetry = "encrypted"
+	case missing:
+		s.Telemetry = "nothing-listening"
+	}
+}

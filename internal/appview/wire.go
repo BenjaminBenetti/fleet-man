@@ -41,7 +41,7 @@ type Command struct {
 }
 
 type Event struct {
-	Routes  []Route                         `json:"routes,omitempty"`
+	Routes  []Route                         `json:"routes,omitzero"`
 	Export  *tap.Record                     `json:"-"`
 	Ready   int                             `json:"ready,omitempty"`
 	Pong    bool                            `json:"pong,omitempty"`

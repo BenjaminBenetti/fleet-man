@@ -13,6 +13,7 @@ import (
 // Config identifies the instance to the engine. Host restricts discovery
 // to the instance's Compose siblings on the daemon host.
 type Config struct {
+	guard       *withdrawalGuard
 	ContainerID string
 	Workspace   string
 	Host        bool
@@ -40,6 +41,8 @@ type target struct {
 }
 
 type engineUpdate struct {
+	events                           bool
+	receivers                        map[string]bool
 	api                              *dockerAPI
 	userns                           bool
 	ID, Engine, User, Socket, Detail string

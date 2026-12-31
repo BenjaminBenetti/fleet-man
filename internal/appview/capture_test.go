@@ -1,0 +1,131 @@
+package appview
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/netip"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
+	"github.com/BenjaminBenetti/fleet-man/internal/appview/tap"
+)
+
+func TestCapturePlan(t *testing.T) {
+	now := time.Now()
+	a := socketContainer("a", "api", "10.0.0.2", now)
+	b := socketContainer("b", "worker", "10.0.0.3", now)
+	a.Exporter = exporterConfig{[]endpoint{{host: "collector", port: 4317, alias: true}}, true}
+	b.Exporter = exporterConfig{[]endpoint{{host: "collector", port: 5318, alias: true}}, false}
+	n := a.Networks["shop_default"].NetworkID
+	key := "alias/" + n + "/collector"
+	drivers := map[string]string{n: "bridge"}
+	plan := func(cs ...container) capturePlan {
+		return captureFor(cs, make([]socketTable, len(cs)), drivers, nil, now)
+	}
+	p := plan(a, b)
+	if len(p.specs) != 2 || !p.sampled || len(p.routes) != 2 || !slices.Equal(p.specs["host"].scope.Ports, []uint16{4317, 4318, 5318}) {
+		t.Fatalf("unexpected scope %+v", p)
+	}
+	if r := p.specs[key]; r.alias != "collector" || !r.members[a.ID] || !r.members[b.ID] || !slices.Equal(r.scope.Ports, []uint16{4317, 5318}) {
+		t.Fatalf("missing joint alias %+v", r)
+	}
+	x := socketContainer("c", "collector", "10.0.0.4", now)
+	x.Node.Kind = "collector"
+	p = plan(a, b, x)
+	if len(p.specs) != 1 || len(p.specs["host"].scope.Sources) != 2 || p.missing {
+		t.Fatalf("re-exporter or conflicting receiver %+v", p)
+	}
+	x.Node.Status = "stopped"
+	p = plan(a, b, x)
+	if _, exists := p.specs[key]; exists || !p.missing {
+		t.Fatal("took a stopped user's name")
+	}
+	for _, driver := range []string{"ipvlan", "overlay"} {
+		drivers[n] = driver
+		p = plan(a, x)
+		if s := p.specs[logKey(a)]; len(p.specs) != 1 || s.mode != "container:"+a.ID || s.scope.Sources[netip.MustParseAddr("10.0.0.2")] != a.nodeID() {
+			t.Fatalf("blind %s %+v", driver, p)
+		}
+	}
+}
+
+func TestLocalCapture(t *testing.T) {
+	now := time.Now()
+	app := socketContainer("a", "app", "10.0.0.2", now)
+	app.Exporter = exporterConfig{endpoints: []endpoint{{local: true, host: "localhost", port: 4317}}}
+	cs := []container{app}
+	p := captureFor(cs, make([]socketTable, 1), nil, nil, now)
+	if !p.missing || len(p.specs) != 1 || p.specs[logKey(app)].alias != "" {
+		t.Fatal("localhost must remain free")
+	}
+	collector := socketContainer("c", "collector", "", now)
+	collector.Mode = "container:" + app.ID
+	collector.Networks = nil
+	collector.Node.Kind = "collector"
+	cs = append(cs, collector)
+	tables := []socketTable{{listeners: map[netip.AddrPort]bool{netip.MustParseAddrPort("[::]:4317"): true}}, {}}
+	p = captureFor(cs, tables, nil, nil, now)
+	if p.missing || len(p.specs) != 1 || p.specs[logKey(app)].scope.Sources[netip.IPv6Loopback()] != app.nodeID() {
+		t.Fatalf("lost shared-namespace sender %+v", p)
+	}
+	cs[0].Started = now.Add(time.Second)
+	p = captureFor(cs, tables, nil, p.owners, now)
+	if _, stale := p.specs[logKey(app)]; stale || len(p.specs) != 1 {
+		t.Fatalf("did not rejoin on restart %+v", p)
+	}
+}
+
+func TestCaptureScopeAndStates(t *testing.T) {
+	now := time.Now()
+	cs := []container{socketContainer("a", "app", "10.0.0.2", now)}
+	cs[0].Exporter = exporterConfig{endpoints: []endpoint{{host: "remote.test", port: 443, tls: true}}}
+	var wg sync.WaitGroup
+	w := newCaptureWatch(t.Context(), &wg)
+	w.plan = captureFor(cs, make([]socketTable, 1), nil, nil, now)
+	v := NewView(&fleetgrpc.AppSources{})
+	w.apply(v, engineUpdate{})
+	if v.Sources.Telemetry != "encrypted" || len(w.plan.specs) != 1 || slices.Contains(w.plan.specs["host"].scope.Ports, 443) {
+		t.Fatal(v.Sources)
+	}
+	w.jobs["host"] = &captureJob{spec: w.plan.specs["host"], ready: true, cancel: func() {}}
+	r := tap.Record{Node: cs[0].nodeID(), Source: netip.MustParseAddr("10.0.0.2"), Destination: netip.MustParseAddrPort("10.0.0.4:4317")}
+	if !w.valid(r) {
+		t.Fatal("current sender rejected")
+	}
+	r.Source = netip.MustParseAddr("10.0.0.3")
+	if w.valid(r) {
+		t.Fatal("admitted an unrelated sender")
+	}
+	w.update(true, engineUpdate{Engine: "shared", Containers: cs})
+	if len(w.jobs) != 0 || w.plan.detail == "" {
+		t.Fatal("unsafe shared engine")
+	}
+	w.update(false, engineUpdate{})
+	if len(w.plan.specs) != 0 || w.plan.detail != "" {
+		t.Fatal("retained previous plan while off")
+	}
+}
+
+func TestWithdrawImmediately(t *testing.T) {
+	id := strings.Repeat("f", 64)
+	path := testDockerSocket(t, func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `{"Id":%q,"Name":"/new","NetworkSettings":{"Networks":{"shop_default":{"Aliases":["otel"]}}}}`, id)
+	})
+	d := newDockerAPI(path)
+	defer d.client.CloseIdleConnections()
+	for _, action := range []string{"kill", "create", "disconnect"} {
+		ctx, cancel := context.WithCancel(t.Context())
+		var g withdrawalGuard
+		g.current.Store(&[]withdrawal{{tapSpec{network: "shop_default", alias: "otel", members: map[string]bool{id: true}}, cancel}})
+		g.event(t.Context(), d, dockerEvent{Action: action, ID: id})
+		if ctx.Err() == nil {
+			t.Errorf("late stand-in on %s", action)
+		}
+		cancel()
+	}
+}

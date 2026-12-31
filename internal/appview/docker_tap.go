@@ -185,8 +185,22 @@ func (d *dockerAPI) runTap(ctx context.Context, s tapSpec, userns bool, changes 
 	if !ok || r.StatusCode != http.StatusSwitchingProtocols {
 		return errTap
 	}
-	closePipe := context.AfterFunc(ctx, func() { _ = pipe.Close() })
-	defer closePipe()
+	closed := make(chan struct{})
+	closePipe := context.AfterFunc(ctx, func() {
+		defer close(closed)
+		_ = pipe.Close()
+		// A client may cache the stand-in address for tens of seconds.
+		// Release it at create, ahead of Docker's slower process cleanup,
+		// so the new collector can take the same address on start.
+		if s.alias != "" {
+			d.leaveNetwork(s.mode, made.ID)
+		}
+	})
+	defer func() {
+		if !closePipe() {
+			<-closed
+		}
+	}()
 	r, err = d.request(start, http.MethodPost, path+"/start")
 	if err != nil {
 		return errTap
@@ -255,5 +269,14 @@ func streamTap(ctx context.Context, pipe io.ReadWriteCloser, s tapSpec, changes 
 			return err
 		}
 		emit(*record)
+	}
+}
+
+func (d *dockerAPI) leaveNetwork(network, id string) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	body, _ := json.Marshal(map[string]any{"Container": id, "Force": true})
+	if r, err := d.tapRequest(ctx, http.MethodPost, "/networks/"+url.PathEscape(network)+"/disconnect", "application/json", bytes.NewReader(body)); err == nil {
+		r.Body.Close()
 	}
 }

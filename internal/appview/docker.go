@@ -91,6 +91,7 @@ type dockerEntry struct {
 }
 
 type dockerView struct {
+	guard   *withdrawalGuard
 	api     *dockerAPI
 	scope   dockerScope
 	update  engineUpdate
@@ -118,7 +119,7 @@ func (d *dockerAPI) watch(ctx context.Context, cfg Config, scope *dockerScope, p
 			return err
 		}
 	}
-	v := dockerView{api: d, scope: *scope, exits: make(map[string]dockerExit)}
+	v := dockerView{api: d, guard: cfg.guard, scope: *scope, exits: make(map[string]dockerExit)}
 	if cfg.Host && v.scope.project == "" {
 		publish(engineUpdate{})
 		return nil
@@ -127,17 +128,21 @@ func (d *dockerAPI) watch(ctx context.Context, cfg Config, scope *dockerScope, p
 		_, err := exec.LookPath("docker")
 		v.scope.shell = err == nil
 	}
-	var info struct{ ID string }
+	var info struct {
+		ID              string
+		SecurityOptions []string
+	}
 	if err := d.get(ctx, "/info", &info); err != nil {
 		return err
 	}
-	v.update = engineUpdate{ID: info.ID, Engine: "own", SelfProject: v.scope.project, SelfService: v.scope.service}
+	v.update = engineUpdate{api: d, userns: slices.Contains(info.SecurityOptions, "name=userns"), ID: info.ID, Engine: "own", SelfProject: v.scope.project, SelfService: v.scope.service}
 	if v.scope.shared {
 		v.update.Engine = "shared"
 	}
 
 	// Attach first so a change during the initial list is never missed.
 	events, stop := v.subscribe(ctx)
+	v.update.events = events != nil
 	defer stop()
 	if err := v.refresh(ctx, nil); err != nil {
 		return err
@@ -198,8 +203,11 @@ func (d *dockerAPI) watch(ctx context.Context, cfg Config, scope *dockerScope, p
 }
 
 type dockerEvent struct {
-	ID, Action string
-	Actor      struct{ ID string }
+	ID, Type, Action string
+	Actor            struct {
+		ID         string
+		Attributes map[string]string
+	}
 }
 
 func (v *dockerView) subscribe(ctx context.Context) (<-chan dockerEvent, func()) {
@@ -209,7 +217,7 @@ func (v *dockerView) subscribe(ctx context.Context) (<-chan dockerEvent, func())
 		"create", "start", "restart", "die", "stop", "kill", "oom",
 		"pause", "unpause", "destroy", "remove", "rename", "health_status", "update",
 	}
-	if v.scope.shared && !v.scope.host {
+	if !v.scope.host {
 		// Network membership grants visibility and can change on either
 		// end without a container event.
 		filters["type"] = append(filters["type"], "network")
@@ -240,8 +248,14 @@ func (v *dockerView) subscribe(ctx context.Context) (<-chan dockerEvent, func())
 			if e.ID == "" {
 				e.ID = e.Actor.ID
 			}
+			if e.Type == "network" {
+				e.ID = e.Actor.Attributes["container"]
+			}
 			if !dockerID.MatchString(e.ID) {
 				continue
+			}
+			if v.guard != nil && e.Actor.Attributes[tapLabel] == "" {
+				v.guard.event(ctx, v.api, e)
 			}
 			select {
 			case events <- e:
@@ -302,9 +316,18 @@ func (v *dockerView) refresh(ctx context.Context, dirty map[string]bool) error {
 	}
 	v.update.Other, v.update.Finished = 0, 0
 	v.update.Containers, v.update.Clusters = nil, nil
+	v.update.receivers = make(map[string]bool)
 	var ids []string
 	for _, c := range all {
 		if !dockerID.MatchString(c.ID) || c.ID == v.scope.self {
+			continue
+		}
+		if c.Labels[tapLabel] != "" {
+			if c.State == "running" {
+				for _, name := range c.Names {
+					v.update.receivers[strings.TrimPrefix(name, "/")] = true
+				}
+			}
 			continue
 		}
 		if !v.scope.includes(c) {

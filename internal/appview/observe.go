@@ -71,6 +71,11 @@ func observe(parent context.Context, cfg Config, saved []byte, contexts []string
 	clusters := make(chan part)
 	files := make(chan workspace)
 	kubeChanges := make(chan kubeInput, 1)
+	capture := newCaptureWatch(ctx, &wg)
+	if !cfg.Host {
+		cfg.guard = &capture.guard
+	}
+	var routes []Route
 	wg.Go(func() { watchDocker(ctx, cfg, publisher(ctx, engine)) })
 	if !cfg.Host {
 		// Never discover or invoke credential plugins as a different user.
@@ -98,6 +103,20 @@ func observe(parent context.Context, cfg Config, saved []byte, contexts []string
 				return nil
 			}
 			docker = update
+			if !cfg.Host {
+				capture.update(cfg.Collect, docker)
+			}
+		case progress := <-capture.progress:
+			capture.changed(progress, docker)
+		case record := <-capture.queue.Records:
+			capture.queue.Done(record)
+			if cfg.Collect && capture.valid(record) {
+				record.Missed = record.Missed || capture.queue.Lost()
+				if err := send(Event{Export: &record}); err != nil {
+					return err
+				}
+			}
+			continue
 		case ws = <-files:
 		case native = <-processes:
 		case kube = <-clusters:
@@ -111,6 +130,10 @@ func observe(parent context.Context, cfg Config, saved []byte, contexts []string
 				continue
 			case "contexts":
 				contexts = cmd.Contexts
+				if !cfg.Host && cfg.Collect != cmd.Collect {
+					cfg.Collect = cmd.Collect
+					capture.update(cfg.Collect, docker)
+				}
 			case "cancel":
 				requests.stop(cmd.ID)
 				continue
@@ -164,6 +187,17 @@ func observe(parent context.Context, cfg Config, saved []byte, contexts []string
 			discovered = ws.files
 		}
 		v.setSources(d, kube, discovered)
+		if !cfg.Host && cfg.Collect {
+			capture.apply(v, docker)
+			if !reflect.DeepEqual(routes, capture.plan.routes) {
+				routes = capture.plan.routes
+				if err := send(Event{Routes: routes}); err != nil {
+					return err
+				}
+			}
+		} else {
+			routes = nil
+		}
 		for _, file := range v.Sources.Files {
 			if file.CanStart {
 				path := filepath.Join(cfg.Workspace, file.Path)
