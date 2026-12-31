@@ -2,6 +2,7 @@ package telemetry
 
 import (
 	"cmp"
+	"context"
 	"maps"
 	"slices"
 
@@ -11,17 +12,19 @@ import (
 // Build only when requested, during the query's existing scan. Late root
 // spans and evictions are reflected in the next query without another index.
 type traceRoot struct{ node, name, route string }
-type traceGroups map[traceRoot]*traceGroup
+
+type groupRow struct {
+	root traceRoot
+	e    *entry
+}
 
 type traceGroup struct {
 	root                 traceRoot
+	rows                 []groupRow
 	total, failed        uint32
 	minFailed, maxFailed int64
 	minOK, maxOK         int64
 	failure, slow        *entry
-	errors               map[spanError]bool
-	mixed                bool
-	rows                 []*entry // comparison population, including successful controls
 }
 
 // Ignore trace IDs, timing and repeated retries when comparing failures.
@@ -38,34 +41,18 @@ func reportedErrors(t *trace) map[spanError]bool {
 	return out
 }
 
-func (groups traceGroups) add(e *entry, include, compare bool) {
-	t := e.trace
+func (t *trace) operation() traceRoot {
 	// Some HTTP servers use just the method for every root span.
 	root := t.root.data
-	key := traceRoot{root.Node, root.Name, root.Attributes["http.route"]}
-	g := groups[key]
-	if g == nil {
-		g = &traceGroup{root: key}
-		groups[key] = g
-	}
-	if compare {
-		g.rows = append(g.rows, e)
-	}
-	if !include {
-		return
-	}
+	return traceRoot{root.Node, root.Name, root.Attributes["http.route"]}
+}
+
+func (g *traceGroup) add(e *entry) {
+	t := e.trace
 	g.total++
 	d := t.end - e.at
 	if t.failed {
 		g.failed++
-		if g.failure != nil && !g.mixed {
-			if g.errors == nil {
-				g.errors = reportedErrors(g.failure.trace)
-			}
-			if !maps.Equal(g.errors, reportedErrors(t)) {
-				g.mixed, g.errors = true, nil
-			}
-		}
 		if g.failure == nil || d < g.minFailed {
 			g.minFailed = d
 		}
@@ -87,22 +74,40 @@ func newer(a, b *entry) bool {
 	return a.at > b.at || a.at == b.at && a.seq > b.seq
 }
 
-func groupOrder(a, b *traceGroup) int {
-	return cmp.Or(cmp.Compare(b.failed, a.failed), cmp.Compare(b.maxOK, a.maxOK),
-		cmp.Compare(a.root.node, b.root.node), cmp.Compare(a.root.name, b.root.name), cmp.Compare(a.root.route, b.root.route))
+func rootOrder(a, b traceRoot) int {
+	if a.node != b.node {
+		return cmp.Compare(a.node, b.node)
+	}
+	if a.name != b.name {
+		return cmp.Compare(a.name, b.name)
+	}
+	return cmp.Compare(a.route, b.route)
 }
 
-// Keep the longest successful request visible even if five other operations
-// failed. No sorting or materialization of the entire set of groups.
-func (groups traceGroups) top() []*fleetgrpc.AppTraceGroup {
-	var top []*traceGroup
-	var slow *traceGroup
-	for _, g := range groups {
-		if g.total == 0 {
-			continue // only controls for an errors-only query
+func groupOrder(a, b traceGroup) int {
+	return cmp.Or(cmp.Compare(b.failed, a.failed), cmp.Compare(b.maxOK, a.maxOK), rootOrder(a.root, b.root))
+}
+
+// Group the matches without allocating an accumulator per distinct route.
+// Keep the longest successful request visible even if five other operations failed.
+func topGroups(ctx context.Context, rows []groupRow) ([]traceGroup, error) {
+	slices.SortFunc(rows, func(a, b groupRow) int { return rootOrder(a.root, b.root) })
+	var top []traceGroup
+	var longest traceGroup
+	for len(rows) > 0 {
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
-		if g.slow != nil && (slow == nil || g.maxOK > slow.maxOK || g.maxOK == slow.maxOK && groupOrder(g, slow) < 0) {
-			slow = g
+		g := traceGroup{root: rows[0].root}
+		i := 0
+		for i < len(rows) && rows[i].root == g.root {
+			g.add(rows[i].e)
+			i++
+		}
+		g.rows = rows[:i]
+		rows = rows[i:]
+		if g.slow != nil && (longest.slow == nil || g.maxOK > longest.maxOK || g.maxOK == longest.maxOK && groupOrder(g, longest) < 0) {
+			longest = g
 		}
 		pos, _ := slices.BinarySearchFunc(top, g, groupOrder)
 		if pos < 5 {
@@ -110,28 +115,36 @@ func (groups traceGroups) top() []*fleetgrpc.AppTraceGroup {
 			top = top[:min(len(top), 5)]
 		}
 	}
-	if slow != nil && !slices.Contains(top, slow) {
-		top[len(top)-1] = slow
+	if longest.slow != nil && !slices.ContainsFunc(top, func(g traceGroup) bool { return g.root == longest.root }) {
+		top[len(top)-1] = longest
 	}
-	out := make([]*fleetgrpc.AppTraceGroup, 0, len(top))
-	for _, g := range top {
-		r := &fleetgrpc.AppTraceGroup{Node: g.root.node, Name: g.root.name, Total: g.total, Failed: g.failed,
-			MinFailedMs: float64(g.minFailed) / 1e6, MaxFailedMs: float64(g.maxFailed) / 1e6,
-			MinSuccessMs: float64(g.minOK) / 1e6, MaxSuccessMs: float64(g.maxOK) / 1e6}
-		if route := g.root.route; route != "" {
-			r.Route = &route
-		}
-		if g.failure != nil {
-			r.LatestFailure = g.failure.trace.id
-		}
-		if g.failed > 1 {
-			same := !g.mixed
-			r.SameErrors = &same
-		}
-		if g.slow != nil {
-			r.SlowestSuccess = g.slow.trace.id
-		}
-		out = append(out, r)
+	return top, nil
+}
+
+func (g *traceGroup) message() *fleetgrpc.AppTraceGroup {
+	r := &fleetgrpc.AppTraceGroup{Node: g.root.node, Name: g.root.name, Total: g.total, Failed: g.failed,
+		MinFailedMs: float64(g.minFailed) / 1e6, MaxFailedMs: float64(g.maxFailed) / 1e6,
+		MinSuccessMs: float64(g.minOK) / 1e6, MaxSuccessMs: float64(g.maxOK) / 1e6}
+	if route := g.root.route; route != "" {
+		r.Route = &route
 	}
-	return out
+	if g.failure != nil {
+		r.LatestFailure = g.failure.trace.id
+	}
+	if g.failed > 1 {
+		// Inspect error sets only for operations that will be shown.
+		same := true
+		want := reportedErrors(g.failure.trace)
+		for _, row := range g.rows {
+			if t := row.e.trace; t.failed && row.e != g.failure && !maps.Equal(want, reportedErrors(t)) {
+				same = false
+				break
+			}
+		}
+		r.SameErrors = &same
+	}
+	if g.slow != nil {
+		r.SlowestSuccess = g.slow.trace.id
+	}
+	return r
 }

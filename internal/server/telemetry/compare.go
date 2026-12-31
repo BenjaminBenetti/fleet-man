@@ -2,6 +2,7 @@ package telemetry
 
 import (
 	"cmp"
+	"container/heap"
 	"context"
 	"hash/maphash"
 	"math"
@@ -39,6 +40,59 @@ type request struct {
 type spanValues struct {
 	node, caller, peer string
 	attributes         map[string]string
+}
+
+// Select only the newest requests for the displayed operations. Keep
+// one extra to tell snapshot that the population was cut.
+func (w *selection) consider(e *entry) {
+	if w.Len() <= maxRequests {
+		w.items = append(w.items, e)
+		if w.Len() == maxRequests+1 {
+			heap.Init(w)
+		}
+	} else if newer(e, w.items[0]) {
+		w.items[0] = e
+		heap.Fix(w, 0)
+	}
+}
+
+func (q *query) byRoot(ctx context.Context, rows []groupRow, controls []*entry) (*fleetgrpc.AppTraceGroups, error) {
+	top, err := topGroups(ctx, rows)
+	if err != nil {
+		return nil, err
+	}
+	out := new(fleetgrpc.AppTraceGroups)
+	windows := make(map[traceRoot]*selection, len(top))
+	for _, g := range top {
+		out.Groups = append(out.Groups, g.message())
+		if q.req.Cursor != "" || !q.req.ErrorsOnly && g.total < 2*minExamples {
+			continue
+		}
+		w := &selection{through: math.MaxUint64}
+		for _, row := range g.rows {
+			w.consider(row.e)
+		}
+		windows[g.root] = w
+	}
+	if len(windows) == 0 {
+		return out, nil
+	}
+	// With errors_only the successful controls don't affect the ranking
+	// or the matching counts. Search just the selected operations.
+	for _, e := range controls {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if w := windows[e.trace.operation()]; w != nil && q.matchText(e.trace) {
+			w.consider(e)
+		}
+	}
+	for i, g := range top {
+		if w := windows[g.root]; w != nil && w.Len() >= 2*minExamples {
+			q.comparisons = append(q.comparisons, snapshot(out.Groups[i], w.items))
+		}
+	}
+	return out, nil
 }
 
 func snapshot(g *fleetgrpc.AppTraceGroup, entries []*entry) comparison {

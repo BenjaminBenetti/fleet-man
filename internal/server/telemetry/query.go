@@ -277,11 +277,11 @@ func (s *Store) page(ctx context.Context, q *query) (*fleetgrpc.QueryApplication
 	}
 	best := selection{slowest: req.Slowest, through: cmp.Or(q.after.Through, s.sequence), items: make([]*entry, 0, min(len(s.history), limit+1))}
 	var total, failed, matching, matchingFailed uint32
-	var groups traceGroups
-	if req.GetGroupByRoot() {
-		groups = make(traceGroups)
+	var groups []groupRow
+	var controls []*entry
+	if req.GetGroupByRoot() && req.ErrorsOnly && req.Cursor == "" {
+		controls = make([]*entry, 0, len(s.traces))
 	}
-	compare := groups != nil && req.Cursor == ""
 	// Most recent entries tend to be near the back of the eviction heap.
 	for _, e := range slices.Backward(s.history) {
 		if ctx.Err() != nil {
@@ -297,15 +297,22 @@ func (s *Store) page(ctx context.Context, q *query) (*fleetgrpc.QueryApplication
 			if e.trace.failed {
 				failed++
 			}
-			include := !req.ErrorsOnly || e.trace.failed
-			if (!include && !compare) || !q.matchText(e.trace) {
+			if req.ErrorsOnly && !e.trace.failed {
+				// A control cannot put its operation on the page. Defer
+				// its text filter until we know which operations did.
+				if controls != nil {
+					controls = append(controls, e)
+				}
 				continue
 			}
-			if groups != nil {
-				groups.add(e, include, compare)
-			}
-			if !include {
+			if !q.matchText(e.trace) {
 				continue
+			}
+			if req.GetGroupByRoot() {
+				if groups == nil {
+					groups = make([]groupRow, 0, len(s.traces))
+				}
+				groups = append(groups, groupRow{e.trace.operation(), e})
 			}
 			matching++
 			if e.trace.failed {
@@ -331,12 +338,11 @@ func (s *Store) page(ctx context.Context, q *query) (*fleetgrpc.QueryApplication
 	if req.Kind != "logs" {
 		out.TotalTraces, out.FailedTraces = &total, &failed
 		out.MatchingTraces, out.MatchingFailedTraces = &matching, &matchingFailed
-		if groups != nil {
-			out.ByRoot = &fleetgrpc.AppTraceGroups{Groups: groups.top()}
-			for _, g := range out.ByRoot.Groups {
-				if rows := groups[traceRoot{g.Node, g.Name, g.GetRoute()}].rows; len(rows) >= 2*minExamples {
-					q.comparisons = append(q.comparisons, snapshot(g, rows))
-				}
+		if req.GetGroupByRoot() {
+			var err error
+			out.ByRoot, err = q.byRoot(ctx, groups, controls)
+			if err != nil {
+				return nil, err
 			}
 			budget = max(1, budget-jsonSize(out.ByRoot)-len(q.comparisons)*comparisonBytes)
 		}

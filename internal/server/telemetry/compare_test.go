@@ -356,3 +356,75 @@ func TestShortenedRoutePageKeepsItsOriginalOrder(t *testing.T) {
 		t.Fatal(next)
 	}
 }
+
+func TestComparisonsSkipUnrelatedControls(t *testing.T) {
+	s := New(DefaultBytes, now)
+	for i := range 4000 {
+		r := observed(fmt.Sprint(i), "s", "", "api", "", int64(i), 1, false)
+		r.Span.Attributes = map[string]string{"http.route": fmt.Sprintf("/items/%d", i)}
+		s.Add(appview.Batch{Spans: []appview.ObservedSpan{r}}, now)
+	}
+	q := &fleetgrpc.QueryApplicationTelemetryRequest{GroupByRoot: proto.Bool(true), ErrorsOnly: true, Text: "/items", Limit: 1}
+	allocs := testing.AllocsPerRun(3, func() {
+		out := read(t, s, q)
+		if out.GetMatchingTraces() != 0 || len(out.ByRoot.Groups) != 0 {
+			t.Fatal("success-only operation on failure page")
+		}
+	})
+	// There are no failing operations to compare. A map and a slice for
+	// every successful route used to add two allocations per trace.
+	if allocs >= 1000 {
+		t.Fatalf("%.0f allocations for a page with no matching operations", allocs)
+	}
+}
+
+func TestComparisonManyRoutes(t *testing.T) {
+	s := New(DefaultBytes, now)
+	for i := range 4000 {
+		r := observed(fmt.Sprint(i), "s", "", "api", "", int64(i), 1, i%4 < 2)
+		r.Span.Attributes = map[string]string{"http.route": fmt.Sprintf("/items/%d", i/2)}
+		s.Add(appview.Batch{Spans: []appview.ObservedSpan{r}}, now)
+	}
+	q := &fleetgrpc.QueryApplicationTelemetryRequest{GroupByRoot: proto.Bool(true), Limit: 1}
+	allocs := testing.AllocsPerRun(3, func() {
+		out := read(t, s, q)
+		if out.GetMatchingTraces() != 4000 || out.GetMatchingFailedTraces() != 2000 || len(out.ByRoot.Groups) != 5 ||
+			out.ByRoot.Groups[0].GetRoute() != "/items/0" || out.ByRoot.Groups[4].GetRoute() != "/items/1" {
+			t.Fatal("lost the top failures or the slowest success")
+		}
+	})
+	if allocs >= 1000 {
+		t.Fatalf("%.0f allocations for five displayed groups", allocs)
+	}
+}
+
+func TestCompareNewestMatchingRequests(t *testing.T) {
+	s := New(DefaultBytes, now)
+	const n = 4096
+	// Out-of-order arrival, with the route filter on a child span. The
+	// successful controls that don't match must not take up window slots.
+	for i := range n {
+		j := i * 1093 % n
+		id := fmt.Sprint(j)
+		failed := j%4 == 0
+		root := observed(id, "root", "", "api", "", int64(j), 10, failed)
+		child := observed(id, "child", "root", "db", "", int64(j), 1, failed)
+		if j%2 == 0 {
+			child.Span.Name = "price"
+		}
+		if failed {
+			child.Span.Attributes = map[string]string{"region": "EU"}
+		}
+		s.Add(appview.Batch{Spans: []appview.ObservedSpan{root, child}}, now)
+	}
+	q := &fleetgrpc.QueryApplicationTelemetryRequest{GroupByRoot: proto.Bool(true), RouteOnly: proto.Bool(true), Text: "price", Limit: 1}
+	for _, errorsOnly := range []bool{false, true} {
+		q.ErrorsOnly = errorsOnly
+		g := read(t, s, q).ByRoot.Groups[0]
+		ds := g.GetComparison().GetDifferences()
+		if !g.GetComparison().GetLimited() || len(ds) != 1 || ds[0].Affected != 512 || ds[0].Total != 512 ||
+			ds[0].OthersTotal != 512 || ds[0].OthersAffected != 0 || ds[0].AffectedTraceId != "4092" || ds[0].OtherTraceId != "4094" {
+			t.Fatalf("errors_only=%v: %v", errorsOnly, g)
+		}
+	}
+}
