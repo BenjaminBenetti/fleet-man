@@ -144,7 +144,7 @@ func (h *History) dockerPart(cfg Config, e engineUpdate, canStart bool, now time
 			}
 			p.inherit(prev)
 		}
-		p.addTo(&out, containers, e, root, canStart, now)
+		p.addTo(&out, containers, e, root, cfg.Workspace, canStart, now)
 		if len(p.Files) == 0 || len(p.Services) == 0 {
 			continue
 		}
@@ -166,7 +166,7 @@ func (h *History) dockerPart(cfg Config, e engineUpdate, canStart bool, now time
 	seen := make(map[string]bool)
 	for _, p := range h.Projects {
 		if projects[p.Name] == nil && !seen[p.Name] {
-			p.addTo(&out, nil, e, root, canStart, now)
+			p.addTo(&out, nil, e, root, cfg.Workspace, canStart, now)
 			seen[p.Name] = true
 		}
 	}
@@ -201,7 +201,19 @@ func (p *project) inherit(prev project) {
 	}
 }
 
-func (p *project) addTo(out *part, containers []container, e engineUpdate, root string, canStart bool, now time.Time) {
+func (p *project) location(workspace string) string {
+	if len(p.Files) == 0 {
+		return ""
+	}
+	// The first file is the base, the rest are overrides. Don't expose
+	// host paths for projects outside the checkout.
+	if rel, err := filepath.Rel(workspace, p.Files[0]); err == nil && filepath.IsLocal(rel) && workspace != "/" {
+		return filepath.ToSlash(rel)
+	}
+	return filepath.Base(p.Files[0])
+}
+
+func (p *project) addTo(out *part, containers []container, e engineUpdate, root, workspace string, canStart bool, now time.Time) {
 	byService := make(map[string][]container)
 	deps := make(map[string]map[string]string)
 	for name, r := range p.Services {
@@ -246,7 +258,9 @@ func (p *project) addTo(out *part, containers []container, e engineUpdate, root 
 		return
 	}
 	group := p.groupID()
-	out.Groups = append(out.Groups, &fleetgrpc.AppGroup{Id: group, Name: p.Name, Kind: "compose", CanForget: len(containers) == 0})
+	out.Groups = append(out.Groups, &fleetgrpc.AppGroup{
+		Id: group, Name: p.Name, Kind: "compose", Where: p.location(workspace), CanForget: len(containers) == 0,
+	})
 	jobs := make(map[string]bool)
 	hasDeps := make(map[string]bool)
 	for from := range byService {
