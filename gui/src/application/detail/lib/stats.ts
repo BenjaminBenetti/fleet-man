@@ -15,15 +15,6 @@ export function ticks(max: number, count = 4): number[] {
   return out;
 }
 
-/** What a node is asked for, over all lines to it. Percentiles of several lines
- * cannot be put together, so there are none. */
-export function demand(edges: readonly { rps?: number; errors?: number }[]): { rps: number; errors: number } | undefined {
-  const known = edges.filter((e) => e.rps !== undefined);
-  if (!known.length) return undefined;
-  const rps = known.reduce((sum, e) => sum + e.rps!, 0);
-  return { rps, errors: rps ? known.reduce((sum, e) => sum + e.rps! * (e.errors ?? 0), 0) / rps : 0 };
-}
-
 /** The least and the most of a list of any length: Math.max(...list) ends in an error on a long one. */
 export function bounds(values: Iterable<number>, low = Infinity, high = -Infinity): { low: number; high: number } {
   for (const v of values) { low = Math.min(low, v); high = Math.max(high, v); }

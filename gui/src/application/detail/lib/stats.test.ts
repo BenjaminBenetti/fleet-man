@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { demand, percentile, ticks, sample } from "./stats";
+import { percentile, ticks, sample } from "./stats";
 
 describe("percentile", () => {
   it("is a value that was measured", () => {
@@ -30,12 +30,6 @@ describe("ticks", () => {
     expect(ticks(NaN)).toEqual([0]);
     expect(ticks(Infinity)).toEqual([0]);
   });
-});
-
-describe("demand", () => {
-  it("adds rates and weighs failures by them", () => expect(demand([{ rps: 9, errors: 0 }, { rps: 1, errors: 0.5 }, {}])).toEqual({ rps: 10, errors: 0.05 }));
-  it("is unknown when no line has a rate", () => expect(demand([{}, {}])).toBeUndefined());
-  it("has no failures without calls", () => expect(demand([{ rps: 0, errors: 0 }])).toEqual({ rps: 0, errors: 0 }));
 });
 
 describe("a picture of very many calls", () => {
