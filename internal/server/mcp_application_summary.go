@@ -71,13 +71,13 @@ func (s *service) requestSummary(ctx context.Context, in FleetAppSummaryInput, s
 		return &sample, nil
 	}
 	var slowest *fleetgrpc.AppTraceGroup
-	for _, g := range stats.Groups {
+	for _, g := range stats.GetByRoot().GetGroups() {
 		if g.SlowestSuccess != "" && (slowest == nil || g.MaxSuccessMs > slowest.MaxSuccessMs) {
 			slowest = g
 		}
 	}
 	var out []mcpAppRequest
-	for i, g := range stats.Groups {
+	for i, g := range stats.GetByRoot().GetGroups() {
 		r := mcpAppRequest{Node: appview.MaskedText(g.Node), Name: appShort(g.Name, 160), Total: g.Total, Failed: g.Failed}
 		if g.Failed > 0 {
 			r.FailureMS = []float64{g.MinFailedMs, g.MaxFailedMs}

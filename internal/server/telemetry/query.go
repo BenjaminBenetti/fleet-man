@@ -285,8 +285,8 @@ func (s *Store) Query(ctx context.Context, req *fleetgrpc.QueryApplicationTeleme
 		out.TotalTraces, out.FailedTraces = &total, &failed
 		out.MatchingTraces, out.MatchingFailedTraces = &matching, &matchingFailed
 		if groups != nil {
-			out.Groups = groups.top()
-			budget = max(1, budget-jsonSize(out.Groups))
+			out.ByRoot = &fleetgrpc.AppTraceGroups{Groups: groups.top()}
+			budget = max(1, budget-jsonSize(out.ByRoot))
 		}
 	}
 	matched := best.items

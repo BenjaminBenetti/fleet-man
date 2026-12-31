@@ -267,7 +267,7 @@ message FleetSettings {
   string accelerator = 22;
   // Start collection for running instances without opening Application.
   // A user who disabled telemetry for an instance keeps it off.
-  bool auto_start_telemetry = 23;
+  optional bool auto_start_telemetry = 23;
 }
 
 message Workflow {

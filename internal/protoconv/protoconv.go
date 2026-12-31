@@ -198,7 +198,7 @@ func FleetSettingsToProto(s fleet.FleetSettings) *fleetgrpc.FleetSettings {
 		DebCacheServer:         s.DebCacheServer,
 		ImageCacheServer:       s.ImageCacheServer,
 		FleetMcp:               s.FleetMCP,
-		AutoStartTelemetry:     s.AutoStartTelemetry,
+		AutoStartTelemetry:     boolptr(s.AutoStartTelemetry),
 		LayoutPresets:          LayoutPresetsToProto(s.LayoutPresets),
 		Agents:                 AgentsToProto(s.Agents),
 		Triggers:               TriggersToProto(s.Triggers),

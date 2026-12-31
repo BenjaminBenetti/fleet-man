@@ -215,6 +215,10 @@ message AppTraceGroup {
   double max_success_ms = 10;
 }
 
+message AppTraceGroups {
+  repeated AppTraceGroup groups = 1; // most failures, then longest success
+}
+
 message QueryApplicationTelemetryReply {
   AppSources sources = 1; // included even when no results match
   repeated AppTrace traces = 2;
@@ -226,7 +230,7 @@ message QueryApplicationTelemetryReply {
   optional uint32 failed_traces = 6;
   optional uint32 matching_traces = 7;
   optional uint32 matching_failed_traces = 8;
-  repeated AppTraceGroup groups = 9; // most failures, then longest success
+  AppTraceGroups by_root = 9; // present on request
 }
 
 message SetApplicationTelemetryRequest {

@@ -363,6 +363,10 @@ export interface AppTraceGroup {
   maxSuccessMs: number;
 }
 
+export interface AppTraceGroups {
+  groups: AppTraceGroup[];
+}
+
 export interface ApplicationActionReply {
 }
 
@@ -769,7 +773,7 @@ export interface FleetSettings {
   workflows: Workflow[];
   instanceMemoryLimitGb: number;
   accelerator: string;
-  autoStartTelemetry: boolean;
+  autoStartTelemetry?: boolean;
 }
 
 export interface FleetShareSync {
@@ -1682,7 +1686,7 @@ export interface QueryApplicationTelemetryReply {
   failedTraces?: number;
   matchingTraces?: number;
   matchingFailedTraces?: number;
-  groups: AppTraceGroup[];
+  byRoot?: AppTraceGroups;
 }
 
 export interface QueryApplicationTelemetryRequest {
