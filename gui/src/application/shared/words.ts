@@ -31,7 +31,7 @@ export function troubleOf(n: AppNode, called = false): Trouble | undefined {
 }
 /** The nodes that want a look, by id, in the order in which to look at them. */
 export function troubles(app: App): Map<string, Trouble> {
-  const called = new Set(app.edges.filter((e) => e.source === "traces" && (e.rps ?? 0) > 0).map((e) => e.to));
+  const called = new Set(app.edges.filter((e) => !e.plumbing && e.from !== e.to && e.source === "traces" && (e.rps ?? 0) > 0).map((e) => e.to));
   return new Map(app.nodes.flatMap((n) => { const t = troubleOf(n, called.has(n.id)); return t ? [[n.id, t] as const] : []; }).sort((a, b) => WORST[a[1]] - WORST[b[1]]));
 }
 

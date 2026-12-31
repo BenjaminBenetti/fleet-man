@@ -43,6 +43,11 @@ describe("what wants a look", () => {
   const app = (change: Partial<App>): App => ({ ...APP, ...change }), stopped = (id: string, more: Partial<AppNode> = {}) => APP.nodes.map((n): AppNode => (n.id === id ? { ...n, status: "stopped", ...more } : n));
   it("is what fails, before what is unhealthy", () => expect([...troubles(APP)]).toEqual([["search/indexer", "failing"], ["storefront/api", "unhealthy"]]));
   it("is also one that is stopped but still called", () => expect([...troubles(app({ nodes: stopped("storefront/orders") }))].at(-1)).toEqual(["storefront/orders", "called"]));
+  it("does not count telemetry exports or self calls as a live caller", () => {
+    const to = "storefront/orders";
+    const edge = { id: "export", source: "traces" as const, from: "storefront/api", to, rps: 12 };
+    expect(troubles(app({ nodes: stopped(to), edges: [{ ...edge, plumbing: true }, { ...edge, id: "own", from: to }] })).has(to)).toBe(false);
+  });
   it("and one that ended with an error", () => {
     expect([...troubles(app({ nodes: stopped("platform/minio", { exitCode: 137 }) }))].at(-1)).toEqual(["platform/minio", "ended"]);
     expect(troubles(app({ nodes: stopped("platform/minio", { exitCode: 0 }) })).size).toBe(2);
