@@ -14,6 +14,8 @@ import (
 
 const Lease = 15 * time.Second
 
+const ReceiverHeartbeat = 150 * time.Millisecond
+
 // Control travels down stdin. A stand-in first probes its name before
 // the parent assigns the alias. Only a ping renews the lease.
 type Control struct {
@@ -162,7 +164,7 @@ func Run(parent context.Context, input io.ReadCloser, output io.WriteCloser) err
 	})
 	if config.Alias != "" || config.Drain != nil {
 		wg.Go(func() {
-			tick := time.NewTicker(150 * time.Millisecond)
+			tick := time.NewTicker(ReceiverHeartbeat)
 			defer tick.Stop()
 			for {
 				select {
