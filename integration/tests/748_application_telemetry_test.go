@@ -30,12 +30,13 @@ func TestApplicationTelemetryLifecycle(t *testing.T) {
 	client := cc.Service()
 	group := "compose/" + project + "/"
 	api := group + "api"
+	phase := os.Getenv("FLEET_TELEMETRY_PHASE")
 	engine := "docker"
 	if os.Getenv("FLEET_TELEMETRY_ENGINE") == "podman" {
 		engine = "podman"
 	}
 	runEngine := func(args ...string) ([]byte, error) {
-		if engine == "docker" && os.Getenv("FLEET_TELEMETRY_PHASE") == "rootless" {
+		if engine == "docker" && phase == "rootless" {
 			args = append([]string{"--host=unix:///run/user/1000/docker.sock"}, args...)
 		}
 		cmd := append([]string{"exec", ref, "--", engine}, args...)
@@ -172,8 +173,8 @@ func TestApplicationTelemetryLifecycle(t *testing.T) {
 			return db && connected == cache && (v.Nodes[group+"cache"].GetStatus() == "running") == cache
 		}
 	}
-	switch os.Getenv("FLEET_TELEMETRY_PHASE") {
-	case "first", "rootless":
+	switch phase {
+	case "first", "rootless", "sidecar":
 		if r := query("traces", "", 0); len(r.Traces) != 0 || r.Sources.Telemetry != "none-seen" || !noHelpers() {
 			t.Fatal("collected before first open")
 		}
@@ -192,22 +193,24 @@ func TestApplicationTelemetryLifecycle(t *testing.T) {
 			}
 			return standIn(v) && traced && connected
 		})
-		time.Sleep(6 * time.Second) // past the last-viewer linger
-		fresh("collecting with the panel closed")
-		if os.Getenv("FLEET_TELEMETRY_PHASE") == "rootless" {
+		if phase != "sidecar" { // 748 already covers background capture in a pod.
+			time.Sleep(6 * time.Second) // past the last-viewer linger
+			fresh("collecting with the panel closed")
+		}
+		if phase != "first" {
 			var cache *fleetgrpc.AppNode
 			view("private service", func(v *appview.View) bool {
 				cache = v.Nodes[group+"cache"]
-				return cache.GetStatus() == "running"
+				return v.Sources.Engine == "own" && cache.GetStatus() == "running"
 			})
-			if engine == "docker" && cache.GetShell().GetDockerSocket() != "runtime" {
+			if phase == "rootless" && engine == "docker" && cache.GetShell().GetDockerSocket() != "runtime" {
 				t.Fatal("the terminal would try the default socket instead of the rootless engine")
 			}
 			checkApplicationForward(t, ctx, client, fleet, instance, cache, 8080)
 			// A stale DNS alias survives the container and prevents the next
 			// stand-in from ever claiming the name.
 			set(false)
-			wait("stand-in removed", noHelpers)
+			wait("stand-in removed", noCapture)
 			set(true)
 			view("stand-in returns after switching off", standIn)
 			var cached string
@@ -242,7 +245,7 @@ func TestApplicationTelemetryLifecycle(t *testing.T) {
 				}
 			}
 			set(false)
-			wait("off removes helpers", noHelpers)
+			wait("off removes capture", noCapture)
 		}
 	case "resumed":
 		id := fresh("resumed after fleetd restart without a viewer")
