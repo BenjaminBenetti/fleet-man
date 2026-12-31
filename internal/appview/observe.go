@@ -73,8 +73,11 @@ func observe(parent context.Context, cfg Config, saved []byte, contexts []string
 	kubeChanges := make(chan kubeInput, 1)
 	wg.Go(func() { watchDocker(ctx, cfg, publisher(ctx, engine)) })
 	if !cfg.Host {
-		previous := history.Clusters
-		wg.Go(func() { watchKube(ctx, previous, kubeChanges, publisher(ctx, clusters)) })
+		// Never discover or invoke credential plugins as a different user.
+		if cfg.Socket == "" {
+			previous := history.Clusters
+			wg.Go(func() { watchKube(ctx, previous, kubeChanges, publisher(ctx, clusters)) })
+		}
 		wg.Go(func() { watchProcesses(ctx, publisher(ctx, processes)) })
 		wg.Go(func() { watchWorkspace(ctx, cfg, publisher(ctx, files)) })
 	}
@@ -137,7 +140,7 @@ func observe(parent context.Context, cfg Config, saved []byte, contexts []string
 		if docker.Engine == "" {
 			continue
 		}
-		if !cfg.Host {
+		if !cfg.Host && cfg.Socket == "" {
 			in := kubeInput{Nodes: docker.Clusters, Contexts: contexts}
 			if input == nil || !reflect.DeepEqual(*input, in) {
 				input = &in
