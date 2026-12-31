@@ -32,6 +32,13 @@ button.av-p-count:hover { border-color: var(--border); background: var(--card); 
 .av-p-whole.is-on, .av-p-whole.is-on:enabled:hover { background: var(--accent-soft); color: var(--accent-text); }
 
 /* What is wrong keeps its words the longest. */
+@container av-panel (min-width: 761px) {
+  .av-p-head { column-gap: 9px; }
+  .is-finding .av-p-tools .av-find { min-width: 144px; }
+}
+@container av-panel (max-width: 1399px) {
+  .is-finding .av-p-count:not(.is-bad) > span { display: none; }
+}
 @container av-panel (max-width: 1249px) {
   .av-p-count:not(.is-bad) > span { display: none; }
 }
@@ -62,6 +69,9 @@ button.av-p-count:hover { border-color: var(--border); background: var(--card); 
   .av-p-tools .av-find { flex: 1 1 auto; }
   /* The detail covers what these are for. */
   .is-open > .av-p-head > .av-p-tools { display: none; }
+}
+@container av-panel (max-width: 299px) {
+  .av-p-tools .av-find-note { display: none; }
 }
 
 /* ---- above the map ---- */

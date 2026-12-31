@@ -1,7 +1,8 @@
 // Instance picker, status counts, search and details around the map.
-import { Cloud, CloudOff, Container, List as ListIcon, Lock, Map as MapIcon, RefreshCw, ScrollText, TriangleAlert, Unplug } from "lucide-react";
+import { Cloud, CloudOff, Container, List as ListIcon, Lock, Map as MapIcon, Radio, RefreshCw, ScrollText, TriangleAlert, Unplug, Waypoints } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Beside, Detail, type DetailActions } from "./detail";
+import { mergeLogs, useHistory } from "./history";
 import { AppMap, NARROW, search, type MapHandle, type MapMemory } from "./map";
 import type { AppNode, Selection } from "./model";
 import type { Live } from "./streams";
@@ -13,7 +14,8 @@ import type { Situation } from "./panel/situation";
 import { cleanText } from "./shared/clean";
 import { useColors } from "./shared/colors";
 import { Find } from "./shared/Find";
-import { Button, cx, IconButton, openMenu, Segmented, Spinner } from "./shared/kit";
+import type { Highlight } from "./shared/highlight";
+import { Button, cx, IconButton, notify, openMenu, Segmented, Spinner } from "./shared/kit";
 import { Mark } from "./shared/marks";
 import { steady, type Fall } from "./shared/steady";
 import { clock, short, STATE, tally, troubles } from "./shared/words";
@@ -40,11 +42,12 @@ interface Props {
 }
 
 type View = "map" | "list";
+type Whole = "logs" | "traces";
 /** Switching to another instance keeps this one's search and selection. */
 interface Kept {
   selection?: Selection;
   among?: string[];
-  whole?: boolean;
+  whole?: Whole;
   views: { narrow: View; wide: View };
   query: string;
   expanded?: boolean;
@@ -83,8 +86,12 @@ export function Panel({ instances, at, onInstance, live, actions, visible, situa
 
   const [all, setAll] = useState<Readonly<Record<string, Kept>>>({}), mine = all[at] ?? FRESH;
   const change = useCallback((c: Partial<Kept>) => setAll((a) => ({ ...a, [at]: { ...(a[at] ?? FRESH), ...c } })), [at]);
-
   const { selection, whole, query } = mine, view = mine.views[width], open = !!selection || !!whole;
+  const traceId = selection?.type === "trace" ? selection.id : undefined;
+  const [route, setRoute] = useState<{ at: string; traceId: string; path: Highlight }>();
+  const onHighlight = useCallback((path?: Highlight) => {
+    setRoute(path && traceId ? { at, traceId, path } : undefined);
+  }, [at, traceId]);
   // ---- opening and closing --------------------------------------------------------------
   /** Who had the keyboard before the details opened. */
   const opener = useRef<{ el: HTMLElement | null; node?: string }>(undefined);
@@ -115,10 +122,10 @@ export function Panel({ instances, at, onInstance, live, actions, visible, situa
     if (to.el?.isConnected && to.el !== to.el.ownerDocument.body && !to.el.closest("[inert]") && root.current!.contains(to.el)) to.el.focus({ preventScroll: true });
     else map.current?.focus(to.node);
   }, [open]);
-  const showWhole = () => {
-    if (whole && !selection) return close();
+  const showWhole = (what: Whole) => {
+    if (whole === what && !selection) return close();
     opens();
-    change({ selection: undefined, among: undefined, whole: true });
+    change({ selection: undefined, among: undefined, whole: what });
   };
   const goTo = (id: string) => { opens(id); change({ selection: { type: "node", id }, among: undefined, whole: undefined, expanded: false }); map.current?.goTo(id); };
 
@@ -133,7 +140,25 @@ export function Panel({ instances, at, onInstance, live, actions, visible, situa
   const walk = (by: 1 | -1) => { if (found?.length) goTo(found[(foundAt < 0 && by < 0 ? found.length - 1 : foundAt + by + found.length) % found.length]!.id); };
 
   // ---- what is missing --------------------------------------------------------------------
-  const told = useMemo(() => notices(app, live.sources, { busy: live.busy }), [app, live.sources, live.busy]);
+  const { telemetry, standIn } = live.sources;
+  const collect = actions.collectTelemetry;
+  const collecting = useMemo(() => collect && { on: telemetry !== "off", turn: collect, busy: live.changingTelemetry },
+    [collect, telemetry, live.changingTelemetry]);
+  const last = useRef<{ at: string; telemetry: typeof telemetry; standIn?: string }>(undefined);
+  useEffect(() => {
+    const prev = last.current;
+    last.current = running && telemetry ? { at, telemetry, standIn } : undefined;
+    if (!running || prev?.at !== at || telemetry !== "receiving") return;
+    if (prev.standIn && !standIn) notify("info", `Fleet made way at ${prev.standIn}. Telemetry collection stays on.`);
+    else if (prev.telemetry === "none-seen") notify("success", "Receiving telemetry. Lines get their numbers as calls are seen");
+  }, [at, running, telemetry, standIn]);
+
+  // A one-service trace has no edge. Check the history before saying there
+  // are no traces, including when logs are the only signal coming in.
+  const probe = useHistory(telemetry === "receiving" && app.nodes.length > 1 && !standIn &&
+    !app.edges.some((e) => e.source === "traces") ? { limit: 1 } : undefined);
+  const hasTraces = probe.loading || !!probe.error || !!probe.traces.length;
+  const told = useMemo(() => notices(app, live.sources, { busy: live.busy, hasTraces }), [app, live.sources, live.busy, hasTraces]);
   // One that was hidden is shown again when its cause comes back.
   useEffect(() => {
     const still = mine.hidden.filter((id) => told.some((n) => n.id === id));
@@ -149,16 +174,27 @@ export function Panel({ instances, at, onInstance, live, actions, visible, situa
     || (situation.state === "denied" && n.about === "cluster"))
     && (n.stays || !mine.hidden.includes(n.id))).slice(0, 2);
 
+  // SDK logs and console tails overlap. Keep the live copies and add the SDK
+  // records, even for services with no Docker log stream.
+  const { logNodes } = live;
+  const history = useHistory(logNodes.length ? { kind: "logs", nodes: logNodes.length <= 256 ? logNodes : undefined } : undefined);
+  const logs = useMemo(() => {
+    if (logNodes.length <= 256) return mergeLogs(live.logs, history.lines);
+    const wanted = new Set(logNodes);
+    return mergeLogs(live.logs, history.lines.filter((l) => wanted.has(l.node)));
+  }, [live.logs, history.lines, logNodes]);
   const body = (
     <Beside open={open} expanded={!!mine.expanded} map={
       <AppMap key={at} ref={map} app={app} view={view} query={query} selection={selection} onSelect={onSelect} details={open} visible={visible} stale={!!halted}
-        memory={memory} onMemory={onMemory} />
+        path={route?.at === at && route.traceId === traceId ? route.path : undefined} collecting={collecting} memory={memory} onMemory={onMemory} />
     }>
       {(mode) => (
         <Detail key={at} mode={mode} expanded={mine.expanded} onExpand={(expanded) => change({ expanded })} app={app}
-          logs={live.logs} onLogs={actions.onLogs} loadingLogs={live.loadingLogs} pollingLogs={live.pollingLogs} logError={live.logError}
-          retryLogs={actions.retryLogs} droppedLogs={live.droppedLogs} now={now} selection={selection} among={mine.among}
-          onSelect={(s) => change({ selection: s, among: s?.type === "edge" && mine.among?.includes(s.id) ? mine.among : undefined, whole: !s })}
+          logs={logs} onLogs={actions.onLogs} loadingLogs={live.loadingLogs || history.loading} pollingLogs={live.pollingLogs}
+          logError={live.logError ?? history.error} retryLogs={live.logError ? actions.retryLogs : history.retry}
+          droppedLogs={live.droppedLogs} now={now} selection={selection} among={mine.among} sources={live.sources}
+          whole={whole} onWhole={(w) => change({ whole: w })} onHighlight={onHighlight}
+          onSelect={(s) => change({ selection: s, among: s?.type === "trace" || (s?.type === "edge" && mine.among?.includes(s.id)) ? mine.among : undefined, ...(!s && { whole: "traces" as const }) })}
           onClose={onClose} actions={actions} busy={live.busy} forwards={live.forwards} halted={halted} />
       )}
     </Beside>
@@ -198,8 +234,10 @@ export function Panel({ instances, at, onInstance, live, actions, visible, situa
                 }
               }} />
               {app.nodes.some((n) => actions.can?.(n.id, "logs")) && (
-                <Button size="sm" variant="ghost" className={cx("av-p-whole", whole && "is-on")} aria-pressed={!!whole} aria-label="Logs"
-                  icon={<ScrollText size={14} />} tip="The logs of every container" onClick={showWhole}>Logs</Button>
+                <WholeButton on={!selection && whole === "logs"} icon={<ScrollText size={14} />} label="Logs" tip="The logs of every container" onClick={() => showWhole("logs")} />
+              )}
+              {telemetry && (
+                <WholeButton on={!selection && whole === "traces"} icon={<Waypoints size={14} />} label="Traces" tip="The traces of the whole application" onClick={() => showWhole("traces")} />
               )}
               <Segmented value={view} onChange={(v) => change({ expanded: false, views: { ...mine.views, [width]: v } })} options={[
                 { value: "map", label: <><MapIcon size={14} aria-hidden /><span>Map</span></>, tip: "Map" }, { value: "list", label: <><ListIcon size={14} aria-hidden /><span>List</span></>, tip: "List" },
@@ -216,6 +254,10 @@ export function Panel({ instances, at, onInstance, live, actions, visible, situa
         ) : showNotices.map((n) => {
           const { action } = n;
           const button = action?.id === "retry-helper" ? <Button size="sm" busy={live.trying} onClick={actions.again}>{action.label}</Button>
+            : (action?.id === "collect" || action?.id === "stop-collecting") && collect ? (
+              <Button size="sm" variant={action.id === "collect" ? "primary" : "default"} busy={live.changingTelemetry} tip={action.tip}
+                onClick={() => collect(action.id === "collect")}>{action.label}</Button>
+            )
             : action?.id === "start-cluster" && actions.startCluster && (
               <Button size="sm" disabled={!!halted} onClick={() => actions.startCluster!(action.name)}>{action.label}</Button>
             );
@@ -232,9 +274,13 @@ export function Panel({ instances, at, onInstance, live, actions, visible, situa
   );
 }
 
+function WholeButton({ on, icon, label, tip, onClick }: { on: boolean; icon: React.ReactNode; label: string; tip: string; onClick: () => void }) {
+  return <Button size="sm" variant="ghost" className={cx("av-p-whole", on && "is-on")} aria-pressed={on} aria-label={label} icon={icon} tip={tip} onClick={onClick}>{label}</Button>;
+}
+
 function iconOf(n: Notice) {
   if (n.waiting) return <Spinner size={14} />;
-  const Icon = n.about === "cluster" ? CloudOff : n.about === "engine" ? n.id === "denied" ? Lock : Container : TriangleAlert;
+  const Icon = n.about === "telemetry" ? Radio : n.about === "cluster" ? CloudOff : n.about === "engine" ? n.id === "denied" ? Lock : Container : TriangleAlert;
   return <Icon size={15} aria-hidden />;
 }
 

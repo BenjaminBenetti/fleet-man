@@ -39,6 +39,33 @@ describe("notices", () => {
   it("puts what makes the map wrong before what makes it poor", () => expect(titles(plain(), { engine: "denied", helper: "failed", clusters: [{ name: "minikube", context: "mini", state: "off" }], telemetry: "none-seen" })).toEqual(["Fleet's helper has stopped", "No permission to use Docker", "The cluster minikube is off"]));
   it("does not let one hide that the helper has stopped", () => expect(notices(APP, s({ helper: "failed" })).map((n) => n.stays)).toEqual([true]));
   it("does not speak of lines to a single container", () => expect(notices({ groups: [], edges: [], nodes: APP.nodes.slice(0, 1) }, s({ telemetry: "none-seen" }))).toEqual([]));
+  it("keeps the receiver disclosure and on/off choice even for a single service", () => {
+    const app = { ...APP, nodes: APP.nodes.slice(0, 1), edges: [] };
+    expect(notices(app, s({ telemetry: "off" }))[0]).toMatchObject({ action: { label: "Turn on" } });
+    const [n] = notices(app, s({ telemetry: "none-seen", standIn: "otel:4317" }));
+    expect(n).toMatchObject({ title: "Fleet is listening for telemetry", waiting: true, action: { label: "Turn off" } });
+    expect(n!.text).toContain("Nothing has come yet");
+  });
+  it("does not mistake a one-service trace for logs alone", () => {
+    expect(titles(plain(), s({ telemetry: "receiving" }), { hasTraces: true })).toEqual([]);
+    expect(titles(plain(), s({ telemetry: "receiving" }), { hasTraces: false })).toEqual(["No traces yet"]);
+  });
+  it("reports sampling, loss and partial failures while other services are sending data", () => {
+    const sampled = s({ telemetry: "receiving", sampled: true });
+    const [info] = notices(APP, sampled);
+    expect(info!.text).toContain("only the calls Fleet saw");
+    const [missed] = notices(APP, { ...sampled, missed: true, telemetryDetail: "Some telemetry is encrypted." });
+    expect(missed!.id).not.toBe(info!.id);
+    expect(missed!.tone).toBe("warning");
+    expect(missed!.text).toMatch(/missed.*sampled.*encrypted/);
+    const [limited] = notices(plain(), { ...sampled, missed: true, standIn: "otel:4317" });
+    expect(limited!.action?.id).toBe("stop-collecting");
+    expect(limited!.text).toMatch(/otel:4317.*missed.*sampled/);
+  });
+  it("does not claim a collector or show outdated diagnostics when telemetry is unavailable", () => {
+    expect(notices(APP, s({ telemetry: undefined, sampled: true, missed: true }))).toEqual([]);
+    expect(titles(plain(), s({ telemetry: "off", sampled: true, missed: true }))).toEqual(["Telemetry is off"]);
+  });
   it("gives another case another id, so hiding one does not hide the next", () => {
     const ids = (["none-seen", "nothing-listening", "encrypted", "receiving", "off"] as const).map((telemetry) => notices(plain(), s({ telemetry }))[0]!.id);
     expect(new Set(ids).size).toBe(5);
