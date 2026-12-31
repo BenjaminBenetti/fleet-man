@@ -32,6 +32,8 @@ func main() {
 		}
 	case "service":
 		serve(":8080")
+	case "native":
+		serve("127.0.0.1:" + os.Args[2])
 	case "collector":
 		serve(":4318")
 	}
