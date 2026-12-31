@@ -2,15 +2,61 @@ package tap
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"net"
 	"net/http"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	h2 "golang.org/x/net/http2"
 	"golang.org/x/net/http2/hpack"
 )
+
+func TestWaitForRoute(t *testing.T) {
+	for _, mode := range []string{"observer frozen", "slow collector", "lease expired"} {
+		t.Run(mode, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				detached := make(chan struct{})
+				drain := make(chan *Drain, 1)
+				r := receiver{detached: detached, drain: drain}
+				ctx, cancel := context.WithTimeout(t.Context(), Lease)
+				defer cancel()
+				result := make(chan *Drain, 1)
+				go func() { result <- r.waitForRoute(ctx) }()
+				synctest.Wait()
+				if mode != "observer frozen" {
+					close(detached)
+				}
+				time.Sleep(2 * time.Second)
+				synctest.Wait()
+				if mode == "observer frozen" {
+					if len(result) != 1 || <-result != nil {
+						t.Fatal("held the alias waiting for the observer")
+					}
+					return
+				}
+				if len(result) != 0 {
+					t.Fatal("exited during a slow collector start after releasing the name")
+				}
+				if mode == "lease expired" {
+					time.Sleep(Lease)
+					synctest.Wait()
+					if len(result) != 1 || <-result != nil {
+						t.Fatal("ignored lease expiry")
+					}
+					return
+				}
+				route := &Drain{Until: time.Now().Add(DrainLimit)}
+				drain <- route
+				if <-result != route {
+					t.Fatal("lost a late approval")
+				}
+			})
+		})
+	}
+}
 
 func TestReceiverDrainsHTTP2(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
