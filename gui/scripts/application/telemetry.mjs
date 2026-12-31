@@ -24,34 +24,38 @@ function signals() {
     { node: "api", time: String(time + 900), traceId: traces[0].id, text: "sending order", level: "info" },
     { node: "web", time: String(time + 100), traceId: traces[0].id, text: "checkout", level: "info" },
   ];
+  const single = { id: "c".repeat(32), name: "GET /health", time: String(time), duration: 2, error: false,
+    spans: [span("7", "api", "", "", 0, 2)] };
   const peer = { id: "api-db", from: "api", to: "db", source: "sockets" };
   const measured = { source: "traces", rps: 12, p50: 6, p95: 1200, errors: 0.25 };
   const node = (id, kind = "service") => ({
     id, name: id, group: "shop", kind, status: "running", ports: [], published: [], actions: ["stop"],
   });
   const waiting = { telemetry: "none-seen", standIn: "collector:4317" };
-  let source = waiting, received = false;
+  let source = waiting, received;
   const snapshot = () => {
     const nodes = [node("web"), node("api"), node("db", "database"), node("collector", "collector")];
-    if (received) nodes[0].telemetry = nodes[1].telemetry = true;
+    if (received) nodes[1].telemetry = true;
+    if (received === "calls") nodes[0].telemetry = true;
     fixture.frame({ snapshot: true, sources: fixture.sources(source), nodes, groups: [{ id: "shop", name: "shop", kind: "compose" }],
-      edges: received ? [
+      edges: received === "calls" ? [
         { ...peer, ...measured }, { id: "web-api", from: "web", to: "api", ...measured, errors: 0 },
         { id: "output", from: "api", to: "collector", source: "sockets", plumbing: true },
       ] : [peer] });
   };
   fixture.signals = {
     snapshot,
-    update(s, hasTraces = false) { source = s; received = hasTraces; snapshot(); },
+    update(s, data) { source = s; received = data; snapshot(); },
     turn(enabled) { this.update(enabled ? waiting : { telemetry: "off" }); },
     query(q) {
       const reply = { sources: fixture.sources(source), traces: [], lines: [], nextCursor: "" };
       if (!received) return reply;
       const of = (n) => !q.nodes?.length || q.nodes.includes(n);
       if (q.kind === "logs") {
-        reply.lines = lines.filter((l) => of(l.node) && (!q.traceId || l.traceId === q.traceId));
+        if (received === "calls") reply.lines = lines.filter((l) => of(l.node) && (!q.traceId || l.traceId === q.traceId));
       } else {
-        const matches = traces.filter((t) => (!q.traceId || q.traceId === t.id) && (!q.errorsOnly || t.error)
+        const history = received === "single" ? [single] : traces;
+        const matches = history.filter((t) => (!q.traceId || q.traceId === t.id) && (!q.errorsOnly || t.error)
           && (!q.text || t.name.toLowerCase().includes(q.text.toLowerCase()) || t.id.includes(q.text))
           && t.spans.some((s) => of(s.node) || of(s.peer)));
         reply.traces = q.slowest ? matches : matches.reverse();
@@ -77,14 +81,14 @@ export async function checkTelemetry(p, { select, click, wait, key, active }) {
   assert.equal(await queries(), 0);
   await click(traces);
   await wait(".av-d-nothing:has-text('collector:4317')");
-  await update({ telemetry: "receiving", standIn: "collector:4317" }, true);
+  await update({ telemetry: "receiving", standIn: "collector:4317" }, "calls");
   await banner("Fleet is collecting telemetry");
   await wait(".av-dots i");
   await wait(".av-d-trace");
-  await update({ telemetry: "receiving", sampled: true, missed: true, telemetryDetail: "A gap password=redacted_value" }, true);
+  await update({ telemetry: "receiving", sampled: true, missed: true, telemetryDetail: "A gap password=redacted_value" }, "calls");
   await banner(/missed.*sampled.*gap/s);
   assert.doesNotMatch(await panel.innerText(), /redacted_value/);
-  await update({ telemetry: "receiving" }, true);
+  await update({ telemetry: "receiving" }, "calls");
   await p.locator(".av-banner").waitFor({ state: "detached" });
   await title("Traces of the application");
   assert.equal(await p.getAttribute(traces, "aria-pressed"), "true");
@@ -178,8 +182,14 @@ export async function checkTelemetry(p, { select, click, wait, key, active }) {
     await banner(title);
     await p.locator(".av-d-nothing").filter({ hasText: detail }).waitFor();
   }
-  await update({ telemetry: "receiving" }, true);
-  await wait(".av-d-trace");
+  // The first trace need not involve another service. There is still just
+  // an open socket, but the empty-state notice must go away.
+  await update({ telemetry: "receiving" }, "single");
+  await wait(".av-d-trace:has-text('GET /health')");
+  await p.locator(".av-banner").waitFor({ state: "detached" });
+  assert.equal(await p.locator(".av-dots i, .av-line.is-traces, .av-chip").count(), 0);
+  await update({ telemetry: "receiving" }, "calls");
+  await wait(".av-d-trace.is-failed");
   await p.evaluate(() => fixture.visible(false));
   await active();
   const before = await queries();
