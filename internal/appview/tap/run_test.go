@@ -105,3 +105,12 @@ func TestQueueBounds(t *testing.T) {
 		t.Fatal("count limit or loss signal")
 	}
 }
+
+func TestReceiverRejectsOversizedHTTPBody(t *testing.T) {
+	r := httptest.NewRequest(http.MethodPost, "/v1/traces", strings.NewReader(strings.Repeat("x", MaxBody+1)))
+	w := httptest.NewRecorder()
+	receive(w, r, func() bool { return true })
+	if w.Code != http.StatusRequestEntityTooLarge {
+		t.Errorf("acknowledged HTTP export larger than the capture limit: %d", w.Code)
+	}
+}

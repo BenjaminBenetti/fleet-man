@@ -52,6 +52,10 @@ func (p *parser) export(signal string, body []byte) {
 	if len(body) == 0 {
 		return
 	}
+	if len(body) > MaxBody {
+		p.miss()
+		return
+	}
 	if signal == "json" {
 		if !bytes.HasPrefix(body, []byte{0x1f, 0x8b}) && !bytes.Contains(body, []byte(`"resourceSpans"`)) && !bytes.Contains(body, []byte(`"resourceLogs"`)) {
 			return
@@ -277,7 +281,9 @@ func (p *parser) readRequest() bool {
 func frameLength(b []byte) (int, bool) {
 	n := int(b[0])<<16 | int(b[1])<<8 | int(b[2])
 	f, id := b[4], binary.BigEndian.Uint32(b[5:9])
-	if id>>31 != 0 || n > 1<<20 {
+	// DATA can use the whole negotiated 24-bit frame size. Bound the
+	// assembled request across frames, separately from control frames.
+	if id>>31 != 0 || n > 1<<20 && b[3] != 0 {
 		return 0, false
 	}
 	odd := id&1 != 0
@@ -373,8 +379,10 @@ func (p *parser) readFrame() bool {
 		body := p.streams[id]
 		p.buffered -= cap(body)
 		delete(p.streams, id)
-		if t != 3 && len(body) > 0 {
+		if len(body) > 0 {
 			switch {
+			case t == 3:
+				p.miss()
 			case len(body) >= 5 && body[0] <= 1 && binary.BigEndian.Uint32(body[1:]) == uint32(len(body)-5):
 				p.export("", body[5:])
 			case body[0] > 1: // HTTP/protobuf or JSON over h2c

@@ -234,3 +234,92 @@ func TestSuppressPublishedPortCopy(t *testing.T) {
 		t.Fatal("should keep both original requests but not their copies", got)
 	}
 }
+
+func TestReassemblyGapRespectsGlobalBudget(t *testing.T) {
+	ip := netip.MustParseAddr("10.0.0.2")
+	misses := 0
+	c := capture{emit: func(Record) { t.Fatal("incomplete body exported") }, miss: func() { misses++ }}
+	c.configure(Scope{Sources: map[netip.Addr]string{ip: "api"}, Ports: []uint16{4318}})
+	now := time.Now()
+	// A gap just before the next HTTP request defers its body reservation
+	// until the periodic sweep. No further packet need arrive.
+	header := []byte("POST /v1/logs HTTP/1.1\r\nContent-Length: 16777216\r\n\r\n")
+	for i := range maxBuffered/MaxBody + 2 {
+		for _, p := range [][]byte{examplePacket(ip, 4318, 1, 2, nil), examplePacket(ip, 4318, 100, 0, header)} {
+			binary.BigEndian.PutUint16(p[20:], uint16(2000+i))
+			c.packet(p, now)
+		}
+	}
+	c.sweep(now.Add(time.Second))
+	if c.bytes > maxBuffered || misses == 0 {
+		t.Fatalf("retained %d bytes after %d gaps, limit %d", c.bytes, misses, maxBuffered)
+	}
+	c.sweep(now.Add(3 * time.Minute))
+	if len(c.flows) != 0 || c.bytes != 0 {
+		t.Fatalf("leaked %d bytes and %d flows", c.bytes, len(c.flows))
+	}
+}
+
+func TestInterruptedExport(t *testing.T) {
+	ip := netip.MustParseAddr("10.0.0.2")
+	for _, end := range []string{"FIN", "RST", "expiry", "scope"} {
+		t.Run(end, func(t *testing.T) {
+			misses := 0
+			c := capture{emit: func(Record) { t.Fatal("exported incomplete body") }, miss: func() { misses++ }}
+			c.configure(Scope{Sources: map[netip.Addr]string{ip: "api"}, Ports: []uint16{4318}})
+			now := time.Now()
+			c.packet(examplePacket(ip, 4318, 0, 2, nil), now)
+			c.packet(examplePacket(ip, 4318, 1, 0, []byte(post[:len(post)-1])), now)
+			switch end {
+			case "FIN":
+				c.packet(examplePacket(ip, 4318, uint32(len(post)), 1, nil), now)
+			case "RST":
+				c.packet(examplePacket(ip, 4318, uint32(len(post)), 4, nil), now)
+			case "expiry":
+				c.sweep(now.Add(3 * time.Minute))
+			case "scope":
+				c.configure(Scope{})
+			}
+			if misses != 1 || len(c.flows) != 0 || c.bytes != 0 {
+				t.Errorf("misses %d, flows %d, bytes %d", misses, len(c.flows), c.bytes)
+			}
+		})
+	}
+}
+
+func TestHTTP2BodyLimits(t *testing.T) {
+	var sizes []int
+	gaps := 0
+	p := parser{emit: func(r Record) { sizes = append(sizes, len(r.Body)) }, miss: func() { gaps++ }}
+	p.feed([]byte(preface))
+	// A peer may negotiate DATA frames larger than a MiB.
+	p.feed(frame(1, 4, 1, []byte("h")))
+	p.feed(frame(0, 1, 1, bytes.Repeat([]byte{'a'}, 2<<20)))
+	if gaps != 0 || !slices.Equal(sizes, []int{2 << 20}) {
+		t.Errorf("lost negotiated frame: sizes %v gaps %d", sizes, gaps)
+	}
+	// Only a framed gRPC export can use five extra bytes. An oversize
+	// h2c body must not reach Write, which would end the entire tap.
+	p.feed(frame(1, 4, 3, []byte("h")))
+	chunk := frame(0, 0, 3, bytes.Repeat([]byte{'a'}, 512<<10))
+	for range MaxBody / (512 << 10) {
+		p.feed(chunk)
+	}
+	p.feed(frame(0, 1, 3, []byte{'a'}))
+	p.feed(rpc(5, "ok"))
+	if gaps != 1 || !slices.Equal(sizes, []int{2 << 20, 2}) || p.buffered != 0 {
+		t.Errorf("oversize h2c export or failed recovery: sizes %v gaps %d bytes %d", sizes, gaps, p.buffered)
+	}
+}
+
+func TestHTTP2ResetReportsPartialExport(t *testing.T) {
+	gaps := 0
+	p := parser{emit: func(r Record) { t.Fatal("reset request exported") }, miss: func() { gaps++ }}
+	p.feed([]byte(preface))
+	p.feed(frame(1, 4, 1, []byte("h")))
+	p.feed(frame(0, 0, 1, []byte{0, 0, 0, 0, 5, 7}))
+	p.feed(frame(3, 0, 1, []byte{0, 0, 0, 8}))
+	if p.buffered != 0 || len(p.streams) != 0 || gaps != 1 {
+		t.Fatalf("reset left %d bytes, %d streams, %d gaps", p.buffered, len(p.streams), gaps)
+	}
+}
