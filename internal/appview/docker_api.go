@@ -88,6 +88,8 @@ type dockerAPI struct {
 	prefix string
 }
 
+var errDockerDenied = errors.New("Docker denied the request")
+
 func newDockerAPI(socket string) *dockerAPI {
 	return &dockerAPI{client: &http.Client{
 		Transport: &http.Transport{
@@ -118,7 +120,9 @@ func (d *dockerAPI) request(ctx context.Context, method, path string) (*http.Res
 	r.Body.Close()
 	switch r.StatusCode {
 	case http.StatusUnauthorized, http.StatusForbidden:
-		return nil, os.ErrPermission
+		// We opened the socket. A policy refusal is not a reason to
+		// retry as another user.
+		return nil, errDockerDenied
 	case http.StatusNotFound:
 		return nil, os.ErrNotExist
 	default:

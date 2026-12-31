@@ -250,8 +250,8 @@ func TestDockerDenied(t *testing.T) {
 		http.Error(w, "secret", http.StatusForbidden)
 	})
 	u := testDockerWatch(t, Config{Private: true, Socket: socket})()
-	if u.Engine != "denied" || u.Socket != socket || u.User == "" {
-		t.Fatalf("expected socket denial: %+v", u)
+	if u.Engine != "denied" || u.Socket != "" || u.User == "" {
+		t.Fatalf("HTTP denial must not request a privileged socket retry: %+v", u)
 	}
 }
 
