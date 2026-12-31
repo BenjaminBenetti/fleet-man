@@ -109,6 +109,7 @@ type dockerScope struct {
 
 	forwardSibling                    func(context.Context, string, func(uint32)) error
 	host, shared, shell, localPorts   bool
+	ambiguous                         bool
 	self, project, service, workspace string
 	binds                             []string
 	networks                          map[string]dockerNetwork
@@ -132,10 +133,36 @@ func (s *dockerScope) setSelf(self *dockerInspect) {
 	s.networks = self.NetworkSettings.Networks
 	s.binds = nil
 	for _, m := range self.Mounts {
-		if m.Type == "bind" && filepath.IsAbs(m.Source) && dockerUnder(s.workspace, m.Destination) {
-			rel, err := filepath.Rel(m.Destination, s.workspace)
-			if err == nil {
-				s.binds = append(s.binds, filepath.Join(m.Source, rel))
+		if src := m.checkout(s.workspace); src != "" {
+			s.binds = append(s.binds, src)
+		}
+	}
+}
+
+func (m dockerMount) checkout(workspace string) string {
+	if m.Type == "bind" && filepath.IsAbs(m.Source) && dockerUnder(workspace, m.Destination) {
+		if rel, err := filepath.Rel(m.Destination, workspace); err == nil {
+			return filepath.Join(m.Source, rel)
+		}
+	}
+	return ""
+}
+
+// Compose started inside a devcontainer records its internal path.
+// Two different checkouts can have exactly the same path there.
+func (s *dockerScope) checkWorkspace(all []dockerSummary) {
+	s.ambiguous = false
+	if !s.shared || s.host || !filepath.IsAbs(s.workspace) {
+		return
+	}
+	for _, c := range all {
+		if _, dev := c.Labels[devmeta.LocalFolderLabel]; !dev || c.ID == s.self {
+			continue
+		}
+		for _, m := range c.Mounts {
+			if dockerUnder(s.workspace, m.Destination) && !slices.Contains(s.binds, m.checkout(s.workspace)) {
+				s.ambiguous = true
+				return
 			}
 		}
 	}
@@ -179,7 +206,7 @@ func (s dockerScope) includes(c dockerSummary) bool {
 	if s.host { // the daemon host may contribute Compose siblings only
 		return false
 	}
-	if dockerUnder(c.Labels[dockerComposeLabel+"project.working_dir"], s.workspace) {
+	if !s.ambiguous && dockerUnder(c.Labels[dockerComposeLabel+"project.working_dir"], s.workspace) {
 		return true
 	}
 	for _, m := range c.Mounts {

@@ -209,7 +209,7 @@ func observe(parent context.Context, cfg Config, saved []byte, contexts []string
 		maps.Copy(targets, kube.Targets)
 		v.offerCorrections(targets)
 		var discovered []*fleetgrpc.AppComposeFile
-		if available {
+		if available && !docker.ambiguous {
 			discovered = ws.files
 		}
 		v.setSources(d, kube, discovered)

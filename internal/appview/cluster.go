@@ -103,6 +103,7 @@ func (s clusterStart) current(ctx context.Context, d *dockerAPI) bool {
 	if d.get(ctx, "/containers/json?all=1", &all) != nil {
 		return false
 	}
+	scope.checkWorkspace(all)
 	var ids []string
 	for _, c := range all {
 		n, ok := c.cluster()

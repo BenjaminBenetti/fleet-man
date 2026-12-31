@@ -196,8 +196,15 @@ func (d *dockerAPI) target(scope dockerScope, source *dockerInspect, stop *atomi
 			// Inspect includes arguments and environment. Verify membership
 			// using just a fresh list before requesting any of those fields.
 			var all []dockerSummary
-			filter := dockerFilters(map[string][]string{"id": {id}})
-			if d.get(ctx, "/containers/json?all=1&filters="+filter, &all) != nil || !slices.ContainsFunc(all, func(c dockerSummary) bool {
+			filter := map[string][]string{}
+			if now.host || !filepath.IsAbs(now.workspace) {
+				filter["id"] = []string{id}
+			}
+			if d.get(ctx, "/containers/json?all=1&filters="+dockerFilters(filter), &all) != nil {
+				return nil, now
+			}
+			now.checkWorkspace(all)
+			if !slices.ContainsFunc(all, func(c dockerSummary) bool {
 				return c.ID == id && now.includes(c) && !c.hidden() && c.Labels[tapLabel] == ""
 			}) {
 				return nil, now

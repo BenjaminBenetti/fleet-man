@@ -623,3 +623,44 @@ func TestDockerUnverifiedPeer(t *testing.T) {
 		t.Fatal("trusted a socket with no local peer and no instance")
 	}
 }
+
+func TestDockerDuplicateWorkspace(t *testing.T) {
+	me, foreignDev, owned, unknown := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64), strings.Repeat("d", 64)
+	var inspected atomic.Bool
+	path := testDockerSocket(t, func(w http.ResponseWriter, r *http.Request) {
+		const project = `"com.docker.compose.project.working_dir":"/workspaces/shop"`
+		const myMount = `"Mounts":[{"Type":"bind","Source":"/one/shop","Destination":"/workspaces/shop"}]`
+		switch r.URL.Path {
+		case "/_ping":
+		case "/info":
+			fmt.Fprint(w, `{"ID":"shared"}`)
+		case "/events":
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+		case "/containers/" + me + "/json":
+			fmt.Fprintf(w, `{"Id":%q,%s}`, me, myMount)
+		case "/containers/json":
+			fmt.Fprintf(w, `[{"Id":%q,%s},
+			{"Id":%q,"Labels":{"devcontainer.local_folder":"/two/shop"},"Mounts":[{"Type":"bind","Source":"/two/shop","Destination":"/workspaces/shop"}]},
+			{"Id":%q,"Labels":{%s},%s},{"Id":%q,"Labels":{%s}}]`, me, myMount, foreignDev, owned, project, myMount, unknown, project)
+		case "/containers/" + owned + "/json":
+			fmt.Fprintf(w, `{"Id":%q,"Path":"postgres","Config":{"Labels":{%s}},%s,"State":{"Status":"running"}}`, owned, project, myMount)
+		default:
+			inspected.Store(true)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	u := testDockerWatch(t, Config{ContainerID: me, Socket: path, Workspace: "/workspaces/shop"})()
+	if inspected.Load() || len(u.Containers) != 1 || u.Containers[0].ID != owned || u.Other != 2 || u.Detail == "" {
+		t.Error("path shared by two checkouts is not proof of ownership", u.Other, u.Detail)
+	}
+	// A hidden project isn't down. Never suggest recreating its services.
+	cfg := Config{Workspace: t.TempDir()}
+	file := writeCompose(t, cfg.Workspace, shop)
+	now := time.Now()
+	var h History
+	h.dockerPart(cfg, engineUpdate{Engine: "shared", ID: u.ID, Containers: []container{serviceContainer(file, "app", now)}}, true, now)
+	if p := h.dockerPart(cfg, u, true, now); len(p.Nodes) != 1 || len(h.Projects) != 1 {
+		t.Errorf("ambiguous history exposed as stopped or lost: %d nodes, %d saved", len(p.Nodes), len(h.Projects))
+	}
+}

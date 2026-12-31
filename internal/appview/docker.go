@@ -254,10 +254,20 @@ func (d *dockerAPI) watch(ctx context.Context, cfg Config, scope *dockerScope, p
 				return err
 			}
 		case <-stats.C:
+			// A second checkout may have taken the same workspace path
+			// since the last event. Drop uncertain targets before stats.
+			if v.scope.shared && !v.scope.host {
+				if err := v.refresh(ctx, dirty); err != nil {
+					return err
+				}
+				clear(dirty)
+			} else if len(v.update.Containers) == 0 {
+				continue
+			}
 			if len(v.update.Containers) != 0 {
 				v.sample(ctx)
-				publish(v.update)
 			}
+			publish(v.update)
 			continue
 		}
 		clear(dirty)
@@ -369,6 +379,7 @@ func (v *dockerView) refresh(ctx context.Context, dirty map[string]bool) error {
 	}
 	slices.SortFunc(all, func(a, b dockerSummary) int { return strings.Compare(a.ID, b.ID) })
 	all = slices.CompactFunc(all, func(a, b dockerSummary) bool { return a.ID == b.ID })
+	v.scope.checkWorkspace(all)
 	if v.scope.self != "" && !v.scope.host {
 		self := slices.IndexFunc(all, func(c dockerSummary) bool { return strings.HasPrefix(c.ID, v.scope.self) })
 		if v.scope.shared != (self >= 0) {
@@ -449,6 +460,10 @@ func (v *dockerView) refresh(ctx context.Context, dirty map[string]bool) error {
 		}
 	})
 	v.update.Detail = ""
+	v.update.ambiguous = v.scope.ambiguous
+	if v.scope.ambiguous {
+		v.update.Detail = "Several checkouts use this workspace path. Fleet hides containers it cannot match to this checkout."
+	}
 	if slices.Contains(failed, true) {
 		v.update.Detail = "Some containers could not be inspected."
 	}
