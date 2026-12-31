@@ -1,7 +1,11 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, expect, test, vi } from "vitest";
 import type { App } from "../model";
 import { shownLines } from "./density";
 import { fails } from "./Ground";
+import { Key } from "./Key";
+import { List } from "./List";
 import { lineOf, litBy, lookAt } from "./look";
 import { forMap, prepare } from "./prepare";
 import { lineNote } from "./Tags";
@@ -67,4 +71,38 @@ test("a quiet map keeps failures, reveals the selected route and marks only this
   expect(fails(query, lit)).toBe(true);
   expect(lookAt(scene, { type: "trace", id: "slow" }, undefined, path, lit).must).toEqual(["api", "db"]);
   expect(lookAt(scene, { type: "trace", id: "slow" }, { item: "web" }, path, lit).must).toEqual(["web"]);
+});
+
+test("a filtered row still counts all its measured callers, except telemetry", () => {
+  const scene = prepare({
+    ...shop,
+    edges: [
+      ...shop.edges,
+      { id: "other", from: "outside", to: "api", source: "traces", rps: 30, errors: 0 },
+      { id: "send", from: "db", to: "api", source: "traces", rps: 75, errors: 1, plumbing: true },
+    ],
+  });
+  const list = (id?: string) => renderToStaticMarkup(createElement(List, {
+    scene, found: id ? shop.nodes.filter((n) => n.id === id) : undefined, describe: (n) => n.name, onPick: () => {},
+  }));
+  expect(list()).toContain("Outside this instance");
+  expect(list()).toContain("Something still calls it");
+  const only = list("api");
+  expect(only).toContain("1 match");
+  expect(only).not.toContain('data-row="web"');
+  expect(only).toContain("No telemetry seen");
+  expect(only).toContain("50/s");
+  expect(only).toContain("10% fail");
+  expect(list("outside")).toContain('<span class="av-row-number"></span>');
+});
+
+test("the map key explains all line styles and never makes up a failure percentage", () => {
+  const key = (app: App) => renderToStaticMarkup(createElement(Key, { scene: prepare(app), onClose: () => {} }));
+  const withTraffic = key(shop);
+  expect(withTraffic).toContain("Open connection, call rate unknown");
+  expect(withTraffic).toContain("25% fail");
+  expect(withTraffic).toContain("Dots move");
+  expect(withTraffic).toContain("Was connected");
+  expect(withTraffic).toContain("declared in Compose");
+  expect(key({ ...shop, edges: [] })).not.toMatch(/\d+% fail/);
 });

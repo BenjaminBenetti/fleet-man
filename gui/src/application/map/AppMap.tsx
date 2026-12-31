@@ -216,7 +216,6 @@ export const AppMap = memo(function AppMap({ app, view, query = "", selection, o
   }), [scene]);
   useEffect(() => setPointed({}), [view, visible]);
 
-  const listed = useMemo(() => { if (!found) return open; const ids = new Set(found.map((n) => n.id)); return prepare({ ...app, nodes: app.nodes.filter((n) => ids.has(n.id)) }); }, [app, open, found]);
   const gaps = !!places && hasGaps(scene, places);
   const options = (): MenuItem[] => [
     ...(own.length || app.edges.some((e) => e.plumbing) ? [
@@ -236,7 +235,7 @@ export const AppMap = memo(function AppMap({ app, view, query = "", selection, o
   return (
     <div ref={root} className={cx("av-map", shape === "narrow" && "is-narrow", stale && "is-stale", key && view === "map" && "has-key")}>
       {view === "list" ? (
-        <List scene={listed} searched={!!found} selected={selection?.type === "node" ? selection.id : undefined} describe={sayNode} onPick={(n) => onSelect({ type: "node", id: n.id })} />
+        <List scene={open} found={found} selected={selection?.type === "node" ? selection.id : undefined} describe={sayNode} onPick={(n) => onSelect({ type: "node", id: n.id })} />
       ) : world && (
         <>
           <div className="av-field">
