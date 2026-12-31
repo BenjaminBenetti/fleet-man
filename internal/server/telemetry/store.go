@@ -3,7 +3,9 @@
 package telemetry
 
 import (
+	"cmp"
 	"container/heap"
+	"hash/maphash"
 	"sync"
 	"time"
 
@@ -21,6 +23,7 @@ type Store struct {
 	mu                  sync.Mutex
 	limit, used         int
 	sequence            uint64
+	cursorSeed          maphash.Seed
 	history             byAge
 	traces              map[string]*entry
 	evicted             recentSpans
@@ -36,7 +39,7 @@ func New(limit int, now time.Time) *Store {
 	// Charge both hex ids (48 bytes), the queue and the map slot.
 	const idBytes = 192
 	ids := limit / (8 * idBytes)
-	return &Store{limit: limit - ids*idBytes, evicted: recentSpans{limit: ids},
+	return &Store{cursorSeed: maphash.MakeSeed(), limit: limit - ids*idBytes, evicted: recentSpans{limit: ids},
 		traces: make(map[string]*entry), seen: make(map[string]time.Time),
 		stats: statistics{start: now, edges: make(map[pair]*series)}}
 }
@@ -94,13 +97,19 @@ func (h *byAge) Pop() any {
 	return e
 }
 
+type traceTimes struct {
+	through uint64
+	at, end int64
+}
+
 type trace struct {
-	id      string
-	end     int64
-	root    *span
-	failed  bool
-	spans   map[string]*span
-	waiting map[string][]*span
+	id       string
+	end      int64
+	root     *span
+	failed   bool
+	spans    map[string]*span
+	waiting  map[string][]*span
+	previous []traceTimes
 }
 
 type span struct {
@@ -108,6 +117,7 @@ type span struct {
 	start  int64
 	epoch  int64 // observation bucket, independent of SDK clock
 	call   pair
+	slot   int // position in the bucket while the trace is retained
 	failed bool
 }
 
@@ -122,7 +132,8 @@ func (s *Store) trim() {
 	for s.used > s.limit && len(s.history) > 0 {
 		old := heap.Pop(&s.history).(*entry)
 		if old.trace != nil {
-			for id := range old.trace.spans {
+			for id, sp := range old.trace.spans {
+				s.stats.evict(sp)
 				s.evicted.remember(spanID{old.trace.id, id})
 			}
 			delete(s.traces, old.trace.id)
@@ -194,6 +205,12 @@ func (s *Store) addSpan(item appview.ObservedSpan, now time.Time) {
 		return
 	} // retries, NAT, collector-to-collector hops
 	s.observe(p.Node, now)
+	// An earlier root or a longer child changes the list order. Keep at
+	// most one prior sort key per retained span for in-flight cursors.
+	if len(t.spans) > 0 && (item.Start < e.at || item.End > t.end) {
+		t.previous = append(t.previous, traceTimes{s.sequence, e.at, t.end})
+		s.sequence++
+	}
 	if item.Start < e.at {
 		e.at = item.Start
 		heap.Fix(&s.history, e.index)
@@ -249,6 +266,13 @@ func (s *Store) link(parent, child *span) {
 		// Even a same-node parent supersedes a provisional network hop.
 		c.Caller = nil
 		s.stats.clear(child)
+	}
+	if p.Kind == "producer" && c.Kind == "consumer" {
+		// Each delivery has its own duration and outcome. The producer
+		// may fan out, retry or even consume via the same broker. Never
+		// turn the first consumer into a broker for its siblings.
+		s.stats.set(child, cmp.Or(p.Peer, p.Node), c.Node, child.failed)
+		return
 	}
 	if p.Node == c.Node {
 		return

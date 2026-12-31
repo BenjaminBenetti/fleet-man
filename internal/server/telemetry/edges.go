@@ -28,7 +28,8 @@ type pair struct{ from, to string }
 type series [buckets]bucket
 type bucket struct {
 	epoch, count, failures int64
-	ms                     []float64
+	live                   []*span // bounded by the history budget
+	evicted                []float64
 }
 type statistics struct {
 	start  time.Time
@@ -36,22 +37,66 @@ type statistics struct {
 	missed bool
 }
 
-func (s *statistics) clear(sp *span) {
-	series := s.edges[sp.call]
+// A late parent can replace any retained measurement. Keep the live
+// spans in random order so that a prefix is a uniform sample, even after
+// removing calls. Deleting by duration from a reservoir could erase a
+// different call or exhaust the sample while the edge was still active.
+func (b *bucket) swap(i, j int) {
+	b.live[i], b.live[j] = b.live[j], b.live[i]
+	b.live[i].slot, b.live[j].slot = i, j
+}
+
+func (s *statistics) unlink(sp *span) *bucket {
+	h := s.edges[sp.call]
 	sp.call = pair{}
-	if series == nil {
+	if h == nil {
+		return nil
+	}
+	b := &h[sp.epoch%buckets]
+	if b.epoch != sp.epoch || sp.slot >= len(b.live) || b.live[sp.slot] != sp {
+		return nil
+	}
+	last := len(b.live) - 1
+	b.swap(sp.slot, last)
+	b.live[last] = nil
+	b.live = b.live[:last]
+	if cap(b.live) > maxLatencies && last < cap(b.live)/4 {
+		b.live = slices.Clone(b.live)
+	}
+	return b
+}
+
+func (s *statistics) clear(sp *span) {
+	k := sp.call
+	if b := s.unlink(sp); b != nil {
+		b.count--
+		if sp.failed {
+			b.failures--
+		}
+		// Make room for the corrected call before the next snapshot.
+		if b.count == 0 {
+			h := s.edges[k]
+			for i := range h {
+				if h[i].count != 0 {
+					return
+				}
+			}
+			delete(s.edges, k)
+		}
+	}
+}
+
+// Evicted calls can no longer be corrected. Retain only a fixed-size
+// reservoir of their durations and release all references to the span.
+func (s *statistics) evict(sp *span) {
+	b := s.unlink(sp)
+	if b == nil {
 		return
 	}
-	b := &series[sp.epoch%buckets]
-	if b.epoch != sp.epoch || b.count == 0 {
-		return
-	}
-	b.count--
-	if sp.failed {
-		b.failures--
-	}
-	if i := slices.Index(b.ms, sp.data.Duration); i >= 0 {
-		b.ms = slices.Delete(b.ms, i, i+1)
+	if len(b.evicted) < maxLatencies {
+		b.evicted = append(b.evicted, sp.data.Duration)
+	} else if i := rand.Int64N(b.count - int64(len(b.live))); i < maxLatencies {
+		b.evicted[i] = sp.data.Duration
 	}
 }
 
@@ -90,11 +135,8 @@ func (s *statistics) set(sp *span, from, to string, failed bool) {
 	if failed {
 		b.failures++
 	}
-	if len(b.ms) < maxLatencies {
-		b.ms = append(b.ms, sp.data.Duration)
-	} else if i := rand.Int64N(b.count); i < maxLatencies {
-		b.ms[i] = sp.data.Duration
-	}
+	b.live = append(b.live, sp)
+	b.swap(len(b.live)-1, rand.IntN(len(b.live)))
 }
 
 // A sample represents count/len(ms) observations in its time bucket.
@@ -145,8 +187,12 @@ func (s *statistics) snapshot(now time.Time) ([]*fleetgrpc.AppEdge, bool) {
 			}
 			count += b.count
 			failed += b.failures
-			for _, v := range b.ms {
-				ms = append(ms, latency{v, float64(b.count) / float64(len(b.ms))})
+			n := min(len(b.live), maxLatencies)
+			for _, sp := range b.live[:n] {
+				ms = append(ms, latency{sp.data.Duration, float64(len(b.live)) / float64(n)})
+			}
+			for _, v := range b.evicted {
+				ms = append(ms, latency{v, float64(b.count-int64(len(b.live))) / float64(len(b.evicted))})
 			}
 		}
 		if count == 0 {
@@ -240,10 +286,12 @@ func (m Summary) Off(s *fleetgrpc.AppSources) {
 	s.Sampled, s.Missed = m.sampled, m.missed
 }
 
-func (m Summary) applySources(s *fleetgrpc.AppSources) {
+// Return whether the current source can support live activity on the map.
+// Recent exports remain searchable during a disconnect.
+func (m Summary) applySources(s *fleetgrpc.AppSources) bool {
 	if s.Telemetry == "off" {
 		m.Off(s)
-		return
+		return false
 	}
 	s.HasTraces = proto.Bool(m.hasTraces)
 	s.Waiting = proto.Bool(s.GetWaiting() && s.Helper == "ready" && s.StandIn != "" && !m.received && !m.encrypted)
@@ -255,6 +303,10 @@ func (m Summary) applySources(s *fleetgrpc.AppSources) {
 		// but it cannot establish current activity on the shared engine.
 		s.Telemetry, s.TelemetryDetail = "none-seen", appview.SharedTelemetryDetail
 		s.StandIn, s.Waiting, s.UnservedTarget = "", proto.Bool(false), nil
+		return false
+	case s.Engine == "none" || s.Engine == "denied" || s.Helper == "failed" || s.Helper == "starting":
+		s.Telemetry, s.StandIn, s.Waiting, s.UnservedTarget = "none-seen", "", proto.Bool(false), nil
+		return false
 	case len(m.active) > 0:
 		if (s.Telemetry == "encrypted" || m.encrypted) && s.TelemetryDetail == "" {
 			s.TelemetryDetail = "Some telemetry is encrypted."
@@ -268,11 +320,11 @@ func (m Summary) applySources(s *fleetgrpc.AppSources) {
 	case s.Telemetry == "":
 		s.Telemetry = "none-seen"
 	}
+	return true
 }
 
 func (m Summary) Apply(v *appview.View) {
-	m.applySources(v.Sources)
-	if v.Sources.Engine == "shared" {
+	if !m.applySources(v.Sources) {
 		return
 	}
 	for id := range m.active {
@@ -290,13 +342,17 @@ func (m Summary) Apply(v *appview.View) {
 		current[pair{e.From, e.To}] = id
 	}
 	for _, e := range m.edges {
-		if v.Nodes[e.From] == nil {
+		if v.Nodes[e.From] == nil && v.Nodes[e.To] == nil {
 			continue
 		}
-		if host, ok := strings.CutPrefix(e.To, appview.ExternalPrefix); ok {
-			v.Nodes[e.To] = &fleetgrpc.AppNode{Id: e.To, Name: host, Kind: "external", Status: "running"}
+		// A delivery from an external broker may precede the publish
+		// edge in this snapshot, or outlive it in the rate window.
+		for _, id := range []string{e.From, e.To} {
+			if host, ok := strings.CutPrefix(id, appview.ExternalPrefix); ok && v.Nodes[id] == nil {
+				v.Nodes[id] = &fleetgrpc.AppNode{Id: id, Name: host, Kind: "external", Status: "running"}
+			}
 		}
-		if v.Nodes[e.To] == nil {
+		if v.Nodes[e.From] == nil || v.Nodes[e.To] == nil {
 			continue
 		}
 		if id := current[pair{e.From, e.To}]; id != "" {

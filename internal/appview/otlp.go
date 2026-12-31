@@ -53,6 +53,9 @@ func DecodeOTLP(r *tap.Record, routes *Routes, now time.Time) Batch {
 		return Batch{}
 	}
 	b := r.Body
+	if len(b) > tap.MaxBody {
+		return Batch{Missed: true}
+	}
 	if bytes.HasPrefix(b, []byte{0x1f, 0x8b}) {
 		z, err := gzip.NewReader(bytes.NewReader(b))
 		if err != nil {
@@ -65,7 +68,9 @@ func DecodeOTLP(r *tap.Record, routes *Routes, now time.Time) Batch {
 		}
 	}
 	var err error
-	if bytes.HasPrefix(bytes.TrimSpace(b), []byte("{")) {
+	// A protobuf resource of length 123 also starts with a newline and
+	// an opening brace. Do not strip the field tag before sniffing.
+	if len(b) > 0 && (b[0] == '{' || bytes.HasPrefix(bytes.TrimSpace(b), []byte("{")) && json.Valid(b)) {
 		err = d.json(b)
 	} else {
 		err = d.binary(b, r.Signal)
@@ -84,7 +89,10 @@ func records(b []byte, depth int, fn func([]byte) error) error {
 		if l < 0 {
 			return errInvalidExport
 		}
-		if n == field && t == protowire.BytesType {
+		if n == field {
+			if t != protowire.BytesType {
+				return errInvalidExport
+			}
 			_, _, k := protowire.ConsumeTag(b)
 			body, m := protowire.ConsumeBytes(b[k:l])
 			if m < 0 {
@@ -106,74 +114,93 @@ func records(b []byte, depth int, fn func([]byte) error) error {
 }
 
 // Header compression state is unavailable on a connection joined midway.
-// Distinguish a trace's two fixed-size IDs from log timestamps/severity and
-// metric data, independent of the order in which fields were marshalled.
-func signalOf(b []byte) string {
-	var hasName, traceID, spanID, start, body bool
+// Span clocks, log timestamps and severity numbers have distinct wire
+// types. A log without any of them can still have a body or event name.
+func signalOf(b []byte) (string, bool) {
+	var hasName, metric, log bool
 	for len(b) > 0 {
 		n, t, l := protowire.ConsumeTag(b)
 		if l < 0 {
-			return ""
+			return "", false
 		}
 		b = b[l:]
 		if (n == 1 || n == 11) && t == protowire.Fixed64Type || n == 2 && t == protowire.VarintType {
-			return "logs"
+			return "logs", true
 		}
-		if n == 7 && t == protowire.Fixed64Type {
-			start = true
+		if (n == 7 || n == 8) && t == protowire.Fixed64Type {
+			return "traces", true
 		}
 		if t == protowire.BytesType {
-			v, k := protowire.ConsumeBytes(b)
-			if k < 0 {
-				return ""
-			}
 			switch n {
 			case 1:
 				hasName = true
-				traceID = len(v) == 16
-			case 2:
-				spanID = len(v) == 8
-			case 5:
-				body = true
+			case 3, 6, 12:
+				log = true
+			case 5, 9, 10:
+				log, metric = true, true
+			case 7, 11:
+				metric = true
 			}
 		}
 		l = protowire.ConsumeFieldValue(n, t, b)
 		if l < 0 {
-			return ""
+			return "", false
 		}
 		b = b[l:]
 	}
-	if traceID && spanID && start {
-		return "traces"
+	if hasName && metric {
+		return "metrics", false
 	}
-	if !hasName && body {
-		return "logs"
+	if !hasName && log {
+		return "logs", false
 	}
-	return ""
+	return "", false
 }
 
 func (d *decoder) binary(b []byte, signal string) error {
-	options := proto.UnmarshalOptions{DiscardUnknown: true, RecursionLimit: 32}
+	if signal == "" {
+		// A damaged first span can resemble a gauge or a log. Prefer
+		// a definite wire type anywhere in this request over that guess.
+		// Normally the first record suffices. The decode pass below
+		// reports envelope errors and counts every record against the cap.
+		left := maxRecords
+		_ = records(b, 0, func(item []byte) error {
+			guess, definite := signalOf(item)
+			if definite || signal == "" {
+				signal = guess
+			}
+			left--
+			if definite || left == 0 {
+				return io.EOF
+			}
+			return nil
+		})
+	}
+	count := 0
 	return records(b, 0, func(item []byte) error {
-		if len(item) > tap.MaxBody || len(d.Logs)+len(d.Spans) >= 65536 {
+		count++
+		if count > maxRecords {
 			return errInvalidExport
-		}
-		if signal == "" {
-			signal = signalOf(item)
 		}
 		switch signal {
 		case "traces":
 			var span trace.Span
-			if options.Unmarshal(item, &span) != nil {
-				return errInvalidExport
+			if decodeRecord(item, &span) != nil {
+				d.Missed = true
+				return nil // The next record has its own length prefix.
 			}
 			d.span(&span)
 		case "logs":
 			var record logs.LogRecord
-			if options.Unmarshal(item, &record) != nil {
-				return errInvalidExport
+			if decodeRecord(item, &record) != nil {
+				d.Missed = true
+				return nil
 			}
 			d.log(&record)
+		case "metrics":
+			// Deliberately outside the application view.
+		default:
+			d.Missed = true
 		}
 		return nil
 	})
@@ -213,18 +240,21 @@ func (d *decoder) json(b []byte) error {
 			ScopeLogs []struct{ LogRecords []json.RawMessage }
 		}
 	}
-	if json.Unmarshal(b, &envelope) != nil {
+	if !boundedJSON(b) || json.Unmarshal(b, &envelope) != nil {
 		return errInvalidExport
 	}
+	count := 0
 	for _, resource := range envelope.ResourceSpans {
 		for _, scope := range resource.ScopeSpans {
 			for _, raw := range scope.Spans {
-				if len(d.Spans) >= 65536 {
+				count++
+				if count > maxRecords {
 					return errInvalidExport
 				}
 				var span trace.Span
 				if jsonRecord(raw, &span) != nil {
-					return errInvalidExport
+					d.Missed = true
+					continue
 				}
 				d.span(&span)
 			}
@@ -233,12 +263,14 @@ func (d *decoder) json(b []byte) error {
 	for _, resource := range envelope.ResourceLogs {
 		for _, scope := range resource.ScopeLogs {
 			for _, raw := range scope.LogRecords {
-				if len(d.Logs) >= 65536 {
+				count++
+				if count > maxRecords {
 					return errInvalidExport
 				}
 				var record logs.LogRecord
 				if jsonRecord(raw, &record) != nil {
-					return errInvalidExport
+					d.Missed = true
+					continue
 				}
 				d.log(&record)
 			}
@@ -278,15 +310,33 @@ func (d *decoder) span(s *trace.Span) {
 	}
 	span.Error = spanError(s, span.Attributes)
 	// The sampled trace flag alone is also set by an always-on SDK.
-	d.Sampled = d.Sampled || strings.Contains(s.TraceState, "ot=th:") || sampledAttributes(span.Attributes)
+	d.Sampled = d.Sampled || sampledTraceState(s.TraceState) || sampledAttributes(span.Attributes)
 	item := ObservedSpan{TraceID: traceID, Start: int64(s.StartTimeUnixNano), End: int64(s.EndTimeUnixNano), Span: span}
 	switch kind {
 	case "client", "producer":
 		span.Peer = d.routes.peer(d.node, span.Attributes)
 	case "server", "consumer":
-		item.Caller = d.routes.caller(d.node, span.Attributes)
+		item.Caller = d.routes.caller(d.node, kind, span.Attributes)
 	}
 	d.Spans = append(d.Spans, item)
+}
+
+// The OpenTelemetry rejection threshold can appear anywhere in the ot
+// member. Zero means every trace is kept.
+// https://opentelemetry.io/docs/specs/otel/trace/tracestate-handling/
+func sampledTraceState(state string) bool {
+	for member := range strings.SplitSeq(state, ",") {
+		value, ok := strings.CutPrefix(strings.TrimSpace(member), "ot=")
+		if !ok {
+			continue
+		}
+		for field := range strings.SplitSeq(value, ";") {
+			if th, ok := strings.CutPrefix(field, "th:"); ok {
+				return len(th) <= 14 && strings.Trim(th, "0123456789abcdef") == "" && strings.Trim(th, "0") != ""
+			}
+		}
+	}
+	return false
 }
 
 func (d *decoder) log(r *logs.LogRecord) {

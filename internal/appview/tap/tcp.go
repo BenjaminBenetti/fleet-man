@@ -113,6 +113,11 @@ func (f *flow) size() int {
 }
 
 func (c *capture) remove(k flowKey, f *flow) {
+	if c.bytes > maxBuffered || f.queued != 0 || len(f.streams) != 0 ||
+		f.http1 != nil && f.http1.signal != "skip" ||
+		f.http1 == nil && f.mode == http1 && len(f.buf) != 0 {
+		c.miss()
+	}
 	c.bytes -= f.size()
 	delete(c.flows, k)
 }
@@ -210,12 +215,7 @@ func (c *capture) packet(b []byte, now time.Time) {
 		f.add(seq, data, now)
 		c.bytes += f.size() - old
 	}
-	if c.bytes > maxBuffered {
-		c.miss()
-		c.remove(k, f)
-		return
-	}
-	if flags&4 != 0 || flags&1 != 0 && len(f.pending) == 0 && !before(f.next, seq+uint32(len(data))) {
+	if c.bytes > maxBuffered || flags&4 != 0 || flags&1 != 0 && len(f.pending) == 0 && !before(f.next, seq+uint32(len(data))) {
 		c.remove(k, f)
 	}
 }
@@ -237,8 +237,9 @@ func (f *flow) add(seq uint32, b []byte, now time.Time) {
 		if len(f.pending) == 0 {
 			f.gapAt = now
 		}
-		f.pending = append(f.pending, segment{seq, bytes.Clone(b)})
-		f.queued += len(b)
+		data := bytes.Clone(b)
+		f.pending = append(f.pending, segment{seq, data})
+		f.queued += cap(data)
 		if f.queued > 8<<20 || len(f.pending) > 512 {
 			f.skip(now)
 		}
@@ -257,7 +258,7 @@ func (f *flow) drain(now time.Time) {
 		}
 		s := f.pending[i]
 		f.pending = slices.Delete(f.pending, i, i+1)
-		f.queued -= len(s.data)
+		f.queued -= cap(s.data)
 		if end := s.seq + uint32(len(s.data)); before(f.next, end) {
 			f.feed(s.data[f.next-s.seq:])
 			f.next = end
@@ -287,7 +288,9 @@ func (c *capture) sweep(now time.Time) {
 			f.skip(now)
 			c.bytes += f.size() - old
 		}
-		if now.Sub(f.active) >= 2*time.Minute {
+		// Skipping a gap can turn a few queued header bytes into
+		// an entire body reservation, even with no more packets.
+		if c.bytes > maxBuffered || now.Sub(f.active) >= 2*time.Minute {
 			c.remove(k, f)
 		}
 	}

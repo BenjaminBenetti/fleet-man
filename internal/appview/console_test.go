@@ -73,3 +73,22 @@ func TestConsoleLine(t *testing.T) {
 		t.Fatal("unchecked level")
 	}
 }
+
+func TestConsoleFailureWithoutOutput(t *testing.T) {
+	var wg sync.WaitGroup
+	a := socketContainer("a", "api", "10.0.0.2", time.Now())
+	a.Target.Logs = func(context.Context, uint32, bool, func(*fleetgrpc.AppLogLine)) error {
+		return context.DeadlineExceeded
+	}
+	c := newConsole()
+	c.follow(t.Context(), &wg, []container{a})
+	wg.Wait()
+	select {
+	case first := <-c.lines:
+		if b := c.batch(first); b.Logs.Dropped != 1 || len(b.Logs.Lines) != 0 {
+			t.Fatal("expected one missed stream and no fabricated line", b)
+		}
+	default:
+		t.Fatal("a failed stream stays invisible until another container logs")
+	}
+}
