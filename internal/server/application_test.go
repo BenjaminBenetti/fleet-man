@@ -617,6 +617,28 @@ printf '%s\n' "$@"
 	}
 }
 
+func TestApplicationSSHUsesPipes(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "ssh-config"), []byte("Host test\n  RequestTTY force\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "ssh"), []byte("#!/bin/sh\nprintf '%s\\n' \"$@\"\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	inst := &fleet.Instance{Backend: fleet.BackendCodespaces, WorkspaceDir: filepath.Join(dir, "project"), ContainerID: "test"}
+	pipe, err := openApplication(t.Context(), inst, applicationLaunch{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pipe.Close()
+	out, err := io.ReadAll(pipe)
+	args := strings.Split(string(out), "\n")
+	if err != nil || !slices.Contains(args, "-T") || slices.Contains(args, "-t") {
+		t.Fatal("SSH may allocate a terminal for the helper's binary stream")
+	}
+}
+
 func TestApplicationRootRetryIsOneConnection(t *testing.T) {
 	appTest(t, func(t *testing.T, a *testApplication) {
 		frames, stop := a.watch(t)

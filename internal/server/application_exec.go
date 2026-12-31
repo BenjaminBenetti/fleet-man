@@ -85,7 +85,7 @@ exec "$HOME/.fleet/bin/fleet" appview`}
 		}
 		return nil, errors.New("no root helper")
 	}
-	return startApplicationPipe(b.ExecCommandQuiet(inst.WorkspaceDir, argv).Cmd)
+	return startApplicationPipe(backend.PipeCommand(b, inst.WorkspaceDir, argv).Cmd)
 }
 
 type applicationPipe struct {
