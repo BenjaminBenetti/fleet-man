@@ -555,3 +555,29 @@ func TestComparisonSkipsCutOperations(t *testing.T) {
 		}
 	}
 }
+
+func TestComparisonWindowAllocations(t *testing.T) {
+	s := New(DefaultBytes, now)
+	for i := range 2 * maxRequests {
+		id := fmt.Sprint(i)
+		root := observed(id, "root", "", "api", "", int64(i), 10, false)
+		child := observed(id, "child", "root", "tax", "", int64(i+1), 5, i%4 == 0)
+		if child.Span.Error != "" {
+			child.Span.Attributes = map[string]string{"market": "EU"}
+		}
+		s.Add(appview.Batch{Spans: []appview.ObservedSpan{root, child}}, now)
+	}
+	q := &fleetgrpc.QueryApplicationTelemetryRequest{GroupByRoot: proto.Bool(true), Limit: 1}
+	n := testing.AllocsPerRun(3, func() {
+		c := read(t, s, q).ByRoot.Groups[0].Comparison
+		if !c.GetLimited() || len(c.Differences) != 1 || c.Differences[0].Affected != maxRequests/4 ||
+			c.Differences[0].OtherTraceId != fmt.Sprint(2*maxRequests-1) {
+			t.Fatal(c)
+		}
+	})
+	// Copy endpoints into one buffer for the window. One allocation per
+	// trace would cost over 5,000 allocations under the lock on a full page.
+	if n >= maxRequests/2 {
+		t.Fatalf("%.0f allocations for one comparison window", n)
+	}
+}

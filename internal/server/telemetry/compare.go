@@ -42,9 +42,14 @@ type spanValues struct {
 	attributes         map[string]string
 }
 
-// Select only the newest requests for the displayed operations. Keep
-// one extra to tell snapshot that the population was cut.
-func (w *selection) consider(e *entry) {
+// Comparisons use current start times. Avoid rebuilding pagination keys
+// and checking historical positions on every heap comparison.
+type comparisonWindow struct{ selection }
+
+func (w comparisonWindow) Less(i, j int) bool { return newer(w.items[j], w.items[i]) }
+
+// Keep one extra request to tell snapshot that the population was cut.
+func (w *comparisonWindow) consider(e *entry) {
 	if w.Len() <= maxRequests {
 		w.items = append(w.items, e)
 		if w.Len() == maxRequests+1 {
@@ -69,7 +74,7 @@ func (q *query) byRoot(ctx context.Context, rows []groupRow, controls []*entry) 
 		return nil, err
 	}
 	out := new(fleetgrpc.AppTraceGroups)
-	windows := make(map[traceRoot]*selection, len(top))
+	windows := make(map[traceRoot]*comparisonWindow, len(top))
 	for _, g := range top {
 		out.Groups = append(out.Groups, g.message())
 		if q.page != nil {
@@ -80,7 +85,8 @@ func (q *query) byRoot(ctx context.Context, rows []groupRow, controls []*entry) 
 			cutOperationField(g.root.name) || cutOperationField(g.root.route) {
 			continue
 		}
-		w := &selection{through: math.MaxUint64}
+		w := new(comparisonWindow)
+		w.items = make([]*entry, 0, min(maxRequests+1, len(g.rows)))
 		for _, row := range g.rows {
 			w.consider(row.e)
 		}
@@ -111,16 +117,23 @@ func snapshot(g *fleetgrpc.AppTraceGroup, entries []*entry) comparison {
 	slices.SortFunc(entries, func(a, b *entry) int {
 		return cmp.Or(cmp.Compare(b.at, a.at), cmp.Compare(b.seq, a.seq))
 	})
-	c := comparison{group: g, rows: make([]request, 0, min(len(entries), maxRequests))}
-	left := 4 << 20
+	// Size the window first, so copying mutable endpoints needs one
+	// backing array under the store lock even for thousands of traces.
+	left, spans, n := 4<<20, 0, 0
 	for _, e := range entries {
 		left -= e.size
-		if len(c.rows) == maxRequests || left < 0 {
-			c.limited = true
+		if n == maxRequests || left < 0 {
 			break
 		}
+		n++
+		spans += len(e.trace.spans)
+	}
+	c := comparison{group: g, rows: make([]request, 0, n), limited: n < len(entries)}
+	buf := make([]spanValues, spans)
+	for _, e := range entries[:n] {
 		t := e.trace
-		r := request{id: t.id, failed: t.failed, duration: t.end - e.at, spans: make([]spanValues, 0, len(t.spans))}
+		r := request{id: t.id, failed: t.failed, duration: t.end - e.at, spans: buf[:0:len(t.spans)]}
+		buf = buf[len(t.spans):]
 		for _, sp := range t.spans {
 			// Attributes are immutable, but late arrivals can change endpoints.
 			s := sp.data
