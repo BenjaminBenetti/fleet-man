@@ -134,11 +134,11 @@ func TestMCPApplicationTools(t *testing.T) {
 		}
 		var trace, rest FleetAppTraceOutput
 		appTool(t, cs, "trace", map[string]any{"trace_id": strings.ToUpper(appBadID), "limit": 2}, &trace)
-		if len(trace.Spans) != 2 || trace.NextCursor == "" || trace.Spans[1].Parent != trace.Spans[0].SpanID {
+		if len(trace.Spans) != 2 || trace.NextCursor == "" || len(trace.TraceLogs) != 2 || trace.Spans[1].Parent != trace.Spans[0].SpanID {
 			t.Fatal("trace", trace)
 		}
 		appTool(t, cs, "trace", map[string]any{"trace_id": appBadID, "cursor": trace.NextCursor}, &rest)
-		if len(rest.Spans) != 1 || rest.Spans[0].Node != appBilling || rest.Spans[0].Attributes["db.statement"] != "••••••" || rest.NextCursor != "" {
+		if len(rest.Spans) != 1 || len(rest.TraceLogs) != 0 || rest.Spans[0].Node != appBilling || rest.Spans[0].Attributes["db.statement"] != "••••••" || rest.NextCursor != "" {
 			t.Fatal("continuation", rest)
 		}
 		logs := map[string]any{"nodes": []string{appRoot, "billing"}, "level": "warn", "trace_id": appBadID, "since": then.UTC().Format(time.RFC3339), "limit": 1}
@@ -253,6 +253,37 @@ func TestMCPAppMapDoesNotCollect(t *testing.T) {
 			}
 			time.Sleep(a.applications.linger + time.Second)
 			synctest.Wait()
+		}
+	})
+}
+
+func TestMCPAppPeerErrors(t *testing.T) {
+	appTest(t, func(t *testing.T, a *testApplication) {
+		frames, leave := a.watch(t)
+		defer leave()
+		<-frames
+		p := <-a.opens
+		p.hello(t)
+		p.send(t, appSnapshot("own"))
+		<-frames
+		// The database has no propagated trace ID. Exclude unrelated
+		// clients, out-of-window lines and an explicitly different trace.
+		ms := time.Now().UnixMilli()
+		p.send(t, appview.Event{Logs: &fleetgrpc.ApplicationLogsReply{Lines: []*fleetgrpc.AppLogLine{
+			{Node: "n", Time: ms, Level: "error", Text: "too early"},
+			{Node: "n", Time: ms + 1200, Level: "error", Text: "lock timeout token=QA-SECRET"},
+			{Node: "n", Time: ms + 1201, Level: "error", Text: "other trace_id=" + appSlowID},
+			{Node: "n", Time: ms + 1202, Level: "info", Text: "ready"},
+			{Node: "n", Time: ms + 2300, Level: "error", Text: "too late"},
+		}}})
+		time.Sleep(3 * time.Second)
+		synctest.Wait()
+		tr := &fleetgrpc.AppTrace{Id: appBadID, Time: ms, Spans: []*fleetgrpc.AppSpan{
+			{Id: "s", Peer: "n", Start: 20, Duration: 1200},
+		}}
+		lines, err := a.service.peerErrors(t.Context(), FleetInstanceInput{"alpha", "i1"}, tr, &mcpAppSpanSample{SpanID: "s", Peer: "n"})
+		if err != nil || len(lines) != 1 || !strings.Contains(lines[0].Text, "lock timeout") || strings.Contains(lines[0].Text, "QA-SECRET") {
+			t.Fatal(lines, err)
 		}
 	})
 }

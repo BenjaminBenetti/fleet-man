@@ -47,6 +47,7 @@ func registerMCPTools(srv *mcp.Server, s *service) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "fleet_list",
 		Description: "List devcontainer instances across fleets. Optionally filter to one fleet.",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 	}, s.mcpList)
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "fleet_status",

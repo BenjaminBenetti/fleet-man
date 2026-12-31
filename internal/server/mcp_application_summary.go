@@ -61,6 +61,13 @@ func (s *service) requestSummary(ctx context.Context, in FleetAppSummaryInput, s
 			return nil, nil // evicted between queries
 		}
 		sample := appTraceSample(rows[0])
+		if sample.Failure != nil {
+			lines, err := s.peerErrors(ctx, in.FleetInstanceInput, rows[0], sample.Failure)
+			if err != nil {
+				return nil, err
+			}
+			sample.Failure.PeerErrors = lines
+		}
 		return &sample, nil
 	}
 	var slowest *fleetgrpc.AppTraceGroup
