@@ -22,10 +22,32 @@ type withdrawal struct {
 }
 
 type withdrawalGuard struct {
-	current atomic.Pointer[[]withdrawal]
+	current  atomic.Pointer[[]withdrawal]
+	mu       sync.Mutex
+	stopping map[string]bool
 }
 
 func (g *withdrawalGuard) event(ctx context.Context, d *dockerAPI, e dockerEvent) {
+	// Compose can remove the collector while an app is still flushing
+	// its last batch. Remember termination even when there is no stand-in
+	// yet. An inspect can still report "running" during this interval.
+	switch e.Action {
+	case "kill":
+		switch e.Actor.Attributes["signal"] {
+		case "1", "10", "12", "HUP", "USR1", "USR2":
+			return // common reload signals
+		}
+		g.mu.Lock()
+		if g.stopping == nil {
+			g.stopping = make(map[string]bool)
+		}
+		g.stopping[e.ID] = true
+		g.mu.Unlock()
+	case "start", "die", "destroy", "stop":
+		g.mu.Lock()
+		delete(g.stopping, e.ID)
+		g.mu.Unlock()
+	}
 	active := g.current.Load()
 	if active == nil || len(*active) == 0 {
 		return
@@ -60,6 +82,17 @@ func (g *withdrawalGuard) event(ctx context.Context, d *dockerAPI, e dockerEvent
 			}
 		}
 	}
+}
+
+func (g *withdrawalGuard) draining(s tapSpec) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for id := range g.stopping {
+		if s.members[id] {
+			return true
+		}
+	}
+	return false
 }
 
 type captureWatch struct {
@@ -157,6 +190,12 @@ func (w *captureWatch) newNetwork(cs []container) bool {
 }
 
 func (w *captureWatch) reconcile(engine engineUpdate) {
+	for key, s := range w.plan.specs {
+		if s.alias != "" && w.guard.draining(s) {
+			delete(w.plan.specs, key)
+			w.plan.missing = true
+		}
+	}
 	// Running scopes are replaced in place, preserving open TCP streams.
 	// A joined namespace or different set of listening ports needs a restart.
 	for key, j := range w.jobs {

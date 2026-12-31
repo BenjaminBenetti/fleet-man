@@ -129,3 +129,23 @@ func TestWithdrawImmediately(t *testing.T) {
 		cancel()
 	}
 }
+
+func TestNoStandInWhileDraining(t *testing.T) {
+	var g withdrawalGuard
+	receiver := tapSpec{alias: "collector", members: map[string]bool{"api": true}}
+	kill := dockerEvent{Action: "kill", ID: "api"}
+	kill.Actor.Attributes = map[string]string{"signal": "15"}
+	g.event(t.Context(), nil, kill)
+	if !g.draining(receiver) || g.draining(tapSpec{members: map[string]bool{"other": true}}) {
+		t.Fatal("did not scope a shutdown to its own network")
+	}
+	g.event(t.Context(), nil, dockerEvent{Action: "start", ID: "api"})
+	if g.draining(receiver) {
+		t.Fatal("held a restarted app")
+	}
+	kill.Actor.Attributes["signal"] = "1"
+	g.event(t.Context(), nil, kill)
+	if g.draining(receiver) {
+		t.Fatal("treated a reload as termination")
+	}
+}
