@@ -140,7 +140,11 @@ func RunHelper(ctx context.Context, input io.ReadCloser, output io.WriteCloser) 
 func serveHelper(parent context.Context, input io.ReadCloser, output io.WriteCloser, lease time.Duration) error {
 	ctx, cancel := context.WithCancel(parent)
 	window := tap.NewWindow(ctx, output)
-	commands := make(chan Command, 8)
+	// While observe is writing a large export it can be waiting for an
+	// ack behind a burst of requests. Hold each request and its cancel,
+	// with room for configuration and heartbeats. Never block the only
+	// reader of acknowledgements on the writer that needs them.
+	commands := make(chan Command, 2*MaxRequests+8)
 	var wg sync.WaitGroup
 	defer func() { cancel(); wg.Wait() }()
 	wg.Go(func() {
@@ -169,6 +173,8 @@ func serveHelper(parent context.Context, input io.ReadCloser, output io.WriteClo
 			case commands <- cmd:
 			case <-ctx.Done():
 				return
+			default:
+				return // overloaded peer: reconnect rather than deadlock
 			}
 		}
 	})
