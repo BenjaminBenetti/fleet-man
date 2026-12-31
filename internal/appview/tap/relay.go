@@ -24,6 +24,14 @@ type Drain struct {
 	Until         time.Time
 }
 
+type relayListeners map[netip.AddrPort]*net.TCPListener
+
+func (l relayListeners) close() {
+	for _, ln := range l {
+		ln.Close()
+	}
+}
+
 func matchesAlias(ctx context.Context, alias string, resolver netip.Addr, expected []netip.Addr) bool {
 	check, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
 	defer cancel()
@@ -39,7 +47,7 @@ func matchesAlias(ctx context.Context, alias string, resolver netip.Addr, expect
 	return true
 }
 
-func (r *Drain) serve(parent context.Context, scope Scope) error {
+func (r *Drain) serve(parent context.Context, scope Scope, prepared relayListeners) error {
 	if len(r.Local) == 0 || len(r.Target) == 0 || r.Alias == "" || !r.Until.After(time.Now()) {
 		return errors.New("invalid handover")
 	}
@@ -59,12 +67,12 @@ func (r *Drain) serve(parent context.Context, scope Scope) error {
 	if !owner.confirm() {
 		return errors.New("collector no longer owns the alias")
 	}
-	return r.relay(ctx, scope, owner)
+	return r.relay(ctx, scope, owner, prepared)
 }
 
 // The receiver has already closed. Bind the exact addresses it used to
 // own. Never accept a host, port or destination from the TCP stream.
-func (r *Drain) relay(parent context.Context, scope Scope, owner *aliasOwner) error {
+func (r *Drain) relay(parent context.Context, scope Scope, owner *aliasOwner, prepared relayListeners) error {
 	ctx, cancel := context.WithCancel(parent)
 	var wg sync.WaitGroup
 	defer func() { cancel(); wg.Wait() }()
@@ -82,9 +90,16 @@ func (r *Drain) relay(parent context.Context, scope Scope, owner *aliasOwner) er
 					dest = candidate
 				}
 			}
-			ln, err := net.ListenTCP("tcp", net.TCPAddrFromAddrPort(netip.AddrPortFrom(ip, port)))
-			if err != nil {
-				return err
+			local := netip.AddrPortFrom(ip, port)
+			ln := prepared[local]
+			if ln == nil {
+				var err error
+				ln, err = net.ListenTCP("tcp", net.TCPAddrFromAddrPort(local))
+				if err != nil {
+					return err
+				}
+			} else {
+				delete(prepared, local)
 			}
 			defer ln.Close()
 			wg.Go(func() {

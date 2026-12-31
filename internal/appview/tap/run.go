@@ -177,7 +177,7 @@ func Run(parent context.Context, input io.ReadCloser, output io.WriteCloser) err
 		})
 		r := receiver{emit: q.Push, changes: changes, withdraw: withdraw, detached: detached, drain: drain}
 		if config.Drain != nil {
-			return r.forward(ctx, config.Drain, *config.Scope)
+			return r.forward(ctx, config.Drain, *config.Scope, nil)
 		}
 		return r.standIn(ctx, config.Alias, config.Resolver, *config.Scope)
 	}

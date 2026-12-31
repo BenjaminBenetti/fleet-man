@@ -73,8 +73,8 @@ type receiver struct {
 	drain    <-chan *Drain
 }
 
-func (a receiver) forward(ctx context.Context, route *Drain, scope Scope) error {
-	err := route.serve(ctx, scope)
+func (a receiver) forward(ctx context.Context, route *Drain, scope Scope, prepared relayListeners) error {
+	err := route.serve(ctx, scope, prepared)
 	// Distinguish an orderly exit from a killed process. A stuck
 	// observer cannot prevent the exit.
 	a.emit(Record{Drained: true})
@@ -176,8 +176,10 @@ serving:
 		}
 	}
 	a.emit(Record{DrainUntil: until.UnixMilli()})
-	if route := a.waitForRoute(ctx); route != nil {
-		return a.forward(ctx, route, *allowed.Load())
+	prepared := make(relayListeners)
+	defer prepared.close()
+	if route := a.waitForRoute(ctx, func() { prepared.bind(ctx, own, scope.Ports) }); route != nil {
+		return a.forward(ctx, route, *allowed.Load(), prepared)
 	}
 	return nil
 }
@@ -185,7 +187,7 @@ serving:
 // The short timeout protects the name if the observer hangs. Once
 // Docker has removed the endpoint we can safely wait for a slow start
 // under the original lease and deadline, without holding the network.
-func (a receiver) waitForRoute(ctx context.Context) *Drain {
+func (a receiver) waitForRoute(ctx context.Context, prepare func()) *Drain {
 	select {
 	case <-ctx.Done():
 		return nil
@@ -193,6 +195,7 @@ func (a receiver) waitForRoute(ctx context.Context) *Drain {
 		return nil
 	case <-a.detached:
 	}
+	prepare()
 	select {
 	case <-ctx.Done():
 		return nil
