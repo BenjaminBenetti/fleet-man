@@ -36,6 +36,11 @@ name: ${project}
 services:
   web:
     image: nginx:alpine
+    healthcheck:
+      test: ["CMD-SHELL", "echo 'GET /healthz returned 503 password=qa-health-marker'; exit 1"]
+      interval: 1s
+      timeout: 1s
+      retries: 1
   seed:
     image: alpine:3.20
     command: ["echo", "seeded"]
@@ -48,6 +53,7 @@ services:
       - sh
       - -c
       - |
+        : qa-argv-marker
         echo started
         echo password=qa-log-marker
         trap 'exit 0' TERM
@@ -70,4 +76,7 @@ while in_instance pgrep -f '^(/.*/)?fleet appview$' >/dev/null 2>&1; do
   [ "$(date +%s)" -lt "${deadline}" ] || fail "application helper outlived its last viewer"
   sleep 1
 done
+if grep -qE 'qa-(argv|env|health|log)-marker' "${HOME}/.fleet/fleet.log" 2>/dev/null; then
+  fail "application data in fleet.log"
+fi
 pass "application map, logs, actions and memory"
