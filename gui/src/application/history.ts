@@ -158,14 +158,15 @@ export class History {
         if (cursor) this.older = traces;
       }
       if (!this.older || cursor) this.cursor = page.cursor;
-      this.update({ traces, lines: reuseLines(this.value.lines, page.lines), loading: false, fetching: false, retry: this.retry,
-        more: this.cursor ? this.more : undefined });
       // Each service exports its own batch. A console line, or a child
       // span, may arrive several seconds before the root and its siblings.
       // Give a fresh trace time to fill in, then leave the waterfall still.
       const trace = traces[0];
       const recent = !trace || Date.now() - (trace.time + trace.duration) < 10_000;
-      if (!single || (recent && ++this.lookups < 4)) this.timer = setTimeout(this.retry, 2_000);
+      const again = !single || (recent && ++this.lookups < 4);
+      this.update({ traces, lines: reuseLines(this.value.lines, page.lines), loading: !!single && !trace && again,
+        fetching: false, retry: this.retry, more: this.cursor ? this.more : undefined });
+      if (again) this.timer = setTimeout(this.retry, 2_000);
     } catch (error) {
       if (!signal.aborted) this.update({ error: cleanText(errorText(error)), loading: false, fetching: false,
         retry: cursor ? this.more : this.retry });

@@ -95,10 +95,23 @@ describe("retained application telemetry", () => {
     const history = new History(ref, { traceId: "a" });
     const stop = history.start();
     await reply(0, {});
-    expect(history.get().loading).toBe(false);
+    expect(history.get().loading).toBe(true);
     await vi.advanceTimersByTimeAsync(2_000);
     await reply(1, { traces: [trace("a")] });
+    expect(history.get().loading).toBe(false);
     expect(history.get().traces[0]!.id).toBe("a");
+    stop();
+  });
+
+  it("stops waiting for a trace that has left the history", async () => {
+    const history = new History(ref, { traceId: "a" });
+    const stop = history.start();
+    for (let i = 0; i < 4; i++) {
+      await reply(i, {});
+      await vi.advanceTimersByTimeAsync(2_000);
+    }
+    expect(calls).toHaveLength(4);
+    expect(history.get()).toMatchObject({ loading: false, traces: [] });
     stop();
   });
 
