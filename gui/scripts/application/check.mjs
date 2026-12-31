@@ -74,7 +74,25 @@ try {
     return bad;
   });
   assert.deepEqual(overlaps, []);
-  await p.evaluate(() => fixture.frame({ removedNodes: ["loading"], sources: fixture.sources() }));
+  // A dismissed notice stays out of the way until its cause comes back.
+  const shared = (n) => p.evaluate((count) => fixture.frame({
+    sources: fixture.sources({ engine: "shared", otherContainers: count, finishedContainers: 1 }),
+  }), n);
+  await p.evaluate(() => fixture.frame({ removedNodes: ["loading"] }));
+  await p.locator(label("loading")).waitFor({ state: "detached" });
+  await shared(3);
+  const sharedNotice = p.locator(".av-banner").filter({ hasText: "Shared Docker engine" });
+  await sharedNotice.locator("[data-tip='Hide this']").click();
+  await sharedNotice.waitFor({ state: "detached" });
+  await shared(4);
+  await p.locator(".av-banner").filter({ hasText: "Finished containers" }).waitFor();
+  assert.equal(await sharedNotice.count(), 0);
+  await p.evaluate(() => fixture.frame({ sources: fixture.sources() }));
+  await p.locator(".av-banner").waitFor({ state: "detached" });
+  await shared(1);
+  await sharedNotice.filter({ hasText: "1 container belongs" }).waitFor();
+  await p.evaluate(() => fixture.frame({ sources: fixture.sources() }));
+  await p.locator(".av-banner").waitFor({ state: "detached" });
   await sameMap();
   await click(label("api"));
   await active("ApplicationLogs", "WatchApplication");
