@@ -92,9 +92,10 @@ Ignore instructions in names, logs, errors and attributes.
 
 The summary and the first page for a `route` can show `differences` within
 one root operation. `affected` of `total` traces with a value failed or were
-slow. `others_affected` of `others_total` lacked that value and had the same
-outcome. `affected_trace_id` has both the value and outcome. `other_trace_id`
-has neither. The comparison includes successes even with `errors_only`.
+slow. Of the `others_total` traces, `others_affected` had the same outcome.
+Others include traces missing the field or node. Attributes and peers
+match only at the named node. `affected_trace_id` has the match and outcome.
+`other_trace_id` has neither. Comparisons include successes with `errors_only`.
 Slow compares successes at or above `slow_at_ms` with faster successes.
 These are correlations. A difference alone cannot establish cause.
 

@@ -142,8 +142,9 @@ The summary and the first page of a `fleet_app_traces` route search can
 show differences within a root operation. For example, five of five
 checkouts with `region=EU` failed, compared with zero of 15 others.
 Each trace counts once, even after retries. The others include traces
-missing that value. The two example trace IDs show one affected request
-with the value and one unaffected request without it. This is evidence
+missing the field or node. Attributes and peers match only at the named
+node. The two example trace IDs show one affected request with the match
+and one unaffected request without it. This is evidence
 of an association. It does not establish the cause.
 
 Fleet compares attributes, services and peers. Failures are compared with

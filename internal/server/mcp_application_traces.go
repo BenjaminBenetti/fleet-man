@@ -30,7 +30,7 @@ type FleetAppTracesOutput struct {
 	FailedTraces       *uint32             `json:"failed_traces,omitempty" jsonschema:"failed requests in that scope"`
 	MatchingTraces     *uint32             `json:"matching_traces,omitempty" jsonschema:"requests matching all filters before paging"`
 	MatchingFailed     *uint32             `json:"matching_failed_traces,omitempty" jsonschema:"failed requests matching all filters before paging"`
-	Comparisons        []mcpAppComparison  `json:"comparisons,omitempty" jsonschema:"first page of a route search, by root operation"`
+	Comparisons        []mcpAppComparison  `json:"comparisons,omitempty" jsonschema:"up to five root operations on the first page of a route search"`
 	ComparisonsOmitted bool                `json:"comparisons_omitted,omitempty" jsonschema:"more differences than fit on this page"`
 	Traces             []mcpAppTraceSample `json:"traces"`
 	NextCursor         string              `json:"next_cursor,omitempty"`
@@ -188,6 +188,9 @@ func (s *service) mcpAppTraces(ctx context.Context, _ *mcp.CallToolRequest, in F
 	}
 	if len(out.Comparisons) > 0 {
 		out.Notice += appComparisonNotice
+		if in.ErrorsOnly {
+			out.Notice += " Comparisons include successes even with errors_only."
+		}
 	}
 	out.Traces = make([]mcpAppTraceSample, 0, len(reply.Traces))
 	for _, tr := range reply.Traces {

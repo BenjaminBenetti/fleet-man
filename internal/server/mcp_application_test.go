@@ -794,3 +794,65 @@ func TestMCPComparisonPageEscapedHelperFields(t *testing.T) {
 		}
 	})
 }
+
+func TestMCPComparisonMissingObservations(t *testing.T) {
+	appTest(t, func(t *testing.T, a *testApplication) {
+		cs := mcpConnect(t, a.service)
+		frames, leave := a.watch(t)
+		defer leave()
+		<-frames
+		p := <-a.opens
+		p.hello(t)
+		f := appSnapshot("own")
+		f.Frame.Nodes = []*fleetgrpc.AppNode{{Id: "api"}, {Id: "worker"}}
+		p.send(t, f)
+		<-frames
+		// All traces have v2 on api. The only worker spans reporting
+		// a version are failed attempts, followed by successful retries.
+		send := func(node, version string, records []string) {
+			body := fmt.Sprintf(`{"resourceSpans":[{"resource":{"attributes": [%s]},"scopeSpans":[{"spans":[%s]}]}]}`, version, strings.Join(records, ","))
+			p.send(t, appview.Event{Export: &tap.Record{Node: node, Body: []byte(body), Missed: true}})
+		}
+		const version = `{"key":"service.version","value":{"stringValue":"v2"}}`
+		var roots, attempts, successes []string
+		for i := 1; i <= 20; i++ {
+			start := time.Now().Add(time.Duration(i-30) * time.Second)
+			span := func(id, parent string, code, offset int) string {
+				return fmt.Sprintf(`{"traceId":"%032x","spanId":"%s","parentSpanId":"%s","name":"checkout","kind":2,
+					"traceState":"ot=th:8","startTimeUnixNano":"%d","endTimeUnixNano":"%d","status":{"code":%d}}`,
+					i, id, parent, start.Add(time.Duration(offset)*time.Millisecond).UnixNano(), start.Add(50*time.Millisecond).UnixNano(), code)
+			}
+			roots = append(roots, span("0000000000000001", "", 1, 0))
+			if i > 15 {
+				attempts = append(attempts, span("0000000000000002", "0000000000000001", 2, 1))
+			}
+			successes = append(successes, span("0000000000000003", "0000000000000001", 1, 2))
+		}
+		send("api", version, roots)
+		send("worker", version, attempts)
+		send("worker", "", successes)
+		var summary FleetAppSummaryOutput
+		appTool(t, cs, "summary", nil, &summary)
+		var page FleetAppTracesOutput
+		appTool(t, cs, "traces", map[string]any{"route": "checkout", "errors_only": true}, &page)
+		if len(summary.Requests) != 1 || summary.Requests[0].Total != 20 || summary.Requests[0].Failed != 5 ||
+			len(page.Comparisons) != 1 || len(page.Comparisons[0].Differences) != 1 || *page.MatchingTraces != 5 ||
+			!slices.Equal(page.Comparisons[0].Differences, summary.Requests[0].Differences) {
+			t.Fatalf("inconsistent retry counts: %v, %v", summary.Requests, page.Comparisons)
+		}
+		d := page.Comparisons[0].Differences[0]
+		if d.Node != "worker" || d.Attribute != "service.version" || d.Value != "v2" || d.Affected != 5 || d.Total != 5 ||
+			d.OthersTotal != 15 || d.OthersAffected != 0 || d.OtherTraceID != fmt.Sprintf("%032x", 15) || d.AffectedTraceID != fmt.Sprintf("%032x", 20) {
+			t.Fatal(d)
+		}
+		for _, info := range []mcpAppInfo{summary.mcpAppInfo, page.mcpAppInfo} {
+			if !info.Telemetry.Sampled || !info.Telemetry.Missed || !strings.Contains(info.Notice, "missing") ||
+				!strings.Contains(info.Notice, "node") || !strings.Contains(info.Notice, "retry") || !strings.Contains(info.Notice, "cause") {
+				t.Errorf("missing qualification for partial traces: %+v", info)
+			}
+		}
+		if !strings.Contains(page.Notice, "errors_only") {
+			t.Errorf("unexplained successful controls on filtered page: %s", page.Notice)
+		}
+	})
+}

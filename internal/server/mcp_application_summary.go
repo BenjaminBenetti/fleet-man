@@ -44,13 +44,15 @@ type mcpAppRequest struct {
 	SlowestSuccess *mcpAppTraceSample `json:"slowest_success,omitempty"`
 }
 
-const appComparisonNotice = " Differences are correlations only. They do not establish cause. Others lack the value. Slow compares successful traces only."
+const appComparisonNotice = " Differences are correlations in recorded traces. They do not establish cause." +
+	" Others include missing observations. Attributes and peers match at the stated node." +
+	" A failed span counts even if a retry succeeds. Slow compares successes only."
 
 type mcpAppComparison struct {
 	Node              string             `json:"node"`
 	Name              string             `json:"name"`
 	Route             string             `json:"route,omitempty" jsonschema:"HTTP route of the root span"`
-	Differences       []mcpAppDifference `json:"differences,omitempty" jsonschema:"strongest observed differences within this operation, including successful controls even with errors_only"`
+	Differences       []mcpAppDifference `json:"differences,omitempty" jsonschema:"observed associations within this operation, including successes even with errors_only"`
 	ComparisonLimited bool               `json:"comparison_limited,omitempty" jsonschema:"only the newest whole traces fit the comparison"`
 }
 
@@ -64,9 +66,9 @@ type mcpAppDifference struct {
 	Affected        uint32  `json:"affected" jsonschema:"traces with the value and outcome"`
 	Total           uint32  `json:"total" jsonschema:"traces with the value"`
 	OthersAffected  uint32  `json:"others_affected"`
-	OthersTotal     uint32  `json:"others_total" jsonschema:"traces without the value"`
+	OthersTotal     uint32  `json:"others_total" jsonschema:"traces with no matching observation, including missing fields"`
 	AffectedTraceID string  `json:"affected_trace_id" jsonschema:"example with the value and outcome"`
-	OtherTraceID    string  `json:"other_trace_id" jsonschema:"example with neither"`
+	OtherTraceID    string  `json:"other_trace_id" jsonschema:"example without the outcome or a matching observation"`
 }
 
 func appComparison(g *fleetgrpc.AppTraceGroup) mcpAppComparison {
