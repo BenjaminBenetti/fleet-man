@@ -341,6 +341,16 @@ func (session *tapSession) stream(ctx context.Context, pipe io.ReadWriteCloser, 
 		defer close(done)
 		defer pipe.Close()
 		session.control(ctx, commands, counter.Acks, pulse, withdrawn)
+		// After a long pause the watchdog or a failed ping can win
+		// the race with a final withdrawal already in Docker's pipe.
+		// Give the reader one heartbeat to consume it before forcing
+		// the connection closed. Cancellation still closes immediately.
+		if pulse != nil && ctx.Err() == nil {
+			select {
+			case <-ctx.Done():
+			case <-time.After(tap.ReceiverHeartbeat):
+			}
+		}
 	}()
 	defer func() { cancel(); _ = pipe.Close(); <-done }()
 	retired := open.Drain != nil
