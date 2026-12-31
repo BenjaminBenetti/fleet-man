@@ -70,6 +70,8 @@ func registerMCPTools(srv *mcp.Server, s *service) {
 		Meta:        mcp.Meta{"anthropic/maxResultSizeChars": maxSpecChars},
 	}, s.mcpProtoSpec)
 
+	registerApplicationTools(srv, s)
+
 	// --- lifecycle ---
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "fleet_up",

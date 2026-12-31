@@ -113,6 +113,7 @@ func TestNewMCPServerRegistersAllTools(t *testing.T) {
 	}
 	want := []string{
 		"fleet_list", "fleet_status", "fleet_version", "fleet_logs", "fleet_restore_backup", "fleet_proto_spec",
+		"fleet_app_map", "fleet_app_logs", "fleet_app_traces", "fleet_app_trace", "fleet_app_summary",
 		"fleet_up", "fleet_start", "fleet_stop", "fleet_down",
 		"fleet_destroy_fleet", "fleet_clone", "fleet_rebuild", "fleet_job_status",
 		"fleet_exec", "fleet_session_spawn", "fleet_session_exec", "fleet_session_read",

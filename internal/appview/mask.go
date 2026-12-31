@@ -261,3 +261,7 @@ func maskCard(s string) string {
 	}
 	return s
 }
+
+// MaskedText scrubs free text from the discovery helper before including
+// it in an agent's answer. It uses the same limits and rules as OTLP.
+func MaskedText(text string) string { return telemetryText(text) }
