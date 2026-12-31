@@ -1,8 +1,10 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+import * as history from "../history";
 import type { App, AppEdge, AppNode, Sources, Trace } from "../model";
 import { Detail, type DetailProps } from "./Detail";
+import { traceQuery } from "./Traces";
 
 // The UI store and host read these on import. Rendering the real controls
 // without a browser exercises the display rules, without starting any streams.
@@ -160,6 +162,7 @@ describe("Trace details", () => {
     expect(empty({})).toContain("No traces yet");
     expect(empty({ telemetry: "none-seen", standIn: "otel:4317" })).toContain("listening at otel:4317");
     expect(empty({ telemetry: "encrypted" })).toContain("No traces to read");
+    expect(empty({ telemetry: "encrypted" })).not.toContain("unencrypted");
     expect(empty({ telemetry: "nothing-listening" })).toContain("nothing listens");
     expect(empty({ telemetry: "none-seen" })).toContain("None have arrived");
     expect(empty({ telemetry: "off" })).toContain("Turn on telemetry");
@@ -231,5 +234,52 @@ describe("Call measurements and connection details", () => {
     const external = render({ ...database, app: { ...app, nodes: [api, { ...db, kind: "external", status: "running", actions: [] }] } });
     expect(external).toContain("Outside this instance");
     expect(external).not.toContain("Running");
+  });
+});
+
+describe("Trace history", () => {
+  const result = { traces: [], lines: [], loading: false, fetching: false, retry: noop };
+  const selection = { type: "trace" as const, id: trace.id };
+  afterEach(() => vi.restoreAllMocks());
+
+  it("asks the daemon for a service's filtered list and sends no query for the overview", () => {
+    const from = { selection: { type: "node" as const, id: "db" } };
+    expect(traceQuery({ ...from, tab: "traces" }, { query: "  orders  ", show: "errors" }))
+      .toEqual({ nodes: ["db"], errorsOnly: true, slowest: false, text: "orders" });
+    expect(traceQuery({ selection: undefined, tab: "traces" }, { query: "", show: "slowest" }))
+      .toEqual({ nodes: undefined, errorsOnly: false, slowest: true, text: undefined });
+    expect(traceQuery({ ...from, tab: "overview" }, { query: "", show: "newest" })).toBeUndefined();
+    expect(traceQuery(undefined, { query: "", show: "newest" }, { ...app.edges[0]!, source: "traces" })).toEqual({ nodes: ["db"] });
+  });
+
+  it("offers another page, retry and loading without replacing the filter", () => {
+    const list = { selection: undefined, whole: "traces" as const, sources: receiving };
+    const query = vi.spyOn(history, "useHistory").mockImplementation((q) => q ? { ...result, loading: true } : result);
+    const waiting = render(list);
+    expect(waiting).toContain("Loading traces");
+    expect(waiting).toContain("Filter by name or id");
+    expect(waiting).not.toContain("No traces yet");
+    query.mockImplementation((q) => q ? { ...result, error: "Could not query" } : result);
+    const error = render(list);
+    expect(error).toContain("Could not query");
+    expect(error).toContain("Try again");
+    expect(render({ selection })).toContain("Could not load the trace");
+    query.mockImplementation((q) => q ? { ...result, traces: [trace], more: noop } : result);
+    const page = render(list);
+    expect(page).toContain("Load more");
+    expect(page).toContain("1 trace shown");
+  });
+
+  it("loads the complete trace and combines stored and live copies of the same log only once", () => {
+    const line = { node: "api", text: "conflict", level: "error" as const, time: 131, traceId: trace.id };
+    const query = vi.spyOn(history, "useHistory").mockImplementation((q) =>
+      !q ? result : q.kind === "logs" ? { ...result, lines: [line] } : { ...result, traces: [trace] });
+    const html = render({ selection, logs: [line], sources: receiving });
+    expect(query).toHaveBeenCalledWith({ traceId: trace.id });
+    expect(query).toHaveBeenCalledWith({ kind: "logs", traceId: trace.id });
+    expect(html).toContain("UPDATE orders");
+    expect(html).toContain('class="av-d-count">1');
+    query.mockImplementation((q) => q ? { ...result, loading: true } : result);
+    expect(render({ selection, sources: receiving })).toContain("Loading trace");
   });
 });

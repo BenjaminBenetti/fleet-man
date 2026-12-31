@@ -168,7 +168,7 @@ function SpanDetail({ node, trace }: { node: SpanNode; trace: Trace }) {
   return (
     <div className="av-d-span-detail">
       {s.error && <p className="av-d-why is-danger"><Failed /><span className="selectable">{sentence(s.error)}</span></p>}
-      {node.orphan && <p className="av-d-why"><span>Its caller is not in this trace: it sent no telemetry, or fleet has not received it.</span></p>}
+      {node.orphan && <p className="av-d-why"><span>Fleet did not receive the parent step of this call.</span></p>}
       <p className="av-d-facts muted">
         <span><b>{d.name(s.node)}</b> {KIND[s.kind]}{s.peer && <> to <b>{d.name(s.peer)}</b></>}</span>
         <span>started after {ms(s.start)}</span>

@@ -72,10 +72,10 @@
 .av-d-why.is-warning { background: var(--warning-soft); }
 .av-d-why.is-info { background: var(--info-soft); }
 /* Where there is room it stands in the first row, or else below the name. */
-.av-d-bar-row { display: flex; align-items: center; gap: 6px; flex: 1 0 100%; order: 1; min-width: 0; }
+.av-d-bar-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex: 1 0 100%; order: 1; min-width: 0; }
 .av-detail .segmented { padding: 2px; border-radius: 9px; flex: none; }
 .av-detail .segmented button { height: 23px; padding: 0 10px; font-size: 12px; gap: 5px; }
-.av-d-acts { display: flex; gap: 1px; }
+.av-d-acts { display: flex; gap: 1px; margin-left: auto; }
 .av-d-act { padding: 0 8px; gap: 6px; color: var(--muted); }
 .av-d-act:enabled:hover { color: var(--text); }
 .av-d-count { font-size: 11px; font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -221,6 +221,7 @@ button.av-d-chip:hover { border-color: var(--border-strong); }
 .av-d-end { display: flex; align-items: center; gap: 7px; flex: none; padding: 6px 12px; border-top: 1px solid var(--av-rule); font-size: 12px; }
 
 .av-d-line-trace { display: grid; place-items: center; flex: none; width: 22px; height: 18px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--accent-text); opacity: 0.7; }
+.av-d-line:hover .av-d-line-trace, .av-d-line-trace:focus-visible { opacity: 1; }
 .av-d-line-trace:hover { background: var(--accent-soft); }
 .av-d-fresh { position: absolute; left: 50%; bottom: 14px; z-index: 2; translate: -50% 0; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px 0 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--raised); color: var(--text); font-size: 12px; font-weight: 500; white-space: nowrap; box-shadow: 0 6px 18px var(--shadow); }
 .av-d-fresh:hover { border-color: var(--border-strong); background: var(--hover); }
@@ -337,10 +338,11 @@ button.av-d-chip:hover { border-color: var(--border-strong); }
   /* Who said it stands above what was said. */
   .av-d-log.is-several .av-d-line { position: relative; flex-wrap: wrap; gap: 0 8px; }
   .av-d-log.is-several .av-d-line > .av-d-who { flex: 0 1 auto; max-width: calc(100% - 124px); }
+  .av-d-log.is-several .av-d-line:has(.av-d-line-trace) > .av-d-who { max-width: calc(100% - 146px); }
   .av-d-log.is-several .av-d-line-text { flex: 1 0 100%; }
   .av-d-log.is-several .av-d-line-more { position: absolute; top: 2px; right: 8px; }
 }
-@container av-detail (max-width: 380px) {
+@container av-detail (max-width: 300px) {
   .av-d-section.av-d-lines > .av-d-line-head { margin-top: 2px; }
 }
 @container av-detail (max-width: 419.9px) {
@@ -383,11 +385,14 @@ button.av-d-chip:hover { border-color: var(--border-strong); }
   .av-d-body { padding-top: 11px; }
 }
 
+@container av-detail (max-width: 314px) {
+  .av-d-acts .av-d-act { width: 24px; }
+  .av-d-bar-row .segmented button { padding-inline: 5px; }
+}
 @container av-detail (max-width: 282px) {
   .av-d-line-row.is-note { grid-template-columns: minmax(0, 1fr); }
   .av-d-line-note { grid-column: auto; justify-content: flex-start; white-space: normal; }
-  .av-d-acts .av-d-act { width: 24px; }
-  .av-d-bar-row .segmented button, .av-d-tools .segmented button { padding-inline: 5px; }
+  .av-d-tools .segmented button { padding-inline: 5px; }
   .av-d-tools .av-d-count { display: none; }
   .av-d-tools .av-find { min-width: 60px; }
   .av-d-details .kv dt { flex-basis: 62px; }

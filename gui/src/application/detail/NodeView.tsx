@@ -96,7 +96,7 @@ export function NodeView({ n, gone }: { n: AppNode; gone: boolean }) {
 function Telemetry({ n }: { n: AppNode }) {
   const d = useDetail(), to = d.app.edges.find((e) => e.from === n.id && e.plumbing);
   if (d.sources?.telemetry === "off") return <span className="muted">off for this instance</span>;
-  if (n.telemetry && !to && d.sources?.standIn) return <>sent to {d.sources.standIn}, taken in by fleet</>;
+  if (n.telemetry && !to && d.sources?.standIn) return <>sent to {d.sources.standIn}, taken in by Fleet</>;
   if (n.telemetry) return to ? <>sent to <button type="button" className="link" data-av-opener={to.to} onClick={() => d.go({ selection: { type: "node", id: to.to } })}>{d.name(to.to)}</button></> : <>received</>;
   if (d.sources?.telemetry === "encrypted") return <span className="muted">none readable, encrypted telemetry seen</span>;
   if (d.sources?.telemetry !== "nothing-listening") return <span className="muted">none seen</span>;

@@ -4,7 +4,7 @@ import { useMemo } from "react";
 import type { AppEdge } from "../model";
 import { CallChart, MOST_MARKS } from "./CallChart";
 import { useDetail } from "./context";
-import { useHistory } from "../history";
+import type { useHistory } from "../history";
 import { Button, cx, Spinner } from "../shared/kit";
 import { callsOn, type Call } from "./lib/spans";
 import { Failed, Mark } from "../shared/marks";
@@ -17,10 +17,11 @@ const HOW = { traces: "Seen in traces", sockets: "Open connection, call rate unk
 /** Rows shown at once: the traces tab has the rest. */
 const MOST = 60;
 
-export function EdgeView({ edge, gone, among = [], onPick }: { edge: AppEdge; /** Not on the map any more. */ gone?: boolean; /** All that the clicked line stands for. */ among?: readonly AppEdge[]; onPick: (id: string) => void }) {
+export function EdgeView({ edge, gone, among, onPick, history }: {
+  edge: AppEdge; gone: boolean; among: readonly AppEdge[]; onPick: (id: string) => void; history: ReturnType<typeof useHistory>;
+}) {
   const d = useDetail();
   const from = d.name(edge.from), to = d.name(edge.to);
-  const history = useHistory(edge.source === "traces" ? { nodes: [edge.to] } : undefined);
   const traces = d.traces.length ? d.traces : history.traces;
   const known = useMemo(() => edge.source === "traces" ? callsOn(edge, traces) : [], [edge.source, edge.from, edge.to, traces]);
   const list = useHeld(known, `${edge.id}:${edge.source}`), calls = list.value.length ? list.value : known;
@@ -135,12 +136,12 @@ function Unknown({ edge, from, to }: { edge: AppEdge; from: string; to: string }
   if (edge.plumbing) {
     return (
       <Section title="What this means">
-        <p>It carries what fleet knows about other lines, not the calls of the application.</p>
+        <p>This connection carries telemetry about the application.</p>
         <p className="muted">Such lines are left out of the map unless you ask for them.</p>
       </Section>
     );
   }
-  const silent = muted ? "Telemetry is off for this instance, so fleet sees only that the connection is open."
+  const silent = muted ? "Telemetry is off for this instance, so Fleet sees only that the connection is open."
     : nodes.get(edge.from)?.telemetry ? `${from} sends telemetry, but there are no spans for this connection. Not every protocol is traced.`
     : deaf ? `No traces have arrived from ${from}. Apps here send telemetry to ${address ? `${address}, where` : "an address where"} nothing listens.`
     : sources?.telemetry === "encrypted" ? "Fleet cannot read encrypted telemetry on its way to the collector."

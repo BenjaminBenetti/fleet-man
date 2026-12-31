@@ -19,7 +19,7 @@ import { Logs, LOG_SETTINGS } from "./Logs";
 import { NodeView } from "./NodeView";
 import { Nothing, useKeptFocus } from "./parts";
 
-import { Traces, TRACE_SETTINGS, useTraceList } from "./Traces";
+import { NoTraces, Traces, TRACE_SETTINGS, traceQuery } from "./Traces";
 import { TraceView, type TraceTab } from "./Waterfall";
 
 export interface DetailProps extends Omit<DetailData, "actions" | "busy" | "now" | "traces"> {
@@ -128,9 +128,9 @@ export function Detail({
     });
     const find = () => {
       const target = [...el.querySelectorAll<HTMLElement>("[data-av-opener]")].find((x) => x.dataset["avOpener"] === id);
-      if (!target) return;
+      if (!target && el.querySelector('[role="status"]')) return;
       observer.disconnect();
-      target.focus({ preventScroll: true });
+      target?.focus({ preventScroll: true });
     };
     const handle = win.requestAnimationFrame(() => {
       if (el.ownerDocument.activeElement !== el) return;
@@ -139,16 +139,18 @@ export function Detail({
     });
     return () => { win.cancelAnimationFrame(handle); observer.disconnect(); };
   }, [key]);
+  const select = useRef({ onSelect, onWhole });
+  select.current = { onSelect, onWhole };
   const show = useCallback((place: Place) => {
     own.current = keyOf(place.selection);
     brought.current = place.trace;
     setPicked(place.picked);
-    if (place.tab) setTab(place.tab);
+    if (place.selection?.type === "node" && place.tab) setTab(place.tab);
     if (place.selection?.type === "trace") setTraceTab("time");
     ask(place.span);
-    onSelect(place.selection);
-    if (!place.selection && place.tab && place.tab !== "overview") onWhole?.(place.tab);
-  }, [onSelect, onWhole, ask]);
+    select.current.onSelect(place.selection);
+    if (!place.selection && place.tab && place.tab !== "overview") select.current.onWhole?.(place.tab);
+  }, [ask]);
   const go = useCallback((place: Place) => {
     const active = frame.current?.ownerDocument.activeElement;
     const from = { ...here.current, opener: active?.getAttribute("data-av-opener") ?? undefined };
@@ -156,7 +158,7 @@ export function Detail({
     show(place);
   }, [show]);
   const back = () => {
-    if (traceId && span) return ask();
+    if (trace && traceTab === "time" && span) return ask();
     const place = trail.at(-1);
     if (!place) return onClose();
     returning.current = place.opener;
@@ -195,7 +197,9 @@ export function Detail({
   // Keep its paused position and multi-container selection when coming back.
   const requested = (!halted && traceId ? trail.at(-1)?.streams : undefined) ?? subscription(wanted, actions);
   here.current = { selection, tab: at, picked, span: span?.id, trace, streams: requested };
-  const history = useTraceList(traceId ? trail.at(-1) : here.current, traceSettings);
+  const originPlace = traceId ? trail.at(-1) : here.current;
+  const originEdge = originPlace?.selection?.type === "edge" ? edges.get(originPlace.selection.id) : undefined;
+  const history = useHistory(traceQuery(originPlace, traceSettings, edge ?? originEdge));
   useEffect(() => {
     onLogs?.(JSON.parse(requested));
   }, [requested, onLogs]);
@@ -226,7 +230,7 @@ export function Detail({
         : n.kind === "external" ? undefined : halted ? <Badge tone="neutral" title={`At ${clock(halted.at)}`}><Mark state={state} size={10} /> Was {s.word.toLowerCase()}</Badge>
         : <Badge tone={s.tone}><Mark state={state} size={10} /> {s.word}</Badge>;
       const reason = n.reason || n.cause;
-      why = !doing && reason && n.status !== "running" && <Why tone={s.tone} mark={<Mark state={state} />}>{sentence(reason)}</Why>;
+      why = n.kind !== "external" && !doing && reason && n.status !== "running" && <Why tone={s.tone} mark={<Mark state={state} />}>{sentence(reason)}</Why>;
     }
     const controls = left === undefined && !halted && actionsFor(n, data);
     if (tabs.length > 1 || controls) bar = <>
@@ -251,7 +255,7 @@ export function Detail({
     why = failure && <Why tone="danger" mark={<Failed />} action={<button type="button" className="link" onClick={() => (setTraceTab("time"), ask(failure.id))}>Show it</button>}>Failed in {name(failure.node)}{failure.peer && `, in its call to ${name(failure.peer)}`}: {failure.error}</Why>;
     const said = lines.length;
     bar = <>
-      <Segmented<TraceTab> value={traceTab} onChange={setTraceTab} options={[{ value: "time", label: "Timeline" }, { value: "logs", label: <>Logs{(!retained.loading || said > 0) && <span className="av-d-count">{said}</span>}</> }]} />
+      <Segmented<TraceTab> value={traceTab} onChange={setTraceTab} options={[{ value: "time", label: "Timeline" }, { value: "logs", label: <>Logs{((!retained.loading && !retained.error) || said > 0) && <span className="av-d-count">{said}</span>}</> }]} />
       <span className="spacer" />
       {!cover && onHighlight && <IconButton size="sm" active={onMap} aria-pressed={onMap} icon={<Route size={14} />} tip={onMap ? "The map shows the way of this trace" : "Show the way of this trace on the map"} onClick={() => setOnMap(!onMap)} />}
     </>;
@@ -289,10 +293,11 @@ export function Detail({
           {n && at === "overview" && <NodeView key={n.id} n={n} gone={left !== undefined} />}
           {at === "logs" && <Logs key={key} remember={`logs:${key}`} frozen={frozen} of={n?.id} shown={scope} available={available} onPick={setPicked} settings={logSettings} onSettings={setLogSettings} />}
           {at === "traces" && <Traces key={key} history={history} of={n?.id} settings={traceSettings} onSettings={setTraceSettings} remember={`traces:${key}:${traceSettings.show}`} />}
-          {edge && <EdgeView key={edge.id} edge={edge} gone={cut !== undefined} among={together} onPick={(id) => show({ selection: { type: "edge", id } })} />}
+          {edge && <EdgeView key={edge.id} history={history} edge={edge} gone={cut !== undefined} among={together} onPick={(id) => show({ selection: { type: "edge", id } })} />}
           {trace && <TraceView key={trace.id} trace={trace} tab={traceTab} onMap={onMap} picked={span?.id} asked={span?.asked ?? 0} onPick={ask} />}
           {traceId && !trace && (found.loading ? <div role="status" className="av-d-nothing"><Spinner />Loading trace…</div>
             : found.error ? <Nothing title="Could not load the trace" actions={<Button size="sm" onClick={found.retry}>Try again</Button>}>{found.error}</Nothing>
+            : halted || sources?.telemetry === "off" ? <NoTraces />
             : <Nothing title="This trace is no longer kept" actions={<Button size="sm" onClick={back}>{trail.length ? "Back" : "Close"}</Button>}>
               Fleet keeps the newest traces in memory and drops the oldest first.
             </Nothing>)}
@@ -347,7 +352,7 @@ function Act({ icon, label, tip, run, disabled, busy, menu, known }: { icon: Rea
 
 const CHOICES: [Kind, string[]][] = [
   ["service", []], ["web", []], ["worker", []], ["job", []], ["database", ["postgresql", "mysql", "mariadb", "mongodb"]], ["cache", ["redis", "valkey"]], ["queue", ["rabbitmq", "kafka", "nats"]], ["proxy", ["nginx", "traefik", "caddy"]],
-  ["search", ["opensearch", "elasticsearch"]], ["storage", ["minio"]], ["identity", ["keycloak"]], ["observability", ["grafana", "prometheus", "jaeger"]], ["mail", ["mailpit"]], ["admin", []],
+  ["search", ["opensearch", "elasticsearch"]], ["storage", ["minio"]], ["identity", ["keycloak"]], ["observability", ["grafana", "prometheus", "jaeger"]], ["collector", ["opentelemetry"]], ["mail", ["mailpit"]], ["admin", []],
 ];
 
 /** What the user can say a node is. */
@@ -355,15 +360,15 @@ function kinds(n: AppNode, { actions }: Data): MenuItem[] {
   const set = (kind: Kind, product?: string) => () => {
     actions.setKind!(n.id, kind, product);
   };
-  const mine = !!n.corrected;
+  const mine = !!n.corrected, product = n.product === "otel-collector" ? "opentelemetry" : n.product;
   return [
     { heading: "What is this?" },
-    mine ? { label: "Use what fleet detects", icon: <RotateCw size={13} />, run: () => actions.setKind!(n.id) } : { label: `${whatIs(n)}, detected`, checked: true, disabled: true },
+    mine ? { label: "Use what Fleet detects", icon: <RotateCw size={13} />, run: () => actions.setKind!(n.id) } : { label: `${whatIs(n)}, detected`, checked: true, disabled: true },
     { separator: true },
     ...CHOICES.map(([kind, products]): MenuItem => {
       const label = sentence(KIND[kind]), on = n.kind === kind;
       if (!products.length) return { label, checked: mine && on, run: set(kind) };
-      return { label, checked: mine && on, items: [...products.map((p) => ({ label: nameOf(p), checked: mine && on && n.product === p, run: set(kind, p) })), { separator: true }, { label: `Another ${KIND[kind]}`, checked: mine && on && !n.product, run: set(kind) }] };
+      return { label, checked: mine && on, items: [...products.map((p) => ({ label: nameOf(p), checked: mine && on && product === p, run: set(kind, p) })), { separator: true }, { label: `Another ${KIND[kind]}`, checked: mine && on && !n.product, run: set(kind) }] };
     }),
   ];
 }

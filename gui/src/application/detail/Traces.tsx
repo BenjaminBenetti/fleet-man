@@ -1,8 +1,8 @@
 // The list of traces.
 import { ArrowUp } from "lucide-react";
 import { useMemo, useRef } from "react";
-import { useHistory } from "../history";
-import type { Trace } from "../model";
+import type { HistoryQuery, useHistory } from "../history";
+import type { AppEdge, Trace } from "../model";
 import { useDetail, type Place } from "./context";
 import { Button, cx, Segmented, Spinner } from "../shared/kit";
 import { origin, spanTree, touched } from "./lib/spans";
@@ -22,15 +22,17 @@ const estimate = (_: Trace, width: number) => (width < 620 ? 52 : 34);
 /** Keep the cursor when following a trace, so going back can restore a row
  * from an older page. The daemon searches the complete trace, including
  * routes and spans omitted from a list page. */
-export function useTraceList(place: Place | undefined, settings: TraceSettings) {
-  return useHistory(place?.tab === "traces" ? {
+export function traceQuery(place: Place | undefined, settings: TraceSettings, edge?: AppEdge): HistoryQuery | undefined {
+  if (edge?.source === "traces") return { nodes: [edge.to] };
+  if (place?.tab !== "traces") return;
+  return {
     nodes: place.selection?.type === "node" ? [place.selection.id] : undefined,
     text: settings.query.trim() || undefined, errorsOnly: settings.show === "errors", slowest: settings.show === "slowest",
-  } : undefined);
+  };
 }
 
 export function Traces({ of, settings, onSettings, remember, history }: {
-  of?: string; settings: TraceSettings; onSettings: (s: TraceSettings) => void; remember: string; history: ReturnType<typeof useTraceList>;
+  of?: string; settings: TraceSettings; onSettings: (s: TraceSettings) => void; remember: string; history: ReturnType<typeof useHistory>;
 }) {
   const d = useDetail();
   const n = of ? d.nodes.get(of) : undefined;
@@ -48,7 +50,7 @@ export function Traces({ of, settings, onSettings, remember, history }: {
   const fresh = useMemo(() => { if (here === now) return 0; const known = new Set(here.map((t) => t.id)); return now.filter((t) => !known.has(t.id)).length; }, [here, now]);
   const failed = here.filter((t) => t.error).length;
   const longest = useMemo(() => bounds(here.map((t) => t.duration), Infinity, 1).high, [here]);
-  if (!here.length && !settings.query && settings.show !== "errors" && !history.loading && !history.error) {
+  if (!here.length && !settings.query && settings.show === "newest" && !history.loading && !history.error) {
     return <NoTraces what={n?.name} outside={n?.kind === "external"} />;
   }
   return (
@@ -76,7 +78,8 @@ export function Traces({ of, settings, onSettings, remember, history }: {
           <Nothing title="No trace matches" actions={<Button size="sm" onClick={() => onSettings({ ...settings, query: "" })}>Clear the filter</Button>}>
             No {settings.show === "errors" && "failed "}trace here matches “{settings.query}”.
           </Nothing>
-        ) : <Nothing title="Nothing failed">No failed traces are kept here.</Nothing>}
+        ) : settings.show === "errors" ? <Nothing title="Nothing failed">No failed traces are kept here.</Nothing>
+          : <NoTraces what={n?.name} outside={n?.kind === "external"} />}
     </div>
   );
 }
@@ -98,13 +101,14 @@ function TraceRow({ t, longest }: { t: Trace; longest: number }) {
 
 /** Why there are no traces, and what would bring some. */
 export function NoTraces({ what, outside }: { what?: string; outside?: boolean }) {
-  const { sources, actions, to } = useDetail();
+  const { sources, actions, to, halted } = useDetail();
+  if (halted) return <Nothing title="Traces paused">{halted.why}</Nothing>;
   const telemetry = sources?.telemetry ?? "none-seen";
   if (telemetry === "off") return <Nothing title="Telemetry is off" actions={actions.collectTelemetry && <Button size="sm" variant="primary" onClick={() => actions.collectTelemetry!(true)}>Turn on telemetry</Button>}>You turned it off for this instance, so no new traces are kept.</Nothing>;
   if (sources?.standIn && telemetry !== "receiving") return <Nothing title={what ? `No traces of ${what} yet` : "No traces yet"}>Fleet is listening at {sources.standIn}, where your apps send them. They appear here with the next requests.</Nothing>;
-  if (telemetry === "nothing-listening") return <Nothing title={what ? `No traces have arrived from ${what}` : "No traces have arrived"}>Apps here send telemetry to {to ? `${to}, where` : "an address where"} nothing listens, and fleet cannot listen there for them. Start a collector at that address to see traces here.</Nothing>;
-  if (telemetry === "encrypted") return <Nothing title="No traces to read">The apps send their traces encrypted, so fleet cannot read them on the way. Send them unencrypted to a collector in this instance to see them here.</Nothing>;
+  if (telemetry === "nothing-listening") return <Nothing title={what ? `No traces have arrived from ${what}` : "No traces have arrived"}>Apps here send telemetry to {to ? `${to}, where` : "an address where"} nothing listens, and Fleet cannot listen there for them. Start a collector at that address to see traces here.</Nothing>;
+  if (telemetry === "encrypted") return <Nothing title="No traces to read">Fleet cannot read encrypted telemetry. Check the traces in your collector.</Nothing>;
   if (telemetry === "receiving" && !what) return <Nothing title="No traces yet">Fleet is receiving telemetry. Traces will appear here when a service sends a request trace.</Nothing>;
-  if (telemetry === "receiving") return <Nothing title={what ? `No traces of ${what}` : "No traces yet"}>{outside ? "Nothing that sends traces has called it since fleet began to look." : "Traces arrive from others, this one was in none of them. It may have had no request yet, or no OpenTelemetry in it."}</Nothing>;
-  return <Nothing title="No traces">None have arrived since fleet began to look. Traces appear here once a service sends OpenTelemetry data to a collector in this instance.</Nothing>;
+  if (telemetry === "receiving") return <Nothing title={what ? `No traces of ${what}` : "No traces yet"}>{outside ? "No retained trace includes a call to this service." : "No retained trace includes this service. It may have had no requests yet, or it may lack OpenTelemetry instrumentation."}</Nothing>;
+  return <Nothing title="No traces">None have arrived since Fleet began listening. Traces appear here once a service sends OpenTelemetry data to a collector in this instance.</Nothing>;
 }
