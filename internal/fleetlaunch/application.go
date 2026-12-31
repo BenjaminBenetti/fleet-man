@@ -7,6 +7,14 @@ import (
 	"github.com/BenjaminBenetti/fleet-man/internal/backend"
 )
 
+// UserApplicationScript runs the newer executable for the session user.
+// A no-sudo upgrade can leave an old system install in place. Forwarding
+// and the observer must use the same helper after a daemon restart.
+const UserApplicationScript = `if [ -x /usr/bin/fleet ] && { [ ! -x "$HOME/.fleet/bin/fleet" ] || ! [ "$HOME/.fleet/bin/fleet" -nt /usr/bin/fleet ]; }; then
+  exec /usr/bin/fleet appview "$@"
+fi
+exec "$HOME/.fleet/bin/fleet" appview "$@"`
+
 // RootApplicationArgv is used only after the session user was denied
 // access to the engine. Do not inherit that user's kubeconfig, plugins or
 // PATH, or run a user-writable fallback copy with elevated privileges.

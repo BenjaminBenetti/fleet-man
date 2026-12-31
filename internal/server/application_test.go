@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -654,6 +655,42 @@ printf '%s\n' "$@"
 	if err != nil || !strings.Contains(string(args), "--container-id\nrecorded\n") {
 		t.Fatalf("exec not bound to instance: %q, %v", args, err)
 	}
+}
+
+func TestApplicationUsesNewerUserInstall(t *testing.T) {
+	dir := t.TempDir()
+	system, user := filepath.Join(dir, "system"), filepath.Join(dir, ".fleet/bin/fleet")
+	if err := os.MkdirAll(filepath.Dir(user), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{system, user} {
+		if err := os.WriteFile(path, []byte("#!/bin/sh\necho \"$0\" \"$@\"\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	older := time.Unix(1, 0)
+	if err := os.Chtimes(system, older, older); err != nil {
+		t.Fatal(err)
+	}
+	check := func(launch applicationLaunch, want string) {
+		t.Helper()
+		argv := launch.userArgv()
+		for i := range argv {
+			argv[i] = strings.ReplaceAll(argv[i], "/usr/bin/fleet", system)
+		}
+		cmd := exec.Command(argv[0], argv[1:]...)
+		cmd.Env = []string{"HOME=" + dir}
+		if out, err := cmd.Output(); err != nil || strings.TrimSpace(string(out)) != want+" appview" {
+			t.Errorf("wrong application helper for %+v", launch)
+		}
+	}
+	check(applicationLaunch{}, user)
+	check(applicationLaunch{staged: true}, system)
+	check(applicationLaunch{staged: true, home: true}, user)
+	if err := os.Chmod(user, 0600); err != nil {
+		t.Fatal(err)
+	}
+	check(applicationLaunch{}, system)
 }
 
 func TestApplicationSSHUsesPipes(t *testing.T) {

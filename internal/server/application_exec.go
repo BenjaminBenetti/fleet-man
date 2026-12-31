@@ -17,6 +17,7 @@ import (
 
 type applicationLaunch struct {
 	home   bool
+	staged bool
 	socket string // only on the privileged socket retry
 }
 
@@ -37,13 +38,20 @@ func stageApplication(ctx context.Context, inst *fleet.Instance) (bool, error) {
 	return true, fleetlaunch.StageUserBinary(ctx, b, inst.WorkspaceDir)
 }
 
+func (launch applicationLaunch) userArgv() []string {
+	// After repair trust the verified install, even if a different
+	// version in the user's home has a more recent timestamp.
+	if launch.home {
+		return []string{"sh", "-c", `exec "$HOME/.fleet/bin/fleet" appview`}
+	}
+	if launch.staged {
+		return []string{fleetlaunch.RemotePath, "appview"}
+	}
+	return []string{"sh", "-c", fleetlaunch.UserApplicationScript}
+}
+
 func openApplication(ctx context.Context, inst *fleet.Instance, launch applicationLaunch) (io.ReadWriteCloser, error) {
 	b := applicationBackend(ctx, inst)
-	argv := []string{"sh", "-c", `if [ -x /usr/bin/fleet ]; then exec /usr/bin/fleet appview; fi
-exec "$HOME/.fleet/bin/fleet" appview`}
-	if launch.home {
-		argv = []string{"sh", "-c", `exec "$HOME/.fleet/bin/fleet" appview`}
-	}
 	if ex, ok := b.(backend.StreamExecer); ok {
 		req := backend.ExecRequest{
 			Class: backend.ExecClassExec, WorkspaceDir: inst.WorkspaceDir, ContainerID: inst.ContainerID,
@@ -85,7 +93,7 @@ exec "$HOME/.fleet/bin/fleet" appview`}
 		}
 		return nil, errors.New("no root helper")
 	}
-	return startApplicationPipe(backend.PipeCommand(b, inst.WorkspaceDir, argv).Cmd)
+	return startApplicationPipe(backend.PipeCommand(b, inst.WorkspaceDir, launch.userArgv()).Cmd)
 }
 
 type applicationPipe struct {

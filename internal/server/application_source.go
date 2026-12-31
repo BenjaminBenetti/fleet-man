@@ -160,7 +160,7 @@ func (w *applicationWatch) supervise() {
 			// after backoff without copying a binary on every failed exec.
 			repairAfter = time.Now().Add(30 * time.Second)
 			if err == nil {
-				launch.home = home
+				launch.home, launch.staged = home, true
 				continue
 			}
 			fallthrough
