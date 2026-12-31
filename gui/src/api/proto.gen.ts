@@ -350,6 +350,46 @@ export interface AppTrace {
   moreSpans: boolean;
 }
 
+export interface AppTraceComparison {
+  differences: AppTraceDifference[];
+  limited: boolean;
+}
+
+export interface AppTraceDifference {
+  outcome: string;
+  slowAtMs: number;
+  kind: string;
+  node: string;
+  attribute: string;
+  value: string;
+  affected: number;
+  total: number;
+  othersAffected: number;
+  othersTotal: number;
+  affectedTraceId: string;
+  otherTraceId: string;
+}
+
+export interface AppTraceGroup {
+  node: string;
+  name: string;
+  total: number;
+  failed: number;
+  latestFailure: string;
+  slowestSuccess: string;
+  minFailedMs: number;
+  maxFailedMs: number;
+  minSuccessMs: number;
+  maxSuccessMs: number;
+  sameErrors?: boolean;
+  comparison?: AppTraceComparison;
+  route?: string;
+}
+
+export interface AppTraceGroups {
+  groups: AppTraceGroup[];
+}
+
 export interface ApplicationActionReply {
 }
 
@@ -756,6 +796,7 @@ export interface FleetSettings {
   workflows: Workflow[];
   instanceMemoryLimitGb: number;
   accelerator: string;
+  autoStartTelemetry?: boolean;
 }
 
 export interface FleetShareSync {
@@ -1667,6 +1708,8 @@ export interface QueryApplicationTelemetryReply {
   totalTraces?: number;
   failedTraces?: number;
   matchingTraces?: number;
+  matchingFailedTraces?: number;
+  byRoot?: AppTraceGroups;
 }
 
 export interface QueryApplicationTelemetryRequest {
@@ -1683,6 +1726,9 @@ export interface QueryApplicationTelemetryRequest {
   traceId: string;
   limit: number;
   cursor: string;
+  pageBytes?: number;
+  groupByRoot?: boolean;
+  routeOnly?: boolean;
 }
 
 export interface RebuildInstanceRequest {

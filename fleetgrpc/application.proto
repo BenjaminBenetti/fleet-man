@@ -192,8 +192,62 @@ message QueryApplicationTelemetryRequest {
   bool errors_only = 9;
   bool slowest = 10; // traces, longest first
   string trace_id = 11; // exact id, for either kind
-  uint32 limit = 12; // default 100, also limited by response size
+  uint32 limit = 12; // rows (default 100), or spans for a trace_id lookup (default all)
   string cursor = 13; // next_cursor from the same query
+  // Ask for smaller pages. Always return at least one matching row or
+  // span, even if it alone exceeds the requested byte budget.
+  optional uint32 page_bytes = 14;
+  // Include up to five groups of matching traces, by root service and
+  // operation. The counts and example IDs cover all pages. The first
+  // page also compares requests within each operation.
+  optional bool group_by_root = 15;
+  // Match text only against span names and HTTP routes, excluding trace IDs.
+  optional bool route_only = 16;
+}
+
+message AppTraceGroup {
+  string node = 1;
+  string name = 2;
+  uint32 total = 3;
+  uint32 failed = 4;
+  string latest_failure = 5; // trace id, empty if none
+  string slowest_success = 6; // trace id, empty if none
+  double min_failed_ms = 7;
+  double max_failed_ms = 8;
+  double min_success_ms = 9;
+  double max_success_ms = 10;
+  // For two or more failures, whether all report the same set of
+  // errors by node, peer, operation and error message.
+  optional bool same_errors = 11;
+  AppTraceComparison comparison = 12;
+  optional string route = 13; // root http.route, when supplied
+}
+
+// Observed associations, not causes. Compare each value against its
+// absence, counting each trace once. Keep successful controls even
+// when errors_only filters them out of the trace list.
+message AppTraceComparison {
+  repeated AppTraceDifference differences = 1;
+  bool limited = 2; // only the most recent whole traces fit
+}
+
+message AppTraceDifference {
+  string outcome = 1; // failed, or slow among successes
+  double slow_at_ms = 2; // inclusive, only for slow
+  string kind = 3; // attribute, service or peer
+  string node = 4; // attribute's service or peer's caller
+  string attribute = 5; // attribute key, if applicable
+  string value = 6; // attribute value or AppNode.id
+  uint32 affected = 7; // requests with both the value and outcome
+  uint32 total = 8; // requests with this value
+  uint32 others_affected = 9;
+  uint32 others_total = 10; // requests without this value
+  string affected_trace_id = 11; // has the value and outcome
+  string other_trace_id = 12; // has neither
+}
+
+message AppTraceGroups {
+  repeated AppTraceGroup groups = 1; // most failures, then longest success
 }
 
 message QueryApplicationTelemetryReply {
@@ -202,10 +256,12 @@ message QueryApplicationTelemetryReply {
   repeated AppLogLine lines = 3;
   string next_cursor = 4; // empty at the end
   // Trace lists only. Counts cover the full time and node scope, before
-  // pagination. Only matching_traces applies text and errors_only.
+  // pagination. The matching counts also apply text and errors_only.
   optional uint32 total_traces = 5;
   optional uint32 failed_traces = 6;
   optional uint32 matching_traces = 7;
+  optional uint32 matching_failed_traces = 8;
+  AppTraceGroups by_root = 9; // present on request
 }
 
 message SetApplicationTelemetryRequest {

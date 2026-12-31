@@ -684,14 +684,17 @@ func TestApplicationUsesNewerUserInstall(t *testing.T) {
 	}
 	check := func(launch applicationLaunch, want string) {
 		t.Helper()
-		argv := launch.userArgv()
-		for i := range argv {
-			argv[i] = strings.ReplaceAll(argv[i], "/usr/bin/fleet", system)
-		}
-		cmd := exec.Command(argv[0], argv[1:]...)
-		cmd.Env = []string{"HOME=" + dir}
-		if out, err := cmd.Output(); err != nil || strings.TrimSpace(string(out)) != want+" appview" {
-			t.Errorf("wrong application helper for %+v", launch)
+		for _, args := range [][]string{nil, {"attach", "/control", "socket"}} {
+			argv := launch.userArgv(args...)
+			for i := range argv {
+				argv[i] = strings.ReplaceAll(argv[i], "/usr/bin/fleet", system)
+			}
+			cmd := exec.Command(argv[0], argv[1:]...)
+			cmd.Env = []string{"HOME=" + dir}
+			expected := strings.Join(append([]string{want, "appview"}, args...), " ")
+			if out, err := cmd.Output(); err != nil || strings.TrimSpace(string(out)) != expected {
+				t.Errorf("helper for %+v: got %q, %v, want %q", launch, out, err, expected)
+			}
 		}
 	}
 	check(applicationLaunch{}, user)

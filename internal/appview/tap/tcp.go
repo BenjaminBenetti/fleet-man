@@ -20,10 +20,13 @@ type Scope struct {
 	// Each sender may use its own custom OTLP ports. The socket filter
 	// uses their union, reassembly must check the sender's actual set.
 	BySource map[netip.Addr][]uint16
+	// No exporter, collector or conventional listener has been found.
+	// This affects the initial buffer size only, never the filter.
+	Probing bool `json:",omitempty"`
 }
 
 func (s Scope) Equal(other Scope) bool {
-	return s.Host == other.Host && maps.Equal(s.Sources, other.Sources) && slices.Equal(s.Ports, other.Ports) &&
+	return s.Host == other.Host && s.Probing == other.Probing && maps.Equal(s.Sources, other.Sources) && slices.Equal(s.Ports, other.Ports) &&
 		maps.EqualFunc(s.BySource, other.BySource, slices.Equal[[]uint16])
 }
 

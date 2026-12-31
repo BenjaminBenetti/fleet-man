@@ -588,6 +588,59 @@ func TestLatencySamplesReleaseEvictedSpans(t *testing.T) {
 	}
 }
 
+func TestSmallQueryPages(t *testing.T) {
+	store := New(DefaultBytes, now)
+	for i := range 5 {
+		id := fmt.Sprint(i)
+		store.Add(appview.Batch{
+			Spans: []appview.ObservedSpan{observed("trace", id, "", "api", "", 123, 3, false)},
+			Logs:  []*fleetgrpc.AppLogLine{{Time: 123, Text: id}},
+		}, now)
+	}
+	for _, tc := range []struct {
+		budget, limit uint32
+		sizes         []int
+	}{{1, 4, []int{1, 1, 1, 1, 1}}, {0, 2, []int{2, 2, 1}}, {1 << 20, 0, []int{5}}} {
+		for _, kind := range []string{"traces", "logs"} {
+			req := &fleetgrpc.QueryApplicationTelemetryRequest{Kind: kind, PageBytes: &tc.budget, Limit: tc.limit}
+			if kind == "traces" {
+				req.TraceId = "trace"
+			}
+			var ids []string
+			for i, n := range tc.sizes {
+				page := read(t, store, req)
+				if (page.NextCursor == "") != (i == len(tc.sizes)-1) {
+					t.Fatalf("%s page %d, bad cursor %q", kind, i, page.NextCursor)
+				}
+				req.Cursor = page.NextCursor
+				var got []string
+				if kind == "traces" {
+					if len(page.Traces) != 1 || page.Traces[0].MoreSpans != (req.Cursor != "") {
+						t.Fatal("incorrect span pagination", page)
+					}
+					for _, span := range page.Traces[0].Spans {
+						got = append(got, span.Id)
+					}
+				} else {
+					for _, line := range page.Lines {
+						got = append(got, line.Text)
+					}
+				}
+				if len(got) != n {
+					t.Fatalf("page %d got %v, want %d rows", i, got, n)
+				}
+				ids = append(ids, got...)
+			}
+			if kind == "logs" {
+				slices.Reverse(ids)
+			}
+			if strings.Join(ids, "") != "01234" {
+				t.Fatalf("lost or duplicated %s: %v", kind, ids)
+			}
+		}
+	}
+}
+
 func TestCursorBelongsToOneQueryAndHistory(t *testing.T) {
 	s := New(DefaultBytes, now)
 	for i := range 4 {
@@ -712,4 +765,62 @@ func TestExternalBrokerDeliveryBeforeProducer(t *testing.T) {
 		}
 		slices.Reverse(m.edges)
 	}
+}
+
+func TestTraceGroups(t *testing.T) {
+	s := New(DefaultBytes, now)
+	for i := range 40 {
+		sp := observed(fmt.Sprint(i), "s", "", "api", "db", int64(i), int64(i+1), i%3 == 0)
+		s.Add(appview.Batch{Spans: []appview.ObservedSpan{sp}}, now)
+	}
+	for i := range 6 {
+		sp := observed(fmt.Sprintf("other%d", i), "s", "", fmt.Sprint(i), "", 12, 1, true)
+		s.Add(appview.Batch{Spans: []appview.ObservedSpan{sp}}, now)
+	}
+	s.Add(appview.Batch{Spans: []appview.ObservedSpan{observed("slow", "s", "", "billing", "", 10, 2000, false)}}, now)
+	q := &fleetgrpc.QueryApplicationTelemetryRequest{GroupByRoot: proto.Bool(true), Limit: 1}
+	out := read(t, s, q)
+	if len(out.GetByRoot().GetGroups()) != 5 || len(out.Traces) != 1 || out.NextCursor == "" || out.GetByRoot().GetGroups()[4].SlowestSuccess != "slow" ||
+		out.GetMatchingFailedTraces() != 20 || out.GetMatchingTraces() != 47 {
+		t.Fatal(out)
+	}
+	g := out.GetByRoot().GetGroups()[0]
+	if g.Total != 40 || g.Failed != 14 || !g.GetSameErrors() || g.LatestFailure != "39" || g.SlowestSuccess != "38" ||
+		g.MinFailedMs != 1 || g.MaxFailedMs != 40 || g.MinSuccessMs != 2 || g.MaxSuccessMs != 39 {
+		t.Fatal(g)
+	}
+	q.Nodes, q.ErrorsOnly, q.Since = []string{"db"}, true, 38
+	out = read(t, s, q)
+	if len(out.GetByRoot().GetGroups()) != 1 || out.GetByRoot().GetGroups()[0].Total != 1 || out.GetByRoot().GetGroups()[0].SameErrors != nil ||
+		out.GetByRoot().GetGroups()[0].SlowestSuccess != "" || out.GetMatchingFailedTraces() != 1 {
+		t.Fatal(out)
+	}
+	q.Text = "other"
+	if out = read(t, s, q); len(out.GetByRoot().GetGroups()) != 0 || out.GetMatchingFailedTraces() != 0 || out.GetFailedTraces() != 1 {
+		t.Fatal(out)
+	}
+}
+
+func TestTraceGroupComparesAllErrors(t *testing.T) {
+	s := New(DefaultBytes, now)
+	for _, id := range []string{"a", "b", "c"} {
+		s.Add(appview.Batch{Spans: []appview.ObservedSpan{
+			observed(id, "a", "", "api", "billing", 10, 500, true),
+			observed(id, "b", "a", "billing", "db", 12, 450, true),
+		}}, now)
+	}
+	check := func(want bool) {
+		t.Helper()
+		out := read(t, s, &fleetgrpc.QueryApplicationTelemetryRequest{GroupByRoot: proto.Bool(true), Limit: 1})
+		if same := out.ByRoot.Groups[0].SameErrors; same == nil || *same != want {
+			t.Fatalf("want same errors %t: %v", want, out)
+		}
+	}
+	check(true)
+	// A retry reports the same error, then a late span ties a different
+	// peer to just one request. Neither changes the root operation.
+	s.Add(appview.Batch{Spans: []appview.ObservedSpan{observed("b", "c", "a", "billing", "db", 15, 5, true)}}, now)
+	check(true)
+	s.Add(appview.Batch{Spans: []appview.ObservedSpan{observed("b", "d", "a", "billing", "other", 20, 5, true)}}, now)
+	check(false)
 }

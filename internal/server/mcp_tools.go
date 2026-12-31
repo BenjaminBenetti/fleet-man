@@ -47,6 +47,7 @@ func registerMCPTools(srv *mcp.Server, s *service) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "fleet_list",
 		Description: "List devcontainer instances across fleets. Optionally filter to one fleet.",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 	}, s.mcpList)
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "fleet_status",
@@ -69,6 +70,8 @@ func registerMCPTools(srv *mcp.Server, s *service) {
 		Description: "Return the .proto source of fleetd's gRPC contract, comments included: every RPC of FleetService and every message. It is what panes of the desktop GUI (GUI plugins) call. Without arguments it is the whole spec (about 45k tokens); name narrows it to an RPC, message or enum and every type it uses, file to one file.",
 		Meta:        mcp.Meta{"anthropic/maxResultSizeChars": maxSpecChars},
 	}, s.mcpProtoSpec)
+
+	registerApplicationTools(srv, s)
 
 	// --- lifecycle ---
 	mcp.AddTool(srv, &mcp.Tool{

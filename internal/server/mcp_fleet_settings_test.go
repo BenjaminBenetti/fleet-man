@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/BenjaminBenetti/fleet-man/internal/admiralskill"
 	"github.com/BenjaminBenetti/fleet-man/internal/fleet"
 	"github.com/BenjaminBenetti/fleet-man/internal/state"
 )
@@ -25,6 +26,7 @@ func everySetting(hostFolder string) map[string]any {
 		"instance_memory_limit_gb": 12,
 		"accelerator":              "renderD128",
 		"prefer_fleet_launch":      true,
+		"auto_start_telemetry":     true,
 		"layout_presets": []any{
 			map[string]any{"name": "dev", "pane_commands": []string{"npm run dev", ""}, "layout": "b25d,80x24,0,0{40x24,0,0,0,39x24,41,0[39x12,41,0,1,39x11,41,13,2]}"},
 		},
@@ -39,6 +41,16 @@ func everySetting(hostFolder string) map[string]any {
 		"coder_template":       "docker",
 		"coder_preset":         "large",
 		"coder_parameters":     []any{map[string]any{"name": "region", "value": "eu"}},
+	}
+}
+
+func TestMCPFleetSettingsSkillReference(t *testing.T) {
+	_, reference, _ := strings.Cut(string(admiralskill.Content()), "\n  fleet_edit ")
+	options, _, _ := strings.Cut(reference, "}}")
+	for name := range everySetting("/mnt/big") {
+		if !strings.Contains(options, name+"?") {
+			t.Errorf("fleet-admiral's fleet_edit reference is missing %s", name)
+		}
 	}
 }
 
@@ -95,7 +107,7 @@ func TestMCPFleetEditSetsEverySetting(t *testing.T) {
 	}
 	got := out.Settings
 	if !got.ClaudeCodeMount || !got.CodexMount || !got.AuggieMount || !got.FleetMCP || !got.GhMount ||
-		!got.BuildkitServer || !got.DebCacheServer || !got.ImageCacheServer {
+		!got.BuildkitServer || !got.DebCacheServer || !got.ImageCacheServer || !got.AutoStartTelemetry {
 		t.Errorf("toggles not all on: %+v", got)
 	}
 	if got.Accelerator != "renderD128" {
@@ -149,7 +161,7 @@ func TestMCPFleetEditChangesOnlyWhatIsPassed(t *testing.T) {
 	if got.GhMount || got.PreferFleetLaunch == nil || *got.PreferFleetLaunch || got.HomeDir != "" || got.Accelerator != "" || len(got.CustomMounts) != 0 {
 		t.Errorf("passed settings not applied: %+v", got)
 	}
-	if !got.ClaudeCodeMount || !got.FleetMCP || !got.ImageCacheServer || got.CoderTemplate != "docker" || len(got.CoderParameters) != 1 {
+	if !got.ClaudeCodeMount || !got.FleetMCP || !got.AutoStartTelemetry || !got.ImageCacheServer || got.CoderTemplate != "docker" || len(got.CoderParameters) != 1 {
 		t.Errorf("omitted settings changed: %+v", got)
 	}
 	if p := got.LayoutPresets; len(p) != 1 || p[0].PaneCommands[0] != "make watch" || p[0].Layout == "" {
@@ -246,7 +258,7 @@ func TestMCPUpMakesTheFleetWithSettings(t *testing.T) {
 		t.Fatalf("fleet_up returned %+v", out)
 	}
 	s := <-provisioned
-	if !s.ClaudeCodeMount || !s.FleetMCP || !s.DebCacheServer || s.HomeDir != "/home/node" || len(s.CustomMounts) != 2 ||
+	if !s.ClaudeCodeMount || !s.FleetMCP || !s.AutoStartTelemetry || !s.DebCacheServer || s.HomeDir != "/home/node" || len(s.CustomMounts) != 2 ||
 		len(s.LayoutPresets) != 1 || s.CoderWorkspaceName != "web" || s.PreferFleetLaunch == nil {
 		t.Errorf("the first instance provisioned with settings %+v", s)
 	}
@@ -304,7 +316,7 @@ func TestMCPFleetCreate(t *testing.T) {
 	var bare FleetSettingsOutput
 	tpl := t.TempDir()
 	callJSON(t, cs, "fleet_create", map[string]any{"fleet": "tpl", "remote": "file://" + tpl}, &bare)
-	if s := bare.Settings; s.ClaudeCodeMount || s.FleetMCP || s.HomeDir != "" || len(s.CustomMounts) != 0 || s.PreferFleetLaunch != nil {
+	if s := bare.Settings; s.ClaudeCodeMount || s.FleetMCP || s.AutoStartTelemetry || s.HomeDir != "" || len(s.CustomMounts) != 0 || s.PreferFleetLaunch != nil {
 		t.Errorf("a fleet made without settings has %+v", s)
 	}
 

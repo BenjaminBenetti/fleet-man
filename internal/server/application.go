@@ -25,7 +25,7 @@ func (s *service) WatchApplication(req *fleetgrpc.WatchApplicationRequest, strea
 			return status.Error(codes.InvalidArgument, "Invalid cluster context.")
 		}
 	}
-	v, err := s.applications.join(s.bgCtx, key, inst, req.Contexts)
+	v, err := s.applications.join(s.bgCtx, key, inst, req.Contexts, true)
 	if err != nil {
 		return err
 	}

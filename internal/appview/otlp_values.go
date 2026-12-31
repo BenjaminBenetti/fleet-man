@@ -20,13 +20,17 @@ var samplingKeys = []string{"sampling.probability", "sampling.rate", "otel.sampl
 // fields used by measurements and trace filters before optional detail.
 var measurementKeys = func() map[string]bool {
 	keys := map[string]bool{"http.route": true, "rpc.grpc.status_code": true, "error.type": true}
-	for _, group := range [][]string{peerKeys, callerKeys, httpStatusKeys, samplingKeys} {
+	for _, group := range [][]string{peerKeys, callerKeys, httpStatusKeys, samplingKeys, deploymentKeys} {
 		for _, key := range group {
 			keys[key] = true
 		}
 	}
 	return keys
 }()
+
+// IsMeasurementKey identifies fields to retain ahead of optional tags
+// both when ingesting a span and when fitting it into an MCP response.
+func IsMeasurementKey(key string) bool { return measurementKeys[key] }
 
 func attributes(attrs []*common.KeyValue) map[string]string {
 	if len(attrs) == 0 {
@@ -36,7 +40,7 @@ func attributes(attrs []*common.KeyValue) map[string]string {
 	budget := 16 << 10
 	for _, needed := range []bool{true, false} {
 		for _, a := range attrs {
-			if a == nil || a.Key == "" || len(a.Key) > 256 || measurementKeys[a.Key] != needed {
+			if a == nil || a.Key == "" || len(a.Key) > 256 || IsMeasurementKey(a.Key) != needed {
 				continue
 			}
 			key := display(a.Key)

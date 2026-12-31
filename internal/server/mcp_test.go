@@ -110,9 +110,20 @@ func TestNewMCPServerRegistersAllTools(t *testing.T) {
 	got := map[string]bool{}
 	for _, tool := range res.Tools {
 		got[tool.Name] = true
+		if strings.HasPrefix(tool.Name, "fleet_app_") {
+			if tool.Annotations == nil || !tool.Annotations.ReadOnlyHint || !strings.Contains(tool.Description, appDataNotice) {
+				t.Errorf("%s missing read-only annotation or data warning", tool.Name)
+			}
+			// Agents can see a short page even at the maximum limit.
+			// Tool discovery must identify the continuation field.
+			if tool.Name != "fleet_app_summary" && !strings.Contains(tool.Description, "next_cursor") {
+				t.Errorf("%s does not describe how to continue", tool.Name)
+			}
+		}
 	}
 	want := []string{
 		"fleet_list", "fleet_status", "fleet_version", "fleet_logs", "fleet_restore_backup", "fleet_proto_spec",
+		"fleet_app_map", "fleet_app_logs", "fleet_app_traces", "fleet_app_trace", "fleet_app_summary",
 		"fleet_up", "fleet_start", "fleet_stop", "fleet_down",
 		"fleet_destroy_fleet", "fleet_clone", "fleet_rebuild", "fleet_job_status",
 		"fleet_exec", "fleet_session_spawn", "fleet_session_exec", "fleet_session_read",

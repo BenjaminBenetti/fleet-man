@@ -170,7 +170,8 @@ func TestInstanceMCPServesTheFleetTools(t *testing.T) {
 		names[tool.Name] = true
 	}
 	// The full tool set, by design: lifecycle, sessions and automation alike.
-	for _, want := range []string{"fleet_up", "fleet_session_spawn", "fleet_agent_create", "fleet_destroy_fleet"} {
+	for _, want := range []string{"fleet_up", "fleet_session_spawn", "fleet_agent_create", "fleet_destroy_fleet",
+		"fleet_app_map", "fleet_app_logs", "fleet_app_traces", "fleet_app_trace", "fleet_app_summary"} {
 		if !names[want] {
 			t.Fatalf("tool %q missing from the in-instance server", want)
 		}

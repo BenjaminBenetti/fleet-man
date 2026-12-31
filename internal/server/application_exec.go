@@ -15,6 +15,7 @@ import (
 )
 
 type applicationLaunch struct {
+	fleet  string // local background exec only
 	home   bool
 	staged bool
 	socket string // only on the privileged socket retry
@@ -39,16 +40,17 @@ func stageApplication(ctx context.Context, inst *fleet.Instance) (bool, error) {
 	return true, fleetlaunch.StageUserBinary(ctx, b, inst.WorkspaceDir)
 }
 
-func (launch applicationLaunch) userArgv() []string {
+func (launch applicationLaunch) userArgv(args ...string) []string {
 	// After repair trust the verified install, even if a different
 	// version in the user's home has a more recent timestamp.
+	script := fleetlaunch.UserApplicationScript
 	if launch.home {
-		return []string{"sh", "-c", `exec "$HOME/.fleet/bin/fleet" appview`}
+		script = `exec "$HOME/.fleet/bin/fleet" appview "$@"`
+	} else if launch.staged {
+		return append([]string{fleetlaunch.RemotePath, "appview"}, args...)
 	}
-	if launch.staged {
-		return []string{fleetlaunch.RemotePath, "appview"}
-	}
-	return []string{"sh", "-c", fleetlaunch.UserApplicationScript}
+	// sh consumes $0 before forwarding the attach arguments.
+	return append([]string{"sh", "-c", script, "sh"}, args...)
 }
 
 func openApplication(ctx context.Context, inst *fleet.Instance, launch applicationLaunch) (io.ReadWriteCloser, error) {
@@ -93,6 +95,11 @@ func openApplication(ctx context.Context, inst *fleet.Instance, launch applicati
 			return startApplicationPipe(cmd)
 		}
 		return nil, errors.New("no root helper")
+	}
+	if launch.fleet != "" && instanceSocketsSupported {
+		if c := localApplication(ctx, inst, launch); c != nil {
+			return c, nil
+		}
 	}
 	return startApplicationPipe(backend.PipeCommand(b, inst.WorkspaceDir, launch.userArgv()).Cmd)
 }

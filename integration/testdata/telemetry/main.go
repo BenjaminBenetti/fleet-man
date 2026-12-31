@@ -35,6 +35,8 @@ func main() {
 {"key":"server.address","value":{"stringValue":"db"}},
 {"key":"authorization","value":{"stringValue":"qa-trace-secret"}},
 {"key":"password","value":{"stringValue":"qa-span-secret"}},
+{"key":"process.env.REGION","value":{"stringValue":"qa-trace-secret"}},
+{"key":"http.request","value":{"kvlistValue":{"values":[{"key":"headers","value":{"stringValue":"qa-app-header-secret"}}]}}},
 {"key":"url.full","value":{"stringValue":"http://tester:qa-url-secret@db:8080/Orders?id=123&token=AbC#total"}},
 {"key":"db.statement","value":{"stringValue":"SELECT * FROM users WHERE password = 'qa-sql-secret' AND id = 123"}}]
 }]}]}]}`, now, now, sender, now-12_000_000, now))
@@ -42,6 +44,28 @@ func main() {
 "traceId":"%032x","spanId":"%016x","timeUnixNano":"%d","severityNumber":13,"body":{"stringValue":"read order%s password=qa-log-secret"}
 }]}]}]}`, now, now, now, sender))
 		}
+	case "compare":
+		// A single batch with known counts, independent of the recurring
+		// read-order traffic and of when the collector attached.
+		var spans []string
+		for i := range 20 {
+			region, cached, code, ms := "US", true, 1, 12
+			switch i % 4 {
+			case 0:
+				region, code = "EU", 2
+			case 1:
+				cached, ms = false, 730
+			case 2:
+				region = "APAC"
+			}
+			start := time.Now().Add(-time.Second)
+			spans = append(spans, fmt.Sprintf(`{"traceId":"%032x","spanId":"%016x","name":"POST /checkout","kind":2,
+"startTimeUnixNano":"%d","endTimeUnixNano":"%d","status":{"code":%d},
+"attributes":[{"key":"region","value":{"stringValue":%q}},{"key":"cache.hit","value":{"boolValue":%t}}]}`,
+				i+1, i+1, start.UnixNano(), start.Add(time.Duration(ms)*time.Millisecond).UnixNano(), code, region, cached))
+		}
+		send(os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT")+"/v1/traces",
+			`{"resourceSpans":[{"scopeSpans":[{"spans":[`+strings.Join(spans, ",")+`]}]}]}`)
 	case "service":
 		serve(":8080")
 	case "native":

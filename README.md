@@ -271,7 +271,7 @@ can be open side by side, and sessions and their pane layouts are shared.
   *Application* to see its Docker containers, Compose projects, Kubernetes
   workloads and listening processes. Click a failure to see what went wrong,
   read logs from the previous run or restart a container or local workload.
-  Fleet starts collecting telemetry on first open. Follow a request across
+  By default, Fleet starts collecting telemetry on first open. Follow a request across
   services with **Traces**, or click a connection for call rates and latency.
   Switch to **List** for a compact view with problems at the top.
 - **[File browser](docs/gui/files.md).** Right-click an instance → *File
@@ -438,6 +438,25 @@ commands), the custom-mount tools `fleet_mount_list` / `fleet_mount_set` /
 `fleet_cluster_list` / `fleet_cluster_test` (`fleet cluster ls` / `test`).
 Interactive, open-ended commands (`fleet shell`, log following) are intentionally
 not exposed.
+
+### Application telemetry for agents
+
+An agent can inspect services inside an instance with five read-only tools.
+`fleet_app_summary` groups requests by root operation. A failed span counts
+even if the application recovered.
+`fleet_app_map` shows service IDs, health and connections. `fleet_app_traces`
+filters by service, route, time or error and can show the slowest first.
+The summary and the first page for a route highlight values associated with
+failures or slow successes, with counts and an example on each side.
+A trace ID links the spans in `fleet_app_trace` to the lines in `fleet_app_logs`.
+
+Collection normally starts when someone opens
+[Application](docs/gui/application.md). For a fleet that needs history before
+anyone opens the panel, enable **Auto-start telemetry** in the fleet's
+settings or set `settings.auto_start_telemetry` to `true` with `fleet_edit`.
+This starts collection for running instances and resumes it after a daemon
+restart. Turning telemetry off in Application for one instance takes priority.
+The tools explain when collection is unavailable. They never start it.
 
 ### Fleet MCP inside instances
 

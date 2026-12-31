@@ -58,6 +58,7 @@ func (h *applicationHub) destroy(fleetName, instance string) {
 	defer h.preferenceMu.Unlock()
 	h.mu.Lock()
 	key := applicationKey{fleetName, instance}
+	delete(h.pending, key)
 	delete(h.histories, key)
 	if w := h.watches[key]; w != nil {
 		w.stopLocked()

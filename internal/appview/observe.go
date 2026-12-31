@@ -34,18 +34,30 @@ type workspace struct {
 	canStart bool
 }
 
-func watchWorkspace(ctx context.Context, cfg Config, publish func(workspace)) {
+func watchWorkspace(ctx context.Context, cfg Config, project <-chan struct{}, publish func(workspace)) {
 	tick := time.NewTicker(30 * time.Second)
 	defer tick.Stop()
 	for {
-		probe, cancel := context.WithTimeout(ctx, 3*time.Second)
-		ok := cfg.Socket == "" && composeCommand(probe, cfg.Workspace, "", "version").Run() == nil
-		cancel()
-		publish(workspace{findCompose(ctx, cfg.Workspace, ok), ok})
+		ws := workspace{files: findCompose(ctx, cfg.Workspace)}
+		// Only a file or a known project can offer a Compose action.
+		// Avoid starting a Docker CLI every 30s on other instances.
+		if cfg.Socket == "" && (len(ws.files) > 0 || project == nil) {
+			probe, cancel := context.WithTimeout(ctx, 3*time.Second)
+			ws.canStart = composeCommand(probe, cfg.Workspace, "", "version").Run() == nil
+			cancel()
+			for _, file := range ws.files {
+				file.CanStart = ws.canStart
+			}
+		}
+		publish(ws)
 		select {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
+		case <-project:
+			// Compose -f can point outside the workspace or use any
+			// filename. Probe immediately on the first such project.
+			project = nil
 		}
 	}
 }
@@ -75,6 +87,8 @@ func observe(parent context.Context, cfg Config, saved []byte, contexts []string
 	processes := make(chan part)
 	clusters := make(chan part)
 	files := make(chan workspace)
+	project := make(chan struct{})
+	var projectOnce sync.Once
 	kubeChanges := make(chan kubeInput, 1)
 	capture := newCaptureWatch(ctx, &wg)
 	if !cfg.Host {
@@ -90,7 +104,7 @@ func observe(parent context.Context, cfg Config, saved []byte, contexts []string
 			wg.Go(func() { watchKube(ctx, previous, kubeChanges, publisher(ctx, clusters)) })
 		}
 		wg.Go(func() { watchProcesses(ctx, publisher(ctx, processes)) })
-		wg.Go(func() { watchWorkspace(ctx, cfg, publisher(ctx, files)) })
+		wg.Go(func() { watchWorkspace(ctx, cfg, project, publisher(ctx, files)) })
 	}
 
 	var docker engineUpdate
@@ -205,6 +219,9 @@ func observe(parent context.Context, cfg Config, saved []byte, contexts []string
 		}
 		now := time.Now()
 		d := history.dockerPart(cfg, docker, ws.canStart && available, now)
+		if len(history.Projects) > 0 {
+			projectOnce.Do(func() { close(project) })
+		}
 		v := NewView(nil)
 		v.include(d)
 		v.include(kube)

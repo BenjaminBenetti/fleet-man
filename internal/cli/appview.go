@@ -22,6 +22,12 @@ func newAppViewCmd() *cobra.Command {
 		},
 	}
 	view.AddCommand(&cobra.Command{
+		Use: "attach <dir> <name>", Hidden: true, Args: cobra.ExactArgs(2), SilenceUsage: true, SilenceErrors: true,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return appview.RunAttached(cmd.Context(), args[0], args[1], cmd.InOrStdin())
+		},
+	})
+	view.AddCommand(&cobra.Command{
 		Use: "tap", Hidden: true, Args: cobra.NoArgs, SilenceUsage: true, SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return tap.Run(cmd.Context(), appPipe(os.Stdin), appPipe(os.Stdout))

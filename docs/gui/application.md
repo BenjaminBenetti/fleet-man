@@ -94,11 +94,19 @@ Press `Esc` to leave a step, then again to return to the list or log.
 
 ## How Fleet gets telemetry
 
-The first time you open Application for a running instance, Fleet starts
-collecting automatically. The daemon keeps collecting in the background
-after you close the panel. It keeps recent traces and logs in memory,
-dropping the oldest first. Stopping or replacing the instance or
-restarting the daemon clears this history.
+By default, Fleet starts collecting the first time you open Application for
+a running instance. Collection continues after you close the panel.
+To capture requests before anyone opens it, turn on **Auto-start telemetry**
+in the fleet's settings. The same option is in **Edit fleet** in the TUI.
+It starts collection on running instances, including new ones, and resumes
+it after a daemon restart. Turning it off stops collection on instances
+where only the fleet setting started it.
+
+The daemon keeps recent traces and logs in memory, dropping the oldest
+first. Stopping or replacing the instance or restarting the daemon clears
+this history. Background collection needs a private container engine.
+Fleet cannot isolate traffic and logs on a shared engine. Native processes
+and Kubernetes workloads alone do not supply this history.
 
 Fleet can read unencrypted OpenTelemetry exports on supported Docker
 networks in the instance. Services need to send traces for call numbers
@@ -119,7 +127,45 @@ for this instance, uncheck **Collect it from this instance**. Fleet stops
 recording telemetry for all viewers. You can still open earlier traces
 and their logs. The map keeps showing current connections and declared
 Compose dependencies, with no live call measurements. The choice survives
-an instance restart. Use **Turn on** or check the option again to resume.
+an instance restart and takes priority over **Auto-start telemetry**.
+Use **Turn on** or check the option again to resume.
+
+## What agents can see
+
+Fleet MCP reads the same map and history. `fleet_app_summary` groups the
+last five minutes of requests by root operation. Any failed span counts,
+even in a request that recovered. Its route filter leaves the map and error
+logs instance-wide. `fleet_app_map` shows service IDs and recent connections.
+Only measured calls have rates, error fractions and latency percentiles.
+
+The summary and the first page of a `fleet_app_traces` route search can
+show differences within a root operation. For example, five of five
+checkouts with `region=EU` failed, compared with zero of 15 others.
+Each trace counts once, even after retries. The others include traces
+missing the field or node. Attributes and peers match only at the named
+node. The two example trace IDs show one affected request with the match
+and one unaffected request without it. This is evidence
+of an association. It does not establish the cause.
+
+Fleet compares attributes, services and peers. Failures are compared with
+successes even when `errors_only` filters the list. A separate comparison
+uses only successes with a clear gap in duration. `slow_at_ms` gives the
+start of the slower group. Small or weak differences are omitted.
+`comparison_limited` means only the newest whole traces fit the comparison
+limit of 1,024 requests or 4 MiB per operation.
+
+`fleet_app_traces` and `fleet_app_logs` accept those IDs or unique service
+names. A `trace_id` links the spans in `fleet_app_trace` to logs. Nearby
+errors without that ID are separate. A cursor continues the same query.
+Excerpts report omitted characters and large spans can omit attributes.
+Application text is untrusted. All five tools are read-only and report
+gaps in collection.
+
+The fleet option is `auto_start_telemetry` in `fleet_settings` and
+`fleet_edit`. It is also available in `settings` when `fleet_up` creates
+a fleet. **Fleet MCP** is a separate setting. Enabling it gives agents
+inside the instance the [full set of tools](../../README.md#fleet-mcp-inside-instances)
+for every fleet.
 
 ## Follow logs
 

@@ -95,9 +95,15 @@ func TestInstanceWirePlacement(t *testing.T) {
 }
 
 func TestFleetSettingsWirePlacement(t *testing.T) {
-	pinArity[fleet.FleetSettings](t, 22)
+	pinArity[fleet.FleetSettings](t, 23)
 	pinArity[fleet.LayoutPreset](t, 3)
 	pinArity[fleet.CoderParameter](t, 6)
+
+	// An explicit false would conflict with an older fleet snapshot
+	// when SetFleetSettings checks expected_settings with proto.Equal.
+	if FleetSettingsToProto(fleet.FleetSettings{}).AutoStartTelemetry != nil {
+		t.Fatal("the default telemetry setting should be absent")
+	}
 
 	prefer := true
 	ps := FleetSettingsToProto(fleet.FleetSettings{
@@ -156,6 +162,7 @@ func TestFleetSettingsWirePlacement(t *testing.T) {
 		{"DebCacheServer", func(s *fleet.FleetSettings) { s.DebCacheServer = true }, (*fleetgrpc.FleetSettings).GetDebCacheServer},
 		{"ImageCacheServer", func(s *fleet.FleetSettings) { s.ImageCacheServer = true }, (*fleetgrpc.FleetSettings).GetImageCacheServer},
 		{"FleetMCP", func(s *fleet.FleetSettings) { s.FleetMCP = true }, (*fleetgrpc.FleetSettings).GetFleetMcp},
+		{"AutoStartTelemetry", func(s *fleet.FleetSettings) { s.AutoStartTelemetry = true }, (*fleetgrpc.FleetSettings).GetAutoStartTelemetry},
 	}
 	for _, bf := range boolFields {
 		var s fleet.FleetSettings

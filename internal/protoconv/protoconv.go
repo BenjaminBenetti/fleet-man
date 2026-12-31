@@ -209,6 +209,9 @@ func FleetSettingsToProto(s fleet.FleetSettings) *fleetgrpc.FleetSettings {
 	if s.HomeDir != "" {
 		ps.HomeDir = strptr(s.HomeDir)
 	}
+	if s.AutoStartTelemetry {
+		ps.AutoStartTelemetry = boolptr(true)
+	}
 	if s.PreferFleetLaunch != nil {
 		ps.PreferFleetLaunch = boolptr(*s.PreferFleetLaunch)
 	}
@@ -242,6 +245,7 @@ func FleetSettingsFromProto(ps *fleetgrpc.FleetSettings) fleet.FleetSettings {
 	s.DebCacheServer = ps.GetDebCacheServer()
 	s.ImageCacheServer = ps.GetImageCacheServer()
 	s.FleetMCP = ps.GetFleetMcp()
+	s.AutoStartTelemetry = ps.GetAutoStartTelemetry()
 	s.LayoutPresets = LayoutPresetsFromProto(ps.GetLayoutPresets())
 	s.Agents = AgentsFromProto(ps.GetAgents())
 	s.Triggers = TriggersFromProto(ps.GetTriggers())

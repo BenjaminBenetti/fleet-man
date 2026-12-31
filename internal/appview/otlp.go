@@ -13,7 +13,9 @@ import (
 
 	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
 	"github.com/BenjaminBenetti/fleet-man/internal/appview/tap"
+	common "go.opentelemetry.io/proto/otlp/common/v1"
 	logs "go.opentelemetry.io/proto/otlp/logs/v1"
+	resource "go.opentelemetry.io/proto/otlp/resource/v1"
 	trace "go.opentelemetry.io/proto/otlp/trace/v1"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/encoding/protowire"
@@ -28,8 +30,8 @@ type ObservedSpan struct {
 	Span            *fleetgrpc.AppSpan
 }
 
-// Batch is the only form retained by the daemon. Resource metadata, OTLP
-// transport headers and decoder errors are outside the log and span model.
+// Batch is the only form retained by the daemon. OTLP transport headers,
+// raw exports and decoder errors are outside the log and span model.
 type Batch struct {
 	Spans           []ObservedSpan
 	Logs            []*fleetgrpc.AppLogLine
@@ -41,6 +43,7 @@ type decoder struct {
 	node   string
 	routes *Routes
 	now    time.Time
+	labels []*common.KeyValue
 }
 
 var errInvalidExport = errors.New("invalid telemetry")
@@ -82,8 +85,18 @@ func DecodeOTLP(r *tap.Record, routes *Routes, now time.Time) Batch {
 // Each Export*ServiceRequest contains repeated resources (1), scopes (2)
 // and records (2). Walk the envelopes without allocating all the discarded
 // metadata or an entire decoded batch of potentially very large spans.
-func records(b []byte, depth int, fn func([]byte) error) error {
-	field := [3]protowire.Number{1, 2, 2}[depth]
+func records(b []byte, onResource func([]byte), fn func([]byte) error) error {
+	return messages(b, 1, func(group []byte) error {
+		if onResource != nil {
+			onResource(group)
+		}
+		return messages(group, 2, func(scope []byte) error {
+			return messages(scope, 2, fn)
+		})
+	})
+}
+
+func messages(b []byte, field protowire.Number, fn func([]byte) error) error {
 	for len(b) > 0 {
 		n, t, l := protowire.ConsumeField(b)
 		if l < 0 {
@@ -98,19 +111,52 @@ func records(b []byte, depth int, fn func([]byte) error) error {
 			if m < 0 {
 				return errInvalidExport
 			}
-			var err error
-			if depth == 2 {
-				err = fn(body)
-			} else {
-				err = records(body, depth+1, fn)
-			}
-			if err != nil {
+			if err := fn(body); err != nil {
 				return err
 			}
 		}
 		b = b[l:]
 	}
 	return nil
+}
+
+// These labels describe deployments, never transport identity. Keep only
+// the short scalar values used for version and replica comparisons.
+var deploymentKeys = []string{"service.version", "service.instance.id", "k8s.pod.name", "k8s.pod.uid", "k8s.replicaset.name"}
+
+func deploymentLabels(b []byte, asJSON bool) []*common.KeyValue {
+	if len(b) == 0 || len(b) > 64<<10 {
+		return nil
+	}
+	var r resource.Resource
+	if asJSON {
+		if (protojson.UnmarshalOptions{DiscardUnknown: true, RecursionLimit: 32}).Unmarshal(b, &r) != nil {
+			return nil
+		}
+	} else if decodeRecord(b, &r) != nil {
+		return nil
+	}
+	var labels []*common.KeyValue
+	for _, key := range deploymentKeys {
+		for _, a := range r.Attributes {
+			if a.GetKey() == key {
+				if v := a.GetValue().GetStringValue(); v != "" && len(v) <= 128 {
+					labels = append(labels, a)
+				}
+				break
+			}
+		}
+	}
+	return labels
+}
+
+func (d *decoder) traceResource(group []byte) {
+	// The resource field may follow the scopes on the wire.
+	d.labels = nil
+	_ = messages(group, 1, func(b []byte) error {
+		d.labels = deploymentLabels(b, false)
+		return io.EOF
+	})
 }
 
 // Header compression state is unavailable on a connection joined midway.
@@ -164,7 +210,7 @@ func (d *decoder) binary(b []byte, signal string) error {
 		// Normally the first record suffices. The decode pass below
 		// reports envelope errors and counts every record against the cap.
 		left := maxRecords
-		_ = records(b, 0, func(item []byte) error {
+		_ = records(b, nil, func(item []byte) error {
 			guess, definite := signalOf(item)
 			if definite || signal == "" {
 				signal = guess
@@ -177,7 +223,11 @@ func (d *decoder) binary(b []byte, signal string) error {
 		})
 	}
 	count := 0
-	return records(b, 0, func(item []byte) error {
+	var onResource func([]byte)
+	if signal == "traces" {
+		onResource = d.traceResource
+	}
+	return records(b, onResource, func(item []byte) error {
 		count++
 		if count > maxRecords {
 			return errInvalidExport
@@ -234,6 +284,7 @@ func jsonRecord(data []byte, message proto.Message) error {
 func (d *decoder) json(b []byte) error {
 	var envelope struct {
 		ResourceSpans []struct {
+			Resource   json.RawMessage
 			ScopeSpans []struct{ Spans []json.RawMessage }
 		}
 		ResourceLogs []struct {
@@ -244,8 +295,9 @@ func (d *decoder) json(b []byte) error {
 		return errInvalidExport
 	}
 	count := 0
-	for _, resource := range envelope.ResourceSpans {
-		for _, scope := range resource.ScopeSpans {
+	for _, group := range envelope.ResourceSpans {
+		d.labels = deploymentLabels(group.Resource, true)
+		for _, scope := range group.ScopeSpans {
 			for _, raw := range scope.Spans {
 				count++
 				if count > maxRecords {
@@ -306,7 +358,8 @@ func (d *decoder) span(s *trace.Span) {
 	span := &fleetgrpc.AppSpan{
 		Id: id, Parent: otlpID(s.ParentSpanId, 8), Node: d.node, Name: display(s.Name),
 		Kind: kind, Duration: float64(s.EndTimeUnixNano-s.StartTimeUnixNano) / 1e6,
-		Attributes: attributes(s.Attributes),
+		// Explicit span values take precedence over resource defaults.
+		Attributes: attributes(append(s.Attributes, d.labels...)),
 	}
 	span.Error = spanError(s, span.Attributes)
 	// The sampled trace flag alone is also set by an always-on SDK.

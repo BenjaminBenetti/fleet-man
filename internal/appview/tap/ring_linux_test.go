@@ -37,3 +37,34 @@ func TestScopeFilter(t *testing.T) {
 		}
 	}
 }
+
+func TestRingSizes(t *testing.T) {
+	normal, idle := Scope{}, Scope{Probing: true}
+	if initialBlocks(normal) != 64 || initialBlocks(idle) != 16 {
+		t.Fatal("wrong initial buffers")
+	}
+	// Neither a live ring nor an already grown one should be replaced
+	// just because discovery found an exporter or it went away.
+	for _, tt := range []struct {
+		blocks int
+		active bool
+		scope  Scope
+		drops  bool
+		want   int
+	}{
+		{16, false, idle, false, 16},
+		{16, false, normal, false, 64},
+		{16, true, normal, false, 16},
+		{16, true, idle, true, 64},
+		{64, false, normal, false, 64},
+		{64, true, normal, true, 128},
+		{128, false, idle, false, 128},
+		{128, true, normal, true, 256},
+		{256, true, normal, true, 256},
+	} {
+		r := &ring{blocks: tt.blocks, active: tt.active}
+		if got := r.targetBlocks(tt.scope, tt.drops); got != tt.want {
+			t.Errorf("%+v: got %d blocks", tt, got)
+		}
+	}
+}

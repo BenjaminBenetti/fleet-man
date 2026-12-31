@@ -197,6 +197,12 @@ function AgentsSection({ f }: { f: Fleet }) {
           checked={!!s?.preferFleetLaunch}
           onChange={(v) => patchFleet(f.name, { preferFleetLaunch: v })}
         />
+        <SwitchRow
+          label="Auto-start telemetry"
+          hint="Collect telemetry on running instances before opening Application. Instances you turned off stay off."
+          checked={!!s?.autoStartTelemetry}
+          onChange={(v) => patchFleet(f.name, { autoStartTelemetry: v })}
+        />
       </Section>
     </>
   );
