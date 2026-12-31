@@ -359,7 +359,11 @@ func (d *dockerAPI) describe(ctx context.Context, i *dockerInspect, scope docker
 		n.Actions = append(n.Actions, "stop", "restart")
 		if scope.shell && i.State.Status == "running" {
 			n.Actions = append(n.Actions, "shell")
-			n.Shell = &fleetgrpc.AppShell{DockerId: i.ID}
+			if d.libpod != nil && !scope.shared {
+				n.Shell = &fleetgrpc.AppShell{PodmanId: i.ID}
+			} else {
+				n.Shell = &fleetgrpc.AppShell{DockerId: i.ID}
+			}
 		}
 	}
 	l := i.Config.Labels

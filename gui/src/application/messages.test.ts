@@ -10,7 +10,7 @@ const web: Wire.AppNode = {
   reason: "", cause: "", actions: ["logs", "shell", "stop"], ports: [80, 8080], published: [8080],
   forwardable: [80], corrected: false, actionToken: "first",
   memory: "10485760", since: "1800000123456", restarts: 0, cpu: 0,
-  shell: { dockerId: "a".repeat(64), context: "", namespace: "", pod: "", container: "" },
+  shell: { dockerId: "a".repeat(64), podmanId: "", context: "", namespace: "", pod: "", container: "" },
 };
 const db: Wire.AppNode = { ...web, id: "db", name: "data", kind: "vector-db", runtime: "", product: "qdrant", shell: undefined };
 const site: Wire.AppGroup = { id: "site", name: "shop", kind: "compose", where: "compose.yaml", canForget: false };
@@ -75,7 +75,7 @@ describe("WatchApplication", () => {
     const shell = { context: "kind-dev", namespace: "default", pod: "web-56d9", container: "nginx" };
     const snap = new ApplicationFrames().receive(frame({
       snapshot: true, sources: { ...sources, clusters: [cluster, { ...remote, actionToken: "", canStart: true }] },
-      nodes: [{ ...web, corrected: true, replicas: { ready: 0, want: 0 }, shell: { ...shell, dockerId: "" } }],
+      nodes: [{ ...web, corrected: true, replicas: { ready: 0, want: 0 }, shell: { ...shell, dockerId: "", podmanId: "" } }],
     }))!;
     expect(snap.sources.clusters).toEqual([cluster, remote]);
     expect(snap.app.nodes[0]).toMatchObject({ shell, replicas: { ready: 0, want: 0 }, corrected: true, actionToken: "first", forwardable: [80] });
@@ -107,4 +107,11 @@ it("converts log timestamps, keeps cuts and masks secrets before display or copy
   expect(lines[0]).toMatchObject({ node: "web", time: 1800000123456, level: "warn", cut: 30, previous: true });
   expect(lines[0]!.text).not.toContain("123secret");
   expect(lines[1]).toMatchObject({ text: "ok", level: "info", cut: undefined, previous: undefined });
+});
+
+it("keeps a Podman shell distinct from a Docker or instance shell", () => {
+  const podmanId = "c".repeat(64);
+  const shell = { ...web.shell!, dockerId: "", podmanId };
+  const view = new ApplicationFrames().receive(frame({ snapshot: true, nodes: [{ ...web, shell }] }))!;
+  expect(view.app.nodes[0]?.shell).toEqual({ podmanId });
 });

@@ -302,6 +302,7 @@ export interface AppShell {
   namespace: string;
   pod: string;
   container: string;
+  podmanId: string;
 }
 
 export interface AppSources {

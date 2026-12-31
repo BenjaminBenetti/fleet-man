@@ -58,3 +58,14 @@ func TestPodmanTap(t *testing.T) {
 		}
 	}
 }
+
+func TestPodmanShell(t *testing.T) {
+	d := &dockerAPI{libpod: &dockerAPI{}}
+	i := dockerInspect{Path: "postgres"}
+	i.ID = strings.Repeat("f", 64)
+	i.State.Status = "running"
+	c := d.describe(t.Context(), &i, dockerScope{shell: true}, container{}, exitUnobserved)
+	if c.Node.Shell.GetPodmanId() != i.ID || c.Node.Shell.DockerId != "" {
+		t.Error("a private Podman target must not invoke docker", c.Node.Shell)
+	}
+}

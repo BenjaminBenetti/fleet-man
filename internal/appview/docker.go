@@ -160,7 +160,11 @@ func (d *dockerAPI) watch(ctx context.Context, cfg Config, scope *dockerScope, p
 		return nil
 	}
 	if !cfg.Host && cfg.Socket == "" {
-		_, err := exec.LookPath("docker")
+		cli := "docker"
+		if d.libpod != nil && !v.scope.shared {
+			cli = "podman"
+		}
+		_, err := exec.LookPath(cli)
 		v.scope.shell = err == nil
 	}
 	var info struct {

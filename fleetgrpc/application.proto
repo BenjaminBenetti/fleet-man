@@ -71,11 +71,12 @@ message AppReplicas {
 // A target for an interactive shell opened by the client in the instance.
 // A process with the shell action and no target uses a plain instance shell.
 message AppShell {
-  string docker_id = 1; // Docker container id, or use the Kubernetes fields below
+  string docker_id = 1;
   string context = 2;
   string namespace = 3;
   string pod = 4;
   string container = 5;
+  string podman_id = 6; // local Podman, independent of the Docker context
 }
 
 message AppEdge {

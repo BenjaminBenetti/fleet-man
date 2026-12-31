@@ -50,6 +50,7 @@ export interface AppNode {
 
 export type ShellTarget =
   | { dockerId: string }
+  | { podmanId: string }
   | { context: string; namespace: string; pod: string; container: string };
 
 export interface AppGroup {

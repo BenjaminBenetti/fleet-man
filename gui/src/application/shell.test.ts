@@ -9,3 +9,8 @@ it("keeps a Kubernetes target in its context, namespace and pod without shell in
   const target = { context: "two words; $PATH", namespace: "team", pod: "api-1", container: "api" };
   expect(shellCommand(target)).toEqual(["kubectl", "--context=two words; $PATH", "--namespace=team", "exec", "-it", "--container=api", "pod/api-1", "--", "sh"]);
 });
+
+it("uses the local Podman CLI for Podman container IDs", () => {
+  const podmanId = "b".repeat(64);
+  expect(shellCommand({ podmanId })).toEqual(["podman", "--remote=false", "exec", "-it", "--", podmanId, "sh"]);
+});
