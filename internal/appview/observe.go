@@ -60,6 +60,10 @@ func publisher[T any](ctx context.Context, ch chan<- T) func(T) {
 }
 
 func observe(parent context.Context, cfg Config, saved []byte, contexts []string, commands <-chan Command, send func(Event) error) error {
+	if !cfg.Host && cfg.Socket == "" {
+		cfg.podman = &podmanService{}
+		defer cfg.podman.close()
+	}
 	ctx, cancel := context.WithCancel(parent)
 	var wg sync.WaitGroup
 	defer func() { cancel(); wg.Wait() }()

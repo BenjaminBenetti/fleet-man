@@ -28,11 +28,11 @@ JSON
     test "$(id -u)" != 0
     umask 077
     mkdir -p "$XDG_RUNTIME_DIR"
-    if [ "$1" = podman ]; then
-      mkdir -p "$XDG_RUNTIME_DIR/podman"
-      nohup podman system service -t 0 "unix://$XDG_RUNTIME_DIR/podman/podman.sock" </dev/null >/tmp/engine.log 2>&1 &
-    else
+    if [ "$1" = docker ]; then
       nohup dockerd-entrypoint.sh dockerd --host="$DOCKER_HOST" </dev/null >/tmp/engine.log 2>&1 &
+    else
+      # Podman works without a service. No API socket or systemd here.
+      test ! -S "$XDG_RUNTIME_DIR/podman/podman.sock"
     fi
   ' sh "${engine}"
   deadline=$(( $(date +%s) + $(_scale_timeout 60) ))
@@ -52,5 +52,15 @@ JSON
   (cd "${REPO_ROOT}" && FLEET_TELEMETRY_TEST_INSTANCE="${inst}" FLEET_TELEMETRY_PROJECT="${project}" \
     FLEET_TELEMETRY_PHASE=rootless FLEET_TELEMETRY_ENGINE="${engine}" \
     go test -count=1 -timeout=4m -run '^TestApplicationTelemetryLifecycle$' -v ./integration/tests)
+  if [ "${engine}" = podman ]; then
+    # With collection off and the viewer gone the temporary API must
+    # leave with the helper. The user's containers must stay up.
+    deadline=$(( $(date +%s) + $(_scale_timeout 25) ))
+    until in_instance sh -ec 'set -- /tmp/fleet-app-podman-*; test ! -e "$1"'; do
+      [ "$(date +%s)" -lt "${deadline}" ] || fail "Podman service left behind"
+      sleep 1
+    done
+    in_instance podman ps --format '{{.Names}}' | grep -Fx "${project}-api"
+  fi
 done
 pass "rootless engine capture, handover and cleanup"

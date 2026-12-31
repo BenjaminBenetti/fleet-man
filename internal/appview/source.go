@@ -15,6 +15,7 @@ import (
 // to the instance's Compose siblings on the daemon host.
 type Config struct {
 	guard       *withdrawalGuard
+	podman      *podmanService
 	ContainerID string
 	Workspace   string
 	Host        bool

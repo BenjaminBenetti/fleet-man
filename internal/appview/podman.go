@@ -5,12 +5,80 @@ import (
 	"io"
 	"net/netip"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
+	"time"
 )
 
 var podmanVersion = regexp.MustCompile(`^[0-9]+\.[0-9]+(\.[0-9]+)?$`)
+
+// Podman normally has no daemon. Run its local API as the workspace
+// user on a private socket for the lifetime of the observation only.
+type podmanService struct {
+	socket string
+	cancel context.CancelFunc
+	done   chan struct{}
+	retry  time.Time
+}
+
+func (s *podmanService) close() {
+	if s.cancel != nil {
+		s.cancel()
+		<-s.done
+		_ = os.RemoveAll(filepath.Dir(s.socket))
+		s.cancel = nil
+	}
+}
+
+func (s *podmanService) open(ctx context.Context, cli string) string {
+	if s.cancel != nil {
+		select {
+		case <-s.done:
+			s.close()
+		default:
+			return s.socket
+		}
+	}
+	if time.Now().Before(s.retry) {
+		return ""
+	}
+	s.retry = time.Now().Add(time.Minute)
+	dir, err := os.MkdirTemp("/tmp", "fleet-app-podman-")
+	if err != nil {
+		return ""
+	}
+	s.socket = filepath.Join(dir, "api.sock")
+	// Leave the API up while the taps finish their cleanup.
+	child, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	cmd := exec.CommandContext(child, cli, "--remote=false", "system", "service", "--time=0", "unix://"+s.socket)
+	protectChild(cmd)
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	if cmd.Start() != nil {
+		cancel()
+		_ = os.RemoveAll(dir)
+		return ""
+	}
+	s.cancel, s.done = cancel, make(chan struct{})
+	go func() { _ = cmd.Wait(); close(s.done) }()
+	timeout := time.After(4 * time.Second)
+	for {
+		if info, err := os.Lstat(s.socket); err == nil && info.Mode()&os.ModeSocket != 0 {
+			return s.socket
+		}
+		select {
+		case <-s.done:
+		case <-ctx.Done():
+		case <-timeout:
+		case <-time.After(25 * time.Millisecond):
+			continue
+		}
+		s.close()
+		return ""
+	}
+}
 
 // Podman's Docker compatibility API requires an image, even for a
 // scratch container. Libpod can use a private directory as the rootfs.

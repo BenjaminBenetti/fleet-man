@@ -34,8 +34,15 @@ func watchDocker(ctx context.Context, config Config, publish func(engineUpdate))
 	}
 	for ctx.Err() == nil {
 		socket := config.Socket
+		var selected, service bool
 		if socket == "" {
-			socket = dockerSocket()
+			socket, selected = dockerEndpoint()
+			if socket == "" && !selected && !scope.shared && config.podman != nil {
+				if cli, err := exec.LookPath("podman"); err == nil {
+					service = true
+					socket = config.podman.open(ctx, cli)
+				}
+			}
 		}
 		if config.Host && scope.self == "" {
 			publish(engineUpdate{})
@@ -43,7 +50,7 @@ func watchDocker(ctx context.Context, config Config, publish func(engineUpdate))
 		}
 		err := os.ErrNotExist
 		if filepath.IsAbs(socket) {
-			if scope.self == "" && !config.Private {
+			if scope.self == "" && !config.Private && !service {
 				publish(engineUpdate{Engine: "none", Detail: errDockerScope.Error()})
 				return
 			}
@@ -73,10 +80,12 @@ func watchDocker(ctx context.Context, config Config, publish func(engineUpdate))
 				}
 			case errors.Is(err, errDockerScope):
 				update.Detail = errDockerScope.Error()
+			case service:
+				update.Detail = "Fleet could not start Podman's local API. Check that podman info works in this instance."
 			case socket != "":
 				update.Detail = "Docker is not responding."
-			case os.Getenv("DOCKER_HOST") != "" || os.Getenv("DOCKER_CONTEXT") != "":
-				update.Detail = "Fleet needs a local Docker socket."
+			case selected:
+				update.Detail = "Fleet needs a local Docker or Podman socket."
 			}
 			publish(update)
 		}
