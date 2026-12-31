@@ -325,6 +325,15 @@ try {
   await q.locator(".av-row").first().click();
   await q.locator(".av-detail.is-cover").waitFor();
   await q.keyboard.press("Escape");
+  await q.locator('[data-row="db"]').click();
+  await q.locator(".av-d-ports").getByRole("button", { name: "Forward", exact: true }).click();
+  const stop = q.locator("[data-tip='Stop forwarding port 5432']");
+  await stop.waitFor();
+  const copyBox = await q.locator(".av-d-ports button.mono").boundingBox();
+  const stopBox = await stop.boundingBox();
+  assert.ok(stopBox.x + stopBox.width <= 320 && stopBox.y <= copyBox.y && copyBox.y < stopBox.y + stopBox.height);
+  await stop.click();
+  await q.keyboard.press("Escape");
   await q.locator(".av-p-at").click();
   await q.locator(".av-p-choice").first().waitFor();
   await q.keyboard.press("Escape");

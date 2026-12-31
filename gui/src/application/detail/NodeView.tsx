@@ -87,15 +87,17 @@ function Ports({ n, open }: { n: AppNode; open: boolean }) {
         return (
           <span key={p}>
             <span className="mono">{p}</span>
-            {forward && here && <button type="button" className="link mono" data-tip="Copy the address in this instance" onClick={copy}>→ localhost:{here}</button>}
+            {forward && (
+              <span className="av-d-forward">
+                {here ? <button type="button" className="link mono" data-tip="Copy the address in this instance" onClick={copy}>→ localhost:{here}</button>
+                  : <Button size="sm" busy>Forwarding</Button>}
+                {actions.closeForward && <IconButton size="sm" icon={<X size={13} />} tip={`Stop forwarding port ${p}`} onClick={() => actions.closeForward!(n.id, p)} />}
+              </span>
+            )}
             {here && open && page && actions.openPort && actions.can?.(n.id, "openPort", p) && (
               <Button size="sm" variant="soft" icon={<Globe size={12} />} onClick={() => actions.openPort!(n.id, p)}>Open in browser</Button>
             )}
             {here && open && !page && !forward && <IconButton size="sm" tip={`Copy localhost:${p}`} icon={<Copy size={12} />} onClick={copy} />}
-            {forward && !here && <Button size="sm" busy>Forwarding</Button>}
-            {forward && actions.closeForward && (
-              <IconButton size="sm" icon={<X size={13} />} tip={`Stop forwarding port ${p}`} onClick={() => actions.closeForward!(n.id, p)} />
-            )}
             {!here && !forward && n.published && (open && actions.forwardPort && actions.can?.(n.id, "forwardPort", p)
               ? <Button size="sm" variant="soft" icon={<Link2 size={12} />} tip={`Forward to localhost in this instance${page ? " and open in browser" : ""}`} onClick={() => actions.forwardPort!(n.id, p)}>Forward</Button>
               : <span className="muted">internal</span>)}

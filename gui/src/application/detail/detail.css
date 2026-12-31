@@ -121,6 +121,9 @@
 .av-d-hint { font-size: 12px; }
 .av-d-ports { display: inline-flex; max-width: 100%; flex-direction: column; align-items: flex-end; gap: 4px; }
 .av-d-ports > span { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; max-width: 100%; align-items: center; gap: 7px; }
+.av-d-details .kv > div:has(.av-d-ports) dt { flex-basis: auto; }
+.av-d-forward { display: inline-flex; align-items: center; gap: 3px; max-width: 100%; }
+.av-d-forward .link { min-width: 0; overflow-wrap: anywhere; }
 .av-d-ports .btn { height: 23px; padding: 0 8px; gap: 5px; font-size: 11.5px; border-radius: 7px; }
 
 /* Compose dependencies. */
