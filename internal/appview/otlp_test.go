@@ -1,0 +1,158 @@
+package appview
+
+import (
+	"bytes"
+	"compress/gzip"
+	"encoding/hex"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+	"unicode/utf8"
+
+	"github.com/BenjaminBenetti/fleet-man/internal/appview/tap"
+	common "go.opentelemetry.io/proto/otlp/common/v1"
+	logs "go.opentelemetry.io/proto/otlp/logs/v1"
+	trace "go.opentelemetry.io/proto/otlp/trace/v1"
+	"google.golang.org/protobuf/proto"
+)
+
+func field(k, v string) *common.KeyValue {
+	return &common.KeyValue{Key: k, Value: &common.AnyValue{Value: &common.AnyValue_StringValue{StringValue: v}}}
+}
+
+func otlpSpan() *trace.Span {
+	return &trace.Span{TraceId: bytes.Repeat([]byte{0xab}, 16), SpanId: bytes.Repeat([]byte{0xcd}, 8), ParentSpanId: bytes.Repeat([]byte{1}, 8),
+		StartTimeUnixNano: 1234567890123456789, EndTimeUnixNano: 1234567890124956789,
+		Name: "GET /items", Kind: trace.Span_SPAN_KIND_CLIENT, Flags: 1,
+		Attributes: []*common.KeyValue{field("http.url", "http://db:8000/route?foo=SECRET"), field("http.status_code", "503"),
+			field("http.request.header.something", "SECRET"), field("db.statement", "select 'SECRET'"),
+			field("message", "Bearer SECRET"), field("apiKey", "SECRET"), field("note", "useful")},
+	}
+}
+
+func otlpData(t *testing.T, m proto.Message, zipped bool) []byte {
+	t.Helper()
+	b, err := proto.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !zipped {
+		return b
+	}
+	var out bytes.Buffer
+	w := gzip.NewWriter(&out)
+	if _, err := w.Write(b); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return out.Bytes()
+}
+
+func TestDecodeOTLP(t *testing.T) {
+	routes := NewRoutes([]Route{
+		{"store", "api", []string{"api", "10.0.1.2"}}, {"store", "database", []string{"db", "10.0.1.3"}},
+		{"other", "unrelated", []string{"db"}},
+	})
+	for _, zipped := range []bool{false, true} {
+		s := otlpSpan()
+		traces := &trace.TracesData{ResourceSpans: []*trace.ResourceSpans{{ScopeSpans: []*trace.ScopeSpans{{Spans: []*trace.Span{s}}}}}}
+		b := DecodeOTLP(&tap.Record{Node: "api", Body: otlpData(t, traces, zipped)}, routes, time.Now())
+		if b.Missed || b.Sampled || len(b.Spans) != 1 {
+			t.Fatalf("missing trace: %+v", b)
+		}
+		a := b.Spans[0]
+		sp := a.Span
+		if a.TraceID != hex.EncodeToString(s.TraceId) || a.Start != int64(s.StartTimeUnixNano) || sp.Id != hex.EncodeToString(s.SpanId) || sp.Parent != hex.EncodeToString(s.ParentSpanId) ||
+			sp.Duration != 1.5 || sp.Kind != "client" || sp.Error != "HTTP 503" || sp.Node != "api" || sp.Peer != "database" || sp.Attributes["note"] != "useful" {
+			t.Fatalf("bad span: %+v", a)
+		}
+		raw, _ := json.Marshal(b)
+		if bytes.Contains(raw, []byte("SECRET")) {
+			t.Errorf("unmasked span: %s", raw)
+		}
+		s.TraceState = "ot=th:8"
+		s.Kind = trace.Span_SPAN_KIND_SERVER
+		s.Attributes = []*common.KeyValue{field("network.peer.address", "10.0.1.3")}
+		b = DecodeOTLP(&tap.Record{Node: "api", Body: otlpData(t, traces, zipped)}, routes, time.Now())
+		if !b.Sampled || len(b.Spans) != 1 || b.Spans[0].Caller != "database" {
+			t.Fatalf("server: %+v", b)
+		}
+
+		kv := &common.AnyValue{Value: &common.AnyValue_KvlistValue{KvlistValue: &common.KeyValueList{Values: []*common.KeyValue{
+			field("accessToken", "SECRET"), field("key", "visible"),
+		}}}}
+		l := &logs.LogsData{ResourceLogs: []*logs.ResourceLogs{{ScopeLogs: []*logs.ScopeLogs{{LogRecords: []*logs.LogRecord{
+			{TimeUnixNano: s.StartTimeUnixNano, TraceId: s.TraceId, SeverityNumber: logs.SeverityNumber_SEVERITY_NUMBER_WARN, Body: kv},
+			{ObservedTimeUnixNano: s.EndTimeUnixNano, SeverityText: "ERROR", Body: field("", strings.Repeat("é", maxLogChars+2)).Value},
+		}}}}}}
+		b = DecodeOTLP(&tap.Record{Node: "api", Body: otlpData(t, l, zipped)}, routes, time.Now())
+		if b.Missed || len(b.Logs) != 2 {
+			t.Fatal("lost log")
+		}
+		first, last := b.Logs[0], b.Logs[1]
+		if first.TraceId != a.TraceID || first.Level != "warn" || first.Time != 1234567890123 || strings.Contains(first.Text, "SECRET") || !strings.Contains(first.Text, "visible") {
+			t.Errorf("log: %v", first)
+		}
+		if last.Level != "error" || last.Cut != 2 || !utf8.ValidString(last.Text) || last.Time != 1234567890124 {
+			t.Error("wrong severity, time or truncation")
+		}
+	}
+}
+
+func TestOTLPJSON(t *testing.T) {
+	const id = "0123456789abcdef0123456789abcdef"
+	const body = `{"resourceSpans":[{"scopeSpans":[{"spans":[{
+	"traceId":"0123456789abcdef0123456789ABCDEF","spanId":"aabbccdd11223344","name":"GET /x",
+	"kind":3,"startTimeUnixNano":"1000000000000000001","endTimeUnixNano":"1000000000000000002",
+	"attributes":[{"key":"server.address","value":{"stringValue":"redis"}},{"key":"token","value":{"stringValue":"SECRET"}}]
+	}]}]}]}`
+	const line = `{"resourceLogs":[{"scopeLogs":[{"logRecords":[{"traceId":"0123456789abcdef0123456789abcdef","severityNumber":17,"body":{"stringValue":"failed token=SECRET"}}]}]}]}`
+	routes := NewRoutes([]Route{{"private", "x", nil}, {"private", "y", []string{"redis"}}})
+	decode := func(payload string) Batch {
+		return DecodeOTLP(&tap.Record{Node: "x", Body: []byte(payload)}, routes, time.UnixMilli(123))
+	}
+	b := decode(body)
+	if b.Missed || len(b.Spans) != 1 || b.Spans[0].TraceID != id || b.Spans[0].Span.Peer != "y" || b.Spans[0].Span.Duration != 1e-6 || b.Spans[0].Span.Attributes["token"] != hidden {
+		t.Fatalf("json trace %+v", b)
+	}
+	b = decode(line)
+	if b.Missed || len(b.Logs) != 1 || b.Logs[0].TraceId != id || b.Logs[0].Time != 123 || b.Logs[0].Level != "error" || strings.Contains(b.Logs[0].Text, "SECRET") {
+		t.Fatalf("json log %+v", b)
+	}
+	for _, bad := range []string{strings.Replace(body, "aabbccdd", "invalid!", 1), "{", "\x1f\x8b", "\xff\xff"} {
+		if b := decode(bad); !b.Missed || len(b.Spans)+len(b.Logs) != 0 {
+			t.Fatalf("accepted invalid data: %+v", b)
+		}
+	}
+}
+
+func TestLogTraceID(t *testing.T) {
+	const id = "b1b1b1b1aabbccddccdd001123456789"
+	for _, line := range []string{"trace_id=" + id, `{"traceId":"` + strings.ToUpper(id) + `"}`, "traceparent: 00-" + id + "-aabbccdd00112233-01"} {
+		if logTraceID(line) != id {
+			t.Error("missed id in", line)
+		}
+	}
+	if logTraceID("token="+id) != "" || logTraceID("trace_id="+strings.Repeat("0", 32)) != "" {
+		t.Fatal("false trace id")
+	}
+}
+
+func TestRouteScope(t *testing.T) {
+	r := NewRoutes([]Route{{"left", "a", nil}, {"left", "b", []string{"db"}}, {"right", "c", []string{"db"}}, {"right", "a", nil}})
+	if r.peer("a", map[string]string{"server.address": "db"}) != "" {
+		t.Fatal("ambiguous host")
+	}
+	if got := r.peer("a", map[string]string{"url.full": "https://example.com/items?from=user"}); got != "external/example.com" {
+		t.Fatal(got)
+	}
+}
+
+func FuzzDecodeOTLP(f *testing.F) {
+	f.Add([]byte(`{"resourceLogs":[{"scopeLogs":[{"logRecords":[{}]}]}]}`))
+	f.Add([]byte{10, 2, 18, 0})
+	f.Fuzz(func(t *testing.T, data []byte) { DecodeOTLP(&tap.Record{Node: "source", Body: data}, nil, time.Now()) })
+}

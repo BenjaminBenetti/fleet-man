@@ -1,0 +1,191 @@
+package appview
+
+import (
+	"encoding/json"
+	"regexp"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	common "go.opentelemetry.io/proto/otlp/common/v1"
+	logs "go.opentelemetry.io/proto/otlp/logs/v1"
+	trace "go.opentelemetry.io/proto/otlp/trace/v1"
+)
+
+// SQL, raw headers, query parameters and commands can hold credentials
+// without any helpful key name. Never rely on free-text masking for them.
+func privateAttribute(key string) bool {
+	key = strings.ToLower(key)
+	if hasSecretHint(key) && secretName(key) {
+		return true
+	}
+	switch key {
+	case "authorization", "auth", "db.statement", "db.query.text", "db.connection_string", "db.redis.args",
+		"url.query", "url.fragment", "url.user", "url.password", "process.command", "process.command_line", "process.command_args",
+		"http.request.body", "http.response.body", "http.request.headers", "http.response.headers", "exception.stacktrace":
+		return true
+	}
+	for _, prefix := range []string{"db.query.parameter.", "http.request.header.", "http.response.header.",
+		"rpc.grpc.request.metadata.", "rpc.grpc.response.metadata.", "process.environment.", "env.", "otel.exporter."} {
+		if strings.HasPrefix(key, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+var sqlLiteral = regexp.MustCompile("(?i)\\b(select|insert|update|delete|alter|create|exec|call)\\b.*['`\"]")
+
+func telemetryText(s string) string {
+	if len(s) > 8192 {
+		s = s[:8192]
+	}
+	if strings.ContainsAny(s, "'`\"") && sqlLiteral.MatchString(s) {
+		return hidden
+	}
+	return display(s)
+}
+
+func attributes(attrs []*common.KeyValue) map[string]string {
+	if len(attrs) == 0 {
+		return nil
+	}
+	out := make(map[string]string, min(len(attrs), 48))
+	budget := 16 << 10
+	for _, a := range attrs {
+		if a == nil || a.Key == "" || len(a.Key) > 256 {
+			continue
+		}
+		key := telemetryText(a.Key)
+		value := attributeValue(a, 0)
+		budget -= len(key) + len(value)
+		if budget < 0 || len(out) >= 48 {
+			break
+		}
+		out[key] = value
+	}
+	return out
+}
+
+func attributeValue(a *common.KeyValue, depth int) string {
+	if privateAttribute(a.Key) {
+		return hidden
+	}
+	s := valueText(a.Value, depth)
+	switch a.Key {
+	case "http.url", "url.full", "http.target", "http.route", "url.original":
+		if i := strings.IndexAny(s, "?#"); i >= 0 {
+			s = s[:i]
+		}
+	}
+	return s
+}
+
+// Mask nested keys before formatting structured log bodies. Byte strings
+// are opaque, and never displayed as a recoverable base64 secret.
+func valueText(v *common.AnyValue, depth int) string {
+	if depth > 5 {
+		return "…"
+	}
+	switch x := v.GetValue().(type) {
+	case *common.AnyValue_StringValue:
+		return telemetryText(x.StringValue)
+	case *common.AnyValue_BoolValue:
+		return strconv.FormatBool(x.BoolValue)
+	case *common.AnyValue_IntValue:
+		return strconv.FormatInt(x.IntValue, 10)
+	case *common.AnyValue_DoubleValue:
+		return strconv.FormatFloat(x.DoubleValue, 'g', -1, 64)
+	case *common.AnyValue_BytesValue:
+		return hidden
+	case *common.AnyValue_KvlistValue:
+		m := make(map[string]string)
+		for _, kv := range x.KvlistValue.GetValues() {
+			if len(m) >= 32 {
+				break
+			}
+			if kv != nil {
+				m[telemetryText(kv.Key)] = attributeValue(kv, depth+1)
+			}
+		}
+		b, _ := json.Marshal(m)
+		return display(string(b))
+	case *common.AnyValue_ArrayValue:
+		var values []string
+		for _, value := range x.ArrayValue.GetValues() {
+			if len(values) >= 32 {
+				break
+			}
+			values = append(values, valueText(value, depth+1))
+		}
+		b, _ := json.Marshal(values)
+		return display(string(b))
+	}
+	return ""
+}
+
+func logBody(r *logs.LogRecord) (string, uint32) {
+	v, ok := r.Body.GetValue().(*common.AnyValue_StringValue)
+	if !ok {
+		if r.Body == nil {
+			return telemetryText(r.EventName), 0
+		}
+		return valueText(r.Body, 0), 0
+	}
+	text := v.StringValue
+	var cut int
+	if len(text) > maxLogChars*4 {
+		tail := text[maxLogChars*4:]
+		cut = utf8.RuneCountInString(tail)
+		text = text[:maxLogChars*4]
+	}
+	text = maskText(text)
+	if n := utf8.RuneCountInString(text); n > maxLogChars {
+		cut += n - maxLogChars
+		i := 0
+		for range maxLogChars {
+			_, width := utf8.DecodeRuneInString(text[i:])
+			i += width
+		}
+		text = text[:i]
+	}
+	return strings.Clone(text), uint32(cut)
+}
+
+func spanError(s *trace.Span, a map[string]string) string {
+	failed := s.Status.GetCode() == trace.Status_STATUS_CODE_ERROR
+	if failed && s.Status.Message != "" {
+		return telemetryText(s.Status.Message)
+	}
+	for _, key := range []string{"http.response.status_code", "http.status_code"} {
+		if code, _ := strconv.Atoi(a[key]); code >= 500 || code >= 400 && (failed || s.Kind == trace.Span_SPAN_KIND_CLIENT) {
+			return "HTTP " + strconv.Itoa(code)
+		}
+	}
+	if val := a["rpc.grpc.status_code"]; val != "" && val != "0" {
+		return "gRPC " + val
+	}
+	if !failed {
+		return ""
+	}
+	if a["error.type"] != "" {
+		return a["error.type"]
+	}
+	for _, e := range s.Events {
+		for _, kv := range e.GetAttributes() {
+			if kv.GetKey() == "exception.message" {
+				return attributeValue(kv, 0)
+			}
+		}
+	}
+	return "Error"
+}
+
+func sampledAttributes(a map[string]string) bool {
+	for _, k := range []string{"sampling.probability", "sampling.rate", "otel.sampling.probability"} {
+		if v, err := strconv.ParseFloat(a[k], 64); err == nil && v >= 0 && v < 1 {
+			return true
+		}
+	}
+	return false
+}

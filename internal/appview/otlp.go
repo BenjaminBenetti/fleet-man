@@ -1,0 +1,320 @@
+package appview
+
+import (
+	"bytes"
+	"compress/gzip"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"math"
+	"strings"
+	"time"
+
+	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
+	"github.com/BenjaminBenetti/fleet-man/internal/appview/tap"
+	logs "go.opentelemetry.io/proto/otlp/logs/v1"
+	trace "go.opentelemetry.io/proto/otlp/trace/v1"
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/encoding/protowire"
+	"google.golang.org/protobuf/proto"
+)
+
+// ObservedSpan keeps the original clock until all parts of a trace arrive.
+// A server span arriving first need not be the root of the trace.
+type ObservedSpan struct {
+	TraceID, Caller string
+	Start, End      int64 // Unix nanoseconds
+	Span            *fleetgrpc.AppSpan
+}
+
+// Batch is the only form retained by the daemon. No resource attributes,
+// request headers, raw exports or decoder errors go to disk or the GUI.
+type Batch struct {
+	Spans           []ObservedSpan
+	Logs            []*fleetgrpc.AppLogLine
+	Sampled, Missed bool
+}
+
+type decoder struct {
+	Batch
+	node   string
+	routes *Routes
+	now    time.Time
+}
+
+var errInvalidExport = errors.New("invalid telemetry")
+
+// DecodeOTLP runs in fleetd. Use the scoped transport identity, never a
+// service.name or container.id asserted by the sender.
+func DecodeOTLP(r *tap.Record, routes *Routes, now time.Time) Batch {
+	d := decoder{node: r.Node, routes: routes, now: now}
+	if r.Signal == "metrics" || r.Node == "" {
+		return Batch{}
+	}
+	b := r.Body
+	if bytes.HasPrefix(b, []byte{0x1f, 0x8b}) {
+		z, err := gzip.NewReader(bytes.NewReader(b))
+		if err != nil {
+			return Batch{Missed: true}
+		}
+		b, err = io.ReadAll(io.LimitReader(z, tap.MaxBody+1))
+		_ = z.Close()
+		if err != nil || len(b) > tap.MaxBody {
+			return Batch{Missed: true}
+		}
+	}
+	var err error
+	if bytes.HasPrefix(bytes.TrimSpace(b), []byte("{")) {
+		err = d.json(b)
+	} else {
+		err = d.binary(b, r.Signal)
+	}
+	d.Missed = d.Missed || r.Missed || err != nil
+	return d.Batch
+}
+
+// Each Export*ServiceRequest contains repeated resources (1), scopes (2)
+// and records (2). Walk the envelopes without allocating all the discarded
+// metadata or an entire decoded batch of potentially very large spans.
+func records(b []byte, depth int, fn func([]byte) error) error {
+	field := [3]protowire.Number{1, 2, 2}[depth]
+	for len(b) > 0 {
+		n, t, l := protowire.ConsumeField(b)
+		if l < 0 {
+			return errInvalidExport
+		}
+		if n == field && t == protowire.BytesType {
+			_, _, k := protowire.ConsumeTag(b)
+			body, m := protowire.ConsumeBytes(b[k:l])
+			if m < 0 {
+				return errInvalidExport
+			}
+			var err error
+			if depth == 2 {
+				err = fn(body)
+			} else {
+				err = records(body, depth+1, fn)
+			}
+			if err != nil {
+				return err
+			}
+		}
+		b = b[l:]
+	}
+	return nil
+}
+
+// Header compression state is unavailable on a connection joined midway.
+// Distinguish a trace's two fixed-size IDs from log timestamps/severity and
+// metric data, independent of the order in which fields were marshalled.
+func signalOf(b []byte) string {
+	var hasName, traceID, spanID, start, body bool
+	for len(b) > 0 {
+		n, t, l := protowire.ConsumeTag(b)
+		if l < 0 {
+			return ""
+		}
+		b = b[l:]
+		if (n == 1 || n == 11) && t == protowire.Fixed64Type || n == 2 && t == protowire.VarintType {
+			return "logs"
+		}
+		if n == 7 && t == protowire.Fixed64Type {
+			start = true
+		}
+		if t == protowire.BytesType {
+			v, k := protowire.ConsumeBytes(b)
+			if k < 0 {
+				return ""
+			}
+			switch n {
+			case 1:
+				hasName = true
+				traceID = len(v) == 16
+			case 2:
+				spanID = len(v) == 8
+			case 5:
+				body = true
+			}
+		}
+		l = protowire.ConsumeFieldValue(n, t, b)
+		if l < 0 {
+			return ""
+		}
+		b = b[l:]
+	}
+	if traceID && spanID && start {
+		return "traces"
+	}
+	if !hasName && body {
+		return "logs"
+	}
+	return ""
+}
+
+func (d *decoder) binary(b []byte, signal string) error {
+	options := proto.UnmarshalOptions{DiscardUnknown: true, RecursionLimit: 32}
+	return records(b, 0, func(item []byte) error {
+		if len(item) > tap.MaxBody || len(d.Logs)+len(d.Spans) >= 65536 {
+			return errInvalidExport
+		}
+		if signal == "" {
+			signal = signalOf(item)
+		}
+		switch signal {
+		case "traces":
+			var span trace.Span
+			if options.Unmarshal(item, &span) != nil {
+				return errInvalidExport
+			}
+			d.span(&span)
+		case "logs":
+			var record logs.LogRecord
+			if options.Unmarshal(item, &record) != nil {
+				return errInvalidExport
+			}
+			d.log(&record)
+		}
+		return nil
+	})
+}
+
+// OTLP/JSON ids are hex, whereas protojson interprets bytes as base64.
+// Convert only the record's actual ID fields, never strings in attributes.
+func jsonRecord(data []byte, message proto.Message) error {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(data, &fields) != nil || fields == nil {
+		return errInvalidExport
+	}
+	delete(fields, "links") // trace links aren't part of the displayed span
+	for _, k := range []string{"traceId", "spanId", "parentSpanId", "trace_id", "span_id", "parent_span_id"} {
+		if raw, ok := fields[k]; ok {
+			var s string
+			if json.Unmarshal(raw, &s) != nil {
+				return errInvalidExport
+			}
+			id, err := hex.DecodeString(s)
+			if err != nil {
+				return errInvalidExport
+			}
+			fields[k], _ = json.Marshal(id)
+		}
+	}
+	data, _ = json.Marshal(fields)
+	return (protojson.UnmarshalOptions{DiscardUnknown: true, RecursionLimit: 32}).Unmarshal(data, message)
+}
+
+func (d *decoder) json(b []byte) error {
+	var envelope struct {
+		ResourceSpans []struct {
+			ScopeSpans []struct{ Spans []json.RawMessage }
+		}
+		ResourceLogs []struct {
+			ScopeLogs []struct{ LogRecords []json.RawMessage }
+		}
+	}
+	if json.Unmarshal(b, &envelope) != nil {
+		return errInvalidExport
+	}
+	for _, resource := range envelope.ResourceSpans {
+		for _, scope := range resource.ScopeSpans {
+			for _, raw := range scope.Spans {
+				if len(d.Spans) >= 65536 {
+					return errInvalidExport
+				}
+				var span trace.Span
+				if jsonRecord(raw, &span) != nil {
+					return errInvalidExport
+				}
+				d.span(&span)
+			}
+		}
+	}
+	for _, resource := range envelope.ResourceLogs {
+		for _, scope := range resource.ScopeLogs {
+			for _, raw := range scope.LogRecords {
+				if len(d.Logs) >= 65536 {
+					return errInvalidExport
+				}
+				var record logs.LogRecord
+				if jsonRecord(raw, &record) != nil {
+					return errInvalidExport
+				}
+				d.log(&record)
+			}
+		}
+	}
+	return nil
+}
+
+func otlpID(raw []byte, size int) string {
+	if len(raw) == size && len(bytes.Trim(raw, "\x00")) != 0 {
+		return hex.EncodeToString(raw)
+	}
+	return ""
+}
+
+func (d *decoder) span(s *trace.Span) {
+	id, traceID := otlpID(s.SpanId, 8), otlpID(s.TraceId, 16)
+	if id == "" || traceID == "" || s.StartTimeUnixNano == 0 || s.EndTimeUnixNano < s.StartTimeUnixNano || s.EndTimeUnixNano > math.MaxInt64 {
+		d.Missed = true
+		return
+	}
+	kind := "internal"
+	switch s.Kind {
+	case trace.Span_SPAN_KIND_SERVER:
+		kind = "server"
+	case trace.Span_SPAN_KIND_CLIENT:
+		kind = "client"
+	case trace.Span_SPAN_KIND_PRODUCER:
+		kind = "producer"
+	case trace.Span_SPAN_KIND_CONSUMER:
+		kind = "consumer"
+	}
+	span := &fleetgrpc.AppSpan{
+		Id: id, Parent: otlpID(s.ParentSpanId, 8), Node: d.node, Name: telemetryText(s.Name),
+		Kind: kind, Duration: float64(s.EndTimeUnixNano-s.StartTimeUnixNano) / 1e6,
+		Attributes: attributes(s.Attributes),
+	}
+	span.Error = spanError(s, span.Attributes)
+	// The sampled trace flag alone is also set by an always-on SDK.
+	d.Sampled = d.Sampled || strings.Contains(s.TraceState, "ot=th:") || sampledAttributes(span.Attributes)
+	item := ObservedSpan{TraceID: traceID, Start: int64(s.StartTimeUnixNano), End: int64(s.EndTimeUnixNano), Span: span}
+	switch kind {
+	case "client", "producer":
+		span.Peer = d.routes.peer(d.node, span.Attributes)
+	case "server", "consumer":
+		item.Caller = d.routes.caller(d.node, span.Attributes)
+	}
+	d.Spans = append(d.Spans, item)
+}
+
+func (d *decoder) log(r *logs.LogRecord) {
+	stamp := r.TimeUnixNano
+	if stamp == 0 {
+		stamp = r.ObservedTimeUnixNano
+	}
+	ms := d.now.UnixMilli()
+	if stamp > 0 && stamp <= math.MaxInt64 {
+		ms = int64(stamp / 1e6)
+	}
+	level := "debug"
+	switch {
+	case r.SeverityNumber >= 17:
+		level = "error"
+	case r.SeverityNumber >= 13:
+		level = "warn"
+	case r.SeverityNumber >= 9:
+		level = "info"
+	case r.SeverityNumber == 0:
+		level = logLevel(r.SeverityText, false)
+	}
+	text, cut := logBody(r)
+	id := otlpID(r.TraceId, 16)
+	if id == "" {
+		id = logTraceID(text)
+	}
+	d.Logs = append(d.Logs, &fleetgrpc.AppLogLine{
+		Time: ms, Node: d.node, Level: level, Text: text, Cut: cut, TraceId: id,
+	})
+}

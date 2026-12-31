@@ -139,15 +139,23 @@ func (b *logBuffer) flush(stderr bool, emit func(*fleetgrpc.AppLogLine)) {
 		text = text[:i]
 	}
 	if !inside || text != "" {
-		emit(&fleetgrpc.AppLogLine{Time: at.UnixMilli(), Level: logLevel(text, stderr), Text: text, Cut: uint32(min(b.cut, 1<<32-1))})
+		emit(&fleetgrpc.AppLogLine{Time: at.UnixMilli(), Level: logLevel(text, stderr), Text: text, Cut: uint32(min(b.cut, 1<<32-1)), TraceId: logTraceID(text)})
 	}
 	*b = logBuffer{buf: b.buf[:0], inKey: b.inKey}
 }
 
 var (
-	logField = regexp.MustCompile(`(?i)\b(?:level|severity|lvl)["']?\s*[:=]\s*["']?(\w+)`)
-	logWord  = regexp.MustCompile(`(?i)\b(debug|trace|info|warn(?:ing)?|err(?:or)?|fatal|panic|critical|failed)\b`)
+	traceField = regexp.MustCompile(`(?i)\b(?:trace[._-]?id|traceparent)["']?\s*[:=]\s*["']?(?:[a-f0-9]{2}-)?([a-f0-9]{32})\b`)
+	logField   = regexp.MustCompile(`(?i)\b(?:level|severity|lvl)["']?\s*[:=]\s*["']?(\w+)`)
+	logWord    = regexp.MustCompile(`(?i)\b(debug|trace|info|warn(?:ing)?|err(?:or)?|fatal|panic|critical|failed)\b`)
 )
+
+func logTraceID(text string) string {
+	if m := traceField.FindStringSubmatch(text); m != nil && strings.Trim(m[1], "0") != "" {
+		return strings.ToLower(m[1])
+	}
+	return ""
+}
 
 func logLevel(text string, stderr bool) string {
 	// An explicit level wins over any words in the message or the pipe
