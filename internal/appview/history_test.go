@@ -1,0 +1,288 @@
+package appview
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
+	"google.golang.org/protobuf/proto"
+)
+
+const shop = `
+x-svc: &defaults
+  image: example/api
+  environment: { PASSWORD: never-display }
+services:
+  app:
+    <<: *defaults
+    command: ["/app", "--secret", "also-private"]
+    depends_on:
+      db: {condition: service_healthy}
+      migrate: {condition: service_completed_successfully}
+    deploy: {replicas: 2}
+  db:
+    image: postgres:16
+    ports: ["127.0.0.1:15432:5432", {target: 3000, published: 3001}]
+    expose: [8888/tcp]
+  migrate:
+    image: alpine
+    depends_on: [db]
+  admin:
+    profiles: [tools]
+    image: adminer
+`
+
+func writeCompose(t *testing.T, dir, contents string) string {
+	t.Helper()
+	path := filepath.Join(dir, "compose.yaml")
+	if err := os.WriteFile(path, []byte(contents), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func serviceContainer(file, name string, at time.Time) container {
+	return container{
+		Project: "shop", Service: name, Files: []string{file}, Dir: filepath.Dir(file),
+		ID: "id-" + name, Number: "1", Started: at,
+		Node: &fleetgrpc.AppNode{Name: "temporary_" + name, Kind: "service", Status: "running"},
+	}
+}
+
+func named(t *testing.T, view part, name string) *fleetgrpc.AppNode {
+	t.Helper()
+	for _, n := range view.Nodes {
+		if n.Name == name {
+			return n
+		}
+	}
+	t.Fatalf("missing %q from %v", name, view.Nodes)
+	return nil
+}
+
+func TestComposeLife(t *testing.T) {
+	dir, now := t.TempDir(), time.Now()
+	cfg := Config{Workspace: dir}
+	file := writeCompose(t, dir, shop)
+	e := engineUpdate{ID: "docker", Engine: "own"}
+	var h History
+	if got := h.dockerPart(cfg, e, true, now); len(got.Nodes) != 0 {
+		t.Fatal("files alone do not imply a project has run")
+	}
+	files := findCompose(t.Context(), dir, true)
+	if len(files) != 1 || files[0].Path != "compose.yaml" || !files[0].CanStart || !slices.Equal(files[0].Services, []string{"admin", "app", "db", "migrate"}) {
+		t.Fatal(files)
+	}
+	api, migration := serviceContainer(file, "app", now), serviceContainer(file, "migrate", now)
+	api.Node.Status, api.Node.ExitCode = "failing", proto.Int32(3)
+	api.Node.Product, api.Node.Kind = "nginx", "web"
+	migration.Node.Status, migration.Node.ExitCode = "stopped", proto.Int32(0)
+	e.Containers = []container{api, migration}
+	got := h.dockerPart(cfg, e, true, now)
+	if len(got.Nodes) != 4 || len(got.Edges) != 3 || len(got.Groups) != 1 || got.Groups[0].CanForget {
+		t.Fatalf("project: %+v", got)
+	}
+	for _, edge := range got.Edges {
+		if edge.Source != "declared" {
+			t.Fatal(edge)
+		}
+	}
+	if n := named(t, got, "migrate"); n.Status != "completed" || n.Kind != "job" {
+		t.Fatal(n)
+	}
+	if n := named(t, got, "admin"); n.Status != "absent" || !strings.Contains(n.Reason, "tools") {
+		t.Fatal(n)
+	}
+	if n := named(t, got, "db"); n.Product != "postgresql" || !slices.Equal(n.Ports, []uint32{3000, 5432, 8888}) || len(n.Published) > 0 {
+		t.Fatal(n)
+	}
+	id := named(t, got, "app").Id
+	if n := named(t, got, "app"); n.Status != "failing" || n.GetExitCode() != 3 || n.Replicas.GetWant() != 2 {
+		t.Fatal(n)
+	}
+
+	// The daemon can come back with nothing but the on-disk history.
+	data, err := json.Marshal(h)
+	if err != nil || strings.Contains(string(data), "private") || strings.Contains(string(data), "never-display") {
+		t.Fatal("history must only contain the selected fields")
+	}
+	h = History{}
+	if err := json.Unmarshal(data, &h); err != nil {
+		t.Fatal(err)
+	}
+	e.Containers = nil
+	got = h.dockerPart(cfg, e, true, now.Add(time.Minute))
+	if n := named(t, got, "app"); n.Id != id || n.Status != "stopped" || n.Product != "nginx" || !slices.Equal(n.Actions, []string{"start"}) || !got.Groups[0].CanForget {
+		t.Fatal(n)
+	}
+	if n := named(t, got, "db"); n.Status != "absent" {
+		t.Fatal(n)
+	}
+	writeCompose(t, dir, "services: [unfinished")
+	if n := named(t, h.dockerPart(cfg, e, true, now), "app"); n.Status != "stopped" {
+		t.Fatal(n)
+	}
+	writeCompose(t, dir, "services: {app: {}, replacement: {image: redis}}")
+	got = h.dockerPart(cfg, e, true, now)
+	if len(got.Nodes) != 2 || len(got.Edges) != 0 || named(t, got, "replacement").Status != "absent" {
+		t.Fatal(got.Nodes)
+	}
+	api.ID, api.Node.Status = "recreated", "running"
+	e.Containers = []container{api}
+	got = h.dockerPart(cfg, e, true, now)
+	if n := named(t, got, "app"); n.Id != id || n.Status != "running" {
+		t.Fatal(n)
+	}
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.dockerPart(cfg, e, true, now); len(got.Nodes) != 1 || len(h.Projects) != 0 {
+		t.Fatal("a live container must survive loss of its file", got.Nodes)
+	}
+	e.Containers = nil
+	if got := h.dockerPart(cfg, e, true, now); len(got.Nodes) != 0 {
+		t.Fatal(got.Nodes)
+	}
+}
+
+func TestOnlyRememberRegularComposeServices(t *testing.T) {
+	now := time.Now()
+	c := serviceContainer(writeCompose(t, t.TempDir(), shop), "app", now)
+	for name, set := range map[string]func(*container){
+		"run":         func(c *container) { c.OneOff = true },
+		"auto-remove": func(c *container) { c.AutoRemove = true },
+		"no project":  func(c *container) { c.Project = "" },
+		"no service":  func(c *container) { c.Service = "" },
+		"stdin":       func(c *container) { c.Files = []string{"-"} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			clone := c
+			set(&clone)
+			var h History
+			e := engineUpdate{Engine: "own", ID: "id", Containers: []container{clone}}
+			if got := h.dockerPart(Config{}, e, false, now); len(got.Nodes) != 1 {
+				t.Fatal(got.Nodes)
+			}
+			e.Containers = nil
+			if got := h.dockerPart(Config{}, e, false, now); len(got.Nodes)+len(h.Projects) != 0 {
+				t.Fatal("one-off remembered", got.Nodes)
+			}
+		})
+	}
+}
+
+func TestRememberLatestProjectPerFileSet(t *testing.T) {
+	now := time.Now()
+	file := writeCompose(t, t.TempDir(), shop)
+	var h History
+	a, b := serviceContainer(file, "app", now), serviceContainer(file, "db", now.Add(time.Second))
+	b.Project = "other"
+	e := engineUpdate{ID: "id", Engine: "own", Containers: []container{b, a}}
+	if got := h.dockerPart(Config{}, e, false, now); len(got.Groups) != 2 || len(h.Projects) != 1 || h.Projects[0].Name != "other" {
+		t.Fatal(got.Groups)
+	}
+	e.Containers = nil
+	if got := h.dockerPart(Config{}, e, false, now); len(got.Groups) != 1 || got.Groups[0].Name != "other" {
+		t.Fatal(got.Groups)
+	}
+	if !h.forget("compose/other") || h.forget("compose/other") || len(h.Projects) != 0 {
+		t.Fatal("forget did not remove the project")
+	}
+	e.Containers = []container{a}
+	h.dockerPart(Config{}, e, false, now)
+	e.Containers = nil
+	if got := h.dockerPart(Config{}, e, false, now.Add(projectLife+time.Second)); len(got.Nodes) != 0 || len(h.Projects) != 0 {
+		t.Fatal("old project retained")
+	}
+	e.Containers = []container{a}
+	h.dockerPart(Config{}, e, false, now)
+	e.ID, e.Containers = "new", nil
+	if got := h.dockerPart(Config{}, e, false, now); len(got.Nodes) != 0 {
+		t.Fatal("project followed engine switch")
+	}
+}
+
+func TestComposeProjectCap(t *testing.T) {
+	var h History
+	now := time.Now()
+	e := engineUpdate{Engine: "own", ID: "id"}
+	for i := 0; i < 12; i++ {
+		c := serviceContainer(writeCompose(t, t.TempDir(), "services: {app: {}}"), "app", now.Add(time.Duration(i)*time.Second))
+		c.Project = fmt.Sprint("shop", i)
+		e.Containers = append(e.Containers, c)
+	}
+	if got := h.dockerPart(Config{}, e, false, now); len(got.Nodes) != 12 || len(h.Projects) != 10 {
+		t.Fatal("the cap applies only to memory")
+	}
+	e.Containers = nil
+	if got := h.dockerPart(Config{}, e, false, now); len(got.Nodes) != 10 || h.Projects[9].Name != "shop2" {
+		t.Fatal(got.Groups)
+	}
+}
+
+func TestHostSiblingsConfineComposeFiles(t *testing.T) {
+	now := time.Now()
+	dir := t.TempDir()
+	file := writeCompose(t, dir, shop)
+	cfg := Config{Workspace: dir, Host: true}
+	c := serviceContainer(file, "db", now)
+	c.Files = append(c.Files, filepath.Join(dir, "missing-override.yaml"))
+	e := engineUpdate{ID: "id", Engine: "shared", SelfProject: "shop", SelfService: "app", Containers: []container{c}}
+	var h History
+	got := h.dockerPart(cfg, e, false, now)
+	if len(got.Nodes) != 3 || len(h.Projects) != 1 {
+		t.Fatal(got.Nodes)
+	}
+	for _, n := range got.Nodes {
+		if n.Name == "app" || len(n.Actions) != 0 {
+			t.Fatal(n)
+		}
+	}
+	other := writeCompose(t, t.TempDir(), "services: {hidden: {}}")
+	link := filepath.Join(dir, "linked.yaml")
+	if err := os.Symlink(other, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{other, link, "../compose.yaml"} {
+		e.Containers[0].Files = []string{path}
+		got = h.dockerPart(cfg, e, false, now)
+		if len(got.Nodes) != 1 || len(h.Projects) != 0 {
+			t.Fatalf("followed %q", path)
+		}
+	}
+}
+
+func TestReplicaRecreateAndActions(t *testing.T) {
+	var calls atomic.Int32
+	now := time.Now()
+	a := serviceContainer("", "job", now)
+	a.Node.Actions = []string{"stop", "logs"}
+	a.Node.Cpu, a.Node.Memory = proto.Float64(10), proto.Uint64(100)
+	a.Target.Action = func(context.Context, string) error { calls.Add(1); return nil }
+	a.Target.Logs = func(ctx context.Context, tail uint32, follow bool, emit func(*fleetgrpc.AppLogLine)) error {
+		emit(&fleetgrpc.AppLogLine{Text: "ok"})
+		return nil
+	}
+	before, b := a, a
+	b.Number, b.ID = "2", "second"
+	before.ID = "old"
+	n, target := replicas([]container{a, b, before}, 2)
+	if n.Replicas.GetReady() != 2 || n.GetCpu() != 20 || n.GetMemory() != 200 || strings.Contains(target.Key, "old") {
+		t.Fatal(n, target.Key)
+	}
+	if err := target.Action(t.Context(), "stop"); err != nil || calls.Load() != 2 {
+		t.Fatal(err)
+	}
+	var lines atomic.Int32
+	if err := target.Logs(t.Context(), 100, false, func(*fleetgrpc.AppLogLine) { lines.Add(1) }); err != nil || lines.Load() != 2 {
+		t.Fatal(err)
+	}
+}
