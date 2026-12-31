@@ -44,7 +44,22 @@ export function chipGrid(routes: ReadonlyMap<string, Route>, view: View, shared 
   return { shared, over };
 }
 
-export function placeChips(wishes: readonly Wish[], routes: ReadonlyMap<string, Route>, view: View, zoom: number, taken: readonly Box[], grid = chipGrid(routes, view)): Chip[] {
+type Obstacle = Box & { block?: boolean };
+
+/** If a reader asks for a number and nowhere is clear, prefer the edge of a
+ * block to the text of a label. Ordinary chips can simply be left out. */
+function covered(b: Box, obstacles: readonly Obstacle[]): number {
+  let area = 0;
+  for (const o of obstacles) {
+    const w = Math.min(b.x + b.width, o.x + o.width) - Math.max(b.x, o.x);
+    if (w <= 0) continue;
+    const h = Math.min(b.y + b.height, o.y + o.height) - Math.max(b.y, o.y);
+    if (h > 0) area += w * h * (o.block ? 1 : 8);
+  }
+  return area / (b.width * b.height);
+}
+
+export function placeChips(wishes: readonly Wish[], routes: ReadonlyMap<string, Route>, view: View, zoom: number, taken: readonly Obstacle[], grid = chipGrid(routes, view)): Chip[] {
   const out: Chip[] = [], boxes = [...taken];
   for (const w of [...wishes].sort((a, b) => b.weight - a.weight || (a.id < b.id ? -1 : 1))) {
     const r = routes.get(w.id);
@@ -63,17 +78,32 @@ export function placeChips(wishes: readonly Wish[], routes: ReadonlyMap<string, 
     tries.sort((a, b) => a.cost - b.cost);
     const box = (p: P): Box => ({ x: p.x - width / 2, y: p.y - height / 2, width, height });
     // On another line it would seem to speak of that one.
-    let free = w.must ? tries[0] : undefined, least = Infinity;
+    let free: P | undefined, least = Infinity;
     for (const t of tries) {
       if (t.cost >= least) break;
       const b = box(t.at);
       if (boxes.some((o) => meet(o, b, 2 / zoom))) continue;
       const cost = t.cost + grid.over(b, r.id) * 0.7;
-      if (cost < least) [free, least] = [t, cost];
+      if (cost < least) [free, least] = [t.at, cost];
+    }
+    if (!free && w.must) {
+      // A short line can sit between two labels. Slide the chip across it,
+      // keeping the line inside the chip even at the furthest position.
+      for (const [i, c] of r.cells.entries()) {
+        if (n >= 4 && (i < 1 || i > n - 3)) continue;
+        const p = view.at(c.x, c.y);
+        for (let dx = -3; dx <= 3; dx++) for (const dy of [0, -1, 1]) {
+          const at = { x: p.x + dx * (width / 2 - 5 / zoom) / 3, y: p.y + dy * height / 2 };
+          const b = box(at);
+          const cost = Math.abs(i / n - 0.5) + Math.abs(dx) * 0.1 + Math.abs(dy) * 0.1
+            + covered(b, boxes) * 100 + grid.over(b, w.id) * 0.7;
+          if (cost < least) [free, least] = [at, cost];
+        }
+      }
     }
     if (!free) continue;
-    boxes.push(box(free.at));
-    out.push({ id: w.id, text: w.text, x: free.at.x, y: free.at.y, must: w.must });
+    boxes.push(box(free));
+    out.push({ id: w.id, text: w.text, x: free.x, y: free.y, must: w.must });
   }
   return out;
 }

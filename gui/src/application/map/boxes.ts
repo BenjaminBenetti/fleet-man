@@ -27,6 +27,9 @@ export function noteAt(i: Item, zoom: number): string | undefined {
 export const roomFor = (world: World, view: View, zoom: number): number => (world.beside ? view.at(STRIP.w - STRIP.x - 0.8, 0).x : labelWidth(view, zoom, zoom < FAR.notes, world.col));
 export const ASIDE = 46, ASIDE_UP = 8;
 
+export const hasFlag = (item: Item, failed: boolean) => failed || (item.form !== "group" && !!(item.trouble || item.state === "stopped"));
+export const flagCorner = (item: Item, view: View) => view.at(HALF * 0.8, -HALF * 0.8, solidOf(item, view.pitch).height);
+
 export function labelBox({ item, x, y }: Placed, world: World, view: View, zoom: number): Box {
   const t = type(zoom), p = view.at(x, y), note = noteAt(item, zoom), wide = roomFor(world, view, zoom);
   const width = Math.min(wide, Math.max(words(item.name, t.name) + (item.form === "external" || item.state === "running" ? 0 : t.mark + 4 / zoom), note ? words(note, t.note) : 0) + 6 / zoom);

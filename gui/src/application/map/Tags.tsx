@@ -3,15 +3,14 @@
 import { ChevronDown } from "lucide-react";
 import { memo, useMemo, type MouseEvent } from "react";
 import type { AppGroup } from "../model";
-import { ASIDE, ASIDE_UP, labelTop, noteAt, titleBox } from "./boxes";
+import { ASIDE, ASIDE_UP, flagCorner, hasFlag, labelTop, noteAt, titleBox } from "./boxes";
 import { zoomOf } from "./camera";
 import type { Chip } from "./chips";
-import { HALF, type View } from "./geometry";
+import type { View } from "./geometry";
 import type { Lit } from "./Ground";
 import type { World } from "./world";
 import { GroupIcon, Mark } from "../shared/marks";
 import type { Item, Line, Scene } from "./prepare";
-import { solidOf } from "./shapes";
 import { breakdown, count, isFailing, ms, noteOf, rate, share } from "../shared/words";
 import { cpuOf, cx, memoryOf } from "../shared/kit";
 
@@ -23,9 +22,9 @@ export const Labels = memo(function Labels({ world, view, step, few, selected, c
 }) {
   const below = labelTop(view), zoom = zoomOf(step);
   return world.nodes.map(({ item, x, y }) => {
-    const p = view.at(x, y), corner = view.at(HALF * 0.8, -HALF * 0.8, solidOf(item, view.pitch).height), outside = item.form === "external", fell = lit?.way?.item === item.id, note = noteAt(item, zoom), all = item.members ? note : item.node && whole(item);
+    const p = view.at(x, y), corner = flagCorner(item, view), outside = item.form === "external", fell = lit?.way?.item === item.id, note = noteAt(item, zoom), all = item.members ? note : item.node && whole(item);
     // What works has no mark: on a map one looks for what does not.
-    const sign = !outside && item.state !== "running", flag = fell || (item.form !== "group" && (item.trouble || item.state === "stopped"));
+    const sign = !outside && item.state !== "running", flag = hasFlag(item, fell);
     return (
       <div key={item.id} data-label={item.id} style={move(p.x, p.y)}
         className={cx("av-tag", `is-${item.trouble === "called" || item.trouble === "ended" ? "off-bad" : item.state}`, item.trouble && "is-bad", outside && "is-outside", world.beside && "is-beside", selected === item.id && "is-selected", (lit?.items.has(item.id) || near?.has(item.id)) && "is-near", near?.has(item.id) && "is-pointed", lit && !lit.soft && !lit.items.has(item.id) && "is-faded")}>

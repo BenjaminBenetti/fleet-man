@@ -16,6 +16,27 @@ import { bodyBox, extent, labelBox, titleBox } from "./boxes";
 import { chipBox, chipGrid, placeChips } from "./chips";
 
 const home = viewOf(HOME);
+test("a required rate and p95 can slide along a short line to clear both labels", () => {
+  const cells = [-1, 0, 1, 2].map((i) => ({ x: i * STEP, y: 0 }));
+  const route: Route = { id: "line", from: "api", to: "orders", cells, points: cells, rev: 1, bad: 0 };
+  const note = { id: route.id, text: "1.4/s · 11% fail · p95 1.23 s", weight: 100, must: true };
+  const { width, height } = chipBox(note.text, 1);
+  const left = { x: -width, y: -30, width: width * 0.25, height: 60 };
+  const right = { x: width * 0.37, y: -30, width: 120, height: 60 };
+  const [p] = placeChips([note], new Map([[route.id, route]]), home, 1, [left, right]);
+  const box = { x: p!.x - width / 2, y: p!.y - height / 2, width, height };
+  expect(meet(left, box) || meet(right, box)).toBe(false);
+  expect(Math.abs(p!.x)).toBeLessThan(width / 2);
+  expect(Math.abs(p!.y)).toBeLessThanOrEqual(height / 2);
+
+  // No clear space at all. Keep the words clear at the expense of a
+  // corner of the block, and drop optional labels as usual.
+  const tight = [{ ...left, width, block: true }, { ...right, x: 10 }];
+  const short = new Map([[route.id, { ...route, cells: cells.slice(0, 3) }]]);
+  expect(placeChips([{ ...note, must: false }], short, home, 1, tight)).toEqual([]);
+  expect(placeChips([note], short, home, 1, tight)[0]!.x + width / 2).toBeLessThanOrEqual(10);
+});
+
 test("a route buried between two other paths gets the first click on their shared stretch", () => {
   const { lines, routes } = routed(SHOP);
   const cells = [[0, 1, 2, 3], [0, 1, 4], [2, 3, 5]];

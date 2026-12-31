@@ -5,7 +5,7 @@ import { useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, us
 import { cx } from "../shared/kit";
 import { isFailing, rate, share } from "../shared/words";
 import { Blocks } from "./Blocks";
-import { bodyBox, extent, fitWorld, labelBox, reach, roomFor, titleBox, TOOLS } from "./boxes";
+import { bodyBox, extent, fitWorld, flagCorner, hasFlag, labelBox, reach, roomFor, titleBox, TOOLS } from "./boxes";
 import { farness, FLAT, HOME, isFlat, limited, revealed, type, viewOf, ZOOM, zoomOf, zoomStep, type Camera } from "./camera";
 import { chipGrid, placeChips, type Wish } from "./chips";
 import { FEW } from "./density";
@@ -346,10 +346,19 @@ function Inner({ draw, scene, world, lines, routes, selected, lit, look, quiet, 
   const grid = useMemo(() => wishes.length ? chipGrid(routes, view, shared) : undefined, [!!wishes.length, routes, view, shared]);
   const chips = useMemo(() => {
     if (!grid) return [];
-    const taken = world.nodes.flatMap((n) => [labelBox(n, world, view, zoom), bodyBox(n, view)]);
+    const taken = world.nodes.flatMap((n) => {
+      const label = labelBox(n, world, view, zoom);
+      label.height += 2; // top and bottom border
+      const boxes = [label, { ...bodyBox(n, view), block: true }];
+      if (hasFlag(n.item, lit?.way?.item === n.item.id)) {
+        const p = view.at(n.x, n.y), corner = flagCorner(n.item, view), size = sizes.mark * 1.5;
+        boxes.push({ x: p.x + corner.x - size / 2, y: p.y + corner.y - size / 2, width: size, height: size });
+      }
+      return boxes;
+    });
     for (const p of world.plates) { const t = titleBox(p, world.nodes, view, zoom); if (t) taken.push(t); }
     return placeChips(wishes, routes, view, zoom, taken, grid);
-  }, [wishes, grid, routes, world, view, zoom]);
+  }, [wishes, grid, routes, world, view, zoom, sizes.mark, lit?.way?.item]);
   const wrong = useCallback((id: string) => (lit?.way ? lit.way.line === id : lines.some((l) => l.id === id && isFailing(l))), [lit, lines]);
   const point = useCallback((item: string | undefined) => onPoint(item ? { item } : NONE), [onPoint]);
   // Where lines have joined up, a click means all of them.
