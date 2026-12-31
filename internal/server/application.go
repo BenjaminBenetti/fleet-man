@@ -68,17 +68,25 @@ func (s *service) ApplicationAction(ctx context.Context, req *fleetgrpc.Applicat
 func (s *service) ApplicationLogs(req *fleetgrpc.ApplicationLogsRequest, stream fleetgrpc.FleetService_ApplicationLogsServer) error {
 	return s.applicationCall(stream.Context(), applicationKey{req.GetFleet(), req.GetInstance()}, appview.Command{
 		Op: "logs", Target: req.GetNode(), Tail: req.GetTail(), Follow: req.GetFollow(),
-	}, stream.Send)
+	}, func(e appview.Event) error { return stream.Send(e.Logs) })
+}
+
+func (s *service) ApplicationForward(req *fleetgrpc.ApplicationForwardRequest, stream fleetgrpc.FleetService_ApplicationForwardServer) error {
+	return s.applicationCall(stream.Context(), applicationKey{req.GetFleet(), req.GetInstance()}, appview.Command{
+		Op: "forward", Target: req.GetNode(), Port: req.GetPort(), ActionToken: req.GetActionToken(),
+	}, func(e appview.Event) error { return stream.Send(e.Forward) })
 }
 
 type applicationCall struct {
 	events  chan appview.Event
+	op      string
+	opened  bool
 	dropped uint32
 }
 
-// Both RPCs use a currently advertised handle in a running watch. Neither
-// accepts arbitrary Docker ids, file names or shell commands.
-func (s *service) applicationCall(ctx context.Context, key applicationKey, cmd appview.Command, send func(*fleetgrpc.ApplicationLogsReply) error) error {
+// Only route a currently advertised handle in a running watch. No RPC
+// accepts arbitrary Docker ids, file names, addresses or shell commands.
+func (s *service) applicationCall(ctx context.Context, key applicationKey, cmd appview.Command, send func(appview.Event) error) error {
 	inst, err := resolveServerInstance(key.fleet, key.instance)
 	if err != nil {
 		return err
@@ -101,10 +109,10 @@ func (s *service) applicationCall(ctx context.Context, key applicationKey, cmd a
 		h.mu.Unlock()
 		return status.Error(codes.FailedPrecondition, "This action is no longer available.")
 	}
-	call := &applicationCall{events: make(chan appview.Event, 9)}
+	call := &applicationCall{events: make(chan appview.Event, 9), op: cmd.Op}
 	src.seq++
 	cmd.ID = src.seq
-	if len(src.calls) >= appview.MaxRequests || cmd.Op == "logs" && len(src.calls) >= appview.MaxLogStreams {
+	if len(src.calls) >= appview.MaxRequests || cmd.Op != "action" && len(src.calls) >= appview.MaxLogStreams {
 		h.mu.Unlock()
 		return status.Error(codes.ResourceExhausted, "Too many application requests.")
 	}
@@ -126,13 +134,13 @@ func (s *service) applicationCall(ctx context.Context, key applicationKey, cmd a
 		case <-src.ctx.Done():
 			return applicationDisconnected()
 		case e := <-call.events:
-			if e.Logs != nil && send != nil {
-				if src.host {
+			if cmd.Op == "logs" && e.Logs != nil || cmd.Op == "forward" && e.Forward != nil {
+				if src.host && e.Logs != nil {
 					for _, line := range e.Logs.Lines {
 						line.Node = siblingPrefix + line.Node
 					}
 				}
-				if err := send(e.Logs); err != nil {
+				if err := send(e); err != nil {
 					return err
 				}
 			}
@@ -176,7 +184,12 @@ func (s *applicationSource) deliver(e appview.Event) {
 	}
 	if e.Done {
 		delete(s.calls, e.ID)
-	} else if e.Logs == nil {
+	} else if c.op == "forward" {
+		if c.opened || e.Forward.GetPort() == 0 || e.Forward.Port > 65535 {
+			return
+		}
+		c.opened = true
+	} else if c.op != "logs" || e.Logs == nil {
 		return
 	} else if len(c.events) == cap(c.events)-1 {
 		c.dropped += uint32(len(e.Logs.Lines)) + e.Logs.Dropped

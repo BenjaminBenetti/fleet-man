@@ -36,6 +36,7 @@ type target struct {
 	Key      string // log source generation, changes after each restart
 	workload *kubeTarget
 	Action   func(ctx context.Context, action string) error
+	Forward  func(ctx context.Context, port uint32, ready func(uint32)) error
 	Logs     func(ctx context.Context, tail uint32, follow bool, emit func(*fleetgrpc.AppLogLine)) error
 }
 

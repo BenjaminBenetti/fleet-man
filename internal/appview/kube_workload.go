@@ -18,8 +18,11 @@ import (
 type kubeContainer struct {
 	Name, Image   string
 	Command, Args []string
-	Ports         []struct{ ContainerPort uint32 }
-	Resources     kubeResourcesSpec
+	Ports         []struct {
+		ContainerPort uint32
+		Protocol      string
+	}
+	Resources kubeResourcesSpec
 }
 
 type kubeResourcesSpec struct {
@@ -203,6 +206,21 @@ func (c kubeClient) mapWorkloads(e kubeEndpoint, uid string, objects map[string]
 		if container.State.Running != nil {
 			n.Actions = append(n.Actions, "shell")
 			n.Shell = &fleetgrpc.AppShell{Context: e.context, Namespace: ns, Pod: pod.Metadata.Name, Container: container.Name}
+			if local {
+				n.Forwardable = pod.tcpPorts()
+				if len(n.Forwardable) > 0 {
+					// Every container in a pod shares the network namespace.
+					n.Ports = append(n.Ports, n.Forwardable...)
+					slices.Sort(n.Ports)
+					n.Ports = slices.Compact(n.Ports)
+					n.Actions = append(n.Actions, "forward")
+					t := p.Targets[n.Id]
+					dest := c.target(e, uid, pod)
+					t.Forward = dest.forward
+					n.ActionToken = actionToken(n.ActionToken, dest.token(), t.Key)
+					p.Targets[n.Id] = t
+				}
+			}
 		}
 	}
 	return p
