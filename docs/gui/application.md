@@ -69,10 +69,13 @@ its requests. Filter by name or trace ID, or switch from **Newest** to
 service sends its batch of spans.
 
 Select a trace to see its path on the map. The timeline shows when each
-step started and how long it took. Expand repeated calls, choose a step
-to read its attributes or use **Show it** to jump to the failure. The
-route button hides or restores the path. Click the short ID to copy the
-full trace ID.
+step started and how long it took. The summary adds up each service’s
+time, excluding time in child steps. Steps can overlap, so the totals
+can exceed the time the request took.
+
+Expand repeated calls, choose a step to read its attributes or use
+**Show it** to jump to the failure. The route button hides or restores
+the path. Click the short ID to copy the full trace ID.
 
 ![A checkout trace showing a failed database call and its route across services](application-trace.png)
 
