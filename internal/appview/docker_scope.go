@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/BenjaminBenetti/fleet-man/internal/devmeta"
 )
@@ -16,6 +17,29 @@ import (
 const dockerComposeLabel = "com.docker.compose."
 
 var dockerID = regexp.MustCompile("^[0-9a-f]{12,64}$")
+
+// Checkout identifies the daemon's workspace across a local bind mount.
+// The filesystem identity is only used in the helper, never on the map.
+type Checkout struct {
+	Path          string
+	Device, Inode uint64
+}
+
+// CheckoutAt returns the identity of an existing workspace directory.
+func CheckoutAt(path string) *Checkout {
+	if !filepath.IsAbs(path) || filepath.Clean(path) == "/" {
+		return nil
+	}
+	info, err := os.Stat(path)
+	if err != nil || !info.IsDir() {
+		return nil
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return nil
+	}
+	return &Checkout{filepath.Clean(path), uint64(st.Dev), st.Ino}
+}
 
 // WorkspaceMount resolves the recorded checkout on the daemon's engine.
 // A privileged retry must never walk a directory chosen by the user helper.
@@ -100,6 +124,7 @@ type dockerSummary struct {
 	dockerMeta
 	Names  []string
 	Labels map[string]string
+	Image  string
 	State  string
 }
 
@@ -109,11 +134,14 @@ type dockerScope struct {
 
 	forwardSibling                    func(context.Context, string, func(uint32)) error
 	host, shared, shell, localPorts   bool
-	ambiguous                         bool
+	ambiguous, unmatched              bool
 	self, project, service, workspace string
 	projectDir, shellSocket           string
 	networkOwner                      string
-	binds                             []string
+	recorded                          *Checkout
+	checkout, movedFrom               string
+	otherCheckouts, otherWorkspaces   []string
+	projects                          map[composeOrigin]bool
 	networks                          map[string]dockerNetwork
 }
 
@@ -132,16 +160,33 @@ func (s *dockerScope) setSelf(self *dockerInspect) {
 	s.project = self.Config.Labels[dockerComposeLabel+"project"]
 	s.projectDir = self.Config.Labels[dockerComposeLabel+"project.working_dir"]
 	s.service = self.Config.Labels[dockerComposeLabel+"service"]
+	if self.Config.Labels[devmeta.CloneImageLabel] != "" {
+		// A clone runs outside Compose. The original project's siblings
+		// still belong to the source, even when both use the same socket.
+		s.project, s.projectDir, s.service = "", "", ""
+	}
 	s.localPorts = !s.host && self.HostConfig.NetworkMode == "host"
 	s.networkOwner = ""
 	if id, ok := strings.CutPrefix(self.HostConfig.NetworkMode, "container:"); ok && len(id) == 64 && dockerID.MatchString(id) {
 		s.networkOwner = id
 	}
 	s.networks = self.NetworkSettings.Networks
-	s.binds = nil
+	// A mount at the workspace hides its parent's contents. Only the
+	// innermost mount can identify this checkout, even if it's a volume.
+	s.checkout, s.movedFrom = "", ""
+	var destination string
 	for _, m := range self.Mounts {
-		if src := m.checkout(s.workspace); src != "" {
-			s.binds = append(s.binds, src)
+		if dir := filepath.Clean(m.Destination); dockerUnder(s.workspace, dir) && len(dir) > len(destination) {
+			destination, s.checkout = dir, m.checkout(s.workspace)
+		}
+	}
+	// Docker keeps reporting the original bind source after a rename.
+	// Require both the original label and the same live directory.
+	// Merely using a symlink or a translated host path isn't a move.
+	old := self.Config.Labels[devmeta.LocalFolderLabel]
+	if r := s.recorded; r != nil && !s.host && old != "" && s.checkout == old && old != r.Path {
+		if here := CheckoutAt(s.workspace); here != nil && here.Device == r.Device && here.Inode == r.Inode {
+			s.movedFrom, s.checkout = s.checkout, r.Path
 		}
 	}
 }
@@ -170,24 +215,110 @@ func (m dockerMount) checkout(workspace string) string {
 	return ""
 }
 
+// The name can come from -p. Require the same directory and files too,
+// including the order of overrides, before sharing checkout evidence.
+type composeOrigin struct{ name, dir, files string }
+
+func (c dockerSummary) origin() (composeOrigin, bool) {
+	l := c.Labels
+	o := composeOrigin{l[dockerComposeLabel+"project"], l[dockerComposeLabel+"project.working_dir"], l[dockerComposeLabel+"project.config_files"]}
+	return o, composeName.MatchString(o.name) && composeName.MatchString(l[dockerComposeLabel+"service"]) &&
+		filepath.IsAbs(o.dir) && filepath.Clean(o.dir) != "/" && o.files != "" && o.files != "-"
+}
+
 // Compose started inside a devcontainer records its internal path.
 // Two different checkouts can have exactly the same path there.
 func (s *dockerScope) checkWorkspace(all []dockerSummary) {
-	s.ambiguous = false
+	s.ambiguous, s.unmatched = false, false
+	s.otherCheckouts, s.otherWorkspaces = nil, nil
+	previous := s.projects
+	s.projects = nil
 	if !s.shared || s.host || !filepath.IsAbs(s.workspace) {
 		return
 	}
+	if s.movedFrom != "" {
+		s.otherCheckouts = append(s.otherCheckouts, s.movedFrom)
+	}
 	for _, c := range all {
-		if _, dev := c.Labels[devmeta.LocalFolderLabel]; !dev || c.ID == s.self {
+		folder, dev := c.Labels[devmeta.LocalFolderLabel]
+		if !dev || c.ID == s.self {
 			continue
 		}
+		s.otherCheckouts = append(s.otherCheckouts, folder)
 		for _, m := range c.Mounts {
-			if dockerUnder(s.workspace, m.Destination) && !slices.Contains(s.binds, m.checkout(s.workspace)) {
+			inside := m.Destination
+			if m.Type == "bind" && dockerUnder(folder, m.Source) {
+				rel, _ := filepath.Rel(m.Source, folder)
+				inside = filepath.Join(inside, rel)
+			} else if !dockerUnder(s.workspace, inside) {
+				continue
+			}
+			s.otherWorkspaces = append(s.otherWorkspaces, inside)
+			if dockerUnder(s.workspace, inside) {
 				s.ambiguous = true
-				return
 			}
 		}
 	}
+	// Often only one service binds files from the checkout. Attribute
+	// its peers only if no service points at a different checkout.
+	s.projects = make(map[composeOrigin]bool)
+	var pending []dockerSummary
+	for _, c := range all {
+		key, ok := c.origin()
+		if !ok || c.ID == s.self || c.hidden() || c.Labels[tapLabel] != "" {
+			continue
+		}
+		local, foreign := s.checkoutEvidence(c)
+		if _, known := s.projects[key]; foreign || local && !known {
+			s.projects[key] = !foreign
+		} else if !known && dockerUnder(key.dir, s.workspace) {
+			pending = append(pending, c)
+		}
+	}
+	// A workspace can be removed before its stack. Don't adopt a
+	// disputed project mid-teardown, or trust a reused internal path
+	// over a contradictory checkout bind on a fresh connection.
+	files := make(map[composeOrigin]map[string]declaration)
+	for _, c := range pending {
+		key, _ := c.origin()
+		if _, known := s.projects[key]; known {
+			continue
+		}
+		if local, seen := previous[key]; s.ambiguous || seen && !local || s.unexplainedBind(c, key, files) {
+			s.projects[key] = false
+			s.unmatched = true
+		}
+	}
+}
+
+func (s dockerScope) unexplainedBind(c dockerSummary, key composeOrigin, files map[composeOrigin]map[string]declaration) bool {
+	for _, m := range c.Mounts {
+		if m.Type != "bind" || !filepath.IsAbs(m.Source) || dockerUnder(m.Source, s.workspace) {
+			continue
+		}
+		// A literal, external bind (e.g. /var/run/docker.sock) can be
+		// shared by many projects. Compare it without expanding variables
+		// or following any paths outside our own workspace.
+		if _, read := files[key]; !read {
+			_, files[key], _ = declarations(s.workspace, strings.Split(key.files, ","))
+		}
+		if files[key][c.Labels[dockerComposeLabel+"service"]].binds[m.Destination] != m.Source {
+			return true
+		}
+	}
+	return false
+}
+
+// A checkout nested inside another one owns its own subtree. Equal
+// paths shared by different instances cannot identify either instance.
+func dockerPathOwner(path, ours string, others []string) (local, foreign bool) {
+	local = dockerUnder(path, ours)
+	for _, other := range others {
+		if dockerUnder(path, other) && (!local || dockerUnder(other, ours)) {
+			return false, true
+		}
+	}
+	return local, false
 }
 
 // Compose on the daemon host records host paths in sibling labels.
@@ -197,11 +328,9 @@ func (s dockerScope) workspacePath(path string) string {
 	if !s.shared || s.host || dockerUnder(path, s.workspace) {
 		return path
 	}
-	for _, bind := range s.binds {
-		if dockerUnder(path, bind) {
-			if rel, err := filepath.Rel(bind, path); err == nil {
-				return filepath.Join(s.workspace, rel)
-			}
+	if local, _ := dockerPathOwner(path, s.checkout, s.otherCheckouts); local {
+		if rel, err := filepath.Rel(s.checkout, path); err == nil {
+			return filepath.Join(s.workspace, rel)
 		}
 	}
 	return path
@@ -236,17 +365,29 @@ func (s dockerScope) includes(c dockerSummary) bool {
 	if s.host { // the daemon host may contribute Compose siblings only
 		return false
 	}
-	if !s.ambiguous && dockerUnder(c.Labels[dockerComposeLabel+"project.working_dir"], s.workspace) {
-		return true
+	if local, foreign := s.checkoutEvidence(c); local || foreign {
+		return local && !foreign
 	}
-	for _, m := range c.Mounts {
-		if m.Type == "bind" && slices.ContainsFunc(s.binds, func(src string) bool { return dockerUnder(m.Source, src) }) {
-			return true
+	if key, ok := c.origin(); ok {
+		if local, known := s.projects[key]; known {
+			return local
 		}
 	}
 	// External networks are often shared by unrelated projects. A network
 	// establishes reachability for forwarding, never ownership.
-	return false
+	inside, _ := dockerPathOwner(c.Labels[dockerComposeLabel+"project.working_dir"], s.workspace, s.otherWorkspaces)
+	return inside && !s.ambiguous
+}
+
+func (s dockerScope) checkoutEvidence(c dockerSummary) (local, foreign bool) {
+	local, foreign = dockerPathOwner(c.Labels[dockerComposeLabel+"project.working_dir"], s.checkout, s.otherCheckouts)
+	for _, m := range c.Mounts {
+		if m.Type == "bind" {
+			mine, other := dockerPathOwner(m.Source, s.checkout, s.otherCheckouts)
+			local, foreign = local || mine, foreign || other
+		}
+	}
+	return local, foreign
 }
 
 func (c dockerSummary) hidden() bool {
@@ -255,7 +396,27 @@ func (c dockerSummary) hidden() bool {
 			return true
 		}
 	}
-	return strings.EqualFold(c.Labels["org.testcontainers"], "true")
+	// A test's live database is part of the app. Its cleanup and port
+	// forwarding helpers aren't. They may be shared by several instances.
+	for _, role := range []string{"ryuk", "reaper", "sshd"} {
+		if strings.EqualFold(c.Labels["org.testcontainers."+role], "true") {
+			return true
+		}
+	}
+	if !strings.EqualFold(c.Labels["org.testcontainers"], "true") {
+		return false
+	}
+	if c.State == "exited" || c.State == "dead" {
+		return true
+	}
+	for _, name := range c.Names {
+		if strings.HasPrefix(name, "/testcontainers-ryuk-") || strings.HasPrefix(name, "/testcontainers-sshd-") {
+			return true
+		}
+	}
+	image, _, _ := strings.Cut(c.Image, "@")
+	name, _, _ := strings.Cut(filepath.Base(image), ":")
+	return filepath.Base(filepath.Dir(image)) == "testcontainers" && (name == "ryuk" || name == "sshd")
 }
 
 func (c dockerSummary) cluster() (clusterNode, bool) {

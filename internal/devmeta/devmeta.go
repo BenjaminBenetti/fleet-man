@@ -6,6 +6,10 @@
 // labels a cluster backend recorded from the CLI's `docker run -l` flags.
 package devmeta
 
+// CloneImageLabel marks a standalone container run from a committed
+// devcontainer. Its image carries the source's labels, including Compose's.
+const CloneImageLabel = "fleet.clone.image"
+
 // Labels the devcontainer CLI sets on a container at `up` time.
 const (
 	// LocalFolderLabel holds the host workspace folder. With ConfigFileLabel it

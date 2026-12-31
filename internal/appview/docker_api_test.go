@@ -48,7 +48,7 @@ func testDockerWatch(t *testing.T, cfg Config) func() engineUpdate {
 	updates := make(chan engineUpdate, 8)
 	go func() {
 		defer close(done)
-		watchDocker(ctx, cfg, func(u engineUpdate) {
+		watchDocker(ctx, cfg, 20*time.Millisecond, func(u engineUpdate) {
 			select {
 			case updates <- u:
 			case <-ctx.Done():
@@ -72,6 +72,71 @@ func testDockerWatch(t *testing.T, cfg Config) func() engineUpdate {
 			t.Fatal("Docker discovery stalled")
 		}
 		return engineUpdate{}
+	}
+}
+
+func TestComposeStartChecksProjectAtClick(t *testing.T) {
+	dir := t.TempDir()
+	file := writeCompose(t, dir, "services: {db: {image: postgres}}")
+	me := strings.Repeat("a", 64)
+	var conflict atomic.Bool
+	socket := testDockerSocket(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/_ping":
+			fmt.Fprint(w, "OK")
+		case "/info":
+			fmt.Fprint(w, `{"ID":"engine"}`)
+		case "/containers/" + me + "/json":
+			fmt.Fprintf(w, `{"Id":%q,"Config":{"Labels":{"com.docker.compose.project":"dev","com.docker.compose.project.working_dir":"/dev"}}}`, me)
+		case "/events":
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+		case "/containers/json":
+			fmt.Fprintf(w, `[{"Id":%q,"Labels":{"com.docker.compose.project":"dev"}}`, me)
+			if conflict.Load() {
+				fmt.Fprintf(w, `,{"Id":%q,"Labels":{"com.docker.compose.project":"taken","com.docker.compose.project.working_dir":"/another"}}`, strings.Repeat("b", 64))
+			}
+			fmt.Fprint(w, "]")
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	// The effective name can come from .env. Only explicit actions
+	// should run config. The map predates a second project's arrival.
+	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte(`#!/bin/sh
+case " $* " in
+  *" config "*) echo '{"name":"taken"}' ;;
+  *" up "*) echo "$@" >> launched ;;
+  *) exit 1 ;;
+esac
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	t.Setenv("DOCKER_HOST", "unix://"+socket)
+	t.Setenv("DOCKER_CONTEXT", "")
+	e := testDockerWatch(t, Config{ContainerID: me, Workspace: dir})()
+	if e.Engine != "shared" {
+		t.Fatal("missing shared engine")
+	}
+	start := func(project, service, action string) error {
+		return e.composeStart(dir, dir, project, []string{file}, service).Action(t.Context(), action)
+	}
+	conflict.Store(true)
+	if start("", "", "start-file") == nil || start("taken", "db", "start") == nil || start("dev", "db", "start") == nil {
+		t.Error("allowed up to replace another project's containers")
+	}
+	log := filepath.Join(dir, "launched")
+	if _, err := os.Stat(log); !os.IsNotExist(err) {
+		t.Fatal("ran compose up despite conflicting ownership")
+	}
+	conflict.Store(false)
+	if err := start("", "", "start-file"); err != nil {
+		t.Fatal(err)
+	}
+	args, err := os.ReadFile(log)
+	if err != nil || !strings.Contains(string(args), "unix://"+socket) || !strings.Contains(string(args), "--project-name taken") {
+		t.Error("up did not use the selected engine and checked project")
 	}
 }
 
@@ -264,6 +329,9 @@ func TestDockerDenied(t *testing.T) {
 	if u.Engine != "denied" || u.Socket != "" || u.User == "" {
 		t.Fatalf("HTTP denial must not request a privileged socket retry: %+v", u)
 	}
+	if !strings.Contains(u.Detail, "policy") || strings.Contains(u.Detail, "secret") {
+		t.Error("HTTP denial should point to the engine policy without displaying the response")
+	}
 }
 
 func TestDockerNonComposeHost(t *testing.T) {
@@ -365,11 +433,17 @@ func TestDockerEngines(t *testing.T) {
 		want          int
 	}{
 		{"inner", false, false, "own", 2},
+		{"vm", false, false, "own", 2},
 		{"pod", false, true, "own", 2},
 		{"siblings", true, false, "shared", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			me, db, other := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)
+			if tc.name == "vm" {
+				// Coder can run directly on a VM, with no hostname
+				// mount to identify a containing Docker container.
+				me = ""
+			}
 			socket := testDockerSocket(t, func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/_ping":
@@ -701,6 +775,40 @@ func TestDockerDuplicateWorkspace(t *testing.T) {
 	h.dockerPart(cfg, engineUpdate{Engine: "shared", ID: u.ID, Containers: []container{serviceContainer(file, "app", now)}}, true, now)
 	if p := h.dockerPart(cfg, u, true, now); len(p.Nodes) != 1 || len(h.Projects) != 1 {
 		t.Errorf("ambiguous history exposed as stopped or lost: %d nodes, %d saved", len(p.Nodes), len(h.Projects))
+	}
+}
+
+func TestDockerReconnectDuringSharedProjectTeardown(t *testing.T) {
+	me, peer, db := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)
+	var lists, inspections atomic.Int32
+	socket := testDockerSocket(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/_ping":
+		case "/info":
+			fmt.Fprint(w, `{"ID":"shared"}`)
+		case "/events":
+			http.NotFound(w, r) // force listing again on a fresh connection
+		case "/containers/" + me + "/json":
+			fmt.Fprintf(w, `{"Id":%q,"Mounts":[{"Type":"bind","Source":"/one","Destination":"/src"}]}`, me)
+		case "/containers/json":
+			fmt.Fprintf(w, `[{"Id":%q},{"Id":%q,"Labels":{
+				"com.docker.compose.project":"other","com.docker.compose.service":"db",
+				"com.docker.compose.project.working_dir":"/src","com.docker.compose.project.config_files":"/src/compose.yaml"}}`, me, db)
+			if lists.Add(1) == 1 {
+				fmt.Fprintf(w, `,{"Id":%q,"Labels":{"devcontainer.local_folder":"/two"},"Mounts":[{"Type":"bind","Source":"/two","Destination":"/src"}]}`, peer)
+			}
+			fmt.Fprint(w, "]")
+		default:
+			inspections.Add(1)
+			http.NotFound(w, r)
+		}
+	})
+	next := testDockerWatch(t, Config{ContainerID: me, Socket: socket, Workspace: "/src"})
+	for _, wantOther := range []uint32{2, 1} {
+		u := next()
+		if u.Other != wantOther || !u.ambiguous || inspections.Load() != 0 {
+			t.Fatalf("adopted a disputed project on reconnect: %d hidden, %d inspected", u.Other, inspections.Load())
+		}
 	}
 }
 

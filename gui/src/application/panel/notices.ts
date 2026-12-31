@@ -1,5 +1,6 @@
 // Why something one expects on the map is not there, and what to do about it.
 import type { App, Cluster, Sources } from "../model";
+import { captureLimit } from "../shared/words";
 
 export type NoticeAction = "retry-helper" | "collect" | "stop-collecting";
 export interface Notice {
@@ -23,6 +24,10 @@ export function clusterProgress(c: Cluster, busy?: Readonly<Record<string, strin
   if (c.starting || (busy && Object.hasOwn(busy, `cluster-${c.name}`))) return "Waiting for the cluster to answer. This can take a minute.";
 }
 
+export function clusterTitle(name: string, detail?: string, canStart?: boolean): string {
+  return canStart || detail === "Cluster stopped" ? `The cluster ${name} is off` : `Cluster ${name} is unavailable`;
+}
+
 interface NoticeOptions {
   busy?: Readonly<Record<string, string>>;
   remote?: boolean;
@@ -35,7 +40,10 @@ export function notices(app: App, s: Sources, { busy, remote, hasTraces }: Notic
   const out: Notice[] = [];
   if (s.helper === "failed") out.push({ id: "helper", about: "helper", tone: "warning", title: "Fleet's helper has stopped", text: s.detail || "This is how it was then, nothing new comes in.", action: { id: "retry-helper", label: "Try again" }, stays: true });
   if (s.helper === "starting") out.push({ id: "helper-starting", about: "helper", tone: "info", title: "Fleet's helper is starting", text: "This is brought up to date once it is ready.", waiting: true, stays: true });
-  if (s.engine === "denied") out.push({ id: "denied", about: "engine", tone: "warning", title: "No permission to use Docker", text: "Fleet cannot open the Docker socket. Its containers are missing here." });
+  if (s.engine === "denied") out.push({
+    id: "denied", about: "engine", tone: "warning", title: "Container access denied",
+    text: s.socket ? `Check the instance user’s permissions on ${s.socket}.` : s.helper === "ready" && s.detail || "Check the container engine’s access policy for this user.",
+  });
   if (remote && s.helper === "ready" && !s.telemetry) out.push({
     id: "older-daemon", about: "telemetry", tone: "info", title: "This remote daemon does not support Application telemetry",
     text: "Update the Fleet daemon to see traces and measured calls.",
@@ -44,17 +52,14 @@ export function notices(app: App, s: Sources, { busy, remote, hasTraces }: Notic
     id: `engine-${s.detail}`, about: "engine", tone: "warning",
     title: s.engine === "none" ? "Container access unavailable" : "Container information is incomplete", text: s.detail,
   });
-  // A generic waiting notice promises lines on the next call. These
-  // providers cannot observe traffic. Keep the explicit off switch.
-  if (s.telemetry === "none-seen" && !s.standIn && (s.engine === "shared" || s.engine === "none")) {
-    s = { ...s, telemetry: undefined };
-  }
-  if (s.helper === "ready" && s.engine === "none" && !s.detail && app.nodes.length && app.nodes.every((n) => n.kind === "process")) out.push({
+  const limit = captureLimit(s);
+  const native = s.engine === "none" && !s.detail && app.nodes.length && app.nodes.every((n) => n.kind === "process");
+  if (s.helper === "ready" && native) out.push({
     id: "native", about: "engine", tone: "neutral", title: "Apps running directly in the instance",
     text: "Open a port or an instance shell. Logs, service controls and telemetry need containers.",
   });
-  const sharedLimit = "Fleet cannot isolate telemetry on this engine.";
-  if (s.engine === "shared" && !s.otherContainers && !s.telemetry) out.push({
+  const sharedLimit = limit || "Fleet cannot isolate telemetry on this engine.";
+  if (s.engine === "shared" && !s.otherContainers && (!s.telemetry || limit)) out.push({
     id: "shared", about: "engine", tone: "neutral", title: "Shared Docker engine", text: sharedLimit,
   });
   for (const c of s.clusters ?? []) {
@@ -70,20 +75,20 @@ export function notices(app: App, s: Sources, { busy, remote, hasTraces }: Notic
       id, about: "cluster", tone: "info", title: `Starting ${c.name}`,
       text: progress, waiting: true, stays: true,
     } : {
-      id, about: "cluster", tone: "neutral", title: `The cluster ${c.name} is off`,
+      id, about: "cluster", tone: "neutral", title: clusterTitle(c.name, c.detail, c.canStart),
       text: c.detail && c.detail !== "Cluster stopped" ? c.detail
         : remembered ? "Its workloads are shown as stopped." : "What runs in it is missing here.",
       action: c.canStart && s.helper === "ready" ? { id: "start-cluster", label: `Start ${c.name}`, name: c.name } : undefined,
     });
   }
   if (s.telemetry && s.helper === "ready") {
-    let state = aboutTelemetry(app, s, s.hasTraces ?? hasTraces);
+    let state = limit ? undefined : aboutTelemetry(app, s, s.hasTraces ?? hasTraces);
     if (s.telemetry !== "off") {
       const detail = [
         s.missed && "Fleet missed some calls or logs.",
         s.sampled && (state || s.missed ? "Telemetry is sampled. Numbers include only the calls Fleet saw."
           : "Numbers include only the calls Fleet saw. Times may be based on a sample."),
-        s.telemetryDetail,
+        limit && !s.missed && !s.sampled && (native || s.engine === "shared") ? undefined : limit || s.telemetryDetail,
       ].filter(Boolean).join(" ");
       if (detail) {
         // Keep diagnostics even when some services are sending useful data.
@@ -103,7 +108,7 @@ export function notices(app: App, s: Sources, { busy, remote, hasTraces }: Notic
   }
   if (s.engine === "shared" && s.otherContainers) out.push({
     id: "shared", about: "engine", tone: "neutral", title: "Shared Docker engine",
-    text: `${s.otherContainers} ${s.otherContainers === 1 ? "container belongs" : "containers belong"} elsewhere and ${s.otherContainers === 1 ? "is" : "are"} hidden.${s.telemetry ? "" : " " + sharedLimit}`,
+    text: `${s.otherContainers} ${s.otherContainers === 1 ? "container is" : "containers are"} hidden. Fleet shows only containers it can match to this instance.${s.telemetry && !limit ? "" : " " + sharedLimit}`,
   });
   if (s.finishedContainers) out.push({
     id: "finished", about: "engine", tone: "neutral", title: "Finished containers",

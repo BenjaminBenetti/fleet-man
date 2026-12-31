@@ -7,11 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"runtime/debug"
 	"sync"
 	"time"
 
 	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
 	"github.com/BenjaminBenetti/fleet-man/internal/appview/tap"
+	"github.com/BenjaminBenetti/fleet-man/internal/version"
 )
 
 const (
@@ -47,6 +49,7 @@ type Event struct {
 	Routes  []Route                            `json:"routes,omitzero"`
 	Export  *tap.Record                        `json:"-"`
 	Ready   int                                `json:"ready,omitempty"`
+	Build   string                             `json:"build,omitempty"`
 	Pong    bool                               `json:"pong,omitempty"`
 	Frame   *fleetgrpc.ApplicationFrame        `json:"frame,omitempty"`
 	History json.RawMessage                    `json:"history,omitempty"`
@@ -55,6 +58,19 @@ type Event struct {
 	Forward *fleetgrpc.ApplicationForwardReply `json:"forward,omitempty"`
 	Done    bool                               `json:"done,omitempty"`
 	Error   string                             `json:"error,omitempty"`
+}
+
+// HelperBuild distinguishes releases that speak the same protocol but
+// disagree about which containers belong to an instance. In development
+// the full and pod binaries share the module's VCS version when available.
+func HelperBuild() string {
+	if version.Version != "" {
+		return version.Version
+	}
+	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" {
+		return info.Main.Version
+	}
+	return "(devel)"
 }
 
 // A large history is transferred a piece at a time. Keep even these
@@ -185,7 +201,7 @@ func serveHelper(parent context.Context, input io.ReadCloser, output io.WriteClo
 		}
 		return nil
 	}
-	if err := send(Event{Ready: Protocol}); err != nil {
+	if err := send(Event{Ready: Protocol, Build: HelperBuild()}); err != nil {
 		return err
 	}
 	select {

@@ -100,4 +100,30 @@ func TestListeningProcesses(t *testing.T) {
 	if len(empty.Nodes) != 0 || len(empty.Groups) != 0 {
 		t.Errorf("stale process: %+v", empty)
 	}
+
+	// Real agents and editors can listen themselves or use the system
+	// Node binary. Their user applications still belong on the map.
+	sockets := map[string]listener{}
+	for i, p := range []struct{ exe, script string }{
+		{"/usr/bin/tmux", ""}, {"/usr/bin/ssh-agent", ""}, {"/usr/bin/gpg-agent", ""},
+		{"/usr/bin/Xtigervnc", ""}, {"/usr/bin/kdeconnectd", ""}, {"/usr/bin/Xwayland", ""},
+		{"/usr/bin/rootlessport", ""}, {"/usr/bin/pasta", ""},
+		{"/tmp/coder-agent", ""}, {"/opt/fleet/fleet-pod", ""},
+		{"/bin/codex", ""}, {"/bin/claude", ""}, {"/home/a/.local/share/claude/versions/2.1.0", ""},
+		{"/usr/bin/node", "/home/a/.vscode-server/bin/123/out/server-main.js"},
+		{"/usr/bin/node", "/usr/lib/node_modules/@google/gemini-cli/dist/index.js"},
+		{"/usr/bin/node", "/usr/lib/node_modules/@github/copilot/index.js"},
+		{"/usr/bin/node", "/home/a/.fleet/code-server/1.0/out/node/entry.js"},
+		{"/home/a/.vscode-server-example/app", ""},
+		{"/usr/bin/node", "/workspace/app.js"},
+	} {
+		pid := strconv.Itoa(100 + i)
+		process(pid, "mnt:[1]", p.exe, 600+i)
+		put(pid+"/cmdline", p.exe+"\x00"+p.script+"\x00--secret\x00/.vscode-server/private", false)
+		sockets[fmt.Sprintf("socket:[%d]", 600+i)] = listener{port: uint32(8000 + i)}
+	}
+	apps := listeningProcesses(t.Context(), root, sockets)
+	if len(apps.Nodes) != 2 || apps.Nodes[0].Name != "app" || apps.Nodes[1].Name != "node" {
+		t.Errorf("expected only the user's app and node, got %v", apps.Nodes)
+	}
 }

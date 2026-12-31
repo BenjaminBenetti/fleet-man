@@ -136,7 +136,7 @@ func (p *appTestPipe) next(t *testing.T, op string) appview.Command {
 func (p *appTestPipe) hello(t *testing.T) appview.Command {
 	t.Helper()
 	// An older or user-installed helper may advertise its own directory.
-	if err := appview.Write(p, map[string]any{"ready": appview.Protocol, "workspace": "/workspace"}); err != nil {
+	if err := appview.Write(p, map[string]any{"ready": appview.Protocol, "build": appview.HelperBuild(), "workspace": "/workspace"}); err != nil {
 		t.Fatal(err)
 	}
 	c := p.next(t, "open")
@@ -276,6 +276,70 @@ func TestApplicationSlowViewer(t *testing.T) {
 		for _, viewer := range []chan *fleetgrpc.ApplicationFrame{slow, fast} {
 			if f := <-viewer; len(f.RemovedNodes) != 1 || len(f.RemovedGroups) != 1 {
 				t.Fatalf("incomplete update: %v", f)
+			}
+		}
+	})
+}
+
+func TestApplicationRefreshesOlderBuildWithSameProtocol(t *testing.T) {
+	for _, build := range []string{"", "old-release"} {
+		appTest(t, func(t *testing.T, a *testApplication) {
+			frames, stop := a.watch(t)
+			defer stop()
+			<-frames
+			stale := <-a.opens
+			if err := appview.Write(stale, map[string]any{"ready": appview.Protocol, "build": build}); err != nil {
+				t.Fatal(err)
+			}
+			synctest.Wait()
+			if len(a.stage) != 1 || len(stale.commands) != 0 {
+				t.Fatalf("opened an old helper after a daemon upgrade (build %q)", build)
+			}
+			<-frames
+			current := <-a.opens
+			current.hello(t)
+			current.send(t, appSnapshot("own"))
+			if f := <-frames; f.Sources.GetHelper() != "ready" {
+				t.Fatal("viewer did not recover after the upgrade")
+			}
+		})
+	}
+}
+
+func TestApplicationRetriesInterruptedInstall(t *testing.T) {
+	appTest(t, func(t *testing.T, a *testApplication) {
+		h := a.applications
+		open := h.open
+		var installed bool
+		attempts := 0
+		h.open = func(ctx context.Context, inst *fleet.Instance, launch applicationLaunch) (io.ReadWriteCloser, error) {
+			if !installed {
+				return nil, io.EOF
+			}
+			return open(ctx, inst, launch)
+		}
+		h.stage = func(context.Context, *fleet.Instance) (bool, error) {
+			attempts++
+			if attempts == 1 {
+				return false, io.ErrUnexpectedEOF
+			}
+			installed = true
+			return true, nil
+		}
+		frames, stop := a.watch(t)
+		defer stop()
+		deadline := time.After(time.Minute)
+		for {
+			select {
+			case p := <-a.opens:
+				p.hello(t)
+				p.send(t, appSnapshot("own"))
+			case f := <-frames:
+				if f.Sources.GetHelper() == "ready" {
+					return
+				}
+			case <-deadline:
+				t.Fatalf("helper unavailable after network recovery, %d installs", attempts)
 			}
 		}
 	})
@@ -589,6 +653,28 @@ printf '%s\n' "$@"
 	args, err := io.ReadAll(pipe)
 	if err != nil || !strings.Contains(string(args), "--container-id\nrecorded\n") {
 		t.Fatalf("exec not bound to instance: %q, %v", args, err)
+	}
+}
+
+func TestApplicationSSHUsesPipes(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "ssh-config"), []byte("Host test\n  RequestTTY force\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "ssh"), []byte("#!/bin/sh\nprintf '%s\\n' \"$@\"\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	inst := &fleet.Instance{Backend: fleet.BackendCodespaces, WorkspaceDir: filepath.Join(dir, "project"), ContainerID: "test"}
+	pipe, err := openApplication(t.Context(), inst, applicationLaunch{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pipe.Close()
+	out, err := io.ReadAll(pipe)
+	args := strings.Split(string(out), "\n")
+	if err != nil || !slices.Contains(args, "-T") || slices.Contains(args, "-t") {
+		t.Fatal("SSH may allocate a terminal for the helper's binary stream")
 	}
 }
 

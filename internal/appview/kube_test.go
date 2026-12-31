@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -242,7 +243,7 @@ func TestKubeListWatchLogsAndStats(t *testing.T) {
 		}
 	}
 	v := next("")
-	if !v.online || v.uid != "cluster" || v.detail == "" || len(v.Nodes) != 1 || v.Nodes[0].Status != "running" {
+	if !v.online || v.uid != "cluster" || !strings.Contains(v.detail, "permissions") || len(v.Nodes) != 1 || v.Nodes[0].Status != "running" {
 		t.Fatalf("first view: %+v", v)
 	}
 	nodeID := v.Nodes[0].Id
@@ -407,7 +408,9 @@ func TestKubePreviousLogs(t *testing.T) {
 func TestRemoteKubeNamespace(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("PATH", dir)
-	writeKubeFile(t, filepath.Join(dir, "kubectl"), "#!/bin/sh\nexit 1\n")
+	writeKubeFile(t, filepath.Join(dir, "kubectl"), `#!/bin/sh
+test "$*" = "--context=dev auth can-i get pods --subresource=log --quiet --namespace=shop"
+`)
 	t.Setenv("KUBECONFIG", writeKubeFile(t, filepath.Join(dir, "config"), `
 clusters:
 - {name: api, cluster: {server: "https://kubernetes.default.svc"}}
@@ -439,6 +442,9 @@ contexts:
 		items := ""
 		if r.URL.Path == "/api/v1/namespaces/shop/pods" {
 			items = `{"metadata":{"name":"web","namespace":"shop","uid":"web"},"spec":{"containers":[{"name":"main","image":"nginx"}]},"status":{"containerStatuses":[{"name":"main","state":{"running":{}},"ready":true}]}}`
+			// A proxy that drops the namespace must not widen the map
+			// or grant access to a pod in another namespace.
+			items += `,{"metadata":{"name":"other","namespace":"outside","uid":"other"}}`
 		}
 		io.WriteString(w, `{"metadata":{"resourceVersion":"1"},"items":[`+items+`]}`)
 	})
@@ -463,5 +469,8 @@ test "$*" = "--context=dev auth can-i create pods --subresource=exec --quiet --n
 	client.watch(allowed, e[1], func(result kubeResult) { v = result; done() })
 	if len(v.Nodes) != 1 || v.Nodes[0].GetShell().GetNamespace() != "shop" || strings.Contains(v.detail, "shell") {
 		t.Error("did not offer a shell for an authorized account")
+	}
+	if v.Targets[v.Nodes[0].Id].Logs != nil || slices.Contains(v.Nodes[0].Actions, "logs") || !strings.Contains(v.detail, "pods/log") {
+		t.Error("offered logs to an account with only shell permission")
 	}
 }

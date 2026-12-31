@@ -192,6 +192,27 @@ func TestDockerSiblingProjectDirectory(t *testing.T) {
 	}
 }
 
+func TestDockerCloneDoesNotOwnSourceSiblings(t *testing.T) {
+	// docker commit carries the original Compose labels into fleet clone.
+	const project, dir = dockerComposeLabel + "project", dockerComposeLabel + "project.working_dir"
+	self := dockerInspect{}
+	self.ID = "clone"
+	self.Config.Labels = map[string]string{
+		devmeta.LocalFolderLabel: "/two/shop", "fleet.clone.image": "fleet-clone",
+		project: "shop", dir: "/one/shop/.devcontainer", dockerComposeLabel + "service": "dev",
+	}
+	self.Mounts = []dockerMount{{Type: "bind", Source: "/two/shop", Destination: "/workspaces/shop"}}
+	db := dockerSummary{Labels: map[string]string{project: "shop", dir: "/one/shop/.devcontainer"}}
+	db.ID = "source-db"
+	for _, host := range []bool{true, false} {
+		s := dockerScope{host: host, workspace: "/workspaces/shop"}
+		s.setSelf(&self)
+		if s.project != "" || s.service != "" || s.includes(db) {
+			t.Errorf("host=%t: inherited the source's Compose project", host)
+		}
+	}
+}
+
 func TestDockerJoinedNetworkRequiresScopedOwner(t *testing.T) {
 	const project, dir = dockerComposeLabel + "project", dockerComposeLabel + "project.working_dir"
 	self := dockerInspect{}
@@ -228,7 +249,7 @@ func TestDockerJoinedNetworkRequiresScopedOwner(t *testing.T) {
 }
 
 func TestDockerClusters(t *testing.T) {
-	for _, label := range []string{dockerComposeLabel + "hook", dockerComposeLabel + "relay", "org.testcontainers", "io.kubernetes.container.name"} {
+	for _, label := range []string{dockerComposeLabel + "hook", dockerComposeLabel + "relay", "org.testcontainers.ryuk", "org.testcontainers.sshd", "org.testcontainers.reaper", "io.kubernetes.container.name"} {
 		if !(dockerSummary{Labels: map[string]string{label: "true"}}).hidden() {
 			t.Errorf("exposed infrastructure label %q", label)
 		}
@@ -247,6 +268,40 @@ func TestDockerClusters(t *testing.T) {
 		if !ok || n.Name != tc.want || n.Running || !slices.Equal(n.IPs, []string{"10.0.0.2"}) {
 			t.Errorf("stopped cluster: %+v", n)
 		}
+	}
+}
+
+func TestDockerTestcontainers(t *testing.T) {
+	// Two clients of one shared engine can reuse Ryuk and its session id.
+	work := dockerSummary{State: "running", Labels: map[string]string{
+		"org.testcontainers": "true", "org.testcontainers.session-id": "common",
+	}}
+	work.ID = "db"
+	self := dockerInspect{}
+	self.ID = "dev"
+	self.Mounts = []dockerMount{{Type: "bind", Source: "/checkout", Destination: "/src"}}
+	s := dockerScope{workspace: "/src"}
+	if work.hidden() || !s.includes(work) {
+		t.Error("private test database missing")
+	}
+	s.setSelf(&self)
+	work.Mounts = []dockerMount{{Type: "bind", Source: "/checkout/schema.sql"}}
+	if work.hidden() || !s.includes(work) {
+		t.Error("test database with a checkout bind missing")
+	}
+	other := work
+	other.ID, other.Mounts = "other-db", nil
+	s.checkWorkspace([]dockerSummary{work, other})
+	if s.includes(other) {
+		t.Error("shared Testcontainers session leaked an unrelated database")
+	}
+	work.Names = []string{"/testcontainers-ryuk-session"}
+	if !work.hidden() {
+		t.Error("exposed the cleanup helper")
+	}
+	work.Names, work.State = nil, "exited"
+	if !work.hidden() {
+		t.Error("kept a finished test database")
 	}
 }
 

@@ -22,16 +22,16 @@ import (
 )
 
 var errDockerEvents = errors.New("Docker events disconnected")
-var errDockerScope = errors.New("Fleet could not tell which containers belong to this instance.")
+var errDockerScope = errors.New("Fleet could not tell which containers belong to this instance. Use a local engine or allow the engine to inspect the instance container.")
 
 const dockerSamplePeriod = 4 * time.Second
 
 // Each connection starts from scratch. Docker's event replay buffer is
 // small and can be exhausted just by a few containers' health checks.
-func watchDocker(ctx context.Context, config Config, publish func(engineUpdate)) {
-	scope := dockerScope{host: config.Host, workspace: config.Workspace, localPorts: !config.Host, forwardSibling: config.ForwardSibling}
+func watchDocker(ctx context.Context, config Config, retry time.Duration, publish func(engineUpdate)) {
+	scope := dockerScope{host: config.Host, workspace: config.Workspace, recorded: config.Checkout, localPorts: !config.Host, forwardSibling: config.ForwardSibling}
 	if !config.Private {
-		scope.self = dockerSelfID(config)
+		scope.self = config.ContainerID
 	}
 	for ctx.Err() == nil {
 		socket := config.Socket
@@ -51,10 +51,6 @@ func watchDocker(ctx context.Context, config Config, publish func(engineUpdate))
 		}
 		err := os.ErrNotExist
 		if filepath.IsAbs(socket) {
-			if scope.self == "" && !config.Private && !service {
-				publish(engineUpdate{Engine: "none", Detail: errDockerScope.Error()})
-				return
-			}
 			api := newDockerAPI(socket)
 			err = api.watch(ctx, config, &scope, publish)
 			api.client.CloseIdleConnections()
@@ -73,7 +69,7 @@ func watchDocker(ctx context.Context, config Config, publish func(engineUpdate))
 				if errors.Is(err, os.ErrPermission) {
 					update.Socket = maskText(socket)
 				} else {
-					update.Detail = "Docker denied the request."
+					update.Detail = "The container engine denied the request. Check its access policy for this user."
 				}
 				update.User = strconv.Itoa(os.Getuid())
 				if u, err := user.Current(); err == nil {
@@ -84,16 +80,16 @@ func watchDocker(ctx context.Context, config Config, publish func(engineUpdate))
 			case service:
 				update.Detail = "Fleet could not start Podman's local API. Check that podman info works in this instance."
 			case socket != "":
-				update.Detail = "Docker is not responding."
+				update.Detail = "The container engine is not responding. Check that docker info or podman info works in this instance."
 			case selected:
-				update.Detail = "Fleet needs a local Docker or Podman socket."
+				update.Detail = "Choose a local Docker or Podman socket in this instance."
 			}
 			publish(update)
 		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(3 * time.Second):
+		case <-time.After(retry):
 		}
 	}
 }
@@ -175,6 +171,9 @@ func (d *dockerAPI) watch(ctx context.Context, cfg Config, scope *dockerScope, p
 		}
 	}
 	v := dockerView{api: d, guard: cfg.guard, scope: *scope, exits: make(map[string]dockerExit)}
+	// A lost event stream doesn't resolve a disputed checkout. Carry
+	// the last listing's evidence into the first list after reconnect.
+	defer func() { scope.projects = v.scope.projects }()
 	if cfg.Host && v.scope.project == "" {
 		publish(engineUpdate{})
 		return nil
@@ -190,9 +189,9 @@ func (d *dockerAPI) watch(ctx context.Context, cfg Config, scope *dockerScope, p
 		sidecar = err == nil && path == "/opt/fleet/docker/docker.sock"
 	}
 	if !v.scope.shared && !sidecar {
-		// A filtered host socket can return 404 for the instance.
-		// Only a local peer can establish a private engine. Enforce it
-		// on subsequent connections too, including a replaced socket.
+		// A VM may have no container id, and a filtered host socket
+		// can return 404 for it. Only a direct local peer establishes
+		// a private engine, including on subsequent connections.
 		d.localOnly.Store(true)
 		if !d.local.Load() {
 			return errDockerScope
@@ -409,6 +408,10 @@ func (v *dockerView) refresh(ctx context.Context, dirty map[string]bool) error {
 	slices.SortFunc(all, func(a, b dockerSummary) int { return strings.Compare(a.ID, b.ID) })
 	all = slices.CompactFunc(all, func(a, b dockerSummary) bool { return a.ID == b.ID })
 	v.scope.checkWorkspace(all)
+	if v.scope.shared && !v.scope.host {
+		snapshot := v.scope
+		v.update.sharedScope = &snapshot
+	}
 	if v.scope.self != "" {
 		self := slices.IndexFunc(all, func(c dockerSummary) bool { return strings.HasPrefix(c.ID, v.scope.self) })
 		if !v.scope.host && v.scope.shared != (self >= 0) {
@@ -501,11 +504,13 @@ func (v *dockerView) refresh(ctx context.Context, dirty map[string]bool) error {
 		}
 	})
 	v.update.Detail = ""
-	v.update.ambiguous = v.scope.ambiguous || v.scope.missingProjectDir()
+	v.update.ambiguous = v.scope.ambiguous || v.scope.unmatched || v.scope.missingProjectDir() || v.scope.movedFrom != ""
 	if v.scope.missingProjectDir() {
 		v.update.Detail = missingComposeDir
-	} else if v.scope.ambiguous {
-		v.update.Detail = "Several checkouts use this workspace path. Fleet hides containers it cannot match to this checkout."
+	} else if v.scope.movedFrom != "" {
+		v.update.Detail = "Fleet hides containers it can only match by the old checkout path. Recreate them from the new path."
+	} else if v.scope.ambiguous || v.scope.unmatched {
+		v.update.Detail = "Fleet hides containers it cannot match to this checkout. Use a unique workspace path or bind a file from the host checkout."
 	}
 	if slices.Contains(failed, true) {
 		v.update.Detail = "Some containers could not be inspected."

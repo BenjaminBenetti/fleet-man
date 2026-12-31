@@ -56,8 +56,10 @@ func TestDockerLocalRelay(t *testing.T) {
 	if _, err := io.ReadFull(out, b[:]); err != nil || string(b[:]) != "ready" {
 		t.Fatalf("relay did not start: %q %v", b, err)
 	}
-	u := testDockerWatch(t, Config{Socket: socket, ContainerID: strings.Repeat("a", 64)})()
-	if u.Engine != "none" || u.Detail != errDockerScope.Error() {
-		t.Fatalf("trusted local relay as %q: %s", u.Engine, u.Detail)
+	for _, self := range []string{"", strings.Repeat("a", 64)} {
+		u := testDockerWatch(t, Config{Socket: socket, ContainerID: self})()
+		if u.Engine != "none" || u.Detail != errDockerScope.Error() {
+			t.Fatalf("trusted local relay as %q: %s", u.Engine, u.Detail)
+		}
 	}
 }

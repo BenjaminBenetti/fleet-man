@@ -50,11 +50,11 @@ type kubeContext struct{ Cluster, User, Namespace string }
 var kubeNamespace = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$`)
 
 type kubeEndpoint struct {
-	name, context, server string
-	route                 kubeContext
-	hasNode, remote       bool
-	remoteShell           bool
-	detail                string
+	name, context, server   string
+	route                   kubeContext
+	hasNode, remote         bool
+	remoteShell, remoteLogs bool
+	detail                  string
 }
 
 type kubeRoutes struct {
@@ -172,7 +172,7 @@ func kubeEndpoints(input kubeInput) []kubeEndpoint {
 			}
 		}
 		if lookupErr != nil && e.server != "" && e.detail == "" {
-			e.detail = "kubectl is missing"
+			e.detail = "Install kubectl in this instance to read the cluster."
 		}
 		out = append(out, e)
 	}
@@ -182,7 +182,7 @@ func kubeEndpoints(input kubeInput) []kubeEndpoint {
 		if !used[name] {
 			detail := "Cluster stopped"
 			if nodes[name] {
-				detail = "No local Kubernetes context"
+				detail = "Set up a local Kubernetes context for this cluster."
 			}
 			out = append(out, kubeEndpoint{name: name, hasNode: true, detail: detail})
 		}

@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -11,6 +13,30 @@ import (
 
 	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
 )
+
+func TestPodmanRestartsAfterServiceExit(t *testing.T) {
+	// Expose a socket at the path requested by system service. The API
+	// process can die without stopping any of Podman's containers.
+	t.Setenv("TEST_SOCKET", testDockerSocket(t, http.NotFound))
+	cli := filepath.Join(t.TempDir(), "podman")
+	if err := os.WriteFile(cli, []byte(`#!/bin/sh
+ln "$TEST_SOCKET" "${5#unix://}" || exit 1
+exec sleep 30
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	var s podmanService
+	defer s.close()
+	first := s.open(t.Context(), cli)
+	if first == "" {
+		t.Fatal("service failed to start")
+	}
+	s.cancel()
+	<-s.done
+	if next := s.open(t.Context(), cli); next == "" || next == first {
+		t.Fatal("a healthy service was treated as a failed launch on reconnect")
+	}
+}
 
 func TestPodmanTap(t *testing.T) {
 	id := strings.Repeat("c", 64)

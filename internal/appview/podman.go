@@ -66,6 +66,7 @@ func (s *podmanService) open(ctx context.Context, cli string) string {
 	timeout := time.After(4 * time.Second)
 	for {
 		if info, err := os.Lstat(s.socket); err == nil && info.Mode()&os.ModeSocket != 0 {
+			s.retry = time.Time{} // Only failed starts need the longer backoff.
 			return s.socket
 		}
 		select {

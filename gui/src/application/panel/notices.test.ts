@@ -41,7 +41,7 @@ describe("notices", () => {
     expect(titles(APP, { ...receiver, waiting: false })).toEqual(["Fleet is collecting telemetry"]);
     expect(titles(APP, { ...SOURCES, waiting: true })).toEqual(["Listening for telemetry"]);
   });
-  it("puts what makes the map wrong before what makes it poor", () => expect(titles(plain(), { engine: "denied", helper: "failed", clusters: [{ name: "minikube", context: "mini", state: "off" }], telemetry: "none-seen" })).toEqual(["Fleet's helper has stopped", "No permission to use Docker", "The cluster minikube is off"]));
+  it("puts what makes the map wrong before what makes it poor", () => expect(titles(plain(), { engine: "denied", helper: "failed", clusters: [{ name: "minikube", context: "mini", state: "off" }], telemetry: "none-seen" })).toEqual(["Fleet's helper has stopped", "Container access denied", "Cluster minikube is unavailable"]));
   it("does not let one hide that the helper has stopped", () => expect(notices(APP, s({ helper: "failed" })).map((n) => n.stays)).toEqual([true]));
   it("does not speak of lines to a single container", () => expect(notices({ groups: [], edges: [], nodes: APP.nodes.slice(0, 1) }, s({ telemetry: "none-seen" }))).toEqual([]));
   it("keeps the receiver disclosure and on/off choice even for a single service", () => {

@@ -91,7 +91,7 @@ exec "$HOME/.fleet/bin/fleet" appview "$@"`}
 			return c, nil
 		}
 	}
-	return startApplicationPipe(b.ExecCommandQuiet(inst.WorkspaceDir, argv).Cmd)
+	return startApplicationPipe(backend.PipeCommand(b, inst.WorkspaceDir, argv).Cmd)
 }
 
 type applicationPipe struct {
