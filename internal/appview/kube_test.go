@@ -243,7 +243,7 @@ func TestKubeListWatchLogsAndStats(t *testing.T) {
 		}
 	}
 	v := next("")
-	if !v.online || v.uid != "cluster" || v.detail == "" || len(v.Nodes) != 1 || v.Nodes[0].Status != "running" {
+	if !v.online || v.uid != "cluster" || !strings.Contains(v.detail, "permissions") || len(v.Nodes) != 1 || v.Nodes[0].Status != "running" {
 		t.Fatalf("first view: %+v", v)
 	}
 	nodeID := v.Nodes[0].Id

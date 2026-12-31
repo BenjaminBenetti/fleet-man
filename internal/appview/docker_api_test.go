@@ -264,6 +264,9 @@ func TestDockerDenied(t *testing.T) {
 	if u.Engine != "denied" || u.Socket != "" || u.User == "" {
 		t.Fatalf("HTTP denial must not request a privileged socket retry: %+v", u)
 	}
+	if !strings.Contains(u.Detail, "policy") || strings.Contains(u.Detail, "secret") {
+		t.Error("HTTP denial should point to the engine policy without displaying the response")
+	}
 }
 
 func TestDockerNonComposeHost(t *testing.T) {

@@ -28,7 +28,7 @@ func watchKubeCluster(ctx context.Context, e kubeEndpoint, publish func(kubeResu
 		if ctx.Err() != nil {
 			return
 		}
-		publish(kubeResult{detail: "Cannot reach the cluster"})
+		publish(kubeResult{detail: "Fleet could not read the cluster. Check the context and credentials with kubectl."})
 		select {
 		case <-ctx.Done():
 			return
@@ -390,7 +390,7 @@ func (c kubeClient) watch(parent context.Context, endpoint kubeEndpoint, publish
 		}
 		for _, blocked := range denied {
 			if blocked {
-				v.detail = strings.TrimSpace(v.detail + " Some workloads could not be read.")
+				v.detail = strings.TrimSpace(v.detail + " Some workloads could not be read. Check list and watch permissions for this context.")
 				break
 			}
 		}

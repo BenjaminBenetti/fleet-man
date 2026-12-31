@@ -1,10 +1,19 @@
-import { describe, expect, it } from "vitest";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import type { Instance, InstanceStatus } from "../../api/proto.gen";
 import { ApplicationWatch, type Live } from "../streams";
 import type { Sources } from "../model";
 import { APP } from "../../../test/application/shop";
 import { notices } from "./notices";
 import { situationOf } from "./situation";
+import { SituationView } from "./SituationView";
+
+vi.hoisted(() => {
+  vi.stubGlobal("window", {});
+  vi.stubGlobal("document", {});
+});
+afterAll(() => vi.unstubAllGlobals());
 
 const i = (status: InstanceStatus = "INSTANCE_STATUS_RUNNING"): Instance => ({
   name: "box", status, backend: "BACKEND_TYPE_DEVCONTAINER", warnings: [], automated: false, workflowRun: "",
@@ -12,6 +21,30 @@ const i = (status: InstanceStatus = "INSTANCE_STATUS_RUNNING"): Instance => ({
 const base = new ApplicationWatch({ fleet: "qa", instance: "box" }).get();
 const live = (s: Partial<Sources> = {}, extra: Partial<Live> = {}): Live => ({
   ...base, sources: { helper: "ready", engine: "own", ...s }, ...extra,
+});
+const empty = (s: Partial<Sources>) => renderToStaticMarkup(createElement(SituationView, { of: situationOf(i(), live(s))! }));
+
+it("distinguishes API policy from socket permissions", () => {
+  const denied = { engine: "denied" as const, detail: "The engine refused this request. Check its access policy." };
+  expect(empty(denied)).toContain(denied.detail);
+  expect(empty(denied)).not.toContain("socket");
+  expect(notices(APP, live(denied).sources)[0]?.text).toContain(denied.detail);
+  expect(empty({ engine: "denied", socket: "/run/podman/podman.sock" })).toContain("/run/podman/podman.sock");
+});
+
+it("does not treat a failed context check as a stopped cluster", () => {
+  const failed = { name: "prod", context: "prod", state: "off" as const, detail: "Cannot reach the cluster" };
+  const s = { engine: "none" as const, clusters: [failed] };
+  expect(empty(s)).not.toMatch(/is off|Start it/);
+  expect(notices(APP, live(s).sources)[0]?.title).not.toContain("is off");
+  expect(empty({ clusters: [{ ...failed, detail: "Cluster stopped" }] })).toContain("is off");
+});
+
+it("claims only what discovery can tell about empty and restricted instances", () => {
+  expect(empty({ engine: "none" })).not.toContain("devcontainer.json");
+  expect(empty({ engine: "own" })).not.toContain("Docker is ready");
+  expect(empty({ engine: "shared", otherContainers: 3 })).not.toContain("Nothing is running");
+  expect(empty({ clusters: [{ name: "dev", context: "dev", state: "on", detail: "Access denied" }] })).not.toContain("Nothing is running");
 });
 
 describe("Application before there is a map", () => {

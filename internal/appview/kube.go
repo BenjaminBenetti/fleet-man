@@ -172,7 +172,7 @@ func kubeEndpoints(input kubeInput) []kubeEndpoint {
 			}
 		}
 		if lookupErr != nil && e.server != "" && e.detail == "" {
-			e.detail = "kubectl is missing"
+			e.detail = "Install kubectl in this instance to read the cluster."
 		}
 		out = append(out, e)
 	}
@@ -182,7 +182,7 @@ func kubeEndpoints(input kubeInput) []kubeEndpoint {
 		if !used[name] {
 			detail := "Cluster stopped"
 			if nodes[name] {
-				detail = "No local Kubernetes context"
+				detail = "Set up a local Kubernetes context for this cluster."
 			}
 			out = append(out, kubeEndpoint{name: name, hasNode: true, detail: detail})
 		}

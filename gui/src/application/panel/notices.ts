@@ -24,6 +24,10 @@ export function clusterProgress(c: Cluster, busy?: Readonly<Record<string, strin
   if (c.starting || (busy && Object.hasOwn(busy, `cluster-${c.name}`))) return "Waiting for the cluster to answer. This can take a minute.";
 }
 
+export function clusterTitle(name: string, detail?: string, canStart?: boolean): string {
+  return canStart || detail === "Cluster stopped" ? `The cluster ${name} is off` : `Cluster ${name} is unavailable`;
+}
+
 interface NoticeOptions {
   busy?: Readonly<Record<string, string>>;
   remote?: boolean;
@@ -36,7 +40,10 @@ export function notices(app: App, s: Sources, { busy, remote, hasTraces }: Notic
   const out: Notice[] = [];
   if (s.helper === "failed") out.push({ id: "helper", about: "helper", tone: "warning", title: "Fleet's helper has stopped", text: s.detail || "This is how it was then, nothing new comes in.", action: { id: "retry-helper", label: "Try again" }, stays: true });
   if (s.helper === "starting") out.push({ id: "helper-starting", about: "helper", tone: "info", title: "Fleet's helper is starting", text: "This is brought up to date once it is ready.", waiting: true, stays: true });
-  if (s.engine === "denied") out.push({ id: "denied", about: "engine", tone: "warning", title: "No permission to use Docker", text: "Fleet cannot open the Docker socket. Its containers are missing here." });
+  if (s.engine === "denied") out.push({
+    id: "denied", about: "engine", tone: "warning", title: "Container access denied",
+    text: s.socket ? `Check the instance user’s permissions on ${s.socket}.` : s.helper === "ready" && s.detail || "Check the container engine’s access policy for this user.",
+  });
   if (remote && s.helper === "ready" && !s.telemetry) out.push({
     id: "older-daemon", about: "telemetry", tone: "info", title: "This remote daemon does not support Application telemetry",
     text: "Update the Fleet daemon to see traces and measured calls.",
@@ -68,7 +75,7 @@ export function notices(app: App, s: Sources, { busy, remote, hasTraces }: Notic
       id, about: "cluster", tone: "info", title: `Starting ${c.name}`,
       text: progress, waiting: true, stays: true,
     } : {
-      id, about: "cluster", tone: "neutral", title: `The cluster ${c.name} is off`,
+      id, about: "cluster", tone: "neutral", title: clusterTitle(c.name, c.detail, c.canStart),
       text: c.detail && c.detail !== "Cluster stopped" ? c.detail
         : remembered ? "Its workloads are shown as stopped." : "What runs in it is missing here.",
       action: c.canStart && s.helper === "ready" ? { id: "start-cluster", label: `Start ${c.name}`, name: c.name } : undefined,

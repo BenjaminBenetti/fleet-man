@@ -22,7 +22,7 @@ import (
 )
 
 var errDockerEvents = errors.New("Docker events disconnected")
-var errDockerScope = errors.New("Fleet could not tell which containers belong to this instance.")
+var errDockerScope = errors.New("Fleet could not tell which containers belong to this instance. Use a local engine or allow the engine to inspect the instance container.")
 
 const dockerSamplePeriod = 4 * time.Second
 
@@ -69,7 +69,7 @@ func watchDocker(ctx context.Context, config Config, retry time.Duration, publis
 				if errors.Is(err, os.ErrPermission) {
 					update.Socket = maskText(socket)
 				} else {
-					update.Detail = "Docker denied the request."
+					update.Detail = "The container engine denied the request. Check its access policy for this user."
 				}
 				update.User = strconv.Itoa(os.Getuid())
 				if u, err := user.Current(); err == nil {
@@ -80,9 +80,9 @@ func watchDocker(ctx context.Context, config Config, retry time.Duration, publis
 			case service:
 				update.Detail = "Fleet could not start Podman's local API. Check that podman info works in this instance."
 			case socket != "":
-				update.Detail = "Docker is not responding."
+				update.Detail = "The container engine is not responding. Check that docker info or podman info works in this instance."
 			case selected:
-				update.Detail = "Fleet needs a local Docker or Podman socket."
+				update.Detail = "Choose a local Docker or Podman socket in this instance."
 			}
 			publish(update)
 		}
