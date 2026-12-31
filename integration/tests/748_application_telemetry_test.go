@@ -34,12 +34,15 @@ func TestApplicationTelemetryLifecycle(t *testing.T) {
 	if os.Getenv("FLEET_TELEMETRY_ENGINE") == "podman" {
 		engine = "podman"
 	}
+	runEngine := func(args ...string) ([]byte, error) {
+		cmd := append([]string{"exec", ref, "--", engine}, args...)
+		return exec.CommandContext(ctx, os.Getenv("FLEET_BIN"), cmd...).CombinedOutput()
+	}
 	docker := func(args ...string) string {
 		t.Helper()
-		cmd := append([]string{"exec", ref, "--", engine}, args...)
-		out, err := exec.CommandContext(ctx, os.Getenv("FLEET_BIN"), cmd...).CombinedOutput()
+		out, err := runEngine(args...)
 		if err != nil {
-			t.Fatalf("docker %v failed: %v: %s", args, err, out)
+			t.Fatalf("%s %v failed: %v: %s", engine, args, err, out)
 		}
 		return strings.TrimSpace(string(out))
 	}
@@ -167,6 +170,10 @@ func TestApplicationTelemetryLifecycle(t *testing.T) {
 			wait("stand-in removed", noHelpers)
 			set(true)
 			view("stand-in returns after switching off", standIn)
+			var cached string
+			if engine == "podman" {
+				cached = docker("exec", project+"-api", "/fixture", "resolve")
+			}
 			docker("run", "-d", "--network", project, "--network-alias", "receiver", "--name", project+"-receiver",
 				"--label", "com.docker.compose.project="+project, "--label", "com.docker.compose.service=receiver",
 				project+":test", "/fixture", "collector")
@@ -177,6 +184,23 @@ func TestApplicationTelemetryLifecycle(t *testing.T) {
 			wait("collector receiving", func() bool {
 				return strings.Contains(docker("logs", project+"-receiver"), "received /v1/traces")
 			})
+			if engine == "podman" {
+				// A replacement relay must rejoin at the cached address without
+				// taking the name back from the real collector.
+				current := docker("exec", project+"-api", "/fixture", "resolve")
+				relay := strings.Fields(docker("ps", "-q", "--filter", "label=io.fleet.application.tap", "--filter", "name=fleet-app-receive-"))
+				if current == cached || len(relay) != 1 {
+					t.Fatalf("expected a relay for %q and a separate collector, got %v and %q", cached, relay, current)
+				}
+				docker("kill", relay[0])
+				wait("replacement delivers cached requests to the collector", func() bool {
+					_, err := runEngine("exec", project+"-api", "/fixture", "cached", cached)
+					return err == nil
+				})
+				if docker("exec", project+"-api", "/fixture", "resolve") != current {
+					t.Fatal("replacement changed the collector address")
+				}
+			}
 			set(false)
 			wait("off removes helpers", noHelpers)
 		}

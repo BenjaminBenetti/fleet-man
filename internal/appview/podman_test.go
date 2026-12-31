@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/netip"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -37,14 +38,24 @@ func TestPodmanTap(t *testing.T) {
 		if d.ping(t.Context()) != nil || d.libpod == nil || d.prefix != "/v1.44" {
 			t.Fatal("did not negotiate both API versions")
 		}
-		cfg, err := d.libpod.podmanConfig(t.Context(), tapSpec{mode: "host"}, "abc")
+		cfg, err := d.libpod.podmanConfig(t.Context(), tapSpec{mode: "host"}, "abc", nil)
 		if err != nil || cfg["image"] != nil || cfg["rootfs"] != podmanRoot("abc") || cfg["remove"] != true || cfg["no_new_privileges"] != true || cfg["cap_add"].([]string)[0] != "NET_RAW" ||
 			cfg["netns"].(map[string]string)["value"] != "/run/user/1000/containers/networks/rootless-netns/rootless-netns" {
 			t.Fatal("unsafe passive tap", cfg, err)
 		}
-		cfg, err = d.libpod.podmanConfig(t.Context(), tapSpec{mode: id, alias: "otel"}, "abc")
+		receiver := tapSpec{mode: id, alias: "otel"}
+		cfg, err = d.libpod.podmanConfig(t.Context(), receiver, "abc", nil)
 		if err != nil || cfg["cap_add"] != nil || cfg["netns"].(map[string]string)["nsmode"] != "bridge" {
 			t.Fatal("unsafe receiver", cfg, err)
+		}
+		ips := []netip.Addr{netip.MustParseAddr("10.89.0.3")}
+		if _, err := d.libpod.podmanConfig(t.Context(), tapSpec{mode: "none", alias: "otel"}, "abc", ips); err == nil {
+			t.Fatal("a replacement must never attach to a Podman network named none")
+		}
+		cfg, err = d.libpod.podmanConfig(t.Context(), receiver, "abc", ips)
+		want := map[string]any{id: map[string]any{"static_ips": ips}}
+		if err != nil || cfg["name"] != receiver.name("abc") || !reflect.DeepEqual(cfg["networks"], want) {
+			t.Fatal("relay needs the original address without the alias", cfg, err)
 		}
 		gateway := d.libpod.podmanResolver(t.Context(), id)
 		if gateway.IsValid() != enabled || enabled && gateway != netip.MustParseAddr("10.89.0.1") {

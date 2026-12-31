@@ -230,7 +230,7 @@ func (session *tapSession) withTap(ctx context.Context, userns bool, run func(io
 	}
 	token := fmt.Sprintf("%x", b)
 	initial := s
-	if session.route != nil {
+	if session.route != nil && d.libpod == nil {
 		// Docker can finish a slow start after a concurrent Compose
 		// shutdown has already removed all other network members.
 		// Start isolated and join only if the handover is still live.
@@ -240,7 +240,7 @@ func (session *tapSession) withTap(ctx context.Context, userns bool, run func(io
 	if d.libpod != nil {
 		creator = d.libpod
 		var err error
-		config, err = creator.podmanConfig(ctx, initial, token)
+		config, err = creator.podmanConfig(ctx, s, token, session.local)
 		if err != nil {
 			return err
 		}
@@ -306,7 +306,11 @@ func (session *tapSession) withTap(ctx context.Context, userns bool, run func(io
 	}
 	r.Body.Close()
 	if session.route != nil {
-		if d.leaveNetwork(start, "none", id) != nil || !session.attachRelay(start) {
+		if d.libpod != nil {
+			if !session.relayAttached(start) {
+				return errTap
+			}
+		} else if d.leaveNetwork(start, "none", id) != nil || !session.attachRelay(start) {
 			return errTap
 		}
 	}

@@ -66,8 +66,12 @@ func (s *tapSession) attachRelay(ctx context.Context) bool {
 	if ctx.Err() != nil || !s.route.Until.After(time.Now()) || s.api.connectTap(ctx, s.mode, s.id, drainEndpoint(s.local)) != nil {
 		return false
 	}
+	return s.relayAttached(ctx)
+}
+
+func (s *tapSession) relayAttached(ctx context.Context) bool {
 	now, paused := s.endpoint(ctx)
-	return !paused && now.NetworkID == s.mode && !now.named(s.alias) && slices.Equal(now.addresses(), s.local)
+	return s.route.Until.After(time.Now()) && !paused && now.NetworkID == s.mode && !now.named(s.alias) && slices.Equal(now.addresses(), s.local)
 }
 
 func drainEndpoint(ips []netip.Addr) map[string]any {

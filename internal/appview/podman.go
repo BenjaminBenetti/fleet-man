@@ -102,7 +102,7 @@ func stagePodman(token string) error {
 	return nil
 }
 
-func (d *dockerAPI) podmanConfig(ctx context.Context, s tapSpec, token string) (map[string]any, error) {
+func (d *dockerAPI) podmanConfig(ctx context.Context, s tapSpec, token string, relayIPs []netip.Addr) (map[string]any, error) {
 	var info struct {
 		Host struct {
 			Security     struct{ Rootless bool }
@@ -126,8 +126,18 @@ func (d *dockerAPI) podmanConfig(ctx context.Context, s tapSpec, token string) (
 		"log_configuration": map[string]string{"driver": "none"}, "labels": map[string]string{tapLabel: token},
 	}
 	if s.alias != "" {
+		// Podman cannot connect a container started with --network none.
+		// Reserve only the original bridge and addresses at creation.
+		// Never add the collector's alias to a relay.
+		if len(s.mode) != 64 || !dockerID.MatchString(s.mode) {
+			return nil, errTap
+		}
+		opts := map[string]any{}
+		if len(relayIPs) != 0 {
+			opts["static_ips"] = relayIPs
+		}
 		cfg["netns"] = map[string]string{"nsmode": "bridge"}
-		cfg["networks"] = map[string]struct{}{s.mode: {}}
+		cfg["networks"] = map[string]any{s.mode: opts}
 		return cfg, nil
 	}
 	cfg["cap_add"] = []string{"NET_RAW"}
