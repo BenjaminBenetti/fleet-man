@@ -8,19 +8,16 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-// updateCreateSession handles the dialog for creating a new tmux session.
-// openCreateSessionDialog opens the new-session dialog for an instance,
-// snapshotting the fleet's layout presets for Tab cycling (none selected by
-// default — a plain single session).
+// openCreateSessionDialog always starts on Terminal with no preset. Probe
+// desktop capabilities only when the user first switches to Desktop.
 func (fleetPage *fleetPage) openCreateSessionDialog(m *model, fleetName string, instance *fleet.Instance) tea.Cmd {
 	fleetPage.mode = viewCreateSession
 	fleetPage.dlg.fleet = fleetName
 	fleetPage.dlg.inst = instance.Name
-	fleetPage.newSession.presets = nil
+	fleetPage.newSession = createSessionState{presetIdx: -1}
 	if f, ok := m.st.Fleets[fleetName]; ok {
 		fleetPage.newSession.presets = f.Settings.LayoutPresets
 	}
-	fleetPage.newSession.presetIdx = -1
 	fleetPage.textInput.SetValue("")
 	fleetPage.textInput.Placeholder = "session-name (or empty for auto)"
 	fleetPage.textInput.CharLimit = 64
@@ -41,15 +38,33 @@ func (fleetPage *fleetPage) cyclePresetTemplate(direction int) {
 
 func (fleetPage *fleetPage) updateCreateSession(m *model, msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
+	case desktopOptionsMsg:
+		// The user may have closed the dialog and opened another one,
+		// including on the very same instance, while the probe ran.
+		if msg.target == fleetPage.newSession.options {
+			msg.target.apply(msg.reply, msg.err)
+		}
 	case tea.KeyMsg:
-		// Tab cycles the layout-preset template in both navigation and
-		// text-entry states (the dialog's only text field never uses Tab).
+		// Type and template/environment shortcuts work during text entry.
+		// Switching back to Terminal keeps the user's template selection.
+		s := &fleetPage.newSession
 		switch msg.String() {
-		case "tab":
-			fleetPage.cyclePresetTemplate(1)
+		case "ctrl+t":
+			s.desktop = !s.desktop
+			if s.desktop && (s.options == nil || s.options.problem != "") {
+				return fleetPage.loadDesktopOptions()
+			}
 			return nil
-		case "shift+tab":
-			fleetPage.cyclePresetTemplate(-1)
+		case "tab", "shift+tab":
+			step := 1
+			if msg.String() == "shift+tab" {
+				step = -1
+			}
+			if s.desktop {
+				s.options.cycle(step)
+			} else {
+				fleetPage.cyclePresetTemplate(step)
+			}
 			return nil
 		}
 
@@ -87,6 +102,26 @@ func (fleetPage *fleetPage) updateCreateSession(m *model, msg tea.Msg) tea.Cmd {
 func (fleetPage *fleetPage) saveCreateSession(m *model) tea.Cmd {
 	name := strings.TrimSpace(fleetPage.textInput.Value())
 	ref := InstanceRef{Fleet: fleetPage.dlg.fleet, Instance: fleetPage.dlg.inst}
+	if fleetPage.newSession.desktop {
+		options := fleetPage.newSession.options
+		if options.problem != "" {
+			return fleetPage.loadDesktopOptions()
+		}
+		env := options.current()
+		if env == nil || env.GetUnavailableReason() != "" || fleetPage.desktopNameProblem(m, "") != "" {
+			return nil
+		}
+		fleetPage.mode = viewNormal
+		fleetPage.blurDialogFields()
+		// 'a' also works on a collapsed instance. Reveal its sessions now,
+		// without moving the user's selection when a long install finishes.
+		if !m.sessionStore.IsExpanded(ref) {
+			m.sessionStore.SetExpanded(ref, true)
+			ensureSessionsLoaded(m, ref)
+			fleetPage.buildRows(m)
+		}
+		return m.createDesktop(ref, env, name)
+	}
 
 	// Resolve the Tab-selected template (if any) up front so an empty name can
 	// default to the template's name rather than the generic "session-N".
@@ -153,7 +188,7 @@ func (fleetPage *fleetPage) saveCreateSession(m *model) tea.Cmd {
 	return createSessionCmd(ref, fullName)
 }
 
-// updateRenameSession handles the dialog for renaming a tmux session.
+// updateRenameSession handles the dialog for renaming a session.
 func (fleetPage *fleetPage) updateRenameSession(m *model, msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
@@ -190,14 +225,15 @@ func (fleetPage *fleetPage) updateRenameSession(m *model, msg tea.Msg) tea.Cmd {
 
 func (fleetPage *fleetPage) saveRenameSession(m *model) tea.Cmd {
 	newName := strings.TrimSpace(fleetPage.textInput.Value())
+	if id := fleetPage.dlg.desktopID; id != "" && fleetPage.desktopNameProblem(m, id) != "" {
+		return nil
+	}
 	if newName == "" {
 		m.message = "Name cannot be empty"
 		fleetPage.mode = viewNormal
 		fleetPage.blurDialogFields()
 		return nil
 	}
-	newName = SanitizeSessionName(newName)
-
 	ref := InstanceRef{Fleet: fleetPage.dlg.fleet, Instance: fleetPage.dlg.inst}
 
 	f, ok := m.st.Fleets[fleetPage.dlg.fleet]
@@ -213,31 +249,36 @@ func (fleetPage *fleetPage) saveRenameSession(m *model) tea.Cmd {
 		return nil
 	}
 
+	fleetPage.mode = viewNormal
+	fleetPage.blurDialogFields()
+	if id := fleetPage.dlg.desktopID; id != "" {
+		return m.renameDesktop(ref, id, newName)
+	}
+
+	newName = SanitizeSessionName(newName)
 	sanitized := SanitizeSessionName(instance.Name)
 	oldName := fleetPage.dlg.session
 	oldGID, isGrouped := parseGroupID(sanitized, oldName)
-
-	fleetPage.mode = viewNormal
-	fleetPage.blurDialogFields()
-
 	if isGrouped {
 		return renameGroupCmd(ref, sanitized, oldGID, newName)
 	}
 	return renameSessionCmd(ref, oldName, newName)
 }
 
-// createSessionState holds the new-session dialog's preset templating: the
-// fleet's presets snapshotted at dialog open and the Tab-cycled selection
-// (-1 = none, a plain session).
+// createSessionState keeps the two kinds' selections independent. The
+// terminal's preset index starts at -1 for a plain session.
 type createSessionState struct {
 	presets   []fleet.LayoutPreset
 	presetIdx int
+	desktop   bool
+	options   *desktopOptions
 }
 
 func (fleetPage *fleetPage) renderCreateSessionDialog(m *model) string {
 	var b strings.Builder
 	b.WriteString("\n")
-	hint := fleetPage.textDialogHint("Create (empty for auto-name)")
+	hint := "[ctrl+t] Switch type"
+	action := "Create (empty for auto-name)"
 	body := fmt.Sprintf(
 		"%s\n\n%s %s\n%s %s",
 		dialogTitle.Render("New session"),
@@ -246,10 +287,30 @@ func (fleetPage *fleetPage) renderCreateSessionDialog(m *model) string {
 		dialogLabel.Render("Name:    "),
 		fleetPage.textInput.View(),
 	)
-	// Template line, only when the fleet has layout presets to cycle. Shown
-	// as a bracketed cycle option ([ none ] / [ name ]) like the backend
-	// selector, with the chosen template highlighted.
-	if len(fleetPage.newSession.presets) > 0 {
+	terminal, desktop := selectedStyle.Render("[ Terminal ]"), dimStyle.Render("  Desktop  ")
+	if fleetPage.newSession.desktop {
+		terminal, desktop = dimStyle.Render("  Terminal  "), selectedStyle.Render("[ Desktop ]")
+	}
+	body += fmt.Sprintf("\n%s %s %s", dialogLabel.Render("Type:    "), terminal, desktop)
+	if fleetPage.newSession.desktop {
+		opts := fleetPage.newSession.options
+		body += "\n" + opts.view()
+		action = ""
+		if opts.problem != "" {
+			action = "Retry"
+		} else if env := opts.current(); env != nil {
+			hint += "  [tab] Cycle desktop"
+			if problem := fleetPage.desktopNameProblem(m, ""); problem != "" {
+				body += "\n" + errorStyle.Render(problem)
+			} else if env.GetUnavailableReason() == "" {
+				action = "Create"
+				if !env.GetInstalled() {
+					action = "Install and create"
+				}
+			}
+		}
+	} else if len(fleetPage.newSession.presets) > 0 {
+		// The terminal template cycles between none and the fleet's presets.
 		var tmpl string
 		if idx := fleetPage.newSession.presetIdx; idx >= 0 && idx < len(fleetPage.newSession.presets) {
 			tmpl = selectedStyle.Render(fmt.Sprintf("[ %s ]", fleetPage.newSession.presets[idx].Name))
@@ -257,7 +318,15 @@ func (fleetPage *fleetPage) renderCreateSessionDialog(m *model) string {
 			tmpl = dimStyle.Render("[ none ]")
 		}
 		body += fmt.Sprintf("\n%s %s", dialogLabel.Render("Template:"), tmpl)
-		hint = "[tab] Cycle template  " + hint
+		hint += "  [tab] Cycle template"
+	}
+	if fleetPage.newSession.desktop && fleetPage.dlg.fieldActive {
+		if action != "" {
+			hint += "\n[enter] " + action
+		}
+		hint += "\n[esc] Done editing  [ctrl+c] Cancel"
+	} else {
+		hint += "\n" + fleetPage.textDialogHint(action)
 	}
 	dialog := fmt.Sprintf("%s\n\n%s", body, dialogHint.Render(hint))
 	b.WriteString(dialogBox.Render(dialog))
@@ -269,16 +338,27 @@ func (fleetPage *fleetPage) renderCreateSessionDialog(m *model) string {
 func (fleetPage *fleetPage) renderRenameSessionDialog(m *model) string {
 	var b strings.Builder
 	b.WriteString("\n")
+	title := "Rename session"
+	hint := fleetPage.textDialogHint("Rename")
+	if fleetPage.dlg.desktopID != "" {
+		title = "Rename desktop"
+		if problem := fleetPage.desktopNameProblem(m, fleetPage.dlg.desktopID); problem != "" {
+			if fleetPage.dlg.fieldActive {
+				hint = "[esc] Done editing  [ctrl+c] Cancel"
+			}
+			hint = problem + "\n" + hint
+		}
+	}
 	dialog := fmt.Sprintf(
 		"%s\n\n%s %s\n%s %s\n%s %s\n\n%s",
-		dialogTitle.Render("Rename session"),
+		dialogTitle.Render(title),
 		dialogLabel.Render("Instance:"),
 		fleetExpandedStyle.Render(fleetPage.dlg.fleet+"/"+fleetPage.dlg.inst),
 		dialogLabel.Render("Current: "),
 		sessionStyle.Render(fleetPage.dlg.session),
 		dialogLabel.Render("New:     "),
 		fleetPage.textInput.View(),
-		dialogHint.Render(fleetPage.textDialogHint("Rename")),
+		dialogHint.Render(hint),
 	)
 	b.WriteString(dialogBox.Render(dialog))
 	b.WriteString("\n")

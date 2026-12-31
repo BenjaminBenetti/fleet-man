@@ -47,14 +47,21 @@ type inspectedContainer struct {
 		Labels map[string]string `json:"Labels"`
 	} `json:"Config"`
 	HostConfig struct {
-		Privileged  bool     `json:"Privileged"`
-		CapAdd      []string `json:"CapAdd"`
-		SecurityOpt []string `json:"SecurityOpt"`
-		NetworkMode string   `json:"NetworkMode"`
-		ExtraHosts  []string `json:"ExtraHosts"`
-		Memory      int64    `json:"Memory"`
-		MemorySwap  int64    `json:"MemorySwap"`
-		Devices     []struct {
+		Privileged     bool     `json:"Privileged"`
+		CapAdd         []string `json:"CapAdd"`
+		SecurityOpt    []string `json:"SecurityOpt"`
+		NetworkMode    string   `json:"NetworkMode"`
+		ExtraHosts     []string `json:"ExtraHosts"`
+		Memory         int64    `json:"Memory"`
+		MemorySwap     int64    `json:"MemorySwap"`
+		GroupAdd       []string `json:"GroupAdd"`
+		DeviceRequests []struct {
+			Driver       string     `json:"Driver"`
+			Count        int        `json:"Count"`
+			DeviceIDs    []string   `json:"DeviceIDs"`
+			Capabilities [][]string `json:"Capabilities"`
+		} `json:"DeviceRequests"`
+		Devices []struct {
 			PathOnHost        string `json:"PathOnHost"`
 			PathInContainer   string `json:"PathInContainer"`
 			CgroupPermissions string `json:"CgroupPermissions"`
@@ -205,12 +212,12 @@ func rebaseConfigFileLabel(inspected *inspectedContainer, destWorkspaceDir strin
 	return filepath.Join(destWorkspaceDir, relPath)
 }
 
-// findWorkspaceMountTarget returns the container-side target path of the
-// devcontainer workspace mount. The devcontainer CLI bind-mounts the
-// workspace folder at /workspaces/<project>; we identify it by looking
-// for a bind mount targeting a /workspaces/* path. Falls back to any
-// bind mount under /workspaces/ if more than one is present.
+// Prefer the actual bind, including on Compose services. Older containers
+// without a local_folder label still use the /workspaces/<project> layout.
 func findWorkspaceMountTarget(inspected *inspectedContainer) string {
+	if target := workspaceBindTarget(inspected); target != "" {
+		return target
+	}
 	for _, mount := range inspected.Mounts {
 		if mount.Type != "bind" {
 			continue
@@ -267,6 +274,23 @@ func buildCloneRunArgs(imageTag, destWorkspaceDir, workspaceTarget string, inspe
 			spec += ":" + device.CgroupPermissions
 		}
 		args = append(args, "--device", spec)
+	}
+	// A render node may need a supplementary group for a non-root user.
+	for _, group := range inspected.HostConfig.GroupAdd {
+		args = append(args, "--group-add", group)
+	}
+	// Docker commit preserves environment variables and labels, but GPU
+	// requests only appear in HostConfig. A label alone is insufficient
+	// because an image can set arbitrary labels.
+	if inspected.Config.Labels[acceleratorLabel] == "nvidia" {
+		for _, req := range inspected.HostConfig.DeviceRequests {
+			if (req.Driver == "" || req.Driver == "nvidia") && req.Count == 1 &&
+				len(req.DeviceIDs) == 0 && len(req.Capabilities) == 1 &&
+				len(req.Capabilities[0]) == 1 && req.Capabilities[0][0] == "gpu" {
+				args = append(args, "--gpus=1")
+				break
+			}
+		}
 	}
 	for _, host := range inspected.HostConfig.ExtraHosts {
 		args = append(args, "--add-host", host)

@@ -744,6 +744,10 @@ func armadaCurrentKey() string {
 // the reload both repopulate the view.
 func (m *model) switchArmada(entry armadaEntry) tea.Cmd {
 	fleetPage := m.fleetPage
+	for _, start := range m.desktopStarts {
+		start.cancel()
+	}
+	m.desktopStarts = nil
 
 	// 1. The env vars are the single switch point: every fleetclient.Dial
 	// re-reads them, IsRemote() follows, and `fleet shell` children spawned

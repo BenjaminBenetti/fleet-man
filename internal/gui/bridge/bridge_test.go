@@ -43,6 +43,7 @@ type fakeDaemon struct {
 	writes   int // settings writes taken
 	// exec answers Exec: what the command prints and its exit code.
 	exec            func(argv []string) (string, int)
+	execStream      func(*fleetgrpc.ExecStart, grpc.BidiStreamingServer[fleetgrpc.ExecIn, fleetgrpc.ExecOut]) error
 	resolveQuestion func(*fleetgrpc.ResolveWorkflowQuestionRequest) *fleetgrpc.ResolveWorkflowQuestionReply
 	// resolveExec answers ResolveExecCommand and saveLayout takes
 	// SetGroupLayout. Only a demo sets them; without them the daemon does not

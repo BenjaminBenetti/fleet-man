@@ -508,8 +508,12 @@ type FleetSettings struct {
 	// rebuild); a devcontainer's swap is capped with it. 0 is no limit;
 	// otherwise from 0.5 GB. Coder instances ignore it.
 	InstanceMemoryLimitGb float64 `protobuf:"fixed64,21,opt,name=instance_memory_limit_gb,json=instanceMemoryLimitGb,proto3" json:"instance_memory_limit_gb,omitempty"`
-	unknownFields         protoimpl.UnknownFields
-	sizeCache             protoimpl.SizeCache
+	// Request a GPU on create or rebuild. Empty leaves the project's config
+	// alone. "auto" selects one from Docker or the target cluster. A device
+	// ID from ListAccelerators selects a particular Docker accelerator.
+	Accelerator   string `protobuf:"bytes,22,opt,name=accelerator,proto3" json:"accelerator,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *FleetSettings) Reset() {
@@ -687,6 +691,13 @@ func (x *FleetSettings) GetInstanceMemoryLimitGb() float64 {
 		return x.InstanceMemoryLimitGb
 	}
 	return 0
+}
+
+func (x *FleetSettings) GetAccelerator() string {
+	if x != nil {
+		return x.Accelerator
+	}
+	return ""
 }
 
 type Workflow struct {
@@ -1960,7 +1971,7 @@ const file_domain_proto_rawDesc = "" +
 	"\a_branchB\x0f\n" +
 	"\r_kube_clusterB\v\n" +
 	"\t_kube_keyB\x0e\n" +
-	"\f_last_branchJ\x04\b\x0e\x10\x1fJ\x04\b \x10!\"\xa7\t\n" +
+	"\f_last_branchJ\x04\b\x0e\x10\x1fJ\x04\b \x10!\"\xc9\t\n" +
 	"\rFleetSettings\x12*\n" +
 	"\x11claude_code_mount\x18\x01 \x01(\bR\x0fclaudeCodeMount\x12\x1f\n" +
 	"\vcodex_mount\x18\x02 \x01(\bR\n" +
@@ -1984,7 +1995,8 @@ const file_domain_proto_rawDesc = "" +
 	"\tfleet_mcp\x18\x12 \x01(\bR\bfleetMcp\x12o\n" +
 	"\x19custom_mount_host_folders\x18\x13 \x03(\v24.fleetgrpc.FleetSettings.CustomMountHostFoldersEntryR\x16customMountHostFolders\x121\n" +
 	"\tworkflows\x18\x14 \x03(\v2\x13.fleetgrpc.WorkflowR\tworkflows\x127\n" +
-	"\x18instance_memory_limit_gb\x18\x15 \x01(\x01R\x15instanceMemoryLimitGb\x1aI\n" +
+	"\x18instance_memory_limit_gb\x18\x15 \x01(\x01R\x15instanceMemoryLimitGb\x12 \n" +
+	"\vaccelerator\x18\x16 \x01(\tR\vaccelerator\x1aI\n" +
 	"\x1bCustomMountHostFoldersEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\v\n" +

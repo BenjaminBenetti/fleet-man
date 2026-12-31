@@ -1,6 +1,6 @@
 // Builds the Electron app into dist/: main.cjs, preload.cjs, renderer/.
 import { build as esbuild } from "esbuild";
-import { rm, mkdir, writeFile } from "node:fs/promises";
+import { cp, rm, mkdir, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build as vite } from "vite";
@@ -25,4 +25,7 @@ await esbuild({
   legalComments: "none",
 });
 await writeSDK();
+// The renderer minifies noVNC. Ship its exact source, license texts and
+// authors alongside the app, outside the directories the renderer serves.
+await cp("node_modules/@novnc/novnc", "dist/third-party/noVNC", { recursive: true });
 await writeFile("dist/package.json", JSON.stringify({ name: "fleet-gui", productName: "Fleet", main: "main.cjs" }) + "\n");

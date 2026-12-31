@@ -39,6 +39,9 @@ type hub struct {
 	// took started (owned by the loop): activity in h.runtime is at least that
 	// fresh. Zero before the first pass.
 	activityPassAt time.Time
+	// The most recent desktop mutation per instance, so a slow capture
+	// cannot undo a create, rename or stop that finished in the meantime.
+	desktopRefreshed map[string]time.Time
 
 	// remoteMcp is the latest outbound-MCP-gateway tunnel status (owned by the
 	// loop). It is a computed, server-owned value pushed to clients via the Watch
@@ -127,6 +130,7 @@ func newHubWithQuestionSources(sources questions.Registry) *hub {
 		done:             make(chan struct{}),
 		st:               &fleetgrpc.State{},
 		runtime:          make(map[string]*fleetgrpc.InstanceRuntime),
+		desktopRefreshed: make(map[string]time.Time),
 		subs:             make(map[*subscriber]struct{}),
 		agent:            newAgentTrackerWithQuestionSources(sources),
 		questionSources:  sources,
@@ -220,10 +224,12 @@ func (h *hub) setState(st *fleetgrpc.State) {
 	if proto.Equal(h.st, st) {
 		return
 	}
+	prev := h.st
 	h.st = st
 	for sub := range h.subs {
 		sub.enqueueState(st)
 	}
+	h.clearEndedDesktops(prev)
 }
 
 // broadcastRuntime fans changed runtime entries out to runtime subscribers. The

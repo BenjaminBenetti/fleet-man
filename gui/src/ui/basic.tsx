@@ -248,11 +248,26 @@ export function CheckBox({ checked, onChange, children, disabled }: { checked: b
   );
 }
 
-export function Segmented<V extends string>({ value, options, onChange, disabled }: { value: V; options: { value: V; label: ReactNode; tip?: string; disabled?: boolean }[]; onChange: (v: V) => void; disabled?: boolean }) {
+/** Button-based radio groups have a single tab stop, like native radios. */
+export function radioKeys(e: React.KeyboardEvent<HTMLElement>) {
+  if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  const step = e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : 0;
+  if (!step) return;
+  const buttons = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('button[role="radio"]:enabled')];
+  const at = buttons.indexOf(e.currentTarget.ownerDocument.activeElement as HTMLButtonElement);
+  if (at < 0 || buttons.length < 2) return;
+  e.preventDefault();
+  const next = buttons[(at + step + buttons.length) % buttons.length]!;
+  next.focus();
+  next.click();
+}
+
+export function Segmented<V extends string>({ value, options, onChange, disabled, label }: { value: V; options: { value: V; label: ReactNode; tip?: string; disabled?: boolean }[]; onChange: (v: V) => void; disabled?: boolean; label?: string }) {
+  const focus = options.find((o) => o.value === value && !o.disabled) ?? options.find((o) => !o.disabled);
   return (
-    <div className="segmented" role="radiogroup">
+    <div className="segmented" role="radiogroup" aria-label={label} onKeyDown={radioKeys}>
       {options.map((o) => (
-        <button key={o.value} type="button" role="radio" aria-checked={o.value === value} data-tip={o.tip} disabled={disabled || o.disabled} className={cx(o.value === value && "is-on")} onClick={() => onChange(o.value)}>
+        <button key={o.value} type="button" role="radio" tabIndex={o === focus ? 0 : -1} aria-checked={o.value === value} data-tip={o.tip} disabled={disabled || o.disabled} className={cx(o.value === value && "is-on")} onClick={() => onChange(o.value)}>
           {o.label}
         </button>
       ))}

@@ -3,9 +3,11 @@ package tui
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -769,7 +771,7 @@ func (e *kubeEditor) statusValue(m *model, st *fleetgrpc.KubeClusterStatus) stri
 }
 
 // statusLines are the lines under the Status row: a login in flight, a
-// test's error, credential expiry.
+// test's error, advertised GPU resources and credential expiry.
 func (e *kubeEditor) statusLines(m *model, st *fleetgrpc.KubeClusterStatus, inner int) []string {
 	var out []string
 	if login := m.kubeLogins[e.id]; login != nil {
@@ -782,6 +784,17 @@ func (e *kubeEditor) statusLines(m *model, st *fleetgrpc.KubeClusterStatus, inne
 	}
 	if run := m.kubeRuns[kubeTestKey(e.id)]; run != nil && run.done && run.err != nil {
 		out = append(out, wrapToWidth("      "+kubeErrStyle.Render(kubeGlyphFailed+" test: "+kubeTestError(run.err)), inner))
+	}
+	// Keep the status compact even on a cluster with many identical nodes.
+	resources := make(map[string]bool)
+	for _, node := range st.GetCapabilities().GetNodes() {
+		for _, resource := range node.GetGpuResources() {
+			resources[resource] = true
+		}
+	}
+	if len(resources) > 0 {
+		names := strings.Join(slices.Sorted(maps.Keys(resources)), ", ")
+		out = append(out, wrapToWidth("      "+dimStyle.Render("GPU resources: "+names), inner))
 	}
 	if exp := st.GetCapabilities().GetCredentialsExpireAt(); exp != nil {
 		// A day out is worth a line; the daemon's own warning comes 30

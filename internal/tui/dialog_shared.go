@@ -99,6 +99,7 @@ type dialogContext struct {
 	inst        string
 	session     string
 	groupID     string
+	desktopID   string // desktop rename/delete targets the stable id
 	row         int
 	fieldActive bool
 }

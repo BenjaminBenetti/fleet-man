@@ -12,50 +12,48 @@ import (
 	"github.com/BenjaminBenetti/fleet-man/internal/state"
 	tea "github.com/charmbracelet/bubbletea"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 )
 
 type settingsWarningServer struct {
 	fleetgrpc.UnimplementedFleetServiceServer
 	warnings []string
+	current  *fleetgrpc.FleetSettings
 }
 
 func (*settingsWarningServer) Hello(_ context.Context, req *fleetgrpc.HelloRequest) (*fleetgrpc.HelloReply, error) {
 	return &fleetgrpc.HelloReply{ServerVersion: req.GetClientVersion()}, nil
 }
 
-func (s *settingsWarningServer) SetFleetSettings(context.Context, *fleetgrpc.SetFleetSettingsRequest) (*fleetgrpc.MutationReply, error) {
+func (s *settingsWarningServer) SetFleetSettings(_ context.Context, req *fleetgrpc.SetFleetSettingsRequest) (*fleetgrpc.MutationReply, error) {
+	if expected := req.GetExpectedSettings(); expected != nil && !proto.Equal(expected, s.current) {
+		return nil, status.Error(codes.Aborted, "settings changed")
+	}
 	return &fleetgrpc.MutationReply{Warnings: s.warnings}, nil
 }
 
-// The daemon's warnings about saved settings come back with the save, over
-// the same RPC a remote TUI uses.
-func TestSetFleetSettingsRemoteReturnsTheWarnings(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv(fleetclient.EnvGateway, "")
-	t.Setenv(fleetclient.EnvSSH, "")
-	t.Setenv(fleetclient.EnvToken, "")
-	mutConnMu.Lock()
-	previous := mutConn
-	mutConn = nil
-	mutConnMu.Unlock()
-	t.Cleanup(func() {
-		closeMutationConn()
-		mutConnMu.Lock()
-		mutConn = previous
-		mutConnMu.Unlock()
-	})
+func serveFleetSettings(t *testing.T, svc *settingsWarningServer) {
+	t.Helper()
+	isolateMutationConn(t)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	server := grpc.NewServer()
-	want := []string{"custom mount /srv: host folder /data/gone does not exist on the daemon host"}
-	fleetgrpc.RegisterFleetServiceServer(server, &settingsWarningServer{warnings: want})
+	fleetgrpc.RegisterFleetServiceServer(server, svc)
 	go func() { _ = server.Serve(listener) }()
 	t.Cleanup(server.Stop)
 	t.Setenv(fleetclient.EnvServer, listener.Addr().String())
+}
 
-	got, err := setFleetSettingsRemote("alpha", fleet.FleetSettings{})
+// The daemon's warnings about saved settings come back with the save, over
+// the same RPC a remote TUI uses.
+func TestSetFleetSettingsRemoteReturnsTheWarnings(t *testing.T) {
+	want := []string{"custom mount /srv: host folder /data/gone does not exist on the daemon host"}
+	serveFleetSettings(t, &settingsWarningServer{warnings: want})
+	got, err := setFleetSettingsRemote("alpha", fleet.FleetSettings{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +68,7 @@ func TestSetFleetSettingsRemoteReturnsTheWarnings(t *testing.T) {
 func TestSettingsSavesShowTheDaemonsWarnings(t *testing.T) {
 	stubWarnings := func(t *testing.T, warnings ...string) {
 		orig := setFleetSettingsRemote
-		setFleetSettingsRemote = func(string, fleet.FleetSettings) ([]string, error) { return warnings, nil }
+		setFleetSettingsRemote = func(string, fleet.FleetSettings, *fleet.FleetSettings) ([]string, error) { return warnings, nil }
 		t.Cleanup(func() { setFleetSettingsRemote = orig })
 	}
 

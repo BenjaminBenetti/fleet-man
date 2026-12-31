@@ -37,6 +37,8 @@
 .setting-control > .field-error, .setting-control > p { width: 100%; }
 .setting-control .toggle { align-self: flex-end; }
 .setting-control .segmented { flex-wrap: wrap; justify-content: flex-end; }
+/* Keep the instance controls together when Fleet settings shares the dock. */
+#fleet-instances .setting:not(.is-wide) .setting-control { flex-basis: min(50%, 340px); }
 /* The MCP rows only need room for a badge or a Copy button. */
 #mcp .setting-control { flex: none; }
 .setting.is-wide { flex-direction: column; align-items: stretch; gap: 8px; }

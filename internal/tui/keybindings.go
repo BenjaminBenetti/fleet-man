@@ -33,11 +33,12 @@ func keybindingsData() []keybindingGroup {
 				{"j / k", "Navigate up / down"},
 				{"space / tab", "Expand / collapse"},
 				{"enter / e", "Open shell or settings"},
+				{"enter (desktop)", "Open desktop in Fleet GUI"},
 				{"enter (failed / parked ☸, refused pod)", "Kubernetes recovery: what happened, what to do"},
 				{"s", "Start / stop instance"},
-				{"a", "Add instance"},
+				{"a", "Add instance / new session"},
 				{"n", "New fleet"},
-				{"d", "Delete fleet / instance"},
+				{"d", "Delete fleet / instance / session"},
 				{"t", "Tag instance"},
 				{"f", "Focus fleet (hide others; q/esc to leave)"},
 				{"p", "Port forward"},
@@ -51,6 +52,21 @@ func keybindingsData() []keybindingGroup {
 				{"s (on PR status)", "Ship PR with Claude Code or Codex"},
 				{"A", "Switch armada (remote fleet)"},
 				{"r", "Refresh / rename session"},
+			},
+		},
+		{
+			Title: "New session",
+			Entries: []keybindingEntry{
+				{"ctrl+t", "Switch Terminal / Desktop"},
+				{"tab / shift+tab", "Cycle template / desktop"},
+			},
+		},
+		{
+			Title: "Attach an accelerator (Edit fleet)",
+			Entries: []keybindingEntry{
+				{"space / enter", "Toggle GPU access"},
+				{"h / l", "Cycle Off / Auto / device"},
+				{"r", "Refresh available devices"},
 			},
 		},
 		{

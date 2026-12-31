@@ -33,6 +33,7 @@ const (
 	FleetService_CreateFleet_FullMethodName             = "/fleetgrpc.FleetService/CreateFleet"
 	FleetService_DestroyFleet_FullMethodName            = "/fleetgrpc.FleetService/DestroyFleet"
 	FleetService_SetFleetSettings_FullMethodName        = "/fleetgrpc.FleetService/SetFleetSettings"
+	FleetService_ListAccelerators_FullMethodName        = "/fleetgrpc.FleetService/ListAccelerators"
 	FleetService_DeleteBuildkitCache_FullMethodName     = "/fleetgrpc.FleetService/DeleteBuildkitCache"
 	FleetService_DeleteDebCache_FullMethodName          = "/fleetgrpc.FleetService/DeleteDebCache"
 	FleetService_DeleteImageCache_FullMethodName        = "/fleetgrpc.FleetService/DeleteImageCache"
@@ -90,6 +91,10 @@ const (
 	FleetService_GetBrowserConfig_FullMethodName        = "/fleetgrpc.FleetService/GetBrowserConfig"
 	FleetService_PrepareBrowser_FullMethodName          = "/fleetgrpc.FleetService/PrepareBrowser"
 	FleetService_PrepareCodeServer_FullMethodName       = "/fleetgrpc.FleetService/PrepareCodeServer"
+	FleetService_ListDesktopEnvironments_FullMethodName = "/fleetgrpc.FleetService/ListDesktopEnvironments"
+	FleetService_CreateDesktop_FullMethodName           = "/fleetgrpc.FleetService/CreateDesktop"
+	FleetService_RenameDesktop_FullMethodName           = "/fleetgrpc.FleetService/RenameDesktop"
+	FleetService_StopDesktop_FullMethodName             = "/fleetgrpc.FleetService/StopDesktop"
 )
 
 // FleetServiceClient is the client API for FleetService service.
@@ -128,6 +133,7 @@ type FleetServiceClient interface {
 	CreateFleet(ctx context.Context, in *CreateFleetRequest, opts ...grpc.CallOption) (*MutationReply, error)
 	DestroyFleet(ctx context.Context, in *DestroyFleetRequest, opts ...grpc.CallOption) (*MutationReply, error)
 	SetFleetSettings(ctx context.Context, in *SetFleetSettingsRequest, opts ...grpc.CallOption) (*MutationReply, error)
+	ListAccelerators(ctx context.Context, in *ListAcceleratorsRequest, opts ...grpc.CallOption) (*ListAcceleratorsReply, error)
 	// DeleteBuildkitCache wipes a fleet's shared build cache and restarts the
 	// (empty) buildkit server. A synchronous host-docker action — clients use a
 	// longer deadline and show progress.
@@ -284,6 +290,13 @@ type FleetServiceClient interface {
 	// (from the daemon host's cache, which downloads it once), starts it unless
 	// it runs, and ends with where it listens. Steps under way come first.
 	PrepareCodeServer(ctx context.Context, in *PrepareCodeServerRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[PrepareCodeServerEvent], error)
+	// ---- Graphical sessions ----
+	// Discovery is read-only. Only creation can install packages. A new
+	// session always has its own display, even for the same environment.
+	ListDesktopEnvironments(ctx context.Context, in *ListDesktopEnvironmentsRequest, opts ...grpc.CallOption) (*ListDesktopEnvironmentsReply, error)
+	CreateDesktop(ctx context.Context, in *CreateDesktopRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[CreateDesktopEvent], error)
+	RenameDesktop(ctx context.Context, in *RenameDesktopRequest, opts ...grpc.CallOption) (*RenameDesktopReply, error)
+	StopDesktop(ctx context.Context, in *StopDesktopRequest, opts ...grpc.CallOption) (*StopDesktopReply, error)
 }
 
 type fleetServiceClient struct {
@@ -491,6 +504,16 @@ func (c *fleetServiceClient) SetFleetSettings(ctx context.Context, in *SetFleetS
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(MutationReply)
 	err := c.cc.Invoke(ctx, FleetService_SetFleetSettings_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *fleetServiceClient) ListAccelerators(ctx context.Context, in *ListAcceleratorsRequest, opts ...grpc.CallOption) (*ListAcceleratorsReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListAcceleratorsReply)
+	err := c.cc.Invoke(ctx, FleetService_ListAccelerators_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -1145,6 +1168,55 @@ func (c *fleetServiceClient) PrepareCodeServer(ctx context.Context, in *PrepareC
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type FleetService_PrepareCodeServerClient = grpc.ServerStreamingClient[PrepareCodeServerEvent]
 
+func (c *fleetServiceClient) ListDesktopEnvironments(ctx context.Context, in *ListDesktopEnvironmentsRequest, opts ...grpc.CallOption) (*ListDesktopEnvironmentsReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListDesktopEnvironmentsReply)
+	err := c.cc.Invoke(ctx, FleetService_ListDesktopEnvironments_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *fleetServiceClient) CreateDesktop(ctx context.Context, in *CreateDesktopRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[CreateDesktopEvent], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &FleetService_ServiceDesc.Streams[21], FleetService_CreateDesktop_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[CreateDesktopRequest, CreateDesktopEvent]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type FleetService_CreateDesktopClient = grpc.ServerStreamingClient[CreateDesktopEvent]
+
+func (c *fleetServiceClient) RenameDesktop(ctx context.Context, in *RenameDesktopRequest, opts ...grpc.CallOption) (*RenameDesktopReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RenameDesktopReply)
+	err := c.cc.Invoke(ctx, FleetService_RenameDesktop_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *fleetServiceClient) StopDesktop(ctx context.Context, in *StopDesktopRequest, opts ...grpc.CallOption) (*StopDesktopReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(StopDesktopReply)
+	err := c.cc.Invoke(ctx, FleetService_StopDesktop_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // FleetServiceServer is the server API for FleetService service.
 // All implementations must embed UnimplementedFleetServiceServer
 // for forward compatibility.
@@ -1181,6 +1253,7 @@ type FleetServiceServer interface {
 	CreateFleet(context.Context, *CreateFleetRequest) (*MutationReply, error)
 	DestroyFleet(context.Context, *DestroyFleetRequest) (*MutationReply, error)
 	SetFleetSettings(context.Context, *SetFleetSettingsRequest) (*MutationReply, error)
+	ListAccelerators(context.Context, *ListAcceleratorsRequest) (*ListAcceleratorsReply, error)
 	// DeleteBuildkitCache wipes a fleet's shared build cache and restarts the
 	// (empty) buildkit server. A synchronous host-docker action — clients use a
 	// longer deadline and show progress.
@@ -1337,6 +1410,13 @@ type FleetServiceServer interface {
 	// (from the daemon host's cache, which downloads it once), starts it unless
 	// it runs, and ends with where it listens. Steps under way come first.
 	PrepareCodeServer(*PrepareCodeServerRequest, grpc.ServerStreamingServer[PrepareCodeServerEvent]) error
+	// ---- Graphical sessions ----
+	// Discovery is read-only. Only creation can install packages. A new
+	// session always has its own display, even for the same environment.
+	ListDesktopEnvironments(context.Context, *ListDesktopEnvironmentsRequest) (*ListDesktopEnvironmentsReply, error)
+	CreateDesktop(*CreateDesktopRequest, grpc.ServerStreamingServer[CreateDesktopEvent]) error
+	RenameDesktop(context.Context, *RenameDesktopRequest) (*RenameDesktopReply, error)
+	StopDesktop(context.Context, *StopDesktopRequest) (*StopDesktopReply, error)
 	mustEmbedUnimplementedFleetServiceServer()
 }
 
@@ -1388,6 +1468,9 @@ func (UnimplementedFleetServiceServer) DestroyFleet(context.Context, *DestroyFle
 }
 func (UnimplementedFleetServiceServer) SetFleetSettings(context.Context, *SetFleetSettingsRequest) (*MutationReply, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method SetFleetSettings not implemented")
+}
+func (UnimplementedFleetServiceServer) ListAccelerators(context.Context, *ListAcceleratorsRequest) (*ListAcceleratorsReply, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ListAccelerators not implemented")
 }
 func (UnimplementedFleetServiceServer) DeleteBuildkitCache(context.Context, *DeleteBuildkitCacheRequest) (*DeleteBuildkitCacheReply, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method DeleteBuildkitCache not implemented")
@@ -1559,6 +1642,18 @@ func (UnimplementedFleetServiceServer) PrepareBrowser(context.Context, *PrepareB
 }
 func (UnimplementedFleetServiceServer) PrepareCodeServer(*PrepareCodeServerRequest, grpc.ServerStreamingServer[PrepareCodeServerEvent]) error {
 	return status.Errorf(codes.Unimplemented, "method PrepareCodeServer not implemented")
+}
+func (UnimplementedFleetServiceServer) ListDesktopEnvironments(context.Context, *ListDesktopEnvironmentsRequest) (*ListDesktopEnvironmentsReply, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ListDesktopEnvironments not implemented")
+}
+func (UnimplementedFleetServiceServer) CreateDesktop(*CreateDesktopRequest, grpc.ServerStreamingServer[CreateDesktopEvent]) error {
+	return status.Errorf(codes.Unimplemented, "method CreateDesktop not implemented")
+}
+func (UnimplementedFleetServiceServer) RenameDesktop(context.Context, *RenameDesktopRequest) (*RenameDesktopReply, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method RenameDesktop not implemented")
+}
+func (UnimplementedFleetServiceServer) StopDesktop(context.Context, *StopDesktopRequest) (*StopDesktopReply, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method StopDesktop not implemented")
 }
 func (UnimplementedFleetServiceServer) mustEmbedUnimplementedFleetServiceServer() {}
 func (UnimplementedFleetServiceServer) testEmbeddedByValue()                      {}
@@ -1780,6 +1875,24 @@ func _FleetService_SetFleetSettings_Handler(srv interface{}, ctx context.Context
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(FleetServiceServer).SetFleetSettings(ctx, req.(*SetFleetSettingsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FleetService_ListAccelerators_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListAcceleratorsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FleetServiceServer).ListAccelerators(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FleetService_ListAccelerators_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FleetServiceServer).ListAccelerators(ctx, req.(*ListAcceleratorsRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -2680,6 +2793,71 @@ func _FleetService_PrepareCodeServer_Handler(srv interface{}, stream grpc.Server
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type FleetService_PrepareCodeServerServer = grpc.ServerStreamingServer[PrepareCodeServerEvent]
 
+func _FleetService_ListDesktopEnvironments_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListDesktopEnvironmentsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FleetServiceServer).ListDesktopEnvironments(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FleetService_ListDesktopEnvironments_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FleetServiceServer).ListDesktopEnvironments(ctx, req.(*ListDesktopEnvironmentsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FleetService_CreateDesktop_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(CreateDesktopRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(FleetServiceServer).CreateDesktop(m, &grpc.GenericServerStream[CreateDesktopRequest, CreateDesktopEvent]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type FleetService_CreateDesktopServer = grpc.ServerStreamingServer[CreateDesktopEvent]
+
+func _FleetService_RenameDesktop_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RenameDesktopRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FleetServiceServer).RenameDesktop(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FleetService_RenameDesktop_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FleetServiceServer).RenameDesktop(ctx, req.(*RenameDesktopRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FleetService_StopDesktop_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(StopDesktopRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FleetServiceServer).StopDesktop(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FleetService_StopDesktop_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FleetServiceServer).StopDesktop(ctx, req.(*StopDesktopRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // FleetService_ServiceDesc is the grpc.ServiceDesc for FleetService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -2714,6 +2892,10 @@ var FleetService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SetFleetSettings",
 			Handler:    _FleetService_SetFleetSettings_Handler,
+		},
+		{
+			MethodName: "ListAccelerators",
+			Handler:    _FleetService_ListAccelerators_Handler,
 		},
 		{
 			MethodName: "DeleteBuildkitCache",
@@ -2887,6 +3069,18 @@ var FleetService_ServiceDesc = grpc.ServiceDesc{
 			MethodName: "PrepareBrowser",
 			Handler:    _FleetService_PrepareBrowser_Handler,
 		},
+		{
+			MethodName: "ListDesktopEnvironments",
+			Handler:    _FleetService_ListDesktopEnvironments_Handler,
+		},
+		{
+			MethodName: "RenameDesktop",
+			Handler:    _FleetService_RenameDesktop_Handler,
+		},
+		{
+			MethodName: "StopDesktop",
+			Handler:    _FleetService_StopDesktop_Handler,
+		},
 	},
 	Streams: []grpc.StreamDesc{
 		{
@@ -2999,6 +3193,11 @@ var FleetService_ServiceDesc = grpc.ServiceDesc{
 		{
 			StreamName:    "PrepareCodeServer",
 			Handler:       _FleetService_PrepareCodeServer_Handler,
+			ServerStreams: true,
+		},
+		{
+			StreamName:    "CreateDesktop",
+			Handler:       _FleetService_CreateDesktop_Handler,
 			ServerStreams: true,
 		},
 	},
