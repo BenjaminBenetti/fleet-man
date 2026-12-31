@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -30,6 +31,35 @@ func aliasMissing(ctx context.Context, alias string) bool {
 	ips, err := resolveAlias(check, alias)
 	var dns *net.DNSError
 	return len(ips) == 0 && (err == nil || errors.As(err, &dns) && dns.IsNotFound)
+}
+
+// With a live connection, a sender can submit another batch after the
+// real collector joins but before the next periodic DNS check. Require
+// a lookup that began after we finished reading that batch. Concurrent
+// exports share a check and cannot drive unbounded queries to Docker.
+type aliasOwner struct {
+	check   func() bool
+	mu      sync.Mutex
+	checked time.Time
+	lost    bool
+	retire  chan struct{}
+}
+
+func (o *aliasOwner) confirm() bool {
+	arrived := time.Now()
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if !o.lost && !o.checked.After(arrived) {
+		if delay := 5*time.Millisecond - time.Since(o.checked); delay > 0 {
+			time.Sleep(delay)
+		}
+		o.checked = time.Now()
+		o.lost = !o.check()
+		if o.lost {
+			close(o.retire)
+		}
+	}
+	return !o.lost
 }
 
 // This process lives on the application's network with a missing Docker
@@ -60,7 +90,8 @@ func standIn(ctx context.Context, alias string, scope Scope, changes <-chan Scop
 		}
 		return true
 	}
-	if !ownsName() {
+	owner := &aliasOwner{check: ownsName, retire: make(chan struct{})}
+	if !owner.confirm() {
 		return errors.New("alias unavailable")
 	}
 	var allowed atomic.Pointer[Scope]
@@ -71,7 +102,7 @@ func standIn(ctx context.Context, alias string, scope Scope, changes <-chan Scop
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
-		receive(w, r)
+		receive(w, r, owner.confirm)
 	})
 	var protocols http.Protocols
 	protocols.SetHTTP1(true)
@@ -97,6 +128,8 @@ func standIn(ctx context.Context, alias string, scope Scope, changes <-chan Scop
 	defer check.Stop()
 	for {
 		select {
+		case <-owner.retire:
+			return nil
 		case <-ctx.Done():
 			return nil
 		case <-failed:
@@ -104,14 +137,14 @@ func standIn(ctx context.Context, alias string, scope Scope, changes <-chan Scop
 		case next := <-changes:
 			allowed.Store(&next)
 		case <-check.C:
-			if !ownsName() {
+			if !owner.confirm() {
 				return nil
 			}
 		}
 	}
 }
 
-func receive(w http.ResponseWriter, r *http.Request) {
+func receive(w http.ResponseWriter, r *http.Request, confirm func() bool) {
 	grpc := r.ProtoMajor == 2 && strings.HasPrefix(r.Header.Get("Content-Type"), "application/grpc")
 	path := r.URL.Path
 	if r.Method != http.MethodPost {
@@ -135,6 +168,16 @@ func receive(w http.ResponseWriter, r *http.Request) {
 	n, err := io.Copy(io.Discard, io.LimitReader(r.Body, MaxBody+6))
 	if err != nil || n > MaxBody+5 {
 		w.WriteHeader(http.StatusRequestEntityTooLarge)
+		return
+	}
+	if !confirm() {
+		if grpc {
+			w.WriteHeader(http.StatusOK)
+			w.Header().Set("Grpc-Status", "14") // unavailable, retry elsewhere
+		} else {
+			w.Header().Set("Connection", "close")
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}
 		return
 	}
 	if grpc {
