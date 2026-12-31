@@ -5,6 +5,7 @@ import (
 	"io"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -249,17 +250,30 @@ func (w *applicationWatch) publishLocked() {
 	// With the host socket mounted in the instance, its own filtered
 	// observation already contains the siblings. Wait for that first
 	// answer so a fast host cannot show them briefly under different ids.
-	if s := w.siblings; s != nil && w.helper != nil && v.Sources.Engine != "shared" && len(s.Nodes) != 0 {
+	if s := w.siblings; s != nil && w.helper != nil && v.Sources.Engine != "shared" {
 		maps.Copy(v.Groups, s.Groups)
 		maps.Copy(v.Nodes, s.Nodes)
 		maps.Copy(v.Edges, s.Edges)
+		if v.Sources.Engine == "none" && len(s.Nodes) != 0 {
+			v.Sources.Engine = "shared"
+			if v.Sources.Detail == "" {
+				v.Sources.Detail = "Fleet sees Compose services through the host. A shell in a service needs a Docker socket in the instance."
+			}
+			v.Sources.TelemetryDetail = appview.SharedTelemetryDetail
+		}
+		if detail := s.Sources.GetDetail(); detail != "" {
+			v.Sources.Detail = strings.TrimSpace(v.Sources.Detail + " " + detail)
+		}
 	}
 	if w.collecting {
 		w.summary.Apply(v)
 	} else {
 		w.summary.Off(v.Sources)
+	}
+	if !w.collecting || v.Sources.Engine == "shared" {
+		keepSockets := v.Sources.Engine == "own" && v.Sources.Helper == "ready"
 		for id, edge := range v.Edges {
-			if edge.Source == "traces" || edge.Source == "sockets" && v.Sources.Helper != "ready" {
+			if edge.Source == "traces" || edge.Source == "sockets" && !keepSockets {
 				delete(v.Edges, id)
 			}
 		}

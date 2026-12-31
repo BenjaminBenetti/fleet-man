@@ -359,7 +359,8 @@ func (d *dockerAPI) describe(ctx context.Context, i *dockerInspect, scope docker
 		OneOff: strings.EqualFold(l[dockerComposeLabel+"oneoff"], "true"), Depends: l[dockerComposeLabel+"depends_on"],
 		AutoRemove: i.HostConfig.AutoRemove, Started: i.State.StartedAt,
 	}
-	if !scope.host {
+	private := !scope.host && !scope.shared
+	if private {
 		c.Networks = i.NetworkSettings.Networks
 		c.Mode = i.HostConfig.NetworkMode
 		c.Exporter = exporterSettings(i)
@@ -369,7 +370,9 @@ func (d *dockerAPI) describe(ctx context.Context, i *dockerInspect, scope docker
 	if n.Kind == "service" && n.Product == "" && len(n.Ports) == 0 && prev.Node.GetKind() == "worker" && c.Started.Equal(prev.Started) {
 		n.Kind = "worker"
 	}
-	if i.State.Status == "running" && !scope.host && i.HostConfig.NetworkMode != "host" &&
+	// Even a verified PID's listener table covers its entire network
+	// namespace, which another project can join on a shared engine.
+	if i.State.Status == "running" && private && i.HostConfig.NetworkMode != "host" &&
 		!strings.HasPrefix(i.HostConfig.NetworkMode, "container:") {
 		c.PID = i.State.PID
 		c.checkWorker("/proc", time.Now())

@@ -233,7 +233,7 @@ func (s *Store) Resume(now time.Time) {
 
 func (m Summary) Off(s *fleetgrpc.AppSources) {
 	s.Telemetry, s.StandIn = "off", ""
-	if s.TelemetryDetail != appview.InterruptedHandover {
+	if s.Engine == "shared" || s.TelemetryDetail != appview.InterruptedHandover {
 		s.TelemetryDetail = ""
 	}
 	s.UnservedTarget, s.Waiting, s.HasTraces = nil, proto.Bool(false), proto.Bool(m.hasTraces)
@@ -250,6 +250,11 @@ func (m Summary) applySources(s *fleetgrpc.AppSources) {
 	s.Sampled = s.Sampled || m.sampled
 	s.Missed = s.Missed || m.missed
 	switch {
+	case s.Engine == "shared":
+		// History from an earlier private engine is still searchable,
+		// but it cannot establish current activity on the shared engine.
+		s.Telemetry, s.TelemetryDetail = "none-seen", appview.SharedTelemetryDetail
+		s.StandIn, s.Waiting, s.UnservedTarget = "", proto.Bool(false), nil
 	case len(m.active) > 0:
 		if (s.Telemetry == "encrypted" || m.encrypted) && s.TelemetryDetail == "" {
 			s.TelemetryDetail = "Some telemetry is encrypted."
@@ -267,6 +272,9 @@ func (m Summary) applySources(s *fleetgrpc.AppSources) {
 
 func (m Summary) Apply(v *appview.View) {
 	m.applySources(v.Sources)
+	if v.Sources.Engine == "shared" {
+		return
+	}
 	for id := range m.active {
 		if n := v.Nodes[id]; n != nil {
 			n = proto.CloneOf(n)

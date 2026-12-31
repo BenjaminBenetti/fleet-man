@@ -247,3 +247,50 @@ func TestApplicationConsoleHistory(t *testing.T) {
 		}
 	})
 }
+
+func TestApplicationSharedTelemetry(t *testing.T) {
+	appTest(t, func(t *testing.T, a *testApplication) {
+		frames, leave := a.watch(t)
+		defer leave()
+		<-frames
+		p := <-a.opens
+		p.hello(t)
+		p.send(t, appSnapshot("own"))
+		<-frames
+		// A replacement engine can have identical node ids. Preserve
+		// private history without projecting activity onto its namesakes.
+		log := appview.Event{Export: &tap.Record{Node: "n", Body: []byte(`{"resourceLogs":[{"scopeLogs":[{"logRecords":[{"body":{"stringValue":"private"}}]}]}]}`)}}
+		p.send(t, log)
+		if r := a.query(t); len(r.Lines) != 1 || r.Sources.Telemetry != "receiving" {
+			t.Fatalf("private control: %v", r)
+		}
+		shared := appSnapshot("shared")
+		shared.Frame.Sources.StandIn = "old:4317"
+		shared.Frame.Edges = []*fleetgrpc.AppEdge{
+			{Id: "old", From: "n", To: "n", Source: "sockets"},
+			{Id: "valid", From: "n", To: "n", Source: "declared"},
+		}
+		p.send(t, shared)
+		f := <-frames
+		if f.Sources.TelemetryDetail != appview.SharedTelemetryDetail || len(f.Edges) != 1 || f.Edges[0].Source != "declared" {
+			t.Fatal("unexpected shared view", f)
+		}
+		for _, enabled := range []bool{true, false, true} {
+			a.collect(t, enabled)
+			p.send(t, log)
+			p.send(t, appview.Event{Export: &tap.Record{Node: "n", TLS: true, Missed: true}})
+			p.send(t, appview.Event{Logs: &fleetgrpc.ApplicationLogsReply{Lines: []*fleetgrpc.AppLogLine{
+				{Time: 123, Level: "info", Node: "n", Text: "other"},
+			}}})
+			time.Sleep(time.Second)
+			synctest.Wait()
+			r := a.query(t)
+			s := r.Sources
+			if len(r.Lines) != 1 || r.Lines[0].Text != "private" || s.Missed || s.StandIn != "" ||
+				enabled && (s.Telemetry != "none-seen" || s.TelemetryDetail != appview.SharedTelemetryDetail) ||
+				!enabled && (s.Telemetry != "off" || s.TelemetryDetail != "") {
+				t.Fatalf("shared engine enabled=%t: %v", enabled, r)
+			}
+		}
+	})
+}

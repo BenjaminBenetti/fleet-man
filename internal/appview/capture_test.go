@@ -140,6 +140,68 @@ func TestCaptureScopeAndStates(t *testing.T) {
 	}
 }
 
+func TestSharedEngineIsolation(t *testing.T) {
+	// Both projects have a service named api on the workspace bridge.
+	// A stale receiver guard must not inspect foreign create events either.
+	me, local, other := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)
+	joined := make(chan struct{})
+	socket := testDockerSocket(t, func(w http.ResponseWriter, r *http.Request) {
+		const network = `"NetworkSettings":{"Networks":{"shop_default":{"NetworkID":"bridge","IPAddress":"10.0.0.2"}}}`
+		const own = `"Labels":{"com.docker.compose.project":"shop","com.docker.compose.project.working_dir":"/shop","com.docker.compose.service":"api"}`
+		const foreign = `"Labels":{"com.docker.compose.project":"other","com.docker.compose.project.working_dir":"/other","com.docker.compose.service":"api"}`
+		switch r.URL.Path {
+		case "/_ping":
+		case "/info":
+			fmt.Fprint(w, `{"ID":"host"}`)
+		case "/containers/" + me + "/json":
+			fmt.Fprintf(w, `{"Id":%q,%s,"Config":{%s}}`, me, network, own)
+		case "/events":
+			w.(http.Flusher).Flush()
+			select {
+			case <-r.Context().Done():
+				return
+			case <-joined:
+			}
+			fmt.Fprintf(w, "{\"Action\":\"create\",\"ID\":%q}\n", other)
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+		case "/containers/json":
+			fmt.Fprintf(w, `[{"Id":%q,%s},{"Id":%q,%s,%s},{"Id":%q,%s,%s}]`, me, network, local, network, own, other, network, foreign)
+		case "/containers/" + local + "/json":
+			fmt.Fprintf(w, `{"Id":%q,"Path":"api",%s,"State":{"Status":"running","Pid":123,"StartedAt":"2026-01-01T00:00:00Z"},
+				"Config":{%s,"Env":["OTEL_EXPORTER_OTLP_ENDPOINT=http://collector:4317"]}}`, local, network, own)
+		default:
+			t.Errorf("unexpected shared-engine request %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+		}
+	})
+	var wg sync.WaitGroup
+	ctx, cancel := context.WithCancel(t.Context())
+	defer wg.Wait()
+	defer cancel()
+	w := newCaptureWatch(ctx, &wg)
+	w.guard.current.Store(&[]withdrawal{{spec: tapSpec{network: "shop_default", alias: "collector"}}})
+	next := testDockerWatch(t, Config{Socket: socket, ContainerID: me, Workspace: "/shop", guard: &w.guard})
+	first := next()
+	close(joined)
+	for _, engine := range []engineUpdate{first, next()} {
+		if engine.Engine != "shared" || len(engine.Containers) != 1 || engine.Containers[0].ID != local || engine.Other != 1 {
+			t.Fatalf("wrong shared inventory: %+v", engine)
+		}
+		c := engine.Containers[0]
+		if c.PID != 0 || len(c.Networks) != 0 || len(c.Exporter.endpoints) != 0 {
+			t.Fatal("kept a host PID or addresses for telemetry")
+		}
+		for _, enabled := range []bool{true, false, true} {
+			w.update(enabled, engine)
+			if w.api != nil || len(w.jobs)+len(w.console.streams)+len(w.plan.owners)+len(w.plan.routes) != 0 ||
+				enabled && w.plan.detail != SharedTelemetryDetail {
+				t.Fatalf("active observer on shared engine, enabled=%t", enabled)
+			}
+		}
+	}
+}
+
 func TestWithdrawImmediately(t *testing.T) {
 	id := strings.Repeat("f", 64)
 	path := testDockerSocket(t, func(w http.ResponseWriter, r *http.Request) {
