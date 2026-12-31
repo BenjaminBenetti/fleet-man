@@ -228,12 +228,15 @@ func (d *dockerAPI) describe(ctx context.Context, i *dockerInspect, scope docker
 		OneOff: strings.EqualFold(l[dockerComposeLabel+"oneoff"], "true"), Depends: l[dockerComposeLabel+"depends_on"],
 		AutoRemove: i.HostConfig.AutoRemove, Started: i.State.StartedAt,
 	}
+	// A final running inspection can race PID teardown. Keep the last
+	// evidence for this run until a listener proves otherwise.
+	if n.Kind == "service" && n.Product == "" && len(n.Ports) == 0 && prev.Node.GetKind() == "worker" && c.Started.Equal(prev.Started) {
+		n.Kind = "worker"
+	}
 	if i.State.Status == "running" && !scope.host && i.HostConfig.NetworkMode != "host" &&
 		!strings.HasPrefix(i.HostConfig.NetworkMode, "container:") && len(i.HostConfig.PortBindings) == 0 {
 		c.PID = i.State.PID
 		c.checkWorker("/proc", time.Now())
-	} else if !isLive(n) && n.Kind == "service" && prev.Node.GetKind() == "worker" && c.Started.Equal(prev.Started) {
-		n.Kind = "worker"
 	}
 	for _, path := range strings.Split(l[dockerComposeLabel+"project.config_files"], ",") {
 		if path == "" || path == "-" {
