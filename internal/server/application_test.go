@@ -136,7 +136,7 @@ func (p *appTestPipe) next(t *testing.T, op string) appview.Command {
 func (p *appTestPipe) hello(t *testing.T) appview.Command {
 	t.Helper()
 	// An older or user-installed helper may advertise its own directory.
-	if err := appview.Write(p, map[string]any{"ready": appview.Protocol, "workspace": "/workspace"}); err != nil {
+	if err := appview.Write(p, map[string]any{"ready": appview.Protocol, "build": appview.HelperBuild(), "workspace": "/workspace"}); err != nil {
 		t.Fatal(err)
 	}
 	c := p.next(t, "open")
@@ -279,6 +279,31 @@ func TestApplicationSlowViewer(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestApplicationRefreshesOlderBuildWithSameProtocol(t *testing.T) {
+	for _, build := range []string{"", "old-release"} {
+		appTest(t, func(t *testing.T, a *testApplication) {
+			frames, stop := a.watch(t)
+			defer stop()
+			<-frames
+			stale := <-a.opens
+			if err := appview.Write(stale, map[string]any{"ready": appview.Protocol, "build": build}); err != nil {
+				t.Fatal(err)
+			}
+			synctest.Wait()
+			if len(a.stage) != 1 || len(stale.commands) != 0 {
+				t.Fatalf("opened an old helper after a daemon upgrade (build %q)", build)
+			}
+			<-frames
+			current := <-a.opens
+			current.hello(t)
+			current.send(t, appSnapshot("own"))
+			if f := <-frames; f.Sources.GetHelper() != "ready" {
+				t.Fatal("viewer did not recover after the upgrade")
+			}
+		})
+	}
 }
 
 func TestApplicationReconnectAndMemory(t *testing.T) {

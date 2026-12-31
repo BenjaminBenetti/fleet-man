@@ -206,7 +206,7 @@ func (s *applicationSource) serve(launch applicationLaunch, tryRoot bool) (out a
 	counter := tap.NewCounter(conn)
 	reader := appview.NewReader(counter)
 	var hello appview.Event
-	if reader.Read(&hello) != nil || hello.Ready != appview.Protocol {
+	if reader.Read(&hello) != nil || hello.Ready != appview.Protocol || hello.Build != appview.HelperBuild() {
 		return out
 	}
 	cfg := appview.Config{
