@@ -1,0 +1,186 @@
+// Exercise the production panel over the same wire as the legacy-daemon tests.
+// The fake observer advances only when a test changes the available evidence.
+import assert from "node:assert/strict";
+
+function signals() {
+  const time = Date.now() - 2_000;
+  const span = (id, node, parent, peer, start, duration, error) => ({
+    id, node, parent, name: peer ? "call " + peer : "serve " + node,
+    kind: peer ? "client" : "server", peer, start, duration, error, attributes: { "http.route": "/order" },
+  });
+  const traces = [
+    { id: "a".repeat(32), name: "POST /order", time: String(time), duration: 1300, error: true,
+      spans: [span("1", "web", "", "", 0, 1300), span("2", "web", "1", "api", 2, 1240),
+        span("3", "api", "2", "", 10, 1230), span("4", "api", "3", "db", 20, 1200, "write timed out")] },
+    { id: "b".repeat(32), name: "GET /cart", time: String(time + 1500), duration: 16, error: false,
+      spans: [span("5", "api", "", "", 0, 16), span("6", "api", "5", "db", 4, 6)] },
+  ];
+  const lines = [
+    { node: "api", time: String(time + 900), traceId: traces[0].id, text: "sending order", level: "info" },
+    { node: "web", time: String(time + 100), traceId: traces[0].id, text: "checkout", level: "info" },
+  ];
+  const peer = { id: "api-db", from: "api", to: "db", source: "sockets" };
+  const measured = { source: "traces", rps: 12, p50: 6, p95: 1200, errors: 0.25 };
+  const node = (id, kind = "service") => ({
+    id, name: id, group: "shop", kind, status: "running", ports: [], published: [], actions: ["stop"],
+  });
+  const waiting = { telemetry: "none-seen", standIn: "collector:4317" };
+  let source = waiting, received = false;
+  const snapshot = () => {
+    const nodes = [node("web"), node("api"), node("db", "database"), node("collector", "collector")];
+    if (received) nodes[0].telemetry = nodes[1].telemetry = true;
+    fixture.frame({ snapshot: true, sources: fixture.sources(source), nodes, groups: [{ id: "shop", name: "shop", kind: "compose" }],
+      edges: received ? [
+        { ...peer, ...measured }, { id: "web-api", from: "web", to: "api", ...measured, errors: 0 },
+        { id: "output", from: "api", to: "collector", source: "sockets", plumbing: true },
+      ] : [peer] });
+  };
+  fixture.signals = {
+    snapshot,
+    update(s, hasTraces = false) { source = s; received = hasTraces; snapshot(); },
+    turn(enabled) { this.update(enabled ? waiting : { telemetry: "off" }); },
+    query(q) {
+      const reply = { sources: fixture.sources(source), traces: [], lines: [], nextCursor: "" };
+      if (!received) return reply;
+      const of = (n) => !q.nodes?.length || q.nodes.includes(n);
+      if (q.kind === "logs") {
+        reply.lines = lines.filter((l) => of(l.node) && (!q.traceId || l.traceId === q.traceId));
+      } else {
+        const matches = traces.filter((t) => (!q.traceId || q.traceId === t.id) && (!q.errorsOnly || t.error)
+          && (!q.text || t.name.toLowerCase().includes(q.text.toLowerCase()) || t.id.includes(q.text))
+          && t.spans.some((s) => of(s.node) || of(s.peer)));
+        reply.traces = q.slowest ? matches : matches.reverse();
+      }
+      return reply;
+    },
+  };
+}
+
+export async function checkTelemetry(p, { select, click, wait, key, active }) {
+  const update = (s, received) => p.evaluate(([s, received]) => fixture.signals.update(s, received), [s, received]);
+  const banner = (text) => p.locator(".av-banner").filter({ hasText: text }).waitFor();
+  const queries = () => p.evaluate(() => fixture.calls.filter((v) => v.p?.method === "QueryApplicationTelemetry").length);
+  const traces = ".av-p-whole[aria-label=Traces]", logs = ".av-p-whole[aria-label=Logs]";
+  const view = (name) => click('.av-detail [role=radio]:has-text("' + name + '")');
+  const title = (text) => p.locator(".av-detail h2").filter({ hasText: text }).waitFor();
+  const panel = p.locator(".av-panel");
+  await p.evaluate(signals);
+  await select("signals");
+  await banner(/Fleet is listening for telemetry.*Nothing has come yet/s);
+  assert.equal(await p.locator(".av-dots i, .av-line.is-traces, .av-chip").count(), 0);
+  assert.doesNotMatch(await panel.innerText(), /Collect telemetry/);
+  assert.equal(await queries(), 0);
+  await click(traces);
+  await wait(".av-d-nothing:has-text('collector:4317')");
+  await update({ telemetry: "receiving", standIn: "collector:4317" }, true);
+  await banner("Fleet is collecting telemetry");
+  await wait(".av-dots i");
+  await wait(".av-d-trace");
+  await update({ telemetry: "receiving", sampled: true, missed: true, telemetryDetail: "A gap password=redacted_value" }, true);
+  await banner(/missed.*sampled.*gap/s);
+  assert.doesNotMatch(await panel.innerText(), /redacted_value/);
+  await update({ telemetry: "receiving" }, true);
+  await p.locator(".av-banner").waitFor({ state: "detached" });
+  await title("Traces of the application");
+  assert.equal(await p.getAttribute(traces, "aria-pressed"), "true");
+  const rows = p.locator(".av-d-trace");
+  assert.match(await rows.first().innerText(), /GET/);
+  await view("Slowest");
+  await rows.first().filter({ hasText: "POST" }).waitFor();
+  await view("Failed");
+  await p.waitForFunction(() => document.querySelectorAll(".av-d-trace").length === 1);
+  const filter = p.locator('[aria-label="Filter by name or id"]');
+  await filter.fill("nothing");
+  await wait(".av-d-nothing:has-text('No trace matches')");
+  await click(".av-d-nothing button");
+  await click(".av-d-trace.is-failed");
+  await wait(".av-d-why:has-text('write timed out')");
+  await wait(".av-chip.is-failing:visible");
+  assert.equal(await p.locator(".av-chip.is-failing:visible").count(), 1);
+  await click(".av-d-why button");
+  await wait(".av-d-span-detail:has-text('/order')");
+  await key("Escape");
+  await p.locator(".av-d-span-detail").waitFor({ state: "detached" });
+  await click("[data-tip='The map shows the way of this trace']");
+  await wait("[data-tip='Show the way of this trace on the map']");
+  await view("Logs");
+  await wait(".av-d-line:has-text('sending order')");
+  await key("Escape");
+  await title("Traces of the application");
+  await key("Escape");
+
+  // SDK-only services have no ApplicationLogs stream. A trace link still
+  // works from the global log, through both keyboard and mouse navigation.
+  await click(logs);
+  await wait(".av-d-line-trace");
+  await active("WatchApplication");
+  await p.locator(".av-d-log").focus();
+  await key("ArrowDown");
+  await key("Enter");
+  await click(".menu :text('Open its trace')");
+  await title("POST /order");
+  await key("Escape");
+  await title("Logs of all containers");
+  await click(".av-d-line-trace");
+  await click(".av-d-span");
+  await wait(".av-d-span-detail");
+  await key("Escape");
+  await key("Escape");
+  await title("Logs of all containers");
+  await key("Escape");
+  await click('[data-label="api"] .av-name');
+  await wait(".av-d-node:has-text('Called by')");
+  assert.match(await p.locator(".av-d-node").innerText(), /Calls to it[\s\S]*12/);
+  await click(".av-detail [aria-label=Stop]");
+  assert.match(await p.locator("[role=dialog]").innerText(), /web calls it/);
+  await key("Escape");
+  await click(".av-d-line-row:has-text('db')");
+  await wait(".av-d-call");
+  assert.match(await p.locator(".av-d-edge").innerText(), /25%[\s\S]*p50[\s\S]*p95/);
+  await click(".av-d-call.is-failed");
+  await wait(".av-d-span-detail");
+  await click(".av-detail [data-tip=Close]");
+
+  const count = await p.locator(".av-hit").count();
+  await click("[data-tip='What the map shows']");
+  await click(".menu :text('Show connections that carry telemetry')");
+  await p.waitForFunction((n) => document.querySelectorAll(".av-hit").length === n + 1, count);
+  await click("[data-tip='What the map shows']");
+  await click(".menu :text('Collect it from this instance')");
+  await banner("Telemetry is off");
+  assert.equal(await p.locator(".av-dots i, .av-line.is-traces").count(), 0);
+  await click(".av-banner button:has-text('Turn on')");
+  await banner("Fleet is listening");
+  await click(".av-banner button:has-text('Turn off')");
+  await banner("Telemetry is off");
+  await click(traces);
+  await click(".av-d-nothing button:has-text('Turn on')");
+  await banner("Fleet is listening");
+  assert.deepEqual(await p.evaluate(() => fixture.calls.filter((v) => v.p?.method === "SetApplicationTelemetry")
+    .map((v) => v.p.request.enabled)), [false, true, false, true]);
+  for (const [telemetry, title, detail] of [
+    ["encrypted", "Telemetry is encrypted", "No traces to read"],
+    ["nothing-listening", "nothing listens", "Start a collector"],
+    ["none-seen", "No telemetry seen", "None have arrived"],
+    ["receiving", "No traces yet", "receiving telemetry"],
+  ]) {
+    await update({ telemetry });
+    await banner(title);
+    await p.locator(".av-d-nothing").filter({ hasText: detail }).waitFor();
+  }
+  await update({ telemetry: "receiving" }, true);
+  await wait(".av-d-trace");
+  await p.evaluate(() => fixture.visible(false));
+  await active();
+  const before = await queries();
+  await p.waitForTimeout(2200);
+  assert.equal(await queries(), before);
+  await p.evaluate(() => fixture.visible(true));
+  await active("WatchApplication");
+  await wait(".av-d-trace");
+  await select("box");
+  await wait('[data-label="db"] .av-name');
+  assert.equal(await p.locator(traces).count(), 0);
+  await select("signals");
+  await wait(".av-d-trace");
+}

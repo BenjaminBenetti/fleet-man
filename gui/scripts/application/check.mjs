@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { checkTelemetry } from "./telemetry.mjs";
 
 const { chromium } = createRequire(import.meta.url)(process.argv[2] || "playwright");
 const b = await chromium.launch({ args: ["--disable-dev-shm-usage"] });
@@ -264,7 +265,7 @@ try {
   assert.match(await p.locator(".av-d-title").innerText(), /Redis cache/);
   assert.equal((await mutations()).at(-1).product, "redis");
   await click(".av-detail [aria-label='Change type']");
-  await click(".menu :text('Use what fleet detects')");
+  await click(".menu :text('Use what Fleet detects')");
   await p.locator(".av-d-title").filter({ hasText: "Worker" }).waitFor();
   assert.equal((await mutations()).at(-1).kind, undefined);
   const before = (await mutations()).length;
@@ -349,6 +350,7 @@ try {
   await sameMap();
   await active("WatchApplication");
   await clean();
+  await checkTelemetry(p, { select, click, wait, key, active });
   assert.deepEqual(errors, []);
   console.log("Application browser checks passed");
 } catch (error) {

@@ -2,7 +2,7 @@
 // the production renderer. All state, including prefs, belongs to this page.
 (() => {
   if (location.protocol !== "http:" || location.pathname.endsWith("popout.html")) return;
-  const instances = ["box", "worker", "stopped", "starting", "rebuild", "failed", "empty", "denied", "cluster", "new", "old", "gone", "remote", "files", "quiet", "kube", "waiting"];
+  const instances = ["box", "worker", "stopped", "starting", "rebuild", "failed", "empty", "denied", "cluster", "new", "old", "gone", "remote", "files", "quiet", "kube", "waiting", "signals"];
   const status = { stopped: "STOPPED", starting: "STARTING", rebuild: "REBUILDING", failed: "FAILED" };
   const rows = instances.map((name) => ({
     name, status: "INSTANCE_STATUS_" + (status[name] ?? "RUNNING"), containerId: name + "-id",
@@ -91,6 +91,7 @@
         return queueMicrotask(() => {
           if (!active.has(id)) return;
           if (instance === "waiting") return;
+          if (instance === "signals") return fixture.signals.snapshot();
           if (instance === "old") {
             active.delete(id);
             return send({ id, e: { code: "Unimplemented", message: "unknown method" } });
@@ -102,6 +103,8 @@
           frame(variants[instance] ?? { ...empty(), groups, nodes, edges });
         });
       }
+      if (p?.method === "QueryApplicationTelemetry") r = fixture.signals.query(p.request);
+      if (p?.method === "SetApplicationTelemetry") fixture.signals.turn(p.request.enabled);
       if (p?.method === "ApplicationLogs") {
         active.set(id, p.method);
         return queueMicrotask(() => lines(id, p.request.node, 100));
