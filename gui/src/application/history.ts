@@ -1,11 +1,10 @@
 // Only visible details ask for history. WatchApplication remains the source
 // of current measurements and collection state, even with no detail open.
 import { createContext, useContext, useEffect, useMemo, useSyncExternalStore } from "react";
-import { errorText, rpc } from "../api/client";
+import { rpc } from "../api/client";
 import { logLines, tracesOf } from "./messages";
 import type { LogLine, Trace } from "./model";
-import { cleanText } from "./shared/clean";
-import { logMatches, MAX_LINES, recent, reuseLines, type ApplicationRef } from "./streams";
+import { applicationError, logMatches, MAX_LINES, recent, reuseLines, type ApplicationRef } from "./streams";
 
 export interface HistoryQuery {
   /** Connections need individual calls, including steps beyond a list preview. */
@@ -183,7 +182,7 @@ export class History {
         fetching: false, retry: this.retry, more: this.cursor ? this.more : undefined });
       if (again) this.timer = setTimeout(this.retry, 2_000);
     } catch (error) {
-      if (!signal.aborted) this.update({ error: cleanText(errorText(error)), loading: false, fetching: false,
+      if (!signal.aborted) this.update({ error: applicationError(error, "Application telemetry"), loading: false, fetching: false,
         retry: cursor ? this.more : this.retry });
     } finally {
       if (this.request === controller) this.request = undefined;

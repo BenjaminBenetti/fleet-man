@@ -3,16 +3,15 @@
 import type { IDockviewPanelProps } from "dockview-react";
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import { openBrowserAt, plainShell, showLogs, startInstance } from "../actions/instances";
-import { bridge, errorText } from "../api/client";
+import { bridge } from "../api/client";
 import type { Instance } from "../api/proto.gen";
 import { HistoryProvider } from "../application/history";
 import type { MapMemory } from "../application/map";
 import { Panel, type PanelActions } from "../application/Panel";
 import type { InstanceChoice } from "../application/panel/InstancePicker";
 import { situationOf } from "../application/panel/situation";
-import { cleanText } from "../application/shared/clean";
 import { hasPage } from "../application/shared/words";
-import { ApplicationWatch, canForward } from "../application/streams";
+import { applicationError, ApplicationWatch, canForward } from "../application/streams";
 import { PanelDocument, useApplicationWindow } from "../application/visibility";
 import { makeActive } from "../dock/active";
 import { openShell, openWorkspaceFile } from "../dock/open";
@@ -20,7 +19,7 @@ import { displayName, isBusy, isFailed, isRunning, isStopped, parseRef, STATUS, 
 import { useData, useFleets } from "../store/data";
 import { notify, setPrefs, ui, useActiveKey, useUI } from "../store/ui";
 
-const failed = (e: unknown) => notify("error", cleanText(errorText(e)));
+const failed = (e: unknown) => notify("error", applicationError(e));
 
 function choice(fleet: string, i: Instance): InstanceChoice {
   return {
@@ -124,7 +123,7 @@ export function ApplicationPanel({ api }: IDockviewPanelProps) {
     },
   };
   return <PanelDocument value={doc}><HistoryProvider value={history}>
-    <Panel key={conn?.gen} at={at} instances={instances} onInstance={(key) => makeActive(parseRef(key))}
+    <Panel key={conn?.gen} remote={conn?.remote} at={at} instances={instances} onInstance={(key) => makeActive(parseRef(key))}
       live={snapshot} situation={situationOf(instance, snapshot, stepLabel(step))} actions={actions}
       visible={visible} memory={ui().prefs.applicationMaps[key]} onMemory={save} />
   </HistoryProvider></PanelDocument>;

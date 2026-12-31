@@ -164,6 +164,15 @@ describe("a visible Application panel", () => {
     expect(d.by("WatchApplication")).toHaveLength(2);
   });
 
+  it("explains missing log support on a daemon with a working map", async () => {
+    d.frame(picture);
+    w.requestLogs(["api"]);
+    d.fail(d.log("api"), "Unimplemented");
+    await vi.advanceTimersByTimeAsync(60);
+    expect(w.get().logError).toMatch(/does not support Application logs.*Update the Fleet daemon/);
+    expect(w.ready).toBe(true);
+  });
+
   it("lists remote contexts without using them until chosen, and can deselect", () => {
     d.frame({ ...picture, sources: { ...sources, clusters: [{ context: "staging", name: "Stage", state: "remote", detail: "", canStart: false, starting: false, actionToken: "" }] } });
     const first = d.map;

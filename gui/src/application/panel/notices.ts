@@ -25,6 +25,7 @@ export function clusterProgress(c: Cluster, busy?: Readonly<Record<string, strin
 
 interface NoticeOptions {
   busy?: Readonly<Record<string, string>>;
+  remote?: boolean;
   /** Fleet collects, and nothing has come yet. */
   waiting?: boolean;
   /** Where the apps send it. */
@@ -34,11 +35,15 @@ interface NoticeOptions {
 }
 
 /** The most important first. */
-export function notices(app: App, s: Sources, { busy, waiting, to, hasTraces }: NoticeOptions = {}): Notice[] {
+export function notices(app: App, s: Sources, { busy, remote, waiting, to, hasTraces }: NoticeOptions = {}): Notice[] {
   const out: Notice[] = [];
   if (s.helper === "failed") out.push({ id: "helper", about: "helper", tone: "warning", title: "Fleet's helper has stopped", text: s.detail || "This is how it was then, nothing new comes in.", action: { id: "retry-helper", label: "Try again" }, stays: true });
   if (s.helper === "starting") out.push({ id: "helper-starting", about: "helper", tone: "info", title: "Fleet's helper is starting", text: "This is brought up to date once it is ready.", waiting: true, stays: true });
   if (s.engine === "denied") out.push({ id: "denied", about: "engine", tone: "warning", title: "No permission to use Docker", text: "Fleet cannot open the Docker socket. Its containers are missing here." });
+  if (remote && s.helper === "ready" && !s.telemetry) out.push({
+    id: "older-daemon", about: "telemetry", tone: "info", title: "This remote daemon does not support Application telemetry",
+    text: "Update the Fleet daemon to see traces and measured calls.",
+  });
   for (const c of s.clusters ?? []) {
     if (c.state !== "off") continue;
     const progress = clusterProgress(c, busy);

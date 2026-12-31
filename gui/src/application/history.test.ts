@@ -33,6 +33,17 @@ afterEach(() => {
 });
 
 describe("retained application telemetry", () => {
+  it("explains missing history calls on a remote with a working map", async () => {
+    const history = new History(ref, {});
+    const stop = history.start();
+    socket.onmessage!.call(socket, { data: JSON.stringify({
+      id: calls[0]!.id, e: { code: "Unimplemented", message: "unknown method QueryApplicationTelemetry" },
+    }) } as MessageEvent);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(history.get().error).toMatch(/does not support Application telemetry.*Update the Fleet daemon/);
+    stop();
+  });
+
   it("uses the daemon for filtering and keeps a list cursor separate from a span cursor", async () => {
     const query = { nodes: ["api"], text: "cart", slowest: true, errorsOnly: true };
     const history = new History(ref, query);

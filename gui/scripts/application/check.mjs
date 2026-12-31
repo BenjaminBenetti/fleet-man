@@ -376,6 +376,23 @@ try {
     assert.deepEqual(target, { gen: 1, containerId: request.instance + "-id" }, method);
     assert.ok(!("target" in request) || method === "ApplicationAction");
   }
+  // The remote has the same names and IDs. Its oldest version lacks the
+  // panel, a later one can draw the map but has no telemetry calls.
+  await p.evaluate(() => fixture.remote(2));
+  await active();
+  await key("Control+Shift+P");
+  await p.keyboard.type("Application");
+  await key("Enter");
+  await wait(".av-state");
+  await select("old");
+  await wait(".av-state:has-text('does not support Application')");
+  assert.match(await body(), /This daemon does not support Application.*Update the Fleet daemon/s);
+  await select("box");
+  await sameMap();
+  assert.match(await body(), /remote daemon does not support Application telemetry.*Update the Fleet daemon/s);
+  assert.equal(await p.locator(".av-p-whole[aria-label=Traces]").count(), 0);
+  assert.deepEqual(await p.evaluate(() => fixture.calls.findLast((c) => c.p?.method === "WatchApplication").p.target),
+    { gen: 2, containerId: "box-id" });
   assert.deepEqual(errors, []);
   console.log("Application browser checks passed");
 } catch (error) {

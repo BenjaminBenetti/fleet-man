@@ -36,6 +36,7 @@ interface Props {
   live: Live;
   actions: PanelActions;
   visible: boolean;
+  remote?: boolean;
   situation?: Situation;
   memory?: MapMemory;
   onMemory(memory: MapMemory): void;
@@ -55,7 +56,7 @@ interface Kept {
 }
 const FRESH: Kept = { views: { narrow: "list", wide: "map" }, query: "", hidden: [] };
 
-export function Panel({ instances, at, onInstance, live, actions, visible, situation, memory, onMemory }: Props) {
+export function Panel({ instances, at, onInstance, live, actions, visible, remote, situation, memory, onMemory }: Props) {
   const find = useRef<HTMLInputElement>(null);
   const root = useRef<HTMLDivElement>(null), colors = useColors(root), map = useRef<MapHandle>(null);
   const [width, setWidth] = useState<"narrow" | "wide">("wide");
@@ -158,7 +159,7 @@ export function Panel({ instances, at, onInstance, live, actions, visible, situa
   const probe = useHistory(telemetry === "receiving" && app.nodes.length > 1 && !standIn &&
     !app.edges.some((e) => e.source === "traces") ? { limit: 1 } : undefined);
   const hasTraces = probe.loading || !!probe.error || !!probe.traces.length;
-  const told = useMemo(() => notices(app, live.sources, { busy: live.busy, hasTraces }), [app, live.sources, live.busy, hasTraces]);
+  const told = useMemo(() => notices(app, live.sources, { busy: live.busy, hasTraces, remote }), [app, live.sources, live.busy, hasTraces, remote]);
   // One that was hidden is shown again when its cause comes back.
   useEffect(() => {
     const still = mine.hidden.filter((id) => told.some((n) => n.id === id));

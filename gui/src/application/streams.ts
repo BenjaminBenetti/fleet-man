@@ -131,6 +131,13 @@ export function canForward(n: AppNode, port: number): boolean {
 
 export type ApplicationRef = Ref & Pick<RpcOptions, "target">;
 
+/** Some daemon versions can draw a map but lack individual calls. */
+export function applicationError(error: unknown, feature = "this Application action"): string {
+  return error instanceof BridgeError && error.code === "Unimplemented"
+    ? `This daemon does not support ${feature}. Update the Fleet daemon.`
+    : cleanText(errorText(error));
+}
+
 export class ApplicationWatch {
   private value: Live = {
     app: EMPTY, sources: STARTING, contexts: [], trying: false, busy: {}, forwards: [],
@@ -435,7 +442,7 @@ export class ApplicationWatch {
           await stream.done;
         } catch (e) {
           const name = this.value.app.nodes.find((n) => n.id === node)?.name;
-          error ??= `${name ?? "Logs"}: ${cleanText(errorText(e))}`;
+          error ??= `${name ?? "Logs"}: ${applicationError(e, "Application logs")}`;
         } finally {
           poll.active.delete(stream);
         }
@@ -482,7 +489,7 @@ export class ApplicationWatch {
         return;
       }
       f.ended = true;
-      if (err) f.error = `${n.name}: ${cleanText(errorText(err))}`;
+      if (err) f.error = `${n.name}: ${applicationError(err, "Application logs")}`;
       this.batch();
     };
     void stream.done.then(() => end(), end);

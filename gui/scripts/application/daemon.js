@@ -145,6 +145,10 @@
   };
   window.fixture = {
     calls, prefs, frame, sources, connected, cluster,
+    remote(gen) {
+      push("conn", { state: "connected", gen, remote: true, ssh: true, endpoint: { key: "ssh:legacy", kind: "ssh" } });
+      push("stateChanged", { state });
+    },
     replaceApi() {
       nodes[0].actionToken = "new-api";
       frame({ nodes: [nodes[0]] });
