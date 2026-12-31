@@ -234,3 +234,55 @@ func TestSuppressPublishedPortCopy(t *testing.T) {
 		t.Fatal("should keep both original requests but not their copies", got)
 	}
 }
+
+func TestReassemblyGapRespectsGlobalBudget(t *testing.T) {
+	ip := netip.MustParseAddr("10.0.0.2")
+	misses := 0
+	c := capture{emit: func(Record) { t.Fatal("incomplete body exported") }, miss: func() { misses++ }}
+	c.configure(Scope{Sources: map[netip.Addr]string{ip: "api"}, Ports: []uint16{4318}})
+	now := time.Now()
+	// A gap just before the next HTTP request defers its body reservation
+	// until the periodic sweep. No further packet need arrive.
+	header := []byte("POST /v1/logs HTTP/1.1\r\nContent-Length: 16777216\r\n\r\n")
+	for i := range maxBuffered/MaxBody + 2 {
+		for _, p := range [][]byte{examplePacket(ip, 4318, 1, 2, nil), examplePacket(ip, 4318, 100, 0, header)} {
+			binary.BigEndian.PutUint16(p[20:], uint16(2000+i))
+			c.packet(p, now)
+		}
+	}
+	c.sweep(now.Add(time.Second))
+	if c.bytes > maxBuffered || misses == 0 {
+		t.Fatalf("retained %d bytes after %d gaps, limit %d", c.bytes, misses, maxBuffered)
+	}
+	c.sweep(now.Add(3 * time.Minute))
+	if len(c.flows) != 0 || c.bytes != 0 {
+		t.Fatalf("leaked %d bytes and %d flows", c.bytes, len(c.flows))
+	}
+}
+
+func TestInterruptedExport(t *testing.T) {
+	ip := netip.MustParseAddr("10.0.0.2")
+	for _, end := range []string{"FIN", "RST", "expiry", "scope"} {
+		t.Run(end, func(t *testing.T) {
+			misses := 0
+			c := capture{emit: func(Record) { t.Fatal("exported incomplete body") }, miss: func() { misses++ }}
+			c.configure(Scope{Sources: map[netip.Addr]string{ip: "api"}, Ports: []uint16{4318}})
+			now := time.Now()
+			c.packet(examplePacket(ip, 4318, 0, 2, nil), now)
+			c.packet(examplePacket(ip, 4318, 1, 0, []byte(post[:len(post)-1])), now)
+			switch end {
+			case "FIN":
+				c.packet(examplePacket(ip, 4318, uint32(len(post)), 1, nil), now)
+			case "RST":
+				c.packet(examplePacket(ip, 4318, uint32(len(post)), 4, nil), now)
+			case "expiry":
+				c.sweep(now.Add(3 * time.Minute))
+			case "scope":
+				c.configure(Scope{})
+			}
+			if misses != 1 || len(c.flows) != 0 || c.bytes != 0 {
+				t.Errorf("misses %d, flows %d, bytes %d", misses, len(c.flows), c.bytes)
+			}
+		})
+	}
+}
