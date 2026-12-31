@@ -78,10 +78,8 @@ func remoteStageName() string {
 //
 // Requirements & limitations: `scp` must be on the host PATH and be an
 // OpenSSH-compatible build (the `-o ProxyCommand` syntax is OpenSSH-specific;
-// e.g. Dropbear's scp would reject it). The scp deadline is the standalone
-// CopyTimeout rather than a caller context — Backend.CopyFile takes no context,
-// so a client that aborts an in-flight `fleet copy` cannot cancel the scp before
-// that timeout; the bound keeps an abandoned copy from leaking indefinitely.
+// e.g. Dropbear's scp would reject it). CopyTimeout bounds every transfer.
+// An Application observer can also cancel its own installation on shutdown.
 //
 // remotePath should be ABSOLUTE. Every caller in the staging path passes one
 // (the binary stages to /tmp, the automation event file to /tmp). A relative
@@ -109,6 +107,17 @@ func (coderBackend *CoderBackend) CopyFile(workspaceDir string, src io.Reader, r
 		return coderBackend.execOnAgent(workspaceDir, target, []string{"sh", "-c", script}).CombinedOutputWithTimeout(coderPrepTimeout)
 	}
 	remoteTmp := remoteStageName()
+	removePartial := func() {
+		b, timeout := coderBackend, coderPrepTimeout
+		if b.observer != nil {
+			// Cancellation can leave most of a binary in /tmp. Give this
+			// cleanup its own short deadline and keep autostart disabled.
+			b = &CoderBackend{observer: context.WithoutCancel(b.observer)}
+			timeout = 3 * time.Second
+		}
+		cmd := b.execOnAgent(workspaceDir, target, []string{"sh", "-c", "rm -f " + backend.ShellQuote(remoteTmp)})
+		_, _ = cmd.CombinedOutputWithTimeout(timeout)
+	}
 
 	// scp cannot create the destination directory; make sure it exists first.
 	mkdir := fmt.Sprintf(`mkdir -p "$(dirname %s)"`, backend.ShellQuote(remotePath))
@@ -151,7 +160,7 @@ func (coderBackend *CoderBackend) CopyFile(workspaceDir string, src io.Reader, r
 	scp.WaitDelay = coderScpWaitDelay
 	if out, err := scp.CombinedOutput(); err != nil {
 		// scp may have written a partial remote temp before failing.
-		_, _ = run("rm -f " + backend.ShellQuote(remoteTmp))
+		removePartial()
 		return fmt.Errorf("copy into %q: scp: %w (%s)", remotePath, err, strings.TrimSpace(string(out)))
 	}
 
@@ -161,7 +170,7 @@ func (coderBackend *CoderBackend) CopyFile(workspaceDir string, src io.Reader, r
 		mode, backend.ShellQuote(remoteTmp), backend.ShellQuote(remotePath))
 	if out, err := run(install); err != nil {
 		// The rename did not complete; don't leave the staged temp behind.
-		_, _ = run("rm -f " + backend.ShellQuote(remoteTmp))
+		removePartial()
 		return fmt.Errorf("copy into %q: install: %w (%s)", remotePath, err, strings.TrimSpace(string(out)))
 	}
 	return nil

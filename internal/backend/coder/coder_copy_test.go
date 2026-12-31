@@ -2,10 +2,12 @@ package coder
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestRemoteStageNameUnique confirms the remote scp staging name lives in the
@@ -106,5 +108,54 @@ esac`,
 		if err := b.CopyFile(workspace, strings.NewReader("helper"), "/tmp/fleet", 0600); err != nil {
 			t.Fatalf("registered %s: %v", id, err)
 		}
+	}
+}
+
+func TestCancelledApplicationTransferRemovesPartialFile(t *testing.T) {
+	dir := t.TempDir()
+	for name, script := range map[string]string{
+		"scp": `for dest do :; done
+echo "${dest#custom.dev:}" >"$MARK"
+exec /bin/sleep 5`,
+		"coder": `[ "$1 $2 $3" = "ssh --disable-autostart custom.dev" ] || exit 1
+for script do :; done
+case "$script" in
+  mkdir*) ;;
+  "rm -f "*) echo "$script" >"$MARK.cleaned" ;;
+  *) exit 1 ;;
+esac`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+script+"\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mark := filepath.Join(dir, "partial")
+	t.Setenv("MARK", mark)
+	t.Setenv("PATH", dir)
+	t.Setenv("SSH_AUTH_SOCK", "")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	b := New().ForApplication(ctx, "custom.dev")
+	done := make(chan error, 1)
+	go func() { done <- b.CopyFile(dir, strings.NewReader("helper"), "/tmp/fleet", 0700) }()
+	var path []byte
+	deadline := time.After(5 * time.Second)
+	for len(path) == 0 {
+		select {
+		case err := <-done:
+			t.Fatalf("transfer ended before cancellation: %v", err)
+		case <-deadline:
+			t.Fatal("scp did not start")
+		case <-time.After(time.Millisecond):
+			path, _ = os.ReadFile(mark)
+		}
+	}
+	cancel()
+	if err := <-done; err == nil {
+		t.Fatal("cancelled transfer succeeded")
+	}
+	cleanup, err := os.ReadFile(mark + ".cleaned")
+	if err != nil || !bytes.Contains(cleanup, bytes.TrimSpace(path)) {
+		t.Errorf("partial file %q left behind on the selected agent", bytes.TrimSpace(path))
 	}
 }
