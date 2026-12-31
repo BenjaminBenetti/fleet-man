@@ -1,0 +1,197 @@
+/* The application map. Colours named --av-* are worked out in colors.ts. */
+.av-map { position: relative; container: av-map / inline-size; display: flex; height: 100%; min-height: 0; background: var(--av-ground); color: var(--av-text); }
+.av-field { position: relative; flex: 1; min-width: 0; min-height: 0; }
+/* How things were, not how they are: it can still be read. */
+.av-map.is-stale :is(.av-stage, .av-list) { filter: grayscale(0.9); opacity: 0.7; }
+/* Tools stand on the map, in the corner its tilt leaves empty. */
+.av-tools { position: absolute; left: 8px; top: 8px; z-index: 6; display: flex; align-items: center; gap: 1px; padding: 2px; border: 1px solid var(--border-soft); border-radius: 9px; background: color-mix(in srgb, var(--card) 92%, transparent); color: var(--text); }
+.av-tools .segmented { padding: 0; margin-right: 3px; border: 0; border-radius: 7px; }
+.av-tools .segmented button { height: 24px; padding: 0 8px; border-radius: 6px; font-size: 11.5px; }
+.av-has-gaps { position: relative; }
+.av-has-gaps::after { content: ""; position: absolute; right: 4px; top: 4px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent-text); }
+.av-stage { position: absolute; inset: 0; outline: none; background: radial-gradient(110% 80% at 50% 30%, color-mix(in oklab, var(--av-ground) 82%, var(--av-plate)), var(--av-ground) 75%); }
+.av-stage .react-flow { background: none; --xy-background-color: transparent; }
+.av-stage .react-flow__pane { cursor: grab; }
+.av-stage.is-turning, .av-stage.is-turning * { cursor: move !important; }
+.av-said { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.av-hint { position: absolute; left: 50%; bottom: 12px; translate: -50% 0; max-width: calc(100% - 24px); width: max-content; margin: 0; padding: 5px 12px; border: 1px solid var(--border); border-radius: 12px; text-align: center; background: color-mix(in srgb, var(--card) 92%, transparent); color: var(--text); font-size: 12px; pointer-events: none; }
+
+/* The ground */
+.av-ground, .av-blocks, .av-dots, .av-tags { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+.av-ground { z-index: 1; }
+.av-dots { z-index: 2; }
+.av-blocks { z-index: 3; }
+.av-tags { z-index: 4; }
+.av-stage:not(.is-turning, .is-still) :is(.av-plate, .av-block, .av-tag, .av-ground > g) { transition: transform 0.3s var(--ease), opacity 0.15s; }
+.av-plate-top { fill: var(--av-plate); stroke: var(--av-plate-edge); stroke-width: 1; }
+.av-plate-side { fill: var(--av-plate-side); stroke: var(--av-plate-side); }
+.av-shade { fill: var(--av-shade); opacity: 0.3; }
+[data-mode="light"] .av-shade { opacity: 0.11; }
+/* The rings keep their strength when the map is drawn small. */
+.av-ring { fill: color-mix(in srgb, var(--tone) 16%, transparent); stroke: var(--tone); stroke-width: calc(2px * max(1, var(--av-px, 1) * 0.9)); }
+.av-ring.is-unhealthy { --tone: var(--av-warning); }
+.av-ring.is-failing { --tone: var(--av-danger); }
+.av-ring.is-stopped { --tone: var(--av-off-rim); stroke-dasharray: 5 4; }
+.av-ring.is-unknown { --tone: var(--av-line); stroke-dasharray: 2 4; }
+.av-stage:is([data-far="2"], [data-far="3"]) .av-ring:is(.is-failing, .is-unhealthy) { stroke-width: calc(3.5px * var(--av-px)); fill: color-mix(in srgb, var(--tone) 26%, transparent); }
+:is(.av-block, .av-base, .av-tag).is-faded { opacity: 0.38; }
+
+/* Lines */
+.av-line { fill: none; stroke-linecap: round; stroke-linejoin: round; color: var(--av-line); transition: opacity 0.15s; }
+/* A short edge where two lines cross that have nothing to do with each other. */
+.av-bed { fill: none; stroke: var(--av-plate); }
+.av-bed.is-street { stroke: var(--av-ground); }
+.av-wire { stroke: currentColor; }
+.av-head { fill: currentColor; stroke: currentColor; stroke-width: 1.5; }
+.av-head.is-open { fill: none; stroke-width: 1.7; }
+.av-hit { stroke: transparent; stroke-width: 14; stroke-linecap: round; stroke-linejoin: round; fill: none; pointer-events: stroke; cursor: pointer; }
+.av-line.is-declared .av-wire { stroke-dasharray: 0.1 5; }
+.av-line.is-declared { opacity: 0.75; }
+.av-line.is-plumbing .av-wire { stroke-dasharray: 9 3 1 3; }
+/* A line that fails says so, but what is broken is the block at its end. */
+.av-line.is-failing { color: var(--av-danger); opacity: 0.72; }
+.av-line.is-failing .av-wire { stroke-dasharray: 8 6; }
+.av-line.is-past { opacity: 0.55; }
+.av-line.is-past .av-wire { stroke-dasharray: 1.5 7; }
+.av-line.is-hot:not(.is-failing) { color: var(--av-hot); opacity: 1; }
+.av-line.is-hot.is-failing, .av-line.is-failing:hover { opacity: 1; }
+.av-line.is-quiet { opacity: 0.4; }
+.av-line.is-faded { opacity: 0.16; }
+@keyframes av-in { from { opacity: 0; } }
+.av-stage:not(.is-turning, .is-still) .av-line { animation: av-in 0.35s; }
+
+/* The requests on their way */
+/* They have the line's own colour: a colour of their own would look like a state. */
+.av-dots i { position: absolute; width: 6px; height: 6px; margin: -3px; border-radius: 50%; background: var(--av-dot); box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--av-dot) 30%, transparent); will-change: transform; }
+.av-dots i.is-failing { border-radius: 1px; background: var(--av-danger); box-shadow: none; }
+
+/* Blocks. Their colour is a state's or none. */
+.av-block { pointer-events: auto; cursor: pointer; }
+.av-top { fill: var(--av-top); stroke: var(--av-top-rim); stroke-width: 1; stroke-linejoin: round; }
+.av-face { fill: var(--av-face); stroke: var(--av-top-rim); stroke-width: 1; stroke-linejoin: round; }
+:is(.av-top, .av-face).is-warning { fill: var(--av-top-warning); }
+:is(.av-top, .av-face).is-danger { fill: var(--av-top-danger); }
+.av-wall { stroke: none; }
+.av-ink { fill: none; stroke: var(--av-top-rim); stroke-width: 1.1; stroke-linejoin: round; stroke-linecap: round; opacity: 0.8; }
+.av-dot { fill: var(--av-top-rim); }
+.av-deck { fill: var(--av-screen); }
+/* Not there yet, or a replica that is missing. */
+.av-solid { --av-ghost: var(--av-info); }
+.av-solid.is-failing { --av-ghost: var(--av-danger); }
+.av-solid.is-unhealthy { --av-ghost: var(--av-warning); }
+.av-solid .is-ghost { fill: var(--av-ghost) !important; fill-opacity: 0.13; stroke: var(--av-ghost); stroke-width: 1.2; stroke-dasharray: 3 3; }
+/* It does not run: the whole shape, but only its outline. */
+.av-solid :is(.av-wall, .av-top, .av-face, .av-deck).is-off { fill: var(--av-off); stroke: var(--av-off-rim); stroke-width: 1.5; stroke-linejoin: round; }
+.av-solid :is(.av-ink, .av-dot).is-off { stroke: var(--av-off-rim); fill: none; }
+.av-solid.is-absent .is-off { stroke-width: 1.2; stroke-dasharray: 4 3.5; }
+.av-solid.is-completed .av-top { fill: var(--av-done); stroke: var(--av-done-rim); }
+.av-solid.is-outside .av-top, .av-solid.is-outside .av-wall { fill: var(--av-plate) !important; fill-opacity: 0.5; stroke: var(--av-line); stroke-width: 1.3; stroke-dasharray: 5 4; }
+.av-foot { fill: transparent; stroke: transparent; stroke-width: 2; }
+.av-block:hover .av-foot { stroke: var(--av-line); }
+.av-block:is(.is-failing, .is-unhealthy):hover .av-foot { stroke: none; }
+/* What is selected has a ring of its own, outside the one of its state. */
+.av-chosen { fill: none; stroke: var(--av-hot); stroke-width: calc(2.2px * max(1, var(--av-px, 1) * 0.9)); }
+.av-glyph { color: var(--av-glyph); pointer-events: none; }
+.av-block.is-unhealthy .av-glyph { color: var(--av-glyph-warning); }
+.av-block.is-failing .av-glyph { color: var(--av-glyph-danger); }
+.av-block:is(.is-stopped, .is-completed, .is-absent) .av-glyph { color: var(--av-off-glyph); }
+.av-block.is-outside .av-glyph { color: var(--av-note); }
+
+/* Words */
+.av-tag { position: absolute; left: 0; top: 0; width: 0; height: 0; }
+.av-label { position: absolute; left: 0; translate: -50% 0; width: max-content; max-width: var(--av-label); padding: 1px 2px; display: flex; flex-direction: column; align-items: center; line-height: 1.25; text-align: center; pointer-events: auto; cursor: pointer; border-radius: 7px; border: 1px solid transparent; }
+/* A rim in the colour of what is behind keeps words apart from lines. */
+.av-label > * { -webkit-text-stroke: calc(3.5px * var(--av-px)) var(--av-plate); paint-order: stroke fill; }
+.av-tag.is-outside .av-label > * { -webkit-text-stroke-color: var(--av-ground); }
+.av-name { display: inline-flex; align-items: center; justify-content: center; gap: calc(4px * var(--av-px)); max-width: 100%; padding: 0; border: 0; outline: none; background: none; color: var(--av-name); font-size: var(--av-name-size); font-weight: 600; line-height: 1.3; }
+.av-name > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.av-name .av-mark { width: calc(var(--av-mark-size) * 0.86); height: calc(var(--av-mark-size) * 0.86); }
+.av-note { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--av-note); font-size: var(--av-note-size); }
+.av-note.is-whole { display: none; }
+.av-tag.is-unhealthy .av-note { color: var(--av-warning-text); }
+.av-tag.is-failing .av-note { color: var(--av-danger-text); }
+.av-tag.is-off-bad .av-note { color: var(--av-text); font-weight: 600; }
+.av-tag:is(.is-absent, .is-completed) .av-name { color: var(--av-note); }
+.av-stage[data-far="3"] .av-tag:not(.is-near, .is-bad) .av-label, .av-stage[data-far="3"] .av-tag:not(.is-front) > .av-chip { opacity: 0; }
+/* In a sidebar names stand beside their blocks. */
+.av-tag.is-beside .av-label { translate: 0 -50%; align-items: flex-start; text-align: left; }
+/* A map with room to spare. */
+.av-facts { position: absolute; top: -18px; translate: 0 -50%; width: max-content; margin: 0; display: grid; gap: calc(2px * var(--av-px)); font-size: var(--av-note-size); line-height: 1.4; }
+.av-facts > div { display: flex; gap: calc(8px * var(--av-px)); }
+.av-facts :is(dt, dd) { margin: 0; -webkit-text-stroke: calc(3.5px * var(--av-px)) var(--av-plate); paint-order: stroke fill; }
+.av-facts dt { width: calc(52px * var(--av-px)); color: var(--av-note); }
+.av-facts dd { color: var(--av-text); font-weight: 500; font-variant-numeric: tabular-nums; }
+/* All of a name, over whatever is next to it. */
+.av-tag:has(.av-label:hover), .av-tag:has(:focus-visible) { z-index: 3; }
+.av-label:hover, .av-label:has(:focus-visible) { max-width: calc(300px * var(--av-px)); background: var(--card); border-color: var(--border); box-shadow: 0 4px 14px var(--shadow); padding: 2px 8px 3px; }
+.av-label:is(:hover, :has(:focus-visible)) > * { -webkit-text-stroke-width: 0; }
+.av-label:is(:hover, :has(:focus-visible)):has(.is-whole) .is-short { display: none; }
+.av-label:is(:hover, :has(:focus-visible)) :is(.av-name > span, .av-note:not(.is-short), .av-note.is-short:last-child) { max-width: none; white-space: normal; overflow: visible; overflow-wrap: anywhere; display: block; }
+.av-label:has(:focus-visible) { border-color: var(--accent); box-shadow: 0 0 0 calc(2px * var(--av-px)) color-mix(in srgb, var(--accent) 45%, transparent); }
+.av-tag.is-selected { z-index: 1; }
+.av-tag.is-selected:not(.is-beside) .av-label { margin-top: 7px; }
+.av-tag.is-selected .av-name { padding: 0 calc(7px * var(--av-px)); border-radius: calc(6px * var(--av-px)); background: color-mix(in srgb, var(--av-hot) 20%, var(--av-plate)); color: var(--av-name); -webkit-text-stroke-width: 0; box-shadow: 0 0 0 calc(1px * var(--av-px)) color-mix(in srgb, var(--av-hot) 50%, transparent); }
+.av-flag { position: absolute; left: 0; display: grid; place-items: center; width: calc(var(--av-mark-size) * 1.5); height: calc(var(--av-mark-size) * 1.5); translate: -50% -50%; border: calc(1px * var(--av-px)) solid var(--av-plate-edge); border-radius: 50%; background: var(--card); --av-cut: var(--card); }
+.av-flag.is-bad { box-shadow: 0 2px 7px var(--shadow); }
+.av-flag .av-mark { width: var(--av-mark-size); height: var(--av-mark-size); }
+/* Upright on the corner of its platform, on a small plate of the ground's colour. */
+.av-title { position: absolute; left: 0; bottom: 0; display: flex; align-items: center; column-gap: calc(6px * var(--av-px)); width: max-content; height: calc(var(--av-title-size) * 1.35 + 3px * var(--av-px)); overflow: hidden; padding: 0 calc(5px * var(--av-px)) 0 calc(3px * var(--av-px)); border: 0; background: color-mix(in srgb, var(--av-ground) 88%, transparent); color: var(--av-note); font-size: var(--av-note-size); line-height: 1.3; white-space: nowrap; pointer-events: auto; cursor: pointer; border-radius: calc(5px * var(--av-px)); }
+.av-title:is(:hover, :focus-visible) { background: var(--card); color: var(--av-text); max-width: none !important; z-index: 3; }
+.av-title b { line-height: 1.35; overflow: hidden; text-overflow: ellipsis; color: var(--av-name); font-size: var(--av-title-size); font-weight: 600; }
+.av-title > svg { flex: none; width: var(--av-title-size); height: var(--av-title-size); }
+.av-title-count { flex: none; display: inline-flex; align-items: center; gap: calc(3px * var(--av-px)); font-variant-numeric: tabular-nums; --av-cut: var(--av-ground); }
+.av-title-count .av-mark { width: calc(var(--av-note-size) * 0.92); height: calc(var(--av-note-size) * 0.92); }
+.av-title-count:is(.is-failing, .is-unhealthy) { color: var(--av-name); font-weight: 600; }
+.av-title .av-chevron { width: 0; opacity: 0; }
+.av-title:hover .av-chevron { width: var(--av-note-size); opacity: 1; }
+.av-chip { position: absolute; translate: -50% -50%; padding: calc(1px * var(--av-px)) calc(6px * var(--av-px)); border: calc(1px * var(--av-px)) solid var(--border); border-radius: calc(7px * var(--av-px)); background: var(--card); color: var(--text); font-size: var(--av-note-size); font-weight: 500; line-height: 1.45; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.av-chip.is-failing { color: var(--av-danger-text); }
+.av-tag.is-front { z-index: 2; }
+
+/* The key: a strip beside the map, which makes room for it. */
+.av-key { flex: none; width: 236px; overflow: auto; padding: 4px 6px 14px 14px; border-left: 1px solid var(--border); background: var(--av-plate); color: var(--av-text); font-size: 12px; line-height: 1.35; }
+.av-key header { position: sticky; top: -4px; z-index: 1; display: flex; align-items: center; justify-content: space-between; height: 34px; background: var(--av-plate); }
+.av-key h4 { margin: 0; font-size: 12.5px; font-weight: 600; color: var(--text-strong); }
+.av-key section { display: flex; flex-direction: column; gap: 3px; margin-top: 8px; }
+.av-key h5 { margin: 0 0 1px; font-size: 11px; font-weight: 600; color: var(--av-note); }
+.av-key section > span { display: grid; grid-template-columns: 66px minmax(0, 1fr); align-items: center; min-height: 26px; padding-right: 6px; }
+.av-key-state { display: inline-flex; align-items: center; gap: 3px; }
+.av-key .av-key-shape { overflow: visible; }
+.av-map.is-narrow { flex-direction: column; }
+.av-map.is-narrow > .av-key { width: auto; max-height: 45%; border-left: 0; border-top: 1px solid var(--border); }
+
+/* The list */
+.av-list { flex: 1; min-width: 0; height: 100%; overflow: auto; padding: 4px 8px 14px; background: var(--bg); --av-plate: var(--bg); }
+.av-list-head { position: sticky; top: -4px; z-index: 1; display: flex; align-items: center; gap: 7px; height: 32px; margin-top: 4px; padding: 0 8px; background: var(--bg); color: var(--muted); font-size: 11.5px; white-space: nowrap; }
+.av-list-head b { flex: none; max-width: calc(100% - 120px); overflow: hidden; text-overflow: ellipsis; color: var(--text-strong); font-size: 12.5px; font-weight: 600; }
+.av-list-head i { flex: 1; }
+.av-list-head > :is(svg, .av-mark) { flex: none; }
+.av-list-head > .av-list-count { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.av-list-found { margin: 6px 8px 0; color: var(--muted); font-size: 12px; }
+.av-list-where { flex: 0 99 auto; overflow: hidden; text-overflow: ellipsis; }
+.av-row { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; column-gap: 10px; align-items: center; width: 100%; padding: 6px 8px; border: 0; border-radius: 9px; background: none; text-align: left; cursor: pointer; }
+.av-row:hover { background: var(--hover-soft); }
+.av-row.is-selected { background: var(--accent-soft); }
+.av-tile { grid-row: 1 / span 2; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 7px; background: var(--card); box-shadow: inset 0 0 0 1px var(--border-soft); color: var(--text); }
+.av-row:is(.is-stopped, .is-absent, .is-completed) :is(.av-tile, b) { color: var(--muted); }
+.av-row-name { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.av-row-name b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-strong); font-weight: 500; }
+.av-row-what { grid-column: 2; grid-row: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 11.5px; }
+.av-row-state { grid-column: 3; grid-row: 1; justify-self: end; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text); white-space: nowrap; }
+.av-row-reason { grid-column: 2 / -1; grid-row: 3; margin-top: 1px; color: var(--muted); font-size: 11.5px; line-height: 1.4; overflow-wrap: anywhere; }
+.av-row-reason.is-bad { color: var(--av-warning-text); }
+.av-row.is-failing > .av-row-reason.is-bad { color: var(--av-danger-text); }
+.av-row-number { display: none; justify-self: end; color: var(--muted); font-size: 11.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+@container av-map (max-width: 479px) { .av-list-where { display: none; } }
+.av-none { padding: 24px 12px; text-align: center; color: var(--muted); }
+@container av-map (min-width: 640px) {
+  .av-list { padding-inline: 14px; }
+  .av-row { grid-template-columns: 26px minmax(120px, 1fr) minmax(130px, 1.2fr) 112px 66px 76px; }
+  .av-tile { grid-row: 1; }
+  .av-row-what { grid-column: 3; grid-row: 1; }
+  .av-row-state { grid-column: 4; justify-self: start; }
+  .av-row-number { display: block; grid-column: 5; grid-row: 1; }
+  .av-row-number:last-child { grid-column: 6; }
+  .av-row-reason { grid-column: 2 / -1; grid-row: 2; }
+}
+@media (prefers-reduced-motion: reduce) { .av-dots { display: none; } }

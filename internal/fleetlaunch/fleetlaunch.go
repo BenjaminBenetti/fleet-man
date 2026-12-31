@@ -3,11 +3,9 @@
 // instance so its in-container subcommands (the landing-page server
 // today, more to come) can be invoked there.
 //
-// The host stages the binary at two points: on instance start (so it's
-// ready by the time anything reaches for it) and on browser open (so a
-// long-lived workspace picks up host-side fleet updates). Both flow
-// through EnsureFresh, which only writes when the remote copy is
-// missing or stale — meaning the second call is cheap and idempotent.
+// The host stages the binary on instance start and before using services
+// such as the browser or desktop helper. EnsureFresh replaces a missing or
+// stale release build. A development build always refreshes.
 package fleetlaunch
 
 import (
@@ -16,6 +14,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"io"
+	"os/exec"
 	"strings"
 	"sync/atomic"
 
@@ -30,7 +29,7 @@ import (
 // invoked from agents) can run `fleet …` without knowing where the
 // binary lives. Fixed because each container hosts exactly one
 // install. remoteDir is the parent directory; the copy script probes
-// it for writability to decide whether to use sudo.
+// it for writability to decide whether to use sudo or doas.
 const (
 	RemotePath = "/usr/bin/fleet"
 	remoteDir  = "/usr/bin"
@@ -97,10 +96,20 @@ func ensureFresh(instanceBackend backend.Backend, workspaceDir string, beforeRef
 	return true, nil
 }
 
+// SSH may print a warning about terminal allocation to stderr even when
+// the command succeeded. Only stdout is part of a successful probe.
+func probeOutput(cmd *backend.Cmd) ([]byte, error) {
+	out, err := cmd.OutputWithTimeout(backend.CopyTimeout)
+	if exit, ok := err.(*exec.ExitError); ok {
+		out = append(out, exit.Stderr...)
+	}
+	return out, err
+}
+
 // containerArch probes the instance rather than assuming the daemon's CPU or
 // Docker host architecture. This also handles emulated and remote containers.
 func containerArch(b backend.Backend, workspaceDir string) (string, error) {
-	out, err := b.ExecCommand(workspaceDir, []string{"sh", "-c", "uname -s && uname -m"}).CombinedOutputWithTimeout(backend.CopyTimeout)
+	out, err := probeOutput(b.ExecCommand(workspaceDir, []string{"sh", "-c", "uname -s && uname -m"}))
 	if err != nil {
 		return "", fmt.Errorf("probe container architecture: %w (%s)", err, strings.TrimSpace(string(out)))
 	}
@@ -154,7 +163,7 @@ else
   fi
 fi`, RemotePath, RemotePath)
 
-	out, err := instanceBackend.ExecCommand(workspaceDir, []string{"sh", "-c", probe}).CombinedOutputWithTimeout(backend.CopyTimeout)
+	out, err := probeOutput(instanceBackend.ExecCommand(workspaceDir, []string{"sh", "-c", probe}))
 	if err != nil {
 		return false, fmt.Errorf("probe remote binary: %w (%s)", err, strings.TrimSpace(string(out)))
 	}
@@ -191,13 +200,17 @@ func stageBinaryPath() string {
 
 // inRemoteDir runs a filesystem operation with the privileges needed to write
 // /usr/bin, using the same check for preparation, installation and cleanup.
+// Some images (notably Alpine) provide doas instead of sudo. Pick elevation
+// before running the operation, so a partial failure is never retried.
 func inRemoteDir(command string) string {
 	return fmt.Sprintf(`
 if [ -w %s ]; then
-  sh -c %s
+  sh -c %[2]s
+elif command -v doas >/dev/null 2>&1 && ! sudo -n true </dev/null >/dev/null 2>&1 && doas -n true </dev/null >/dev/null 2>&1; then
+  doas -n sh -c %[2]s
 else
-  sudo -n sh -c %s
-fi`, remoteDir, backend.ShellQuote(command), backend.ShellQuote(command))
+  sudo -n sh -c %[2]s
+fi`, remoteDir, backend.ShellQuote(command))
 }
 
 // copyBinary transfers through the backend's stdin-EOF-safe CopyFile into /tmp,
@@ -232,7 +245,7 @@ func copyBinary(instanceBackend backend.Backend, workspaceDir string, bin io.Rea
 	if out, err := instanceBackend.ExecCommand(workspaceDir, []string{"sh", "-c", prepare}).CombinedOutputWithTimeout(backend.CopyTimeout); err != nil {
 		return fmt.Errorf("prepare fleet binary: %w (%s)", err, strings.TrimSpace(string(out)))
 	}
-	out, err := instanceBackend.ExecCommand(workspaceDir, []string{candidate, "version"}).CombinedOutputWithTimeout(backend.CopyTimeout)
+	out, err := probeOutput(instanceBackend.ExecCommand(workspaceDir, []string{candidate, "version"}))
 	if err != nil {
 		return fmt.Errorf("verify staged fleet binary: %w (%s)", err, strings.TrimSpace(string(out)))
 	}

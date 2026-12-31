@@ -282,6 +282,19 @@ func (fleetPage *fleetPage) viewFleetList(m *model) string {
 			listContent.WriteString(m.renderChildRowLine(cursor, label, style, r, isSelected && fleetPage.rightSelected))
 			listContent.WriteString("\n")
 
+		} else if r.kind == rowDesktop {
+			style := sessionStyle
+			if isSelected {
+				style = selectedStyle
+			}
+			name := r.sessionName
+			if w := m.width - 4 - sessionLabelCol - lipgloss.Width("▣  · "+r.desktopEnv); w > 0 {
+				name = ansi.Truncate(name, w, "…")
+			}
+			label := fmt.Sprintf("▣ %s · %s", name, r.desktopEnv)
+			listContent.WriteString(m.renderChildRowLine(cursor, label, style, r, isSelected && fleetPage.rightSelected))
+			listContent.WriteString("\n")
+
 		} else if r.kind == rowNewSession {
 			label := "+ new session"
 			style := newSessionStyle
@@ -532,6 +545,12 @@ func (fleetPage *fleetPage) viewFleetList(m *model) string {
 	}
 	if statsCount > 0 {
 		b.WriteString(dimStyle.Render(fmt.Sprintf("  Total: %.0f mcpu  %.1f MB", totalCPU, totalMem)))
+		b.WriteString("\n")
+	}
+
+	for _, start := range m.desktopStarts {
+		line := fmt.Sprintf("%s %s · %s", strings.TrimSpace(m.spinner.View()), start.label, start.step)
+		b.WriteString(sessionStyle.Render(wrapToWidth(line, m.width)))
 		b.WriteString("\n")
 	}
 

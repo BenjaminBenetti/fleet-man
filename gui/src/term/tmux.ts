@@ -59,7 +59,7 @@ export function ensureTmux(r: Ref, onInstalling?: () => void): Promise<void> {
     checks.set(key, check);
     c = check;
   }
-  if (onInstalling && c.installing) onInstalling();
+  if (onInstalling && c.installing && !c.ok) onInstalling();
   else if (onInstalling && !c.ok) c.waiting.add(onInstalling);
   return c.done;
 }

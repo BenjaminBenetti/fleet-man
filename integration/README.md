@@ -35,6 +35,7 @@ integration/
 ├── editor/                     # editor.sh (itest_editor_* helpers): ssh -F through
 │                               # ~/.ssh/fleet_config, a gateway as the remote daemon,
 │                               # a fake VS Code server for the Remote-SSH tests
+├── desktop/                    # opt-in Go tests for real desktops and GPU attachment
 ├── fixture-lifecycle/          # every lifecycle hook logs its name (hook counts)
 ├── fixture-dockerfile/         # Dockerfile build (args, repo-root context) + a local
 │                               # feature with an option, containerEnv/remoteEnv
@@ -248,6 +249,73 @@ to a new shared StorageClass) needs a second class to move the share to
 `fleet-shared-path` or a `hostpath.csi.k8s.io` one): on the minikube above it
 moves `standard` to `csi-hostpath-sc`, on the NFS kind cluster to the NFS
 class (multi-node mode; `FLEET_ITEST_SHARE_MOVE_MODE=multi-node` asserts it).
+
+## Desktop sessions
+
+The opt-in desktop test runs the real package installer and in-instance
+`desktop-helper` in a disposable Docker container. By default it starts two
+copies of Xfce concurrently and adds KDE Plasma to the same container.
+For each environment, an RFB client reads pixels and requests several panel
+sizes, including odd dimensions and a repeat. The test verifies each size
+inside the desktop using the X server and window manager or the Wayland
+compositor. It also transfers multiline Unicode text in both directions
+between Fleet's clipboard stream and a guest application (`xclip` or
+`wl-clipboard`). It checks reconnects, display and clipboard isolation,
+rename, stop and cleanup.
+
+The desktops run under a regular account. Root installs packages, including
+`wayland-utils` for the Wayland monitor checks if needed. The test needs Go,
+Docker, network access to package mirrors and several GiB of free space.
+It creates no host mounts, opens no host ports and leaves the host's Fleet
+state alone.
+
+Run these tests separately from `integration/run.sh`, from the repository
+root. The default build is a static Linux binary for the host architecture.
+Set `FLEET_BIN` to the absolute path of an existing compatible Linux binary
+to reuse it.
+
+```bash
+FLEET_DESKTOP_TEST_IMAGE=debian:trixie-slim go test -count=1 -v -timeout=45m ./integration/desktop
+FLEET_DESKTOP_TEST_IMAGE=fedora:44 FLEET_DESKTOP_TEST_ENVS=xfce,mate,lxqt go test -count=1 -v -timeout=45m ./integration/desktop
+```
+
+Set `FLEET_DESKTOP_TEST_ENVS` to a comma-separated list such as
+`xfce,mate,lxqt` to choose other environments. The first runs twice. Each
+requested desktop must be available on the selected image.
+
+By default the container has no GPU access. To test a desktop requiring
+hardware rendering, set `FLEET_DESKTOP_TEST_RENDER_NODE` to a render device
+such as `/dev/dri/renderD128`. This passes just that device through to the
+test image. The test checks that the desktop user can read and write it.
+
+```bash
+FLEET_DESKTOP_TEST_IMAGE=archlinux:base FLEET_DESKTOP_TEST_ENVS=hyprland,kde,gnome \
+  FLEET_DESKTOP_TEST_RENDER_NODE=/dev/dri/renderD128 go test -count=1 -v -timeout=45m ./integration/desktop
+```
+
+For mouse capture coverage, set `FLEET_DESKTOP_TEST_INPUT=1` and use a
+test image with Python 3, `ctypes` and the SDL2 runtime
+(`libSDL2-2.0.so.0`). The test runs a fullscreen SDL application inside
+each selected desktop. It checks signed relative motion while dragging,
+including a resize and reconnect, then verifies that releasing capture
+restores ordinary mouse and keyboard input. These dependencies are only
+needed by the test application.
+
+### Devcontainer GPU attachment
+
+On a Linux Docker host with a render node and the `devcontainer` CLI, run
+the separate provisioning test with the path of the device to share.
+
+```bash
+FLEET_ACCELERATOR_TEST_RENDER_NODE=/dev/dri/renderD128 go test -count=1 -v -timeout=10m -run TestDevcontainerAccelerator ./integration/desktop
+```
+
+The test starts a local Fleet daemon with a temporary home directory and
+creates an Ubuntu 26.04 devcontainer. It checks that only the selected
+render node reaches the regular user, the memory limit survives, and the
+project's configuration stays intact through rebuilds. It installs sudo
+inside the disposable container and checks that New session offers Hyprland
+with the GPU and disables it after rebuilding without one.
 
 ## Prerequisites
 

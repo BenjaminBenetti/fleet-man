@@ -261,6 +261,10 @@ message FleetSettings {
   // rebuild); a devcontainer's swap is capped with it. 0 is no limit;
   // otherwise from 0.5 GB. Coder instances ignore it.
   double instance_memory_limit_gb = 21;
+  // Request a GPU on create or rebuild. Empty leaves the project's config
+  // alone. "auto" selects one from Docker or the target cluster. A device
+  // ID from ListAccelerators selects a particular Docker accelerator.
+  string accelerator = 22;
 }
 
 message Workflow {

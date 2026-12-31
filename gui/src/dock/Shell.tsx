@@ -1,10 +1,11 @@
 import { DockviewReact, type DockviewReadyEvent, type IDockviewHeaderActionsProps, type IDockviewPanelHeaderProps, type IWatermarkPanelProps } from "dockview-react";
 import "dockview-react/dist/styles/dockview.css";
-import { AppWindow, Bot, Columns2, ExternalLink, Maximize2, Minimize2, PanelBottom, Pencil, Plus, Puzzle, Rows2, SquareTerminal, X, type LucideIcon } from "lucide-react";
+import { AppWindow, Bot, Boxes, Columns2, ExternalLink, Maximize2, Minimize2, Monitor, PanelBottom, Pencil, Plus, Puzzle, Rows2, SquareTerminal, X, type LucideIcon } from "lucide-react";
 import { Activity as ActivityIcon, Code2, Eye, FileText, Folder, FolderOpen, Info, LayoutDashboard, Network, Play, Settings, Ship, Workflow, FolderTree } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { ComponentType } from "react";
 import { openInstance } from "../actions/instances";
+import { desktopsOf, openDesktop } from "../actions/desktops";
 import { openItems } from "../actions/menus";
 import { openGroup, openSessionGroup, groupsOf } from "../actions/sessions";
 import { mac } from "../api/host";
@@ -28,7 +29,7 @@ import { PANELS } from "./registry";
 import { splitPane } from "../panels/group";
 
 const ICONS: Record<PanelKind, LucideIcon> = {
-  files: FolderOpen, filePreview: Eye,
+  application: Boxes, files: FolderOpen, filePreview: Eye, desktop: Monitor,
   explorer: FolderTree, dashboard: LayoutDashboard, inspector: Info, activity: ActivityIcon, ports: Network, armada: Ship, settings: Settings, group: SquareTerminal, shell: SquareTerminal,
   local: SquareTerminal, logs: FileText, editor: Code2, triggerLogs: FileText, fleet: Folder, automation: Bot, workflow: Workflow, runs: Play, plugin: Puzzle,
 };
@@ -90,6 +91,8 @@ function Tab({ api, params }: IDockviewPanelHeaderProps) {
   const ref = refOf(p);
   const inst = useInstance(ref);
   const act = useData((s) => (ref && isRunning(inst) ? s.runtime[`${ref.fleet}/${ref.instance}`]?.agentActivity : undefined));
+  // The id stays the same on rename, including one from another client.
+  const desktopName = useData((s) => kind === "desktop" && ref ? s.runtime[`${ref.fleet}/${ref.instance}`]?.desktops?.find((d) => d.id === p["desktop"])?.name : undefined);
   const [title, setTitle] = useState(api.title);
   useEffect(() => {
     // A panel can set its title on mount, before its tab subscribes.
@@ -97,13 +100,16 @@ function Tab({ api, params }: IDockviewPanelHeaderProps) {
     const d = api.onDidTitleChange((e) => setTitle(e.title));
     return () => d.dispose();
   }, [api]);
+  useEffect(() => {
+    if (desktopName && ref) api.setTitle(`${desktopName} · ${ref.instance}`);
+  }, [api, desktopName, ref?.instance]);
   const named = useUI((s) => s.tabNames[api.id]);
   // Titles name the instance; what it is called can change.
   const shown = named ?? tabText(title ?? "", ref, inst ? displayName(inst) : "");
   return (
     <div
       className="tab"
-      data-tip={ref ? `${ref.fleet}/${ref.instance}` : kind === "files" || kind === "explorer" ? shown : undefined}
+      data-tip={ref ? `${ref.fleet}/${ref.instance}` : kind === "files" || kind === "application" || kind === "explorer" ? shown : undefined}
       onAuxClick={(e) => e.button === 1 && void requestClose(api.id)}
       onContextMenu={(e) => openMenu(e, tabMenu(api.id))}
       onDoubleClick={() => kind !== "explorer" && kind !== "inspector" && (api.isMaximized() ? api.exitMaximized() : api.maximize())}
@@ -237,7 +243,7 @@ export function Dock() {
     // Fleet's own drags open panels where they end.
     e.api.onUnhandledDragOver((ev) => {
       const d = "dataTransfer" in ev.nativeEvent ? dragged(ev.nativeEvent) : undefined;
-      if (d?.kind === "instance" || d?.kind === "session" || d?.kind === "pane") ev.accept();
+      if (d?.kind === "instance" || d?.kind === "session" || d?.kind === "desktop" || d?.kind === "pane") ev.accept();
     });
     e.api.onDidDrop((ev) => {
       const d = "dataTransfer" in ev.nativeEvent ? dragged(ev.nativeEvent) : undefined;
@@ -249,6 +255,10 @@ export function Dock() {
       if (d.kind === "session") {
         const g = groupsOf(d.ref).find((x) => x.id === d.group && x.grouped === d.grouped);
         if (g) openSessionGroup(d.ref, g, at);
+      }
+      if (d.kind === "desktop") {
+        const desktop = desktopsOf(d.ref).find((x) => x.id === d.desktop);
+        if (desktop) openDesktop(d.ref, desktop, at);
       }
       if (d.kind === "pane") {
         void detachPane(d.ref, d.session, d.key).then((gid) => gid && openGroup(d.ref, gid, true, at));

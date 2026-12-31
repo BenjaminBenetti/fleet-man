@@ -76,7 +76,7 @@ export async function deleteInstances(refs: Ref[]): Promise<void> {
 async function destroy(r: Ref): Promise<void> {
   markOptimistic(r, "INSTANCE_STATUS_DELETING");
   void bridge().call("forward.removeAll", r).catch(() => undefined);
-  closePanels((kind, p) => ["group", "shell", "logs", "editor"].includes(kind) && p["fleet"] === r.fleet && p["instance"] === r.instance);
+  closePanels((kind, p) => ["group", "desktop", "shell", "logs", "editor"].includes(kind) && p["fleet"] === r.fleet && p["instance"] === r.instance);
   try {
     const res = await startJob("DestroyInstance", { fleet: r.fleet, instance: r.instance }, `Delete ${refKey(r)}`, r).done;
     notify(res.warnings.length ? "warning" : "success", withWarnings(`Removed ${refKey(r)}`, res.warnings));
@@ -95,9 +95,12 @@ export async function rebuildInstance(r: Ref): Promise<void> {
   if (retryable(i)) return openRecovery(r, recoveryError(i)!, "retry");
   const retry = retryRecord(i);
   if (!i.containerId && !retry) return notify("warning", "Instance has not finished provisioning; nothing to rebuild yet");
-  const body = retry
+  let body = retry
     ? `Retry the create of ${refKey(r)}? What the failed create left on the cluster is deleted, and the instance is created again from its checkout.`
     : `Rebuild ${refKey(r)}? This recreates the container from its devcontainer config. Your workspace — the git checkout and any uncommitted changes — is preserved.`;
+  if (!retry && data().runtime[refKey(r)]?.desktops?.length) {
+    body += "\n\nRebuilding ends all desktop sessions on this instance. Save your work to the workspace first.";
+  }
   if (await confirm({ title: "Rebuild instance", body, confirm: retry ? "Retry" : "Rebuild" })) await runRebuild(r);
 }
 
@@ -312,13 +315,19 @@ export async function openTerminal(r: Ref): Promise<void> {
   }
 }
 
-export async function openBrowser(r: Ref): Promise<void> {
+export function openBrowser(r: Ref): Promise<void> {
+  return openBrowserAt(r);
+}
+
+/** Use the instance browser's existing proxy. A temporary forward may end
+ * while the user is deciding whether to switch browser profiles. */
+export async function openBrowserAt(r: Ref, targetPort?: number, forward?: { port: number; active(): boolean }): Promise<void> {
   const i = found(r);
   if (!i) return;
   if (!isRunning(i)) return notify("warning", "Instance must be running to open browser");
   try {
     const plan = await bridge().call<{ choose: boolean; switch: boolean; autoSwitch: boolean; initialUrl: string }>("browser.plan", ref(r));
-    if (plan.choose) {
+    if (plan.choose && targetPort === undefined) {
       const prefer = await choose({
         title: "Choose browser start page",
         subtitle: "This project configures both a Fleet Launch landing page and an initialUrl. Which should the browser open? Selection will be saved to fleet settings.",
@@ -338,8 +347,9 @@ export async function openBrowser(r: Ref): Promise<void> {
       }));
       if (!replace) return;
     }
+    if (forward && !forward.active()) return;
     notify("info", replace ? `Switching browser to ${refKey(r)}...` : `Starting browser proxy for ${refKey(r)}...`);
-    const { port } = await bridge().call<{ port: number }>("browser.open", { ...ref(r), replace });
+    const { port } = await bridge().call<{ port: number }>("browser.open", { ...ref(r), replace, targetPort, forwardedFrom: forward?.port });
     notify("success", `Browser opened (proxy on localhost:${port})`);
   } catch (e) {
     notify("error", `Browser proxy error: ${errorText(e)}`);

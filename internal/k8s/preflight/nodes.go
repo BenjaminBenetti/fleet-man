@@ -13,6 +13,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
+	"github.com/BenjaminBenetti/fleet-man/internal/backend/kubernetes/podspec"
 	"github.com/BenjaminBenetti/fleet-man/internal/fleet"
 	"github.com/BenjaminBenetti/fleet-man/internal/k8s/localcluster"
 )
@@ -58,6 +59,9 @@ func (r *run) nodes(ctx context.Context) {
 		if q, ok := n.Status.Allocatable[corev1.ResourceMemory]; ok {
 			kn.AllocatableMemory = q.String()
 		}
+		if kn.Excluded == "" {
+			kn.GpuResources = gpuResources(n)
+		}
 		r.caps.Nodes = append(r.caps.Nodes, kn)
 	}
 	local := localcluster.Detect(facts)
@@ -99,6 +103,32 @@ func (r *run) nodes(ctx context.Context) {
 		return
 	}
 	r.pass(CheckNodes, detail)
+}
+
+// gpuResources is the device-plugin inventory a Linux instance can use.
+// Only positive allocatable quantities count, not the capacity of a GPU
+// whose driver failed or a vendor label. The scheduler decides free slots.
+func gpuResources(n *corev1.Node) []string {
+	os := n.Status.NodeInfo.OperatingSystem
+	if os == "" {
+		os = n.Labels[corev1.LabelOSStable]
+	}
+	if os != "" && os != "linux" {
+		return nil
+	}
+	for _, c := range n.Status.Conditions {
+		if c.Type == corev1.NodeReady && c.Status != corev1.ConditionTrue {
+			return nil
+		}
+	}
+	var names []string
+	for name, q := range n.Status.Allocatable {
+		if q.Sign() > 0 && podspec.IsGPUResource(string(name)) {
+			names = append(names, string(name))
+		}
+	}
+	sort.Strings(names)
+	return names
 }
 
 // gkeAutopilot reports nodes that are all GKE Autopilot's: Compute Engine

@@ -102,7 +102,7 @@ function closeGone(): void {
   const fleets = data().state?.fleets ?? {};
   closePanels((kind, p) => {
     const fleet = p["fleet"] as string | undefined;
-    if (!fleet || !["group", "shell", "logs", "editor", "fleet", "automation", "workflow", "runs", "plugin"].includes(kind)) return false;
+    if (!fleet || !["group", "desktop", "shell", "logs", "editor", "fleet", "automation", "workflow", "runs", "plugin"].includes(kind)) return false;
     if (!fleets[fleet]) return true;
     const inst = p["instance"] as string | undefined;
     return !!inst && !fleets[fleet].instances.some((i) => i.name === inst);
@@ -313,7 +313,8 @@ function StatusBar() {
   const agent = useData((s) => s.agent);
   const output = useData((s) => s.output);
   const last = useUI((s) => s.messages[0]);
-  const running = Object.keys(active).length;
+  // Desktop preparation is tracked by this client, outside ActiveJobs.
+  const running = Object.keys(active).length + jobs.filter((j) => j.desktop && j.state === "running").length;
   const mine = jobs.find((j) => j.state === "running");
   const stats = fleets.flatMap((f) => f.instances.flatMap((i) => statsOf(i, runtime[`${f.name}/${i.name}`]) ?? []));
   const nf = Object.values(forwards).reduce((n, l) => n + l.length, 0);
@@ -321,7 +322,7 @@ function StatusBar() {
   const queued = automation.reduce((n, a) => n + a.queued, 0);
   return (
     <footer className="statusbar">
-      <span className="status-item is-clickable" onClick={() => openActivity()}>
+      <span className="status-item is-clickable" onClick={() => openActivity(undefined, running ? "jobs" : undefined)}>
         {running > 0 ? (
           <>
             <Spinner size={12} /> {running === 1 ? (mine?.title ?? Object.keys(active)[0]) : `${running} jobs`}

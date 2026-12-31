@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# itest: devcontainer-only: verifies shared host Docker socket filtering, which pod-local sidecars do not use
+# itest: k8s
 # Description: watch a real Compose project through up, a crash, stop, down and up again. Exercise the map, actions and logs over gRPC.
 set -euo pipefail
 
@@ -8,7 +8,7 @@ project="av-daemon-test-${RANDOM}-$$"
 inst="${FIXTURE_REPO_NAME}/alpha"
 in_instance() { "${FLEET_BIN}" exec "${inst}" -- "$@"; }
 itest_cleanup() {
-  # The project's engine is shared, so these outlive the devcontainer.
+  # On the shared host engine the containers outlive the devcontainer.
   if [ -n "${created:-}" ]; then
     in_instance docker compose -p "${project}" down -t 1 --remove-orphans -v >/dev/null 2>&1 || true
   fi

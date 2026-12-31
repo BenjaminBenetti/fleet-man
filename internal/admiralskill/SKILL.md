@@ -244,6 +244,11 @@ them on a fleet it makes. They are:
   of the cluster's `memory_limit`. 0 is no limit, otherwise from 0.5. It
   applies when an instance is created or rebuilt; a devcontainer clone keeps
   its source's.
+- `accelerator` — `""` turns Fleet's GPU request off. `"auto"` requests one
+  GPU on Docker or Kubernetes. Docker also accepts `"nvidia"` for its NVIDIA
+  runtime or a render node ID such as `"renderD128"` on the daemon's Linux
+  host. New and rebuilt instances use this setting. A devcontainer clone
+  keeps its source's devices. Changing this setting never starts a rebuild.
 - `prefer_fleet_launch` — which page the built-in browser opens when the
   devcontainer.json configures both an `initialUrl` and a Fleet Launch page.
 - `layout_presets` — `[{name, pane_commands, layout?}]`, the pane layouts the
@@ -415,7 +420,7 @@ FLEETS & OPTIONS  (the TUI's Edit fleet settings; a passed list replaces the lis
   fleet_create {fleet, remote, settings?}                      # a fleet with no instance yet
   fleet_settings {fleet}                                       # read every option
   fleet_edit {fleet, settings: {claude_code_mount?, codex_mount?, auggie_mount?, fleet_mcp?, gh_mount?, home_dir?,
-      instance_memory_limit_gb?, prefer_fleet_launch?, layout_presets?, custom_mounts?, buildkit_server?, deb_cache_server?,
+      instance_memory_limit_gb?, accelerator?, prefer_fleet_launch?, layout_presets?, custom_mounts?, buildkit_server?, deb_cache_server?,
       image_cache_server?, coder_workspace_name?, coder_template?, coder_preset?, coder_parameters?}}
 
 KUBERNETES  (the daemon's cluster connections; cluster = id, name or kube context)

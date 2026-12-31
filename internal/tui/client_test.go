@@ -24,9 +24,8 @@ func (s *configReplyServer) GetConfig(context.Context, *fleetgrpc.GetConfigReque
 	return &fleetgrpc.GetConfigReply{Config: s.config}, nil
 }
 
-// Exercise the RPC read path: a daemon without the output group must not inherit
-// the new on-by-default preference intended for current daemons' fresh profiles.
-func TestFetchConfigLegacyOutputCompatibility(t *testing.T) {
+func isolateMutationConn(t *testing.T) {
+	t.Helper()
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv(fleetclient.EnvGateway, "")
 	t.Setenv(fleetclient.EnvSSH, "")
@@ -41,6 +40,39 @@ func TestFetchConfigLegacyOutputCompatibility(t *testing.T) {
 		mutConn = previous
 		mutConnMu.Unlock()
 	})
+}
+
+func TestMutationDialInvalidatedByArmadaSwitch(t *testing.T) {
+	isolateMutationConn(t)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(fleetclient.EnvServer, listener.Addr().String())
+	// The Hello handshake is still running when a switch closes the cache.
+	server := grpc.NewServer(grpc.UnaryInterceptor(func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, handle grpc.UnaryHandler) (any, error) {
+		closeMutationConn()
+		return handle(ctx, req)
+	}))
+	fleetgrpc.RegisterFleetServiceServer(server, &configReplyServer{})
+	go func() { _ = server.Serve(listener) }()
+	t.Cleanup(server.Stop)
+	ctx, cancel := context.WithTimeout(context.Background(), mutationTimeout)
+	defer cancel()
+	if conn, err := dialMutation(ctx); conn != nil || err != context.Canceled {
+		t.Fatalf("dial from old daemon should be canceled, got %v, %v", conn, err)
+	}
+	mutConnMu.Lock()
+	defer mutConnMu.Unlock()
+	if mutConn != nil {
+		t.Fatal("old daemon was cached after the switch")
+	}
+}
+
+// Exercise the RPC read path: a daemon without the output group must not inherit
+// the new on-by-default preference intended for current daemons' fresh profiles.
+func TestFetchConfigLegacyOutputCompatibility(t *testing.T) {
+	isolateMutationConn(t)
 
 	for _, tt := range []struct {
 		name   string

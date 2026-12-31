@@ -7,6 +7,26 @@ import (
 	"time"
 )
 
+func TestOutputWithTimeoutKeepsDiagnosticsSeparate(t *testing.T) {
+	for _, timeout := range []time.Duration{0, time.Second} {
+		for _, result := range []string{"true", "false"} {
+			fired := 0
+			cmd := NewCmd(exec.Command("sh", "-c", "printf data; printf diagnostic >&2; "+result), func(time.Duration, error) {
+				fired++
+			})
+			out, err := cmd.OutputWithTimeout(timeout)
+			if string(out) != "data" || fired != 1 || (err == nil) != (result == "true") {
+				t.Fatalf("%s with timeout %v: %q, %v, callbacks %d", result, timeout, out, err, fired)
+			}
+			if err != nil {
+				if exit, ok := err.(*exec.ExitError); !ok || string(exit.Stderr) != "diagnostic" {
+					t.Fatalf("lost diagnostic: %#v", err)
+				}
+			}
+		}
+	}
+}
+
 // TestCombinedOutputWithTimeoutFast verifies the happy path: a command that
 // finishes well inside the deadline returns its combined output with no error,
 // and onDone fires exactly once.

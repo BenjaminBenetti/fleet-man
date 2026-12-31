@@ -324,9 +324,11 @@ func statsActivityPass(h *hub) {
 	// Capture and tool probe per instance, on the bounded worker pool: each
 	// worker fills only its own slot, merged into the maps below.
 	type probed struct {
-		capture backend.AllSessions
-		tool    string
-		toolOK  bool
+		capture    backend.AllSessions
+		tool       string
+		toolOK     bool
+		desktops   []*fleetgrpc.DesktopSession
+		desktopsOK bool
 	}
 	probedAt := make([]probed, len(items))
 	forEachBounded(len(items), pollerWorkers, func(i int) {
@@ -334,6 +336,7 @@ func statsActivityPass(h *hub) {
 		b := h.backendFor(it.inst)
 		p := &probedAt[i]
 		p.capture = b.CaptureAllSessions(it.containerID, h.captureScript)
+		p.desktops, p.desktopsOK = capturedDesktops(p.capture)
 		p.tool, p.toolOK = b.AgentToolProbe(it.containerID)
 	})
 	activeKeys := make([]string, 0, len(items))
@@ -389,7 +392,7 @@ func statsActivityPass(h *hub) {
 		h.activityPassAt = passStart
 		h.agent.Update(captures, probes, expectedIDs, now)
 		ups := make([]runtimeUpdate, 0, len(items))
-		for _, it := range items {
+		for i, it := range items {
 			cid := it.containerID
 			agentState := h.agent.State(cid)
 			activity := agentActivityToProto(agentState)
@@ -404,6 +407,9 @@ func statsActivityPass(h *hub) {
 				r.AgentActivity = activity
 				r.AgentTool = tool
 				r.Stats = stats
+				if p := probedAt[i]; p.desktopsOK {
+					h.mergeDesktops(r, cid, passStart, p.desktops)
+				}
 			}})
 		}
 		h.applyRuntime(ups)

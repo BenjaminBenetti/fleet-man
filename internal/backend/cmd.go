@@ -60,12 +60,27 @@ func (c *Cmd) CombinedOutput() ([]byte, error) {
 	return out, err
 }
 
+// OutputWithTimeout is Output with a deadline. A failed command's stderr
+// is available through exec.ExitError.Stderr, separate from its stdout.
+func (c *Cmd) OutputWithTimeout(timeout time.Duration) ([]byte, error) {
+	if timeout <= 0 {
+		return c.Output()
+	}
+	return c.outputWithTimeout(timeout, false)
+}
+
 // CombinedOutputWithTimeout is CombinedOutput with a deadline: it runs the
 // command, captures stdout+stderr, and — if the command does not finish within
 // timeout — kills it and returns a timeout error along with whatever output was
 // captured so far. A zero or negative timeout means no deadline (it defers to
 // CombinedOutput). Like the other run methods it fires onDone exactly once.
-//
+func (c *Cmd) CombinedOutputWithTimeout(timeout time.Duration) ([]byte, error) {
+	if timeout <= 0 {
+		return c.CombinedOutput()
+	}
+	return c.outputWithTimeout(timeout, true)
+}
+
 // exec.Cmd.CombinedOutput offers no deadline, so this drives the embedded raw
 // *exec.Cmd directly (Start + Wait in a goroutine, racing a timer). On timeout
 // it relies on Process.Kill plus WaitDelay rather than a context: Process.Kill
@@ -74,15 +89,16 @@ func (c *Cmd) CombinedOutput() ([]byte, error) {
 // it — the same approach as the server's gh-probe timeout. This keeps the
 // deadline self-contained without threading a context through the Backend
 // ExecCommand interface.
-func (c *Cmd) CombinedOutputWithTimeout(timeout time.Duration) ([]byte, error) {
-	if timeout <= 0 {
-		return c.CombinedOutput()
-	}
+func (c *Cmd) outputWithTimeout(timeout time.Duration, combined bool) ([]byte, error) {
 	start := time.Now()
 	raw := c.Cmd
-	var buf bytes.Buffer
+	var buf, stderr bytes.Buffer
 	raw.Stdout = &buf
-	raw.Stderr = &buf
+	if combined {
+		raw.Stderr = &buf
+	} else {
+		raw.Stderr = &stderr
+	}
 	raw.WaitDelay = 3 * time.Second
 	if err := raw.Start(); err != nil {
 		c.fireDone(start, err)
@@ -92,6 +108,9 @@ func (c *Cmd) CombinedOutputWithTimeout(timeout time.Duration) ([]byte, error) {
 	go func() { done <- raw.Wait() }()
 	select {
 	case err := <-done:
+		if exit, ok := err.(*exec.ExitError); ok && !combined {
+			exit.Stderr = stderr.Bytes()
+		}
 		c.fireDone(start, err)
 		return buf.Bytes(), err
 	case <-time.After(timeout):
