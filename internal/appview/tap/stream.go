@@ -67,18 +67,25 @@ func (p *parser) feed(data []byte) {
 	if p.mode == encrypted {
 		return
 	}
-	if len(p.buf) == 0 {
+	borrowed := len(p.buf) == 0
+	if borrowed {
 		// Parse directly out of the packet ring, owning only a partial
 		// header or frame that has to survive the return to the kernel.
 		p.buf = data
-		defer func() {
-			if len(p.buf) != 0 {
-				p.buf = bytes.Clone(p.buf)
-			}
-		}()
 	} else {
 		p.buf = append(p.buf, data...)
 	}
+	before := len(p.buf)
+	defer func() {
+		// Release the consumed prefix too. A partial header following
+		// a large chunk mustn't pin that entire allocation until more
+		// packets arrive on this connection.
+		if len(p.buf) == 0 {
+			p.buf = nil
+		} else if borrowed || len(p.buf) < before {
+			p.buf = bytes.Clone(p.buf)
+		}
+	}()
 	for len(p.buf) > 0 {
 		if len(p.buf)+p.buffered > maxBuffered {
 			p.gap()
@@ -114,7 +121,6 @@ func (p *parser) feed(data []byte) {
 			}
 		}
 	}
-	p.buf = nil
 }
 
 func (p *parser) tls() {
@@ -158,7 +164,7 @@ func (p *parser) sync() bool {
 		}
 	}
 	if len(b) > maxHeaders+18 {
-		p.buf = bytes.Clone(b[len(b)-maxHeaders-18:])
+		p.buf = b[len(b)-maxHeaders-18:]
 	}
 	return false
 }

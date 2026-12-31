@@ -109,7 +109,7 @@ func (c *capture) configure(s Scope) {
 }
 
 func (f *flow) size() int {
-	return f.queued + f.buffered + len(f.buf)
+	return f.queued + f.buffered + cap(f.buf)
 }
 
 func (c *capture) remove(k flowKey, f *flow) {

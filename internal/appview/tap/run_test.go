@@ -88,7 +88,7 @@ func TestStandInHandover(t *testing.T) {
 
 func TestQueueBounds(t *testing.T) {
 	q := NewQueue()
-	rec := Record{Body: make([]byte, MaxBody)}
+	rec := Record{Body: make([]byte, 1, MaxBody)}
 	for range 6 {
 		q.Push(rec)
 	}

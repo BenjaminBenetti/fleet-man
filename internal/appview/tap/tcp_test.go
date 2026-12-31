@@ -195,6 +195,17 @@ func TestBorrowedInput(t *testing.T) {
 	}
 }
 
+func TestChunkReleasesAssemblyBuffer(t *testing.T) {
+	var received int
+	p := parser{emit: func(r Record) { received += len(r.Body) }, miss: func() { t.Fatal("unexpected gap") }}
+	p.feed([]byte("POST /v1/traces HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n100000\r\n"))
+	p.feed(bytes.Repeat([]byte{'a'}, 1<<20))
+	p.feed([]byte("\r\n0\r\n\r\nPOST "))
+	if received != 1<<20 || p.buffered != 0 || string(p.buf) != "POST " || cap(p.buf) > 32 {
+		t.Fatalf("received %d, left %d + %d", received, p.buffered, cap(p.buf))
+	}
+}
+
 func TestSkipUnrelatedHTTP(t *testing.T) {
 	ordinary := "POST /login HTTP/1.1\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 6\r\n\r\nSECRET"
 	jsonPost := "POST /orders HTTP/1.1\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: 8\r\n\r\n\"SECRET\""
