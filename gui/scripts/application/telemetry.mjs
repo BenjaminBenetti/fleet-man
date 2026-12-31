@@ -168,6 +168,11 @@ export async function checkTelemetry(p, { select, click, wait, key, active }) {
   assert.equal(await p.locator(".av-d-call").count(), 2);
   await click(".av-d-call.is-failed");
   await wait(".av-d-span-detail");
+  await key("Escape");
+  await p.locator(".av-d-span-detail").waitFor({ state: "detached" });
+  await key("Escape");
+  await wait(".av-d-call.is-failed:focus");
+  assert.equal(await p.locator(".av-d-call").count(), 2);
   await click(".av-detail [data-tip=Close]");
 
   const count = await p.locator(".av-hit").count();
