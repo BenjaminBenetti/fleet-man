@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
 	"github.com/BenjaminBenetti/fleet-man/internal/appview/tap"
 	common "go.opentelemetry.io/proto/otlp/common/v1"
 	logs "go.opentelemetry.io/proto/otlp/logs/v1"
@@ -286,6 +287,57 @@ func TestOTLPBodyLimit(t *testing.T) {
 	for _, raw := range [][]byte{body, compressed.Bytes()} {
 		if b := DecodeOTLP(&tap.Record{Node: "api", Body: raw}, nil, time.Now()); !b.Missed {
 			t.Error("oversize request not reported")
+		}
+	}
+}
+
+func TestTelemetrySecretCanaries(t *testing.T) {
+	const marker = "av-sensitive-marker"
+	s := otlpSpan()
+	s.Name = "GET /checkout?redirect=" + marker
+	s.Status = &trace.Status{Code: trace.Status_STATUS_CODE_ERROR, Message: "upstream https://example.test/return?code=" + marker + " rejected"}
+	s.Attributes = []*common.KeyValue{
+		field("url.full", "https://"+marker+":passwd@db/path?code="+marker),
+		field("http.request.headers.X-Feature", marker),
+		field("clientsecret", marker),
+		field("db.query.parameters", marker),
+		field("url.userinfo", marker),
+		field("message", "POST https://db/path#"+marker),
+		field("exception.message", "SELECT $$"+marker+"$$"),
+	}
+	data := &trace.TracesData{ResourceSpans: []*trace.ResourceSpans{{ScopeSpans: []*trace.ScopeSpans{{Spans: []*trace.Span{s}}}}}}
+	routes := NewRoutes([]Route{{"net", "api", nil}, {"net", "database", []string{"db"}}})
+	b := DecodeOTLP(&tap.Record{Node: "api", Body: otlpData(t, data, true)}, routes, time.Now())
+	if len(b.Spans) != 1 {
+		t.Fatal("missing span")
+	}
+	p := b.Spans[0].Span
+	for k, v := range p.Attributes {
+		if strings.Contains(v, marker) {
+			t.Errorf("attribute %q leaked", k)
+		}
+	}
+	if strings.Contains(p.Name, marker) || strings.Contains(p.Error, marker) || p.Peer != "database" {
+		t.Errorf("leaked name=%t error=%t, peer %q", strings.Contains(p.Name, marker), strings.Contains(p.Error, marker), p.Peer)
+	}
+	for _, msg := range []string{
+		"GET /callback?code=" + marker + " 403",
+		"URL https://test/?sig=" + marker,
+		"sql: INSERT INTO table VALUES($tag$" + marker + "$tag$)",
+		"REPLACE INTO accounts VALUES ('" + marker + "')",
+		"credential: auth=" + marker,
+		"auth=" + marker,
+		"clientsecret=" + marker,
+	} {
+		if text, _ := logBody(&logs.LogRecord{Body: field("", msg).Value}); strings.Contains(text, marker) {
+			t.Errorf("leaked OTLP log %q", msg)
+		}
+		if err := readLogStream(t.Context(), strings.NewReader(msg+"\n"), logSource{}, func(l *fleetgrpc.AppLogLine) {
+			if strings.Contains(l.Text, marker) {
+				t.Errorf("leaked interactive log %q", msg)
+			}
+		}); err != nil {
+			t.Fatal(err)
 		}
 	}
 }

@@ -2,7 +2,6 @@ package appview
 
 import (
 	"context"
-	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -102,10 +101,7 @@ func ConsoleLine(line *fleetgrpc.AppLogLine) *fleetgrpc.AppLogLine {
 	default:
 		return nil
 	}
-	text := maskText(line.Text)
-	if strings.ContainsAny(text, "'`\"") && sqlLiteral.MatchString(text) {
-		text = hidden
-	}
+	text := maskDetails(maskText(line.Text))
 	return &fleetgrpc.AppLogLine{Time: line.Time, Node: line.Node, Level: line.Level,
 		Text: text, Cut: line.Cut, TraceId: logTraceID(text)}
 }

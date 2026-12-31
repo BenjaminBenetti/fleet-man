@@ -231,7 +231,10 @@ func display(s string) string {
 	if len(s) > 8192 {
 		s = s[:8192]
 	}
-	s = maskText(s)
+	return shortText(maskText(s))
+}
+
+func shortText(s string) string {
 	if len(s) > 1024 {
 		s = strings.ToValidUTF8(s[:1024], "") + "…"
 	}
