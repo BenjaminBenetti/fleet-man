@@ -6,10 +6,12 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/netip"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -86,6 +88,32 @@ func TestTapCleanupRequiresOwnership(t *testing.T) {
 	d := newDockerAPI(path)
 	defer d.client.CloseIdleConnections()
 	d.removeTap("abc", "ours")
+}
+
+func TestReleaseReceiver(t *testing.T) {
+	for _, paused := range []bool{true, false} {
+		var released atomic.Bool
+		path := testDockerSocket(t, func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/containers/receiver/json":
+				fmt.Fprintf(w, `{"ID":"receiver","State":{"Paused":%t}}`, paused)
+			case "/networks/shop/disconnect":
+				var request struct{ Container string }
+				if r.Method != http.MethodPost || json.NewDecoder(r.Body).Decode(&request) != nil || request.Container != "receiver" {
+					t.Error("wrong disconnect")
+				}
+				released.Store(true)
+			default:
+				t.Error("unexpected request", r.URL.Path)
+			}
+		})
+		d := newDockerAPI(path)
+		d.releaseReceiver("shop", "receiver")
+		d.client.CloseIdleConnections()
+		if released.Load() == paused {
+			t.Fatalf("early disconnect when paused=%t: %t", paused, released.Load())
+		}
+	}
 }
 
 func TestDockerTapStream(t *testing.T) {

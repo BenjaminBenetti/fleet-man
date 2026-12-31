@@ -195,7 +195,7 @@ func (d *dockerAPI) runTap(ctx context.Context, s tapSpec, userns bool, changes 
 		// Release it at create, ahead of Docker's slower process cleanup,
 		// so the new collector can take the same address on start.
 		if s.alias != "" {
-			_ = d.leaveNetwork(context.Background(), s.mode, made.ID)
+			d.releaseReceiver(s.mode, made.ID)
 		}
 	})
 	defer func() {
@@ -293,6 +293,21 @@ func streamTap(ctx context.Context, pipe io.ReadWriteCloser, s tapSpec, changes 
 			return err
 		}
 		emit(*record)
+	}
+}
+
+func (d *dockerAPI) releaseReceiver(network, id string) {
+	// A paused process cannot close its TCP sockets on stdin EOF.
+	// Removing its address first would strand clients on those sockets.
+	// Let the deferred remove terminate the paused receiver directly.
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	var i struct {
+		ID    string
+		State struct{ Paused bool }
+	}
+	if d.get(ctx, "/containers/"+id+"/json", &i) == nil && i.ID == id && !i.State.Paused {
+		_ = d.leaveNetwork(ctx, network, id)
 	}
 }
 
