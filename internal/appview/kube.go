@@ -292,9 +292,16 @@ func watchKube(ctx context.Context, saved []ClusterMemory, changes <-chan kubeIn
 			p.Nodes = append(p.Nodes, v.Nodes...)
 			maps.Copy(p.Targets, v.Targets)
 		}
-		clear(memory)
-		for _, m := range p.Memory {
-			memory[m.Name] = m
+		if input.UnknownNodes {
+			// An unavailable engine cannot confirm node deletion. Keep
+			// the saved map without advertising any unverified node.
+			p.Memory = saved
+		} else {
+			saved = p.Memory
+			clear(memory)
+			for _, m := range saved {
+				memory[m.Name] = m
+			}
 		}
 		publish(p)
 	}

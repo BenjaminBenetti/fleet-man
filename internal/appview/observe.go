@@ -140,8 +140,9 @@ func observe(parent context.Context, cfg Config, saved []byte, contexts []string
 		if docker.Engine == "" {
 			continue
 		}
+		available := docker.Engine == "own" || docker.Engine == "shared"
 		if !cfg.Host && cfg.Socket == "" {
-			in := kubeInput{Nodes: docker.Clusters, Contexts: contexts}
+			in := kubeInput{Nodes: docker.Clusters, UnknownNodes: !available, Contexts: contexts}
 			if input == nil || !reflect.DeepEqual(*input, in) {
 				input = &in
 				select {
@@ -151,7 +152,6 @@ func observe(parent context.Context, cfg Config, saved []byte, contexts []string
 				kubeChanges <- in
 			}
 		}
-		available := docker.Engine == "own" || docker.Engine == "shared"
 		d := history.dockerPart(cfg, docker, ws.canStart && available, time.Now())
 		v := NewView(nil)
 		v.include(d)
