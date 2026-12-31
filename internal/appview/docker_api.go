@@ -180,6 +180,30 @@ func (d *dockerAPI) ping(ctx context.Context) error {
 func (d *dockerAPI) target(scope dockerScope, id string, tty bool, status string, started time.Time) target {
 	path := "/containers/" + id + "/"
 	current := func(ctx context.Context, action bool) (*dockerInspect, dockerScope) {
+		now := scope
+		if scope.shared {
+			var me dockerInspect
+			if d.get(ctx, "/containers/"+scope.self+"/json", &me) != nil || me.ID != scope.self {
+				return nil, scope
+			}
+			now.setSelf(&me)
+			// Inspect includes arguments and environment. Verify membership
+			// using just a fresh list before requesting any of those fields.
+			var all []dockerSummary
+			filter := map[string][]string{}
+			if now.host || !filepath.IsAbs(now.workspace) {
+				filter["id"] = []string{id}
+			}
+			if d.get(ctx, "/containers/json?all=1&filters="+dockerFilters(filter), &all) != nil {
+				return nil, now
+			}
+			now.checkWorkspace(all)
+			if !slices.ContainsFunc(all, func(c dockerSummary) bool {
+				return c.ID == id && now.includes(c) && !c.hidden() && c.Labels[tapLabel] == ""
+			}) {
+				return nil, now
+			}
+		}
 		var i dockerInspect
 		if d.get(ctx, path+"json", &i) != nil || i.ID != id || action && (i.State.Status != status || !i.State.StartedAt.Equal(started)) {
 			return nil, scope
@@ -187,12 +211,6 @@ func (d *dockerAPI) target(scope dockerScope, id string, tty bool, status string
 		if !scope.shared {
 			return &i, scope
 		}
-		var me dockerInspect
-		if d.get(ctx, "/containers/"+scope.self+"/json", &me) != nil || me.ID != scope.self {
-			return nil, scope
-		}
-		now := scope
-		now.setSelf(&me)
 		c := dockerSummary{dockerMeta: i.dockerMeta, Names: []string{i.Name}, Labels: i.Config.Labels}
 		if !now.includes(c) || c.hidden() {
 			return nil, now

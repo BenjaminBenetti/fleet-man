@@ -144,7 +144,7 @@ func (h *History) dockerPart(cfg Config, e engineUpdate, canStart bool, now time
 			}
 			p.inherit(prev)
 		}
-		p.addTo(&out, containers, e, root, cfg.Workspace, canStart, now)
+		p.addTo(&out, containers, e, root, cfg.Workspace, canStart && !e.ambiguous, now)
 		if len(p.Files) == 0 || len(p.Services) == 0 {
 			continue
 		}
@@ -163,6 +163,11 @@ func (h *History) dockerPart(cfg Config, e engineUpdate, canStart bool, now time
 		return cmp.Or(cmp.Compare(b.LastRun, a.LastRun), strings.Compare(a.Name, b.Name))
 	})
 	h.Projects = h.Projects[:min(len(h.Projects), maxProjects)]
+	if e.ambiguous {
+		// A missing container may still be running in this checkout.
+		// Keep its history until we can tell the two apart again.
+		return out
+	}
 	seen := make(map[string]bool)
 	for _, p := range h.Projects {
 		if projects[p.Name] == nil && !seen[p.Name] {
