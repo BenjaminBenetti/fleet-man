@@ -318,10 +318,10 @@ function Inner({ scene, world, lines, routes, selected, lit, look, quiet, still,
     if (turning) return [];
     const wishes: Wish[] = [], way = lit?.way, own = selected?.item && lit && !way && lit.lines.size <= 9;
     for (const l of lines) {
-      const bad = isFailing(l), time = way?.notes.get(l.id), part = `${share(l.errors ?? 0)} fail`;
+      const bad = isFailing(l), time = way?.notes.get(l.id), part = bad ? `${share(l.errors!)} fail` : "";
       if (l.id === pointed.line || l.id === selected?.line) wishes.push({ id: l.id, text: lineNote(l), weight: 100, must: true });
       else if (time !== undefined) wishes.push({ id: l.id, text: time, weight: way!.line === l.id ? 60 : 50, must: way!.line === l.id });
-      else if (own && lit.lines.has(l.id) && l.source === "traces") wishes.push({ id: l.id, text: [rate(l.rps ?? 0), bad && part].filter(Boolean).join(" · "), weight: bad ? 30 : 20 });
+      else if (own && lit.lines.has(l.id) && l.source === "traces" && l.rps !== undefined) wishes.push({ id: l.id, text: [rate(l.rps), part].filter(Boolean).join(" · "), weight: bad ? 30 : 20 });
       else if (bad && !way && (!light || light.lines.has(l.id))) wishes.push({ id: l.id, text: part, weight: 10 + (l.errors ?? 0) });
     }
     if (!wishes.length) return [];

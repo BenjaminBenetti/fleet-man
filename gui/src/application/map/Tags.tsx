@@ -89,7 +89,7 @@ export function lineNote(l: Line): string {
   if (l.source === "declared") return l.edges.length > 1 ? count(l.edges.length, "Compose dependency", "Compose dependencies") : "Compose dependency";
   const many = l.edges.length > 1 ? `${count(l.edges.length, "connection")} · ` : "";
   if (l.source === "sockets") return l.past ? `${many}was connected` : `${many}open connection, call rate unknown`;
-  return many + [rate(l.rps ?? 0), isFailing(l) ? `${share(l.errors!)} fail` : "", l.p95 === undefined ? "" : `p95 ${ms(l.p95)}`].filter(Boolean).join(" · ");
+  return many + [l.rps === undefined ? "call rate unknown" : rate(l.rps), isFailing(l) ? `${share(l.errors!)} fail` : "", l.p95 === undefined ? "" : `p95 ${ms(l.p95)}`].filter(Boolean).join(" · ");
 }
 
 export const Chips = memo(function Chips({ chips, bad }: { chips: readonly Chip[]; bad: (id: string) => boolean }) {

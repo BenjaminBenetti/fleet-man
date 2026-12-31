@@ -199,3 +199,28 @@ test("only traces say that calls fail, and numbers of many connections are weigh
   expect(s.lines[0]).toMatchObject({ source: "traces", rps: 100, errors: 0.05 });
   expect(s.lines[0]!.p95).toBeUndefined();
 });
+
+test("an observed connection never inherits a number, even on a collapsed map", () => {
+  const app: App = {
+    groups: [{ id: "g", name: "app", kind: "compose" }],
+    nodes: ["a", "b", "c"].map((id) => ({ id, name: id, group: id === "c" ? undefined : "g", kind: "service", status: "running" })),
+    edges: [
+      { id: "1", from: "a", to: "c", source: "sockets", rps: 42, errors: 1, p95: 999 },
+      { id: "2", from: "b", to: "c", source: "declared" },
+    ],
+  };
+  const groups = new Set(["g"]), merged = () => prepare(app, groups).lines[0]!;
+  for (const line of [prepare(app).lines[0]!, merged()]) {
+    expect(line.source).toBe("sockets");
+    expect([line.rps, line.errors, line.p95]).toEqual([undefined, undefined, undefined]);
+  }
+  app.nodes[0]!.status = "stopped";
+  expect(merged().past).toBe(true);
+  app.edges.push({ id: "3", from: "b", to: "c", source: "traces", errors: 0.2, p95: 15, rps: 8 });
+  expect(merged()).toMatchObject({ source: "traces", errors: 0.2, p95: 15, rps: 8 });
+  app.edges.push({ id: "4", from: "a", to: "c", source: "traces", rps: 2 });
+  const line = merged();
+  expect(line.rps).toBe(10);
+  expect(line.p95).toBeUndefined();
+  expect(line.errors).toBeUndefined();
+});
