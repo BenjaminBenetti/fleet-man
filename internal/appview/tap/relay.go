@@ -19,19 +19,20 @@ const DrainLimit = 45 * time.Second
 // and deadline. It cannot claim a name or send its own acknowledgements.
 type Drain struct {
 	Alias         string
+	Resolver      netip.Addr `json:",omitzero"`
 	Local, Target []netip.Addr
 	Until         time.Time
 }
 
-func matchesAlias(ctx context.Context, alias string, expected []netip.Addr) bool {
+func (r *Drain) matchesAlias(ctx context.Context) bool {
 	check, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
 	defer cancel()
-	ips, err := resolveAlias(check, alias)
+	ips, err := resolveAlias(check, r.Alias, r.Resolver)
 	if err != nil || len(ips) == 0 {
 		return false
 	}
 	for _, ip := range ips {
-		if !slices.Contains(expected, ip.Unmap()) {
+		if !slices.Contains(r.Target, ip.Unmap()) {
 			return false
 		}
 	}
@@ -54,7 +55,7 @@ func (r *Drain) serve(parent context.Context, scope Scope) error {
 	}
 	ctx, cancel := context.WithTimeout(parent, min(time.Until(r.Until), DrainLimit))
 	defer cancel()
-	owner := &aliasOwner{check: func() bool { return matchesAlias(ctx, r.Alias, r.Target) }, retire: make(chan struct{})}
+	owner := &aliasOwner{check: func() bool { return r.matchesAlias(ctx) }, retire: make(chan struct{})}
 	if !owner.confirm() {
 		return errors.New("collector no longer owns the alias")
 	}
