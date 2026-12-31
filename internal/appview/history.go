@@ -32,7 +32,7 @@ type serviceRecord struct {
 	RunImage               string `json:",omitempty"`
 	Status                 string
 	ExitCode               *int32
-	Seen                   int64
+	Seen                   int64 // beginning of the current state, or its first observation
 	Started                int64 `json:",omitempty"` // identify the observed run after a helper restart
 }
 
@@ -262,9 +262,10 @@ func (p *project) addTo(out *part, containers []container, e engineUpdate, root 
 				n.Status, n.Reason, n.Cause = "completed", "", ""
 			}
 			if declared && !instances[0].AutoRemove && !instances[0].Started.IsZero() {
-				if last.Status != n.Status || last.Seen < now.Add(-time.Hour).UnixMilli() {
-					last.Seen = now.UnixMilli()
+				if n.Since == nil && last.Started == instances[0].Started.UnixNano() && last.Status == n.Status && last.Seen > 0 {
+					n.Since = proto.Int64(last.Seen)
 				}
+				last.Seen = cmp.Or(n.GetSince(), now.UnixMilli())
 				last.Kind, last.Product, last.Runtime = n.Kind, n.Product, n.Runtime
 				last.RunImage = n.Image
 				last.Started = instances[0].Started.UnixNano()
@@ -273,6 +274,14 @@ func (p *project) addTo(out *part, containers []container, e engineUpdate, root 
 			}
 		} else {
 			n = last.node()
+			if last.Seen == 0 || last.Status != "" && last.Status != "stopped" {
+				last.Seen = now.UnixMilli()
+				if last.Status != "" {
+					last.Status = "stopped"
+				}
+				p.Services[name] = last
+			}
+			n.Since = proto.Int64(last.Seen)
 			// The host created the devcontainer project with its own overrides.
 			// Replaying it from within the instance could recreate the instance.
 			if canStart && len(p.Files) != 0 && p.Name != e.SelfProject {

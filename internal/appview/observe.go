@@ -152,11 +152,13 @@ func observe(parent context.Context, cfg Config, saved []byte, contexts []string
 				kubeChanges <- in
 			}
 		}
-		d := history.dockerPart(cfg, docker, ws.canStart && available, time.Now())
+		now := time.Now()
+		d := history.dockerPart(cfg, docker, ws.canStart && available, now)
 		v := NewView(nil)
 		v.include(d)
 		v.include(kube)
 		v.include(native)
+		v.stateTimes(last, now.UnixMilli())
 		targets = d.Targets
 		maps.Copy(targets, kube.Targets)
 		var discovered []*fleetgrpc.AppComposeFile
