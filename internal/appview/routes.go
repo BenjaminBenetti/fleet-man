@@ -86,7 +86,7 @@ func peerHost(s string) string {
 		}
 		return ip.Unmap().String()
 	}
-	if s == "localhost" || !hostName.MatchString(s) || display(s) != s {
+	if s == "localhost" || !hostName.MatchString(s) {
 		return ""
 	}
 	return s

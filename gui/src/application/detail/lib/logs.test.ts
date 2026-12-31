@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import type { LogLine } from "../../model";
 import { LOGS, manyLogs } from "../../../../test/application/shop";
 import { cleanLogs } from "../../shared/clean";
-import { HIDDEN } from "../../shared/secrets";
 import { filterLogs, lastProblem, logsFor, rowsOf, searchParts } from "./logs";
 
 const line = (text: string, more: Partial<LogLine> = {}): LogLine => ({ time: 0, node: "a", level: "info", text, ...more });
@@ -20,12 +19,14 @@ describe("lastProblem", () => {
     const problem = lastProblem([error, ...stack.map((text) => ({ ...error, text })), retry], "a");
     expect(problem).toEqual({ ...error, text: [error.text, ...stack].join("\n") });
   });
-  it("keeps a Go panic before its goroutines and a database error before a masked statement", () => {
+  it("keeps a Go panic before its goroutines and a database error before its SQL statement", () => {
     for (const text of [
+      ["[79] api@shop ERROR: invalid value", "[79] api@shop STATEMENT:  SELECT 'password=secret'"],
       ["panic: offline", "", "goroutine 1 [running]:", "main.main()", "\t/tmp/app.go:34 +0x338"],
-      ["[79] ERROR: column does not exist", "[79] HINT: check the spelling", HIDDEN],
+      ["panic: password=abc  ", " \t", "goroutine 1 [running]:", "main.main()  "],
+      ["[79] ERROR: column does not exist", "[79] HINT: check the spelling", "[79] STATEMENT: SELECT 'example'"],
     ]) {
-      const rows = text.map((s) => line(s, { level: s ? "error" : "info" }));
+      const rows = text.map((s) => line(s, { level: s.trim() ? "error" : "info" }));
       expect(lastProblem([error, ...rows], "a")?.text).toEqual(text.join("\n"));
     }
   });
@@ -75,9 +76,9 @@ describe("filterLogs", () => {
     expect(logsFor(lines, "t").map((l) => l.text)).toEqual(["broke"]);
   });
   it("searches in any case, without the spaces around", () => expect(texts({ query: " READY " })).toEqual(["Ready"]));
-  it("does not find a hidden secret", () => {
+  it("matches the original value and the field name", () => {
     const secret = cleanLogs([line("password=hunter2")]);
-    expect(filterLogs(secret, { level: "debug", query: "hunter2" })).toEqual([]);
+    expect(filterLogs(secret, { level: "debug", query: "hunter2" })).toEqual(secret);
     expect(filterLogs(secret, { level: "debug", query: "password" })).toHaveLength(1);
   });
   it("finds the lines of the sample's traces", () => {
@@ -98,7 +99,9 @@ describe("filterLogs", () => {
 });
 
 describe("what a line shows", () => {
-  it("is without colour codes and the space at its end", () => expect(cleanLogs([line("\x1b[32mok\x1b[0m \r\n")])[0]!.text).toBe("ok"));
+  it("removes colour codes and keeps the application's spacing", () => {
+    expect(cleanLogs([line("\x1b[32mpassword=abc\x1b[0m \r\n")])[0]!.text).toBe("password=abc \n");
+  });
 });
 
 describe("searchParts", () => {

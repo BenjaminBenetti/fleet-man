@@ -8,6 +8,10 @@ The panel follows the active instance, even in a separate window. Pick an
 instance at the top left to change the active instance. If nothing is active,
 the panel keeps the last one you viewed on that daemon.
 
+Anyone viewing the application can read passwords and other credentials
+that appear in logs, health checks, URLs, SQL statements and trace
+attributes. Check the text before sharing a screenshot or copying output.
+
 ![Application showing three Compose projects, a Kubernetes namespace with a failing indexer, and a process running directly in the instance](application.png)
 
 ## Find a problem

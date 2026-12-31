@@ -356,7 +356,7 @@ func (d *decoder) span(s *trace.Span) {
 		kind = "consumer"
 	}
 	span := &fleetgrpc.AppSpan{
-		Id: id, Parent: otlpID(s.ParentSpanId, 8), Node: d.node, Name: telemetryText(s.Name),
+		Id: id, Parent: otlpID(s.ParentSpanId, 8), Node: d.node, Name: display(s.Name),
 		Kind: kind, Duration: float64(s.EndTimeUnixNano-s.StartTimeUnixNano) / 1e6,
 		// Explicit span values take precedence over resource defaults.
 		Attributes: attributes(append(s.Attributes, d.labels...)),

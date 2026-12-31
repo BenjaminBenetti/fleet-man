@@ -3,7 +3,7 @@ import { memo, startTransition, useCallback, useDeferredValue, useEffect, useImp
 import type { App, AppNode, Selection } from "../model";
 import type { Highlight } from "../shared/highlight";
 import { cx, IconButton, openMenu, Segmented, type MenuItem } from "../shared/kit";
-import { causeOf, count, countOf, describe, isFailing, sentence, troubles } from "../shared/words";
+import { causeOf, count, countOf, describe, isFailing, troubles } from "../shared/words";
 import { usePanelDocument } from "../visibility";
 import { Canvas, type CanvasHandle } from "./Canvas";
 import { HOME, isFlat, type Camera } from "./camera";
@@ -311,7 +311,7 @@ function News({ app }: { app: App }) {
   useEffect(() => {
     const now = troubles(app), old = known.current, fresh = app.nodes.filter((n) => now.has(n.id) && old?.get(n.id) !== now.get(n.id));
     known.current = now;
-    if (fresh.length) setText(fresh.map((n) => `${n.name}: ${n.reason && now.get(n.id) !== "called" ? sentence(n.reason) : causeOf(n, now.get(n.id))}`).join(". "));
+    if (fresh.length) setText(fresh.map((n) => `${n.name}: ${n.reason && now.get(n.id) !== "called" ? n.reason : causeOf(n, now.get(n.id))}`).join(". "));
     // Retire resolved warnings, so the same failure can be announced again.
     else if (old && old.size > now.size) setText("");
   }, [app]);

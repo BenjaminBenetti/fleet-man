@@ -46,7 +46,7 @@ services:
     image: ${project}:test
     command: [/fixture, api]
     environment:
-      OTEL_EXPORTER_OTLP_ENDPOINT: http://receiver:4318
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://tester:qa-endpoint-secret@receiver:4318
       OTEL_EXPORTER_OTLP_HEADERS: api-key=qa-header-secret
   db:
     image: ${project}:test
@@ -83,7 +83,8 @@ restart_daemon
 phase resumed
 restart_daemon
 phase off
-if grep -E 'qa-(log|console|header|trace)-secret|read order|order placed' "${HOME}/.fleet/fleet.log" 2>/dev/null; then
+[ -s "${HOME}/.fleet/fleet.log" ] || fail "missing or empty fleet.log"
+if grep -qE 'qa-[a-z]+-secret|read order|order placed' "${HOME}/.fleet/fleet.log"; then
   fail "telemetry in fleet.log"
 fi
 pass "application telemetry, background collection and handover"

@@ -194,7 +194,7 @@ func TestDockerWatch(t *testing.T) {
 					"com.docker.compose.project":"dev","com.docker.compose.service":"db","com.docker.compose.container-number":"1",
 					"com.docker.compose.project.working_dir":"/workspace","com.docker.compose.project.config_files":"compose.yaml,/workspace/override.yml","com.docker.compose.depends_on":"cache:service_started:false"
 				}},
-				"State":{"Status":%q,"ExitCode":%d,"Error":"do-not-show","StartedAt":"2026-12-31T00:00:0%dZ","FinishedAt":"2026-12-31T00:00:05Z"}
+				"State":{"Status":%q,"ExitCode":%d,"Error":"password=qa-state-marker","StartedAt":"2026-12-31T00:00:0%dZ","FinishedAt":"2026-12-31T00:00:05Z"}
 			}`, db, phase == 1, state, exit, phase/2)
 		case "/v1.44/containers/" + db + "/top":
 			tops.Add(1)
@@ -203,7 +203,7 @@ func TestDockerWatch(t *testing.T) {
 			if q.Get("timestamps") != "true" || q.Get("tail") != "25" || q.Get("stdout") != "true" || q.Get("stderr") != "true" || q.Get("follow") != "false" {
 				t.Errorf("logs query=%v", q)
 			}
-			line := "2026-12-30T23:59:59Z older\n2026-12-31T00:00:03Z warning password=do-not-show\n"
+			line := "2026-12-30T23:59:59Z older\n2026-12-31T00:00:03Z warning password=qa-log-marker\n"
 			if phase != 1 {
 				header := []byte{1, 0, 0, 0, 0, 0, 0, 0}
 				binary.BigEndian.PutUint32(header[4:], uint32(len(line)))
@@ -237,7 +237,10 @@ func TestDockerWatch(t *testing.T) {
 			t.Fatalf("want %s, got %+v", want, c)
 		}
 		if strings.Contains(c.Node.String(), "do-not-show") {
-			t.Error("raw inspect information escaped")
+			t.Error("environment or argv on the map")
+		}
+		if c.Node.Status == "failing" && !strings.Contains(c.Node.Reason, "password=qa-state-marker") {
+			t.Errorf("missing container error in %q", c.Node.Reason)
 		}
 		return c
 	}
@@ -245,7 +248,7 @@ func TestDockerWatch(t *testing.T) {
 		t.Helper()
 		var lines []*fleetgrpc.AppLogLine
 		err := c.Target.Logs(t.Context(), 25, false, func(l *fleetgrpc.AppLogLine) { lines = append(lines, l) })
-		if err != nil || len(lines) != 2 || !lines[0].Previous || lines[1].Previous || !strings.Contains(lines[1].Text, "password") || strings.Contains(lines[1].Text, "do-not-show") {
+		if err != nil || len(lines) != 2 || !lines[0].Previous || lines[1].Previous || lines[1].Text != "warning password=qa-log-marker" {
 			t.Fatalf("logs %v: %v", lines, err)
 		}
 	}

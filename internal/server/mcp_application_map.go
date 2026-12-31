@@ -57,13 +57,13 @@ type mcpAppConnection struct {
 }
 
 func appNode(n *fleetgrpc.AppNode) mcpAppNode {
-	return mcpAppNode{ID: appNodeID(n.Id), Name: appShort(appview.MaskedText(n.Name), 512), Kind: appShort(appview.MaskedText(n.Kind), 64),
-		Product: appShort(appview.MaskedText(n.Product), 64), Status: appShort(appview.MaskedText(n.Status), 64), Reason: appShort(appview.MaskedText(cmp.Or(n.Reason, n.Cause)), 1024),
+	return mcpAppNode{ID: appNodeID(n.Id), Name: appShort(n.Name, 512), Kind: appShort(n.Kind, 64),
+		Product: appShort(n.Product, 64), Status: appShort(n.Status, 64), Reason: appShort(cmp.Or(n.Reason, n.Cause), 1024),
 		ExitCode: n.ExitCode, Restarts: n.GetRestarts(), Telemetry: n.GetTelemetry()}
 }
 
 func appConnection(e *fleetgrpc.AppEdge) mcpAppConnection {
-	return mcpAppConnection{From: appNodeID(e.From), To: appNodeID(e.To), Source: appShort(appview.MaskedText(e.Source), 32),
+	return mcpAppConnection{From: appNodeID(e.From), To: appNodeID(e.To), Source: appShort(e.Source, 32),
 		RPS: e.Rps, ErrorRate: e.Errors, P50: e.P50, P95: e.P95, Plumbing: e.Plumbing}
 }
 

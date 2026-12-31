@@ -61,7 +61,7 @@ func parseCompose(data []byte, services map[string]declaration) error {
 		}
 		d := services[name]
 		if raw.Image != "" && !strings.ContainsAny(raw.Image, "$ \t\n") {
-			d.Image = maskText(raw.Image)
+			d.Image = plainText(raw.Image)
 		}
 		if n, err := strconv.ParseUint(cmp.Or(raw.Deploy.Replicas, raw.Scale), 10, 32); err == nil {
 			d.Replicas = uint32(n)
@@ -188,7 +188,7 @@ func declarations(root string, paths []string) ([]string, map[string]declaration
 	services := make(map[string]declaration)
 	ok := true
 	for _, path := range paths {
-		if len(files) >= 32 || path == "-" || !filepath.IsAbs(path) || len(path) > 4096 || maskText(path) != path {
+		if len(files) >= 32 || path == "-" || !filepath.IsAbs(path) || len(path) > 4096 || plainText(path) != path {
 			continue
 		}
 		path = filepath.Clean(path)
@@ -234,7 +234,7 @@ func findCompose(ctx context.Context, workspace string) []*fleetgrpc.AppComposeF
 			return nil
 		}
 		rel, err := filepath.Rel(workspace, path)
-		if err != nil || maskText(rel) != rel {
+		if err != nil || plainText(rel) != rel {
 			return nil
 		}
 		file := &fleetgrpc.AppComposeFile{Path: rel}

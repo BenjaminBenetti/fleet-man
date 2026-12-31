@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -28,7 +27,7 @@ func otlpSpan() *trace.Span {
 	return &trace.Span{TraceId: bytes.Repeat([]byte{0xab}, 16), SpanId: bytes.Repeat([]byte{0xcd}, 8), ParentSpanId: bytes.Repeat([]byte{1}, 8),
 		StartTimeUnixNano: 1234567890123456789, EndTimeUnixNano: 1234567890124956789,
 		Name: "GET /items", Kind: trace.Span_SPAN_KIND_CLIENT, Flags: 1,
-		Attributes: []*common.KeyValue{field("http.url", "http://db:8000/route?foo=SECRET"), field("http.status_code", "503"),
+		Attributes: []*common.KeyValue{field("http.url", "http://user:SECRET@db:8000/route?foo=SECRET#section"), field("http.status_code", "503"),
 			field("http.request.header.something", "SECRET"), field("db.statement", "select 'SECRET'"),
 			field("message", "Bearer SECRET"), field("apiKey", "SECRET"), field("note", "useful")},
 	}
@@ -72,9 +71,10 @@ func TestDecodeOTLP(t *testing.T) {
 			sp.Duration != 1.5 || sp.Kind != "client" || sp.Error != "HTTP 503" || sp.Node != "api" || sp.Peer != "database" || sp.Attributes["note"] != "useful" {
 			t.Fatalf("bad span: %+v", a)
 		}
-		raw, _ := json.Marshal(b)
-		if bytes.Contains(raw, []byte("SECRET")) {
-			t.Errorf("unmasked span: %s", raw)
+		for _, a := range s.Attributes {
+			if got := sp.Attributes[a.Key]; got != a.Value.GetStringValue() {
+				t.Errorf("%s = %q, want %q", a.Key, got, a.Value.GetStringValue())
+			}
 		}
 		s.TraceState = "ot=th:8"
 		s.Kind = trace.Span_SPAN_KIND_SERVER
@@ -85,7 +85,8 @@ func TestDecodeOTLP(t *testing.T) {
 		}
 
 		kv := &common.AnyValue{Value: &common.AnyValue_KvlistValue{KvlistValue: &common.KeyValueList{Values: []*common.KeyValue{
-			field("accessToken", "SECRET"), field("key", "visible"),
+			field("accessToken", "SECRET"), field("url", "https://db/path?id=12&token=AbC"),
+			field("sql", "SELECT * FROM users WHERE password <> 'AbC'"),
 		}}}}
 		l := &logs.LogsData{ResourceLogs: []*logs.ResourceLogs{{ScopeLogs: []*logs.ScopeLogs{{LogRecords: []*logs.LogRecord{
 			{TimeUnixNano: s.StartTimeUnixNano, TraceId: s.TraceId, SeverityNumber: logs.SeverityNumber_SEVERITY_NUMBER_WARN, Body: kv},
@@ -96,7 +97,8 @@ func TestDecodeOTLP(t *testing.T) {
 			t.Fatal("lost log")
 		}
 		first, last := b.Logs[0], b.Logs[1]
-		if first.TraceId != a.TraceID || first.Level != "warn" || first.Time != 1234567890123 || strings.Contains(first.Text, "SECRET") || !strings.Contains(first.Text, "visible") {
+		if first.TraceId != a.TraceID || first.Level != "warn" || first.Time != 1234567890123 ||
+			first.Text != `{"accessToken":"SECRET","sql":"SELECT * FROM users WHERE password <> 'AbC'","url":"https://db/path?id=12&token=AbC"}` {
 			t.Errorf("log: %v", first)
 		}
 		if last.Level != "error" || last.Cut != 2 || !utf8.ValidString(last.Text) || last.Time != 1234567890124 {
@@ -129,11 +131,11 @@ func TestOTLPJSON(t *testing.T) {
 		return DecodeOTLP(&tap.Record{Node: "x", Body: []byte(payload)}, routes, time.UnixMilli(123))
 	}
 	b := decode(body)
-	if b.Missed || len(b.Spans) != 1 || b.Spans[0].TraceID != id || b.Spans[0].Span.Peer != "y" || b.Spans[0].Span.Duration != 1e-6 || b.Spans[0].Span.Attributes["token"] != hidden {
+	if b.Missed || len(b.Spans) != 1 || b.Spans[0].TraceID != id || b.Spans[0].Span.Peer != "y" || b.Spans[0].Span.Duration != 1e-6 || b.Spans[0].Span.Attributes["token"] != "SECRET" {
 		t.Fatalf("json trace %+v", b)
 	}
 	b = decode(line)
-	if b.Missed || len(b.Logs) != 1 || b.Logs[0].TraceId != id || b.Logs[0].Time != 123 || b.Logs[0].Level != "error" || strings.Contains(b.Logs[0].Text, "SECRET") {
+	if b.Missed || len(b.Logs) != 1 || b.Logs[0].TraceId != id || b.Logs[0].Time != 123 || b.Logs[0].Level != "error" || b.Logs[0].Text != "failed token=SECRET" {
 		t.Fatalf("json log %+v", b)
 	}
 	for _, bad := range []string{strings.Replace(body, "aabbccdd", "invalid!", 1), "{", "\x1f\x8b", "\xff\xff"} {
@@ -175,39 +177,22 @@ func FuzzDecodeOTLP(f *testing.F) {
 	f.Fuzz(func(t *testing.T, data []byte) { DecodeOTLP(&tap.Record{Node: "source", Body: data}, nil, time.Now()) })
 }
 
-func TestMaskedTelemetryValues(t *testing.T) {
-	for _, key := range []string{"clientSecret", "refreshToken", "HTTP.REQuest.Header.foo", "sessionId", "db.query.parameter.1", "process.command_args", "process.environment", "rpc.grpc.request.metadata.e", "messaging.message.body"} {
-		if attributeValue(field(key, "marker-secret"), "", 0) != hidden {
-			t.Errorf("unmasked %s", key)
-		}
-	}
+func TestOTLPValues(t *testing.T) {
 	body := "query failed: SELECT account\nFROM users WHERE code='marker-secret'"
-	if text, _ := logBody(&logs.LogRecord{Body: field("", body).Value}); text != hidden {
-		t.Errorf("unmasked SQL: %s", text)
+	if text, cut := logBody(&logs.LogRecord{Body: field("", body).Value}); text != body || cut != 0 {
+		t.Errorf("SQL: %q, cut %d", text, cut)
+	}
+	long := strings.Repeat("界", 2*maxLogChars)
+	if text, cut := logBody(&logs.LogRecord{Body: field("", long).Value}); text != long[:3*maxLogChars] || cut != maxLogChars {
+		t.Errorf("long log: %d bytes, cut %d", len(text), cut)
+	}
+	binary := &common.AnyValue{Value: &common.AnyValue_BytesValue{BytesValue: []byte{0, 1, 2, 255}}}
+	if got := valueText(binary, 0); got != "AAEC/w==" {
+		t.Errorf("binary attribute: %q", got)
 	}
 	large := strings.Repeat("q", 8192)
-	if text := attributeValue(field("opaque", large), "", 0); text != "…" {
+	if text := valueText(field("opaque", large).Value, 0); text != "…" {
 		t.Error("large attribute was retained")
-	}
-	if text := attributeValue(field("URL.FULL", "http://example.test/item?private=marker-secret"), "", 0); text != "http://example.test/item" {
-		t.Error("query in URL")
-	}
-}
-
-func TestApplicationProcessDetailsStayPrivate(t *testing.T) {
-	for _, key := range []string{"env", "argv", "process.env", "process.argv", "process.env.REGION", "process.command_args.1", "process.command_args[2]"} {
-		if got := attributeValue(field(key, "QA-CANARY"), "", 0); got != hidden {
-			t.Errorf("unmasked attribute %s", key)
-		}
-	}
-	for _, body := range []string{
-		`{"env":{"REGION":"QA-CANARY"}}`, `{"argv":["node","QA-CANARY"]}`,
-		`process.env.REGION=QA-CANARY`, `process.command_args.1=QA-CANARY`, `process.command_args[1]=QA-CANARY`,
-		`process.command_line=server start QA-CANARY`, `argv=server start QA-CANARY`,
-	} {
-		if strings.Contains(MaskedText(body), "QA-CANARY") {
-			t.Errorf("unmasked application text: %s", body)
-		}
 	}
 }
 
@@ -320,13 +305,8 @@ func TestOTLPBodyLimit(t *testing.T) {
 	}
 }
 
-func TestTelemetrySecretCanaries(t *testing.T) {
-	const marker = "av-sensitive-marker"
-	nested := func(key string, fields ...*common.KeyValue) *common.KeyValue {
-		return &common.KeyValue{Key: key, Value: &common.AnyValue{Value: &common.AnyValue_KvlistValue{
-			KvlistValue: &common.KeyValueList{Values: fields},
-		}}}
-	}
+func TestApplicationText(t *testing.T) {
+	const marker = "av-text-marker"
 	s := otlpSpan()
 	s.Name = "GET /checkout?redirect=" + marker
 	s.Status = &trace.Status{Code: trace.Status_STATUS_CODE_ERROR, Message: "upstream https://example.test/return?code=" + marker + " rejected"}
@@ -338,14 +318,6 @@ func TestTelemetrySecretCanaries(t *testing.T) {
 		field("url.userinfo", marker),
 		field("message", "POST https://db/path#"+marker),
 		field("exception.message", "SELECT $$"+marker+"$$"),
-		field("process.ar\x1b[0mgv.1", marker),
-		field(" http.request.header.custom ", marker),
-		nested("http.request", field("headers", marker), field("method", "GET")),
-		nested("db", nested("query", field("text", marker))),
-		nested("properties", nested("http.request", field("headers", marker)), field("url.full", "?code="+marker)),
-	}
-	if text, _ := logBody(&logs.LogRecord{Body: nested("", s.Attributes...).Value}); strings.Contains(text, marker) {
-		t.Error("leaked a private value in a structured OTLP body")
 	}
 	data := &trace.TracesData{ResourceSpans: []*trace.ResourceSpans{{ScopeSpans: []*trace.ScopeSpans{{Spans: []*trace.Span{s}}}}}}
 	routes := NewRoutes([]Route{{"net", "api", nil}, {"net", "database", []string{"db"}}})
@@ -354,16 +326,13 @@ func TestTelemetrySecretCanaries(t *testing.T) {
 		t.Fatal("missing span")
 	}
 	p := b.Spans[0].Span
-	if !strings.Contains(p.Attributes["http.request"], "GET") {
-		t.Error("discarded a safe sibling of a private value")
-	}
-	for k, v := range p.Attributes {
-		if strings.Contains(v, marker) {
-			t.Errorf("attribute %q leaked", k)
+	for _, a := range s.Attributes {
+		if got := p.Attributes[a.Key]; got != a.Value.GetStringValue() {
+			t.Errorf("%s = %q, want %q", a.Key, got, a.Value.GetStringValue())
 		}
 	}
-	if strings.Contains(p.Name, marker) || strings.Contains(p.Error, marker) || p.Peer != "database" {
-		t.Errorf("leaked name=%t error=%t, peer %q", strings.Contains(p.Name, marker), strings.Contains(p.Error, marker), p.Peer)
+	if p.Name != s.Name || p.Error != s.Status.Message || p.Peer != "database" {
+		t.Errorf("name %q, error %q, peer %q", p.Name, p.Error, p.Peer)
 	}
 	for _, msg := range []string{
 		"GET /callback?code=" + marker + " 403",
@@ -371,21 +340,24 @@ func TestTelemetrySecretCanaries(t *testing.T) {
 		"sql: INSERT INTO table VALUES($tag$" + marker + "$tag$)",
 		"REPLACE INTO accounts VALUES ('" + marker + "')",
 		"credential: auth=" + marker,
-		"auth=" + marker,
-		"clientsecret=" + marker,
-		`argv="server" --region ` + marker,
-		`process.command_args='worker' '` + marker + `'`,
-		"process.command=worker " + marker,
+		" password=" + marker + " \t",
+		"failed to open user:" + marker + "@tcp(db:3306)/app",
+		"paid with 4242 4242 4242 4242",
+		"docker run --env ANY=value --rm",
+		`{"password":
+ "` + marker + `"}`,
 	} {
-		if text, _ := logBody(&logs.LogRecord{Body: field("", msg).Value}); strings.Contains(text, marker) {
-			t.Errorf("leaked OTLP log %q", msg)
+		if text, cut := logBody(&logs.LogRecord{Body: field("", msg).Value}); text != msg || cut != 0 {
+			t.Errorf("OTLP log %q, cut %d, want %q", text, cut, msg)
 		}
+		var lines []string
 		if err := readLogStream(t.Context(), strings.NewReader(msg+"\n"), logSource{}, func(l *fleetgrpc.AppLogLine) {
-			if strings.Contains(l.Text, marker) {
-				t.Errorf("leaked interactive log %q", msg)
-			}
+			lines = append(lines, l.Text)
 		}); err != nil {
 			t.Fatal(err)
+		}
+		if got := strings.Join(lines, "\n"); got != msg {
+			t.Errorf("interactive log %q, want %q", got, msg)
 		}
 	}
 }
@@ -483,66 +455,6 @@ func TestHeaderlessExportWithMalformedFirstSpan(t *testing.T) {
 		b := DecodeOTLP(&tap.Record{Node: "api", Body: otlpData(t, data, false)}, nil, time.Now())
 		if !b.Missed || len(b.Spans) != 1 || len(b.Logs) != 0 || b.Spans[0].Span.Name != good.Name {
 			t.Errorf("first record %v led to %d traces, %d logs, missed=%v", bad, len(b.Spans), len(b.Logs), b.Missed)
-		}
-	}
-}
-
-func TestTelemetryEscapedAndFlattenedCredentials(t *testing.T) {
-	const marker = "unlisted-canary"
-	for _, msg := range []string{
-		"GET //" + marker + ":pass@db/endpoint",
-		`{"message":"GET https:\/\/` + marker + `:pass@db\/endpoint"}`,
-		"failed to open user:" + marker + "@tcp(db:3306)/app",
-		"PRAGMA key='" + marker + "'",
-		"db.query.parameter.0=" + marker,
-		"http.request.header.X-Custom=" + marker,
-		`{"http":{"request":{"headers":{"X-Feature":"` + marker + `"}}},"level":"error"}`,
-		`{"process":{"command":"` + marker + `","pid":123}}`,
-		`{"db":{"statement":"` + marker + `","system":"postgres"}}`,
-		`{"db":{"query":{"text":"` + marker + `"}}}`,
-		`{"request": {
-   "headers": {
-      "X-Feature": "` + marker + `"
-   }
-}}`,
-		"messaging.message.body=" + marker,
-		"authz=" + marker,
-		`{"password":
- "` + marker + `"}`,
-		`{"\u0070ass\u0077ord":"` + marker + `"}`,
-		`{"process.environment": {
-   "PROFILE":"` + marker + `"
- }}`,
-		`{"argv":
- [
-   "worker", "text ] } with \"escaped quotes\"",
-   "` + marker + `"
- ]}`,
-		`{"http.request.headers": {"X-Example": [
-   "` + marker + `"
- ]}}`,
-		`{"argv": [
-   "worker"
- ], "env": {
-   "PROFILE": "` + marker + `"
- }}`,
-		`{"argv": [`,
-	} {
-		body, _ := logBody(&logs.LogRecord{Body: field("", msg).Value})
-		if strings.Contains(body, marker) || strings.Contains(telemetryText(msg), marker) {
-			t.Errorf("log or error leaked %q", msg)
-		}
-		var last string
-		if err := readLogStream(t.Context(), strings.NewReader(msg+"\nready\n"), logSource{}, func(line *fleetgrpc.AppLogLine) {
-			last = line.Text
-			if strings.Contains(line.Text, marker) {
-				t.Errorf("container output leaked %q", msg)
-			}
-		}); err != nil {
-			t.Fatal(err)
-		}
-		if last != "ready" {
-			t.Errorf("masked unrelated line after %q", msg)
 		}
 	}
 }

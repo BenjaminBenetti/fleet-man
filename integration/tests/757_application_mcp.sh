@@ -14,17 +14,10 @@ fleet_up alpha
 inst="${FIXTURE_REPO_NAME}/alpha"
 in_instance() { "${FLEET_BIN}" exec "${inst}" -- "$@"; }
 target="\"fleet\":\"${FIXTURE_REPO_NAME}\",\"instance\":\"alpha\""
-check_masking() {
-  local secret
-  for secret in qa-trace-secret qa-console-secret qa-log-secret qa-header-secret; do
-    assert_not_contains "$1" "${secret}" "unmasked application data"
-  done
-}
 app() {
   local extra="${2:-}" out
   out=$(itest_mcp_call "fleet_app_$1" "{${target}${extra:+,${extra}}}" structuredContent)
   assert_contains "${out}" "untrusted data" "missing application text warning"
-  check_masking "${out}"
   printf '%s' "${out}"
 }
 setting() {
@@ -87,7 +80,6 @@ id=$(await_traces)
 trace=$(app trace "\"trace_id\":\"${id}\"")
 node=$(itest_json_field spans.0.node <<<"${trace}")
 assert_equals "read order" "$(itest_json_field spans.0.name <<<"${trace}")" "wrong trace"
-assert_contains "${trace}" "••••••" "missing masked attribute"
 map=$(app map '"wait":true')
 assert_contains "${map}" "${node}" "trace node missing from the map"
 python3 -c '
@@ -105,8 +97,8 @@ for _ in $(seq 1 30); do
   if [ -n "$(itest_json_field lines.1.trace_id <<<"${logs}")" ]; then break; fi
   sleep 1
 done
-assert_contains "${logs}" "read order" "missing correlated OTLP log"
-assert_contains "${logs}" "order placed" "missing correlated console line"
+assert_contains "${logs}" "read order password=qa-log-secret" "changed correlated OTLP log"
+assert_contains "${logs}" "order placed trace_id=${id} token=qa-console-secret" "changed correlated console line"
 
 # Comparisons use all matching requests, even on a one-row failure page.
 in_instance docker exec "${project}-api" /fixture compare
@@ -130,7 +122,6 @@ reply=$(
     "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"fleet_app_traces\",\"arguments\":{${target},\"route\":\"checkout\",\"limit\":1,\"errors_only\":true}}}" |
     in_instance /usr/bin/fleet mcp-bridge
 )
-check_masking "${reply}"
 python3 -c '
 import json, sys
 replies = {r["id"]:r["result"] for r in map(json.loads, sys.stdin) if r.get("id") in (2, 3)}
@@ -138,7 +129,16 @@ for result in replies.values():
     assert json.loads(result["content"][0]["text"]) == result["structuredContent"], "inconsistent bridge copies"
 trace = replies[2]["structuredContent"]
 assert trace["trace_id"] == sys.argv[1] and trace["spans"][0]["name"] == "read order"
-assert {l["text"].split()[0] for l in trace["trace_logs"]} == {"read", "order"}, "missing correlated logs"
+assert {l["text"] for l in trace["trace_logs"]} == {
+    "read order password=qa-log-secret", "order placed trace_id="+sys.argv[1]+" token=qa-console-secret"
+}, "changed correlated logs"
+attrs = trace["spans"][0]["attributes"]
+assert attrs == json.loads(sys.argv[3])["spans"][0]["attributes"], "host and instance span attributes disagree"
+assert attrs["password"] == "qa-span-secret" and attrs["authorization"] == "qa-trace-secret"
+assert attrs["url.full"] == "http://tester:qa-url-secret@db:8080/Orders?id=123&token=AbC#total"
+assert attrs["db.statement"] == "SELECT * FROM users WHERE password = \x27qa-sql-secret\x27 AND id = 123"
+assert attrs["process.env.REGION"] == "qa-trace-secret"
+assert json.loads(attrs["http.request"]) == {"headers": "qa-app-header-secret"}
 page = replies[3]["structuredContent"]
 assert len(page["traces"]) == 1 and page["matching_traces"] == 5 and page["next_cursor"]
 diff = page["comparisons"][0]["differences"]
@@ -151,7 +151,12 @@ for d, others in ((failed, 15), (slow, 10)):
     assert (d["affected"], d["total"], d["others_affected"], d["others_total"]) == (5, 5, 0, others)
     assert int(d["affected_trace_id"], 16) % 4 == (1 if d == failed else 2)
     assert int(d["other_trace_id"], 16) % 4 in ((0, 2, 3) if d == failed else (0, 3))
-' "${id}" "${differences}" <<<"${reply}"
+' "${id}" "${differences}" "${trace}" <<<"${reply}"
+
+[ -s "${HOME}/.fleet/fleet.log" ] || fail "missing daemon log"
+if grep -qE 'qa-[a-z-]+-secret|read order|order placed' "${HOME}/.fleet/fleet.log"; then
+  fail "application text in daemon log"
+fi
 
 itest_stop_daemons 30
 in_instance true

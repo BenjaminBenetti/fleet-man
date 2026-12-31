@@ -32,7 +32,7 @@ func TestDockerLogFrames(t *testing.T) {
 	}
 	want := []struct{ level, text string }{
 		{"info", "oh no"},
-		{"info", "password=" + hidden},
+		{"info", "password=abc"},
 		{"warn", "[warn] é"},
 		{"info", `{"level":"INFO","message":"prior error"}`},
 		{"info", "partial"},
@@ -49,9 +49,9 @@ func TestDockerLogFrames(t *testing.T) {
 }
 
 func TestPlainContainerLogs(t *testing.T) {
-	const logs = "2026-02-02T01:23:45Z \x1b[1;33mDEBUG\x1b[0m \xff \r\n" +
+	const logs = "2026-02-02T01:23:45Z \x1b[1;33mDEBUG\x1b[0m \xff\x00\u202e \r\n" +
 		"2026-02-02T01:23:46Z -----BEGIN RSA PRIVATE KEY-----\n" +
-		"2026-02-02T01:23:47Z do not show\n" +
+		"2026-02-02T01:23:47Z MIIE\n" +
 		"2026-02-02T01:23:48Z -----END RSA PRIVATE KEY-----\n" +
 		"2026-02-02T01:23:49Z fatal: missing config\n" +
 		"{\"level\":40,\"msg\":\"slow\"}"
@@ -62,26 +62,26 @@ func TestPlainContainerLogs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := strings.Join(lines, "\n"), "debug DEBUG �\ninfo "+hidden+"\nerror fatal: missing config\nwarn {\"level\":40,\"msg\":\"slow\"}"; got != want {
+	if got, want := strings.Join(lines, "\n"), "debug DEBUG � \ninfo -----BEGIN RSA PRIVATE KEY-----\ninfo MIIE\ninfo -----END RSA PRIVATE KEY-----\nerror fatal: missing config\nwarn {\"level\":40,\"msg\":\"slow\"}"; got != want {
 		t.Errorf("logs = %q, want %q", got, want)
 	}
 }
 
-func TestPrivateKeyMarkerAfterLogLimit(t *testing.T) {
-	// The marker is discarded and spans two reads, yet the next line
-	// still belongs to the private key.
+func TestLinesAfterLogLimit(t *testing.T) {
+	// The cut suffix spans two reads. Each following line must still
+	// arrive independently, even when the previous line opened a key.
 	input := strings.Repeat("x", (5<<14)-10) + "-----BEGIN PRIVATE KEY-----\nMIIE\n-----END PRIVATE KEY-----\nafter"
 	var lines []string
 	err := readLogStream(t.Context(), strings.NewReader(input), logSource{}, func(l *fleetgrpc.AppLogLine) {
 		lines = append(lines, l.Text)
 	})
-	if err != nil || len(lines) != 2 || lines[1] != "after" {
+	if err != nil || len(lines) != 4 || lines[1] != "MIIE" || lines[2] != "-----END PRIVATE KEY-----" || lines[3] != "after" {
 		t.Fatalf("got %d lines, err = %v", len(lines), err)
 	}
 }
 
 func TestLongContainerLog(t *testing.T) {
-	for _, char := range []string{"<", "é", "🍎"} {
+	for _, char := range []string{"<", "é", "界", "🍎"} {
 		const size = 1_000_000
 		input := "2026-02-02T01:23:45Z " + strings.Repeat(char, size) + "\nnext\n"
 		var lines []*fleetgrpc.AppLogLine

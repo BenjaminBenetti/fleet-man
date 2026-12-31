@@ -386,6 +386,9 @@ func TestApplicationReconnectAndMemory(t *testing.T) {
 		a.applications.close()
 		synctest.Wait()
 		dir := state.ApplicationDir("alpha", "i1")
+		if info, err := os.Stat(dir); err != nil || info.Mode().Perm() != 0700 {
+			t.Fatalf("application directory: %v, %v", info, err)
+		}
 		info, err := os.Stat(filepath.Join(dir, "instance.json"))
 		if err != nil || info.Mode().Perm() != 0600 {
 			t.Fatalf("memory: %v, %v", info, err)

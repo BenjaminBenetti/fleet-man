@@ -34,7 +34,7 @@ var (
 // LogContinuation identifies lines to put after the primary diagnostic in
 // a short preview. Full log searches keep the original order and severity.
 func LogContinuation(text string) bool {
-	if text == "" || text == hidden || text[0] == ' ' || text[0] == '\t' {
+	if text == "" || text[0] == ' ' || text[0] == '\t' {
 		return true
 	}
 	line := strings.TrimPrefix(text, logTime.FindString(text))

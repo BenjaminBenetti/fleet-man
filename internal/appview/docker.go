@@ -67,13 +67,13 @@ func watchDocker(ctx context.Context, config Config, retry time.Duration, publis
 			case errors.Is(err, os.ErrPermission), errors.Is(err, errDockerDenied):
 				update.Engine = "denied"
 				if errors.Is(err, os.ErrPermission) {
-					update.Socket = maskText(socket)
+					update.Socket = plainText(socket)
 				} else {
 					update.Detail = "The container engine denied the request. Check its access policy for this user."
 				}
 				update.User = strconv.Itoa(os.Getuid())
 				if u, err := user.Current(); err == nil {
-					update.User = maskText(u.Username)
+					update.User = plainText(u.Username)
 				}
 			case errors.Is(err, errDockerScope):
 				update.Detail = errDockerScope.Error()

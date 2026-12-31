@@ -59,7 +59,7 @@ func appShort(s string, budget int) string {
 
 // Longest current ID: a host Compose service, with up to 255 bytes
 // each for project and service. Bound unexpected helper fields too.
-func appNodeID(s string) string { return appShort(appview.MaskedText(s), 640) }
+func appNodeID(s string) string { return appShort(s, 640) }
 
 func registerApplicationTools(srv *mcp.Server, s *service) {
 	read := func(name, help string) *mcp.Tool {
@@ -94,13 +94,13 @@ type mcpAppTelemetry struct {
 }
 
 func appInfo(src *fleetgrpc.AppSources) mcpAppInfo {
-	t := mcpAppTelemetry{Engine: appShort(appview.MaskedText(src.Engine), 32), State: appShort(appview.MaskedText(src.Telemetry), 32),
-		StandIn:   appShort(appview.MaskedText(src.StandIn), 264),
+	t := mcpAppTelemetry{Engine: appShort(src.Engine, 32), State: appShort(src.Telemetry, 32),
+		StandIn:   appShort(src.StandIn, 264),
 		HasTraces: src.GetHasTraces(), Sampled: src.Sampled, Missed: src.Missed}
 	if t.State == "" {
 		t.State = "none-seen"
 	}
-	detail := appview.MaskedText(src.TelemetryDetail)
+	detail := src.TelemetryDetail
 	switch {
 	case src.Helper == "starting":
 		t.State, t.Detail = "starting", "Application discovery is starting. Retry shortly."
@@ -153,9 +153,9 @@ func appInfo(src *fleetgrpc.AppSources) mcpAppInfo {
 		t.note(detail)
 	}
 	if endpoint := src.GetUnservedTarget(); endpoint != "" {
-		t.Detail += " No listener at " + appview.MaskedText(endpoint) + "."
+		t.Detail += " No listener at " + endpoint + "."
 	}
-	if detail := appview.MaskedText(src.Detail); detail != "" && detail != t.Detail {
+	if detail := src.Detail; detail != "" && detail != t.Detail {
 		t.Detail = strings.TrimSpace(t.Detail + " " + detail)
 	}
 	t.Detail = appShort(t.Detail, 640)
@@ -178,7 +178,7 @@ func mcpAppErr(err error) error {
 	if status.Code(err) == codes.NotFound {
 		return errors.New("fleet or instance not found. Check both names with fleet_list")
 	}
-	return errors.New(appview.MaskedText(mcpErr(err).Error()))
+	return mcpErr(err)
 }
 
 func appLimit(limit, fallback, maximum int) (uint32, error) {

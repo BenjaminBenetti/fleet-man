@@ -17,7 +17,7 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// Exercise the inferred MCP schemas, real ingestion, masking and cursors
+// Exercise the inferred MCP schemas, real ingestion and cursors
 // together. Never insert a record through a test-only MCP data path.
 func appTool(t *testing.T, cs *mcp.ClientSession, name string, args map[string]any, dest any) {
 	t.Helper()
@@ -30,7 +30,7 @@ func appTool(t *testing.T, cs *mcp.ClientSession, name string, args map[string]a
 		t.Fatal(err)
 	}
 	text := toolText(res)
-	if res.IsError || res.StructuredContent == nil || strings.Contains(text, "QA-SECRET") || !strings.Contains(text, appDataNotice) || len(text) > appPageBytes {
+	if res.IsError || res.StructuredContent == nil || !strings.Contains(text, appDataNotice) || len(text) > appPageBytes {
 		t.Fatalf("%s: unexpected result (%d bytes): %.900s", name, len(text), text)
 	}
 	if err := json.Unmarshal([]byte(text), dest); err != nil {
@@ -51,7 +51,11 @@ func shopSpan(t *testing.T, p *appTestPipe, node, id, span, parent, name, failur
 	body := fmt.Sprintf(`{"resourceSpans":[{"scopeSpans":[{"spans":[{
 	"traceId":%q,"spanId":%q,"parentSpanId":%q,"kind":2,"name":%q,
 	"startTimeUnixNano":"%d","endTimeUnixNano":"%d",
-	"attributes":[{"key":"db.statement","value":{"stringValue":"QA-SECRET"}},{"key":"http.route","value":{"stringValue":"/checkout?token=QA-SECRET"}}],
+	"attributes":[{"key":"db.statement","value":{"stringValue":"SELECT * FROM users WHERE password = 'QA-SECRET'"}},
+	{"key":"http.route","value":{"stringValue":"/checkout"}},
+	{"key":"url.full","value":{"stringValue":"https://user:QA-SECRET@shop/checkout?token=QA-SECRET"}},
+	{"key":"password","value":{"stringValue":"QA-SECRET"}},
+	{"key":"process.command_args","value":{"stringValue":"worker --password=QA-SECRET"}}],
 	"status":{"code":%d,"message":%q}
 	}]}]}]}`, id, span, parent, name, start.UnixNano(), start.Add(time.Duration(ms)*time.Millisecond).UnixNano(), map[bool]int{true: 2}[failure != ""], failure)
 	p.send(t, appview.Event{Export: &tap.Record{Node: node, Body: []byte(body)}})
@@ -91,7 +95,7 @@ func TestMCPApplicationTools(t *testing.T) {
 		var summary FleetAppSummaryOutput
 		appTool(t, cs, "summary", nil, &summary)
 		if summary.Telemetry.State != "receiving" || len(summary.ProblemNodes) != 1 || len(summary.Requests) != 1 || summary.Requests[0].Failed != 1 || summary.Requests[0].Total != 2 ||
-			summary.Requests[0].LatestFailure.Failure.Node != appBilling || !strings.Contains(summary.Requests[0].LatestFailure.Failure.Error, "lock timeout") ||
+			summary.Requests[0].LatestFailure.Failure.Node != appBilling || summary.Requests[0].LatestFailure.Failure.Error != "lock timeout password=QA-SECRET" || summary.ProblemNodes[0].Reason != "HTTP 503 token=QA-SECRET" ||
 			len(summary.Requests[0].LatestFailure.Path) != 3 || summary.Requests[0].SlowestSuccess.LongestLeaf.Name != "SELECT inventory" || len(summary.ErrorLogs) != 2 || len(summary.FailingConnections) != 2 {
 			t.Fatalf("bad summary %+v", summary)
 		}
@@ -139,8 +143,14 @@ func TestMCPApplicationTools(t *testing.T) {
 			t.Fatal("trace", trace)
 		}
 		appTool(t, cs, "trace", map[string]any{"trace_id": appBadID, "cursor": trace.NextCursor}, &rest)
-		if len(rest.Spans) != 1 || len(rest.TraceLogs) != 0 || rest.Spans[0].Node != appBilling || rest.Spans[0].Attributes["db.statement"] != "••••••" || rest.NextCursor != "" {
+		if len(rest.Spans) != 1 || len(rest.TraceLogs) != 0 || rest.Spans[0].Node != appBilling || rest.NextCursor != "" {
 			t.Fatal("continuation", rest)
+		}
+		attrs := rest.Spans[0].Attributes
+		if attrs["db.statement"] != "SELECT * FROM users WHERE password = 'QA-SECRET'" ||
+			attrs["url.full"] != "https://user:QA-SECRET@shop/checkout?token=QA-SECRET" ||
+			attrs["password"] != "QA-SECRET" || attrs["process.command_args"] != "worker --password=QA-SECRET" {
+			t.Fatal("trace changed application text", attrs)
 		}
 		logs := map[string]any{"nodes": []string{appRoot, "billing"}, "level": "warn", "trace_id": appBadID, "since": then.UTC().Format(time.RFC3339), "limit": 1}
 		var l1, l2 FleetAppLogsOutput
@@ -149,6 +159,9 @@ func TestMCPApplicationTools(t *testing.T) {
 		appTool(t, cs, "logs", logs, &l2)
 		if len(l1.Lines) != 1 || len(l2.Lines) != 1 || l1.Lines[0].Node == l2.Lines[0].Node || l2.NextCursor != "" {
 			t.Fatal("logs", l1, l2)
+		}
+		if !slices.Contains([]string{l1.Lines[0].Text, l2.Lines[0].Text}, "checkout failed token=QA-SECRET trace_id="+appBadID) {
+			t.Fatal("changed log text", l1, l2)
 		}
 		if summary.Requests[0].SameErrors != nil {
 			t.Fatal("nothing to compare with a single failed request")
@@ -311,12 +324,12 @@ func TestAppToolErrorsDoNotEchoUntrustedNames(t *testing.T) {
 	appTest(t, func(t *testing.T, a *testApplication) {
 		cs := mcpConnect(t, a.service)
 		for _, tool := range []string{"map", "summary", "traces", "trace", "logs"} {
-			args := map[string]any{"fleet": "alpha", "instance": "token=QA-SECRET " + strings.Repeat("x", 8192)}
+			args := map[string]any{"fleet": "alpha", "instance": "unknown-instance " + strings.Repeat("x", 8192)}
 			if tool == "trace" {
 				args["trace_id"] = appBadID
 			}
 			msg := callErr(t, cs, "fleet_app_"+tool, args)
-			if strings.Contains(msg, "QA-SECRET") || !strings.Contains(msg, "fleet_list") || len(msg) > 1024 {
+			if strings.Contains(msg, "unknown-instance") || !strings.Contains(msg, "fleet_list") || len(msg) > 1024 {
 				t.Errorf("%s reflected input or gave no help (%d bytes)", tool, len(msg))
 			}
 		}
@@ -557,7 +570,7 @@ func TestMCPAppPeerErrors(t *testing.T) {
 			{Id: "s", Peer: "n", Start: 20, Duration: 1200},
 		}}
 		lines, more, err := a.peerErrors(t.Context(), FleetInstanceInput{"alpha", "i1"}, tr, &mcpAppSpanSample{SpanID: "s", Peer: "n"})
-		if err != nil || more || len(lines) != 1 || !strings.Contains(lines[0].Text, "lock timeout") || strings.Contains(lines[0].Text, "QA-SECRET") {
+		if err != nil || more || len(lines) != 1 || lines[0].Text != "lock timeout token=QA-SECRET" {
 			t.Fatal(lines, err)
 		}
 	})
@@ -588,7 +601,7 @@ func TestMCPAppErrorPreview(t *testing.T) {
 				{Node: "n", Time: now.UnixMilli(), Level: "error", Text: text},
 			}}})
 		}
-		for _, line := range []string{"[79] ERROR: column does not exist", "[79] DETAIL: missing", "[79] HINT: check spelling", "••••••"} {
+		for _, line := range []string{"[79] ERROR: column does not exist", "[79] DETAIL: missing", "[79] HINT: check spelling", "[79] STATEMENT: SELECT missing FROM users WHERE password='QA-SECRET'"} {
 			add(line)
 		}
 		time.Sleep(time.Second)

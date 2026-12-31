@@ -19,7 +19,7 @@ class Daemon {
       groups: [], nodes: [], edges: [], removedGroups: [], removedNodes: [], removedEdges: [], snapshot: false, more: false, ...part,
     } });
   }
-  fail(c: Call, code: string) { this.reply(c, { e: { code, message: "failed password=hidden" } }); }
+  fail(c: Call, code: string) { this.reply(c, { e: { code, message: "failed password=qa-stream-marker" } }); }
   cancelled(c: Call) { return this.calls.some((item) => item.cancel && item.id === c.id); }
   lines(c: Call, time: number, dropped = 0) {
     this.reply(c, { ev: { dropped, lines: [{ node: c.p.request.node, text: "line " + time, time: String(time), level: "info", cut: 0, previous: false, traceId: "" }] } });
@@ -184,7 +184,7 @@ describe("a visible Application panel", () => {
     d.fail(d.map, "PermissionDenied");
     await vi.advanceTimersByTimeAsync(60_000);
     expect(w.get().sources.helper).toBe("failed");
-    expect(w.get().sources.detail).not.toContain("hidden");
+    expect(w.get().sources.detail).toContain("failed password=qa-stream-marker");
     expect(d.by("WatchApplication")).toHaveLength(2);
   });
 
@@ -515,7 +515,7 @@ describe("log subscriptions", () => {
     d.fail(d.log("api"), "NotFound");
     await vi.advanceTimersByTimeAsync(100);
     expect(w.get().logError).toContain("api");
-    expect(w.get().logError).not.toContain("hidden");
+    expect(w.get().logError).toContain("failed password=qa-stream-marker");
     w.retryLogs();
     expect(w.get().logError).toBeUndefined();
     const lines = Array.from({ length: 5000 }, (_, time) => ({ ...w.get().logs[0]!, time }));

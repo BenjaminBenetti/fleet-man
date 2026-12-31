@@ -260,31 +260,42 @@ func TestWithdrawImmediately(t *testing.T) {
 func TestReceiverStatus(t *testing.T) {
 	var wg sync.WaitGroup
 	w := newCaptureWatch(t.Context(), &wg)
-	s := tapSpec{alias: "collector", mode: "network", scope: tap.Scope{Ports: []uint16{4317}}}
-	w.plan.specs = map[string]tapSpec{"r": s}
+	const address = "http://User:Password@Collector:4317/v1/Traces?key=Test#Part"
+	now := time.Now()
+	app := socketContainer("a", "app", "10.0.0.2", now)
+	var inspect dockerInspect
+	inspect.Config.Env = []string{"OTEL_EXPORTER_OTLP_ENDPOINT=" + address}
+	app.Exporter = exporterSettings(&inspect)
+	network := app.Networks["shop_default"].NetworkID
+	w.plan = captureFor([]container{app}, make([]socketTable, 1), map[string]string{network: "bridge"}, nil, now)
+	key := "alias/" + network + "/collector"
+	s := w.plan.specs[key]
+	if s.alias != "collector" || !slices.Equal(s.scope.Ports, []uint16{4317}) {
+		t.Fatalf("wrong receiver: %+v", s)
+	}
 	// The engine lists a running helper during the DNS probe and for
 	// a short time after its failure, before the next refresh.
 	d := engineUpdate{receivers: map[string]bool{s.name(""): true}}
 	v := NewView(&fleetgrpc.AppSources{})
-	w.jobs["r"] = &captureJob{spec: s}
+	w.jobs[key] = &captureJob{spec: s}
 	w.apply(v, d)
-	if v.Sources.StandIn != "" || v.Sources.GetWaiting() || v.Sources.GetUnservedTarget() != "collector:4317" {
+	if v.Sources.StandIn != "" || v.Sources.GetWaiting() || v.Sources.GetUnservedTarget() != address {
 		t.Fatal("announced an unverified receiver")
 	}
-	w.jobs["r"].ready = true
+	w.jobs[key].ready = true
 	w.apply(v, d)
-	if !v.Sources.GetWaiting() || v.Sources.StandIn != "collector:4317" || v.Sources.UnservedTarget != nil {
+	if !v.Sources.GetWaiting() || v.Sources.StandIn != address || v.Sources.UnservedTarget != nil {
 		t.Fatal("missing verified first listen", v.Sources)
 	}
-	delete(w.jobs, "r")
-	w.retry["r"] = captureRetry{dns: true}
+	delete(w.jobs, key)
+	w.retry[key] = captureRetry{dns: true}
 	w.apply(v, d)
 	if v.Sources.StandIn != "" || v.Sources.TelemetryDetail == "" || v.Sources.GetWaiting() || v.Sources.UnservedTarget != nil {
 		t.Fatal("announced a failed DNS probe")
 	}
-	delete(w.retry, "r")
+	delete(w.retry, key)
 	w.apply(v, d)
-	if v.Sources.StandIn != "collector:4317" {
+	if v.Sources.StandIn != address {
 		t.Fatal("lost another fleet's receiver")
 	}
 }
@@ -292,24 +303,28 @@ func TestReceiverStatus(t *testing.T) {
 func TestUnservedDestination(t *testing.T) {
 	now := time.Now()
 	app := socketContainer("a", "app", "10.0.0.2", now)
-	for addr, want := range map[string]string{
-		"http://LOCALHOST:5318/path/SECRET?key=SECRET#SECRET": "localhost:5318",
-		"http://[::1]:4317/v1/traces":                         "[::1]:4317",
-		"http://collector:4317/SECRET":                        "collector:4317",
-		"http://user:SECRET@staging:4317":                     "",
-		"http://[::1%25SECRET]:4317":                          "",
-		"http://ghp_123456789012345678901234:4317":            "",
-		"https://remote.example:443/v1/traces?key=SECRET":     "",
+	for addr, missing := range map[string]bool{
+		"http://LOCALHOST:5318/path/Secret?key=SECRET#Secret": true,
+		"http://[::1]:4317/v1/traces":                         true,
+		"http://collector:4317/SECRET":                        true,
+		"http://user:Pa%24s@staging:4317":                     true,
+		"http://[::1%25SECRET]:4317":                          false,
+		"http://ghp_123456789012345678901234:4317":            true,
+		"https://remote.example:443/v1/traces?key=SECRET":     false,
 	} {
+		want := ""
+		if missing {
+			want = addr
+		}
 		var d dockerInspect
-		d.Config.Env = []string{"OTEL_EXPORTER_OTLP_ENDPOINT=" + addr, "OTEL_EXPORTER_OTLP_HEADERS=token=SECRET"}
+		d.Config.Env = []string{"OTEL_EXPORTER_OTLP_ENDPOINT=" + addr, "OTEL_EXPORTER_OTLP_HEADERS=token=qa-env-marker"}
 		app.Exporter = exporterSettings(&d)
 		w := newCaptureWatch(t.Context(), new(sync.WaitGroup))
 		w.plan = captureFor([]container{app}, make([]socketTable, 1), nil, nil, now)
 		v := NewView(&fleetgrpc.AppSources{})
 		w.apply(v, engineUpdate{})
 		if v.Sources.GetUnservedTarget() != want || (want != "") != (v.Sources.Telemetry == "nothing-listening") ||
-			strings.Contains(strings.ToUpper(v.Sources.String()), "SECRET") || v.Sources.GetWaiting() {
+			strings.Contains(v.Sources.String(), "qa-env-marker") || v.Sources.GetWaiting() {
 			t.Errorf("%q: %v", addr, v.Sources)
 		}
 	}

@@ -81,12 +81,12 @@ describe("WatchApplication", () => {
   });
 
   it("preserves source limitations and distinguishes a missing signal from false", () => {
-    const s = { ...sources, telemetry: "receiving", standIn: "collector:4317", sampled: true, missed: true, telemetryDetail: "token=not-for-display" };
+    const s = { ...sources, telemetry: "receiving", standIn: "collector:4317", sampled: true, missed: true, telemetryDetail: "token=qa-collector" };
     const stream = new ApplicationFrames();
     const first = stream.receive(frame({ nodes: [{ ...web, telemetry: true }, { ...db, telemetry: false }], sources: s }))!;
     expect(first.app.nodes.map((n) => n.telemetry)).toEqual([true, false]);
     expect(first.sources).toMatchObject({ telemetry: "receiving", sampled: true, missed: true, standIn: "collector:4317" });
-    expect(first.sources.telemetryDetail).not.toContain("not-for-display");
+    expect(first.sources.telemetryDetail).toBe(s.telemetryDetail);
     const old = stream.receive(frame({ nodes: [web], sources }))!;
     expect(old.app.nodes[0]!.telemetry).toBeUndefined();
     expect(old.sources.telemetry).toBeUndefined();
@@ -100,7 +100,9 @@ describe("WatchApplication", () => {
       .toMatchObject({ waiting: true, hasTraces: false, standIn: "otel:4317" });
     expect(next({ telemetry: "nothing-listening", waiting: false, hasTraces: true, unservedTarget: "collector:4318" }))
       .toMatchObject({ waiting: false, hasTraces: true, unservedTarget: "collector:4318" });
-    expect(next({ unservedTarget: "password=not-for-display" }).unservedTarget).not.toContain("not-for-display");
+    const url = "http://user:qa-pass@collector:4318/Logs?token=AbC#part";
+    expect(next({ unservedTarget: url }).unservedTarget).toBe(url);
+    expect(next({ standIn: url }).standIn).toBe(url);
     expect(next({}).hasTraces).toBeUndefined();
     expect(next({}).waiting).toBeUndefined();
   });
@@ -120,30 +122,37 @@ describe("WatchApplication", () => {
   it("keeps Start for a stopped local profile after minikube removes its context", () => {
     const cluster = { name: "mini", context: "", state: "off", detail: "Cluster stopped", canStart: true, starting: false, actionToken: "profile" };
     const snap = new ApplicationFrames().receive(frame({
-      snapshot: true, sources: { ...sources, clusters: [cluster, { ...cluster, name: "" }, { ...cluster, name: "token=123secret" }] },
+      snapshot: true, sources: { ...sources, clusters: [cluster, { ...cluster, name: "" }, { ...cluster, name: "token=123secret" }, { ...cluster, name: "mini\x1b[31m" }] },
     }))!;
     expect(snap.sources.clusters![0]).toEqual(cluster);
-    expect(snap.sources.clusters!.map((c) => c.canStart)).toEqual([true, false, false]);
+    expect(snap.sources.clusters!.map((c) => c.canStart)).toEqual([true, false, true, false]);
   });
 
-  it("masks diagnostic and display fields and never offers a rewritten file path for Start", () => {
-    const dirty = "token=123secret";
+  it("preserves display fields and only offers Start with the original path", () => {
+    const name = "token=123secret", path = name + "/compose.yaml";
+    const reason = "Health check failing: password=qa-check";
     const snap = new ApplicationFrames().receive(frame({
-      groups: [{ ...site, name: dirty, where: dirty }], nodes: [{ ...web, image: dirty, reason: dirty }],
-      sources: { ...sources, helper: "failed", detail: dirty, files: [{ path: dirty, services: [dirty], canStart: true }] },
+      groups: [{ ...site, name, where: path }], nodes: [{ ...web, image: name, reason }],
+      sources: { ...sources, helper: "failed", detail: name, files: [
+        { path, services: [name], canStart: true },
+        { path: "\x1b[0m" + path, services: [], canStart: true },
+      ] },
     }))!;
-    expect(JSON.stringify(snap)).not.toContain("123secret");
-    expect(snap.sources.files![0]).toMatchObject({ canStart: false, canOpen: false });
+    expect(snap.app.groups[0]).toMatchObject({ name, where: path });
+    expect(snap.app.nodes[0]).toMatchObject({ image: name, reason });
+    expect(snap.sources.detail).toBe(name);
+    expect(snap.sources.files![0]).toEqual({ path, services: [name], canStart: true, canOpen: true });
+    expect(snap.sources.files![1]).toMatchObject({ path, canStart: false, canOpen: false });
   });
 });
 
-it("decodes links to traces and cleans span data before it can be shown or copied", () => {
+it("decodes links to traces and keeps span data intact for display and copy", () => {
   const id = "a".repeat(32), time = "1800000123456";
   const reply: Wire.QueryApplicationTelemetryReply = {
     traces: [{
       id, time, name: "GET /?password=private", error: true, duration: 5.125, moreSpans: true,
       spans: [{ id: "01", parent: "", name: "sql", node: "web", kind: "client", peer: "db", start: 0.125,
-        duration: 4.75, error: "token=private", attributes: { "db.password": "private", "db.system": "postgresql" } },
+        duration: 4.75, error: "token=private", attributes: { "db.password": "private", "db.system": "postgresql", "db.statement": "select 'password=private'" } },
       { id: "02", parent: "", name: "request", node: "web", kind: "server", caller: "gateway",
         peer: "", start: 0, duration: 5.125, error: "", attributes: {} }],
     }],
@@ -155,14 +164,16 @@ it("decodes links to traces and cleans span data before it can be shown or copie
   expect(trace).toMatchObject({ id, time: Number(time), error: true, duration: 5.125, moreSpans: true });
   expect(trace!.spans[0]).toMatchObject({ parent: undefined, peer: "db", start: 0.125, duration: 4.75, attributes: { "db.system": "postgresql" } });
   expect(trace!.spans[1]?.caller).toBe("gateway");
-  expect(JSON.stringify(trace)).not.toContain("private");
+  expect(trace!.name).toBe(reply.traces[0]!.name);
+  expect(trace!.spans[0]!.error).toBe("token=private");
+  expect(trace!.spans[0]!.attributes).toEqual(reply.traces[0]!.spans[0]!.attributes);
 });
 
-it("converts log timestamps, keeps cuts and masks secrets before display or copy", () => {
+it("converts log timestamps and keeps cuts and text for display or copy", () => {
   const line = { time: "1800000123456", node: "web", text: "password=123secret", level: "warn", cut: 30, previous: true, traceId: "" };
   const lines = logLines({ lines: [line, { ...line, level: "new", text: "ok", cut: 0, previous: false }], dropped: 0 });
   expect(lines[0]).toMatchObject({ node: "web", time: 1800000123456, level: "warn", cut: 30, previous: true });
-  expect(lines[0]!.text).not.toContain("123secret");
+  expect(lines[0]!.text).toBe(line.text);
   expect(lines[1]).toMatchObject({ text: "ok", level: "info", cut: undefined, previous: undefined });
 });
 

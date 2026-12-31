@@ -68,8 +68,8 @@ func TestApplicationTelemetryLifecycle(t *testing.T) {
 	check := func(msg proto.Message) {
 		t.Helper()
 		b, err := proto.Marshal(msg)
-		if err != nil || len(b) > 256<<10 || strings.Contains(string(b), "-secret") {
-			t.Fatal("oversized or private telemetry frame")
+		if err != nil || len(b) > 256<<10 || strings.Contains(string(b), "qa-header-secret") {
+			t.Fatal("invalid telemetry frame or container header configuration on the wire")
 		}
 	}
 	noHelpers := func() bool { return docker("ps", "-a", "-q", "--filter", "label=io.fleet.application.tap") == "" }
@@ -109,14 +109,20 @@ func TestApplicationTelemetryLifecycle(t *testing.T) {
 			if len(tr.Spans) != 1 || tr.Spans[0].Peer != group+"db" || tr.Spans[0].Node != api || len(tr.Id) != 32 {
 				t.Fatalf("trace %v", tr)
 			}
+			attrs := tr.Spans[0].Attributes
+			if attrs["authorization"] != "qa-trace-secret" || attrs["password"] != "qa-span-secret" ||
+				attrs["url.full"] != "http://tester:qa-url-secret@db:8080/Orders?id=123&token=AbC#total" ||
+				attrs["db.statement"] != "SELECT * FROM users WHERE password = 'qa-sql-secret' AND id = 123" {
+				t.Fatalf("span attributes changed: %v", attrs)
+			}
 			lines := query("logs", tr.Id, since).Lines
 			var console, otlp bool
 			for _, line := range lines {
 				if line.TraceId != tr.Id {
 					t.Fatal("unrelated log line")
 				}
-				console = console || line.Level == "info" && strings.Contains(line.Text, "order placed")
-				otlp = otlp || line.Level == "warn" && strings.Contains(line.Text, "read order")
+				console = console || line.Level == "info" && line.Text == "order placed trace_id="+tr.Id+" token=qa-console-secret"
+				otlp = otlp || line.Level == "warn" && line.Text == "read order password=qa-log-secret"
 			}
 			id = tr.Id
 			return len(lines) == 2 && console && otlp
@@ -151,8 +157,12 @@ func TestApplicationTelemetryLifecycle(t *testing.T) {
 			}
 		}
 	}
+	endpoint := "http://tester:qa-endpoint-secret@receiver:4318"
+	if phase == "rootless" || phase == "sidecar" {
+		endpoint = "http://receiver:4318"
+	}
 	standIn := func(v *appview.View) bool {
-		return v.Sources.Telemetry == "receiving" && v.Sources.StandIn == "receiver:4318" &&
+		return v.Sources.Telemetry == "receiving" && v.Sources.StandIn == endpoint &&
 			v.Sources.TelemetryDetail == "" && v.Nodes[api].GetTelemetry()
 	}
 	offSockets := func(cache bool) func(*appview.View) bool {

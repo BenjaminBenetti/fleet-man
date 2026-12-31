@@ -5,6 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import type { AppNode, Kind, LogLine, Selection, Trace } from "../model";
 import { Badge, Boundary, Button, confirm, copyText, cx, IconButton, notify, openMenu, Segmented, Spinner, type MenuItem } from "../shared/kit";
 import { mergeLogs, useHistory } from "../history";
+import { cleanText } from "../shared/clean";
 import type { Highlight } from "../shared/highlight";
 import { Failed, Mark, NodeIcon } from "../shared/marks";
 import { nameOf } from "../shared/products";
@@ -48,9 +49,8 @@ export interface DetailProps extends Omit<DetailData, "actions" | "busy" | "now"
 const IDLE = {}, NO_ACTIONS: DetailActions = {}, ALONE: readonly string[] = [];
 const keyOf = (s: Selection) => (s ? `${s.type}:${s.id}` : "");
 
-// Outside nodes live only as long as their measured edges. The daemon
-// records their public host in the ID, including on older retained spans.
-const outsideHost = /^external\/([a-z0-9_][a-z0-9_.-]{0,251}[a-z0-9_])$/;
+// Outside nodes can expire before the traces that still name them.
+const outsideName = (id: string) => id.startsWith("external/") && cleanText(id.slice("external/".length));
 
 /** What was selected stays to be read if it disappears from the map. */
 function useKept<T>(key: string, value: T | undefined, now: number): { value?: T; gone?: number } {
@@ -180,7 +180,7 @@ export function Detail({
   const hues = useMemo(() => (given.current = huesOf(app, given.current)), [app]);
   const hue = useCallback((id: string) => hues.get(id) ?? "var(--av-hue-0)", [hues]);
   const name = (id: string) => names.get(id) ??
-    (pair?.edge.from === id ? pair.from : pair?.edge.to === id ? pair.to : undefined) ?? outsideHost.exec(id)?.[1] ?? "Removed";
+    (pair?.edge.from === id ? pair.from : pair?.edge.to === id ? pair.to : undefined) ?? (outsideName(id) || "Removed");
 
   const highlighted = useRef(onHighlight);
   highlighted.current = onHighlight;
@@ -240,7 +240,7 @@ export function Detail({
         : n.kind === "external" ? undefined : halted ? <Badge tone="neutral" title={`At ${clock(halted.at)}`}><Mark state={state} size={10} /> Was {s.word.toLowerCase()}</Badge>
         : <Badge tone={s.tone}><Mark state={state} size={10} /> {s.word}</Badge>;
       const reason = n.reason || n.cause;
-      why = n.kind !== "external" && !doing && reason && n.status !== "running" && <Why tone={s.tone} mark={<Mark state={state} />}>{sentence(reason)}</Why>;
+      why = n.kind !== "external" && !doing && reason && n.status !== "running" && <Why tone={s.tone} mark={<Mark state={state} />}>{reason}</Why>;
     }
     const controls = left === undefined && !halted && actionsFor(n, data);
     if (tabs.length > 1 || controls) bar = <>

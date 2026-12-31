@@ -7,7 +7,7 @@ import { demand } from "../shared/demand";
 import type { AppEdge, AppNode } from "../model";
 import { GroupIcon, Mark, NodeIcon } from "../shared/marks";
 import { OUTSIDE, type Item, type Scene } from "./prepare";
-import { count, gist, isFailing, isOff, primaryPort, rate, sentence, share, STATE, stateOf, whatIs } from "../shared/words";
+import { count, gist, isFailing, isOff, primaryPort, rate, share, STATE, stateOf, whatIs } from "../shared/words";
 
 const WORST = ["failing", "unhealthy", "called", "ended"];
 
@@ -54,7 +54,7 @@ export function List({ scene, found, selected, describe, onPick }: { scene: Scen
   };
   const row = (item: Item, key = rowId(item.id), group?: string) => {
     const n = item.node!, s = stateOf(n), outside = n.kind === "external", port = primaryPort(n);
-    const why = [n.reason && s !== "running" && sentence(n.reason), item.trouble === "called" && "Something still calls it"].filter(Boolean).join(". ");
+    const why = [s !== "running" && n.reason, item.trouble === "called" && "Something still calls it"].filter(Boolean).join(". ");
     const mute = heard && !n.telemetry && !n.product && s === "running" && ["service", "worker", "web"].includes(n.kind);
     const t = traffic.get(n.id), calls = t?.rps === undefined ? "" : t.rps ? rate(t.rps) : "no calls";
     const failed = t?.errors !== undefined && isFailing({ source: "traces", errors: t.errors }) ? `${share(t.errors)} fail` : "";

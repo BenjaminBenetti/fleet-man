@@ -200,7 +200,7 @@ type AppGroup struct {
 	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	Kind          string                 `protobuf:"bytes,3,opt,name=kind,proto3" json:"kind,omitempty"`                             // compose, kubernetes, containers, instance
-	Where         string                 `protobuf:"bytes,4,opt,name=where,proto3" json:"where,omitempty"`                           // workspace-relative Compose file or Kubernetes cluster name
+	Where         string                 `protobuf:"bytes,4,opt,name=where,proto3" json:"where,omitempty"`                           // Compose file (relative within the workspace) or Kubernetes cluster name
 	CanForget     bool                   `protobuf:"varint,5,opt,name=can_forget,json=canForget,proto3" json:"can_forget,omitempty"` // remembered project with no remaining containers
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -280,7 +280,7 @@ type AppNode struct {
 	Product       string                 `protobuf:"bytes,5,opt,name=product,proto3" json:"product,omitempty"`
 	Runtime       string                 `protobuf:"bytes,6,opt,name=runtime,proto3" json:"runtime,omitempty"`
 	Status        string                 `protobuf:"bytes,7,opt,name=status,proto3" json:"status,omitempty"` // running, starting, unhealthy, failing, stopped, completed, absent
-	Reason        string                 `protobuf:"bytes,8,opt,name=reason,proto3" json:"reason,omitempty"` // bounded, masked failure details, including health check output
+	Reason        string                 `protobuf:"bytes,8,opt,name=reason,proto3" json:"reason,omitempty"` // bounded failure details, including health check output
 	Cause         string                 `protobuf:"bytes,9,opt,name=cause,proto3" json:"cause,omitempty"`   // short reason for the map, e.g. Health check 503
 	ExitCode      *int32                 `protobuf:"varint,10,opt,name=exit_code,json=exitCode,proto3,oneof" json:"exit_code,omitempty"`
 	Image         string                 `protobuf:"bytes,11,opt,name=image,proto3" json:"image,omitempty"`
@@ -766,11 +766,11 @@ type AppSources struct {
 	Clusters           []*AppCluster          `protobuf:"bytes,8,rep,name=clusters,proto3" json:"clusters,omitempty"`
 	Files              []*AppComposeFile      `protobuf:"bytes,9,rep,name=files,proto3" json:"files,omitempty"`                                                // found in the instance workspace
 	Telemetry          string                 `protobuf:"bytes,10,opt,name=telemetry,proto3" json:"telemetry,omitempty"`                                       // receiving, nothing-listening, encrypted, none-seen, off
-	StandIn            string                 `protobuf:"bytes,11,opt,name=stand_in,json=standIn,proto3" json:"stand_in,omitempty"`                            // host:port where fleet is receiving in place of a collector
+	StandIn            string                 `protobuf:"bytes,11,opt,name=stand_in,json=standIn,proto3" json:"stand_in,omitempty"`                            // destinations where Fleet is receiving in place of a collector
 	Sampled            bool                   `protobuf:"varint,12,opt,name=sampled,proto3" json:"sampled,omitempty"`                                          // known sampling, counts are what arrived
 	Missed             bool                   `protobuf:"varint,13,opt,name=missed,proto3" json:"missed,omitempty"`                                            // some data was missed during collection
 	TelemetryDetail    string                 `protobuf:"bytes,14,opt,name=telemetry_detail,json=telemetryDetail,proto3" json:"telemetry_detail,omitempty"`    // e.g. an unsupported source
-	UnservedTarget     *string                `protobuf:"bytes,15,opt,name=unserved_target,json=unservedTarget,proto3,oneof" json:"unserved_target,omitempty"` // one known destination without a listener, host:port only
+	UnservedTarget     *string                `protobuf:"bytes,15,opt,name=unserved_target,json=unservedTarget,proto3,oneof" json:"unserved_target,omitempty"` // one known exporter destination without a listener
 	Waiting            *bool                  `protobuf:"varint,16,opt,name=waiting,proto3,oneof" json:"waiting,omitempty"`                                    // Fleet is listening and has not received any OTLP data yet
 	HasTraces          *bool                  `protobuf:"varint,17,opt,name=has_traces,json=hasTraces,proto3,oneof" json:"has_traces,omitempty"`               // at least one trace has arrived in this in-memory session
 	unknownFields      protoimpl.UnknownFields

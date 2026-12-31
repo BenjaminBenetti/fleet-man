@@ -58,7 +58,7 @@ describe("causes", () => {
   const cause = (reason: string | undefined, more: Partial<AppNode> = {}) => causeOf({ id: "x", name: "x", kind: "service", status: "failing", reason, ...more }, "failing");
   it.each([
     [node("search/indexer").reason, "Out of memory"], [node("storefront/api").reason, "Health check 503"], ["crash loop: exit code 1, 8 restarts", "Exit code 1"], ["readiness probe failing: timeout after 1 s", "Probe timed out"],
-    ['readiness probe failing: Get "http://10.244.1.17:8080/readyz": context deadline exceeded', "Probe timed out"], ["image pull failed: manifest unknown", "Image not found"], ["no space left", "No space left"], ["something nobody has thought of before happened", "Failing"], [undefined, "Failing"],
+    ['readiness probe failing: Get "http://10.244.1.17:8080/readyz": context deadline exceeded', "Probe timed out"], ["image pull failed: manifest unknown", "Image not found"], ["no space left", "no space left"], ["password=AbC", "password=AbC"], ["something nobody has thought of before happened", "Failing"], [undefined, "Failing"],
   ])("%s is %s", (reason, words) => { expect(cause(reason)).toBe(words); expect(words.split(" ").length).toBeLessThanOrEqual(3); });
   it("takes the daemon's word first", () => expect(cause("x", { cause: "Disk full" })).toBe("Disk full"));
 });
@@ -66,7 +66,7 @@ describe("causes", () => {
 describe("notes and lines", () => {
   it("keeps the warning about incoming calls beside an earlier stop reason", () => {
     const n = { ...node("storefront/email-worker"), cause: "Exit 0", reason: "Exited with code 0" };
-    expect(noteOf(n, "called")).toEqual({ text: "Stopped, still called", full: "Stopped, still called. Exited with code 0" });
+    expect(noteOf(n, "called")).toEqual({ text: "Stopped, still called", full: `Stopped, still called. ${n.reason}` });
   });
   it("distinguishes socket evidence from observed calls in the accessible name", () => {
     const n = node("storefront/web");
@@ -80,7 +80,7 @@ describe("notes and lines", () => {
     expect(whatIs({ ...node("platform/otel-collector"), product: "otel-collector" })).toBe("OpenTelemetry 0.121 collector");
   });
   it("says what is wrong before what it is", () => {
-    expect(noteOf(node("storefront/api"), "unhealthy")).toEqual({ text: "Health check 503", full: "Health check failing: GET /healthz returned 503" });
+    expect(noteOf(node("storefront/api"), "unhealthy")).toEqual({ text: "Health check 503", full: node("storefront/api").reason });
     expect(noteOf(node("storefront/web"))).toEqual({ text: "Node.js · :3000", port: ":3000" });
     expect(noteOf(node("storefront/email-worker")).text).toBe("Stopped");
   });

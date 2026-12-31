@@ -21,7 +21,10 @@ func TestExporterSettings(t *testing.T) {
 		"OTEL_EXPORTER_OTLP_HEADERS=api_key=secret",
 		"OTEL_TRACES_SAMPLER=parentbased_traceidratio", "OTEL_TRACES_SAMPLER_ARG=0.2",
 	}
-	want := exporterConfig{[]endpoint{{host: "otel", port: 5317, alias: true}, {host: "example.test", port: 443, tls: true}}, true}
+	want := exporterConfig{[]endpoint{
+		{host: "otel", port: 5317, alias: true, target: "http://otel:5317"},
+		{host: "example.test", port: 443, tls: true, target: "https://example.test/v1/logs?token=secret"},
+	}, true}
 	if got := exporterSettings(&d); !reflect.DeepEqual(got, want) {
 		t.Fatalf("exporters %+v", got)
 	}
@@ -44,14 +47,14 @@ func TestExporterSettings(t *testing.T) {
 		t.Fatal("disabled exporter")
 	}
 	d.Config.Env = []string{"OTEL_SERVICE_NAME=worker", "OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf"}
-	if got := exporterSettings(&d).endpoints; len(got) != 1 || !got[0].local || got[0].port != 4318 {
+	if got := exporterSettings(&d).endpoints; len(got) != 1 || !got[0].local || got[0].port != 4318 || got[0].target != "localhost:4318" {
 		t.Fatalf("implicit endpoint %+v", got)
 	}
 	d.Config.Env = []string{"OTEL_EXPORTER_OTLP_ENDPOINT=http://[::1]:4317", "OTEL_LOGS_EXPORTER=none"}
 	if got := exporterSettings(&d).endpoints; len(got) != 1 || !got[0].local || got[0].alias {
 		t.Fatalf("loopback %+v", got)
 	}
-	for _, s := range []string{"http://user:password@host:80", "http://bad!name:1234", "unix:///tmp/foo", "foo:99999", "https://", "host:0"} {
+	for _, s := range []string{"http://bad!name:1234", "unix:///tmp/foo", "foo:99999", "https://", "host:0"} {
 		if _, ok := parseEndpoint(s, ""); ok {
 			t.Errorf("accepted %q", s)
 		}

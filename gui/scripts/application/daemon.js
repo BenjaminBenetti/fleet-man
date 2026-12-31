@@ -17,7 +17,7 @@
   const nodes = [
     node("api", { ports: [80, 8080], published: [8080], forwardable: [80], actionToken: "api-version",
       actions: ["stop", "restart", "logs", "shell", "forward"], status: "unhealthy", since: String(Date.now() - 360_000),
-      reason: "health check failing: GET /healthz returned 503 password=redacted_value", cause: "Health check 503" }),
+      reason: "health check failing: GET /healthz returned 503 password=qa-health-marker", cause: "Health check 503" }),
     node("worker", { status: "failing", restarts: 2 }),
     node("db", { kind: "database", product: "postgresql", ports: [5432], forwardable: [5432], actions: ["stop", "restart", "logs", "shell", "forward"] }),
     node("one-off", { status: "completed", actions: ["start", "logs"] }),
@@ -41,7 +41,7 @@
     empty: empty(), denied: empty({ engine: "denied", user: "me", socket: "/var/run/docker.sock" }),
     cluster: empty({ engine: "none", clusters: [cluster] }),
     new: empty({ helper: "starting", detail: "copying the helper" }),
-    gone: empty({ helper: "failed", detail: "No space left password=redacted_value" }),
+    gone: empty({ helper: "failed", detail: "No space left password=qa-helper-marker" }),
     remote: empty({ engine: "none", clusters: [{ context: "staging", name: "Staging", state: "remote", detail: "" }] }),
     files: empty({ files: [{ path: "compose.yaml", services: ["api", "db"], canStart: true }, { path: "read-only.yml", services: ["x"] }] }),
     worker: { ...empty(), nodes: [node("other")], groups },
@@ -58,11 +58,12 @@
   const lines = (id, node, count) => send({ id, ev: { dropped: 0, lines: Array.from({ length: count }, () => {
     nextLine++;
     return { node, time: String(Date.now() + nextLine), level: nextLine % 5 ? "info" : "error", previous: node === "indexer" && nextLine % 2 === 0,
-      text: "line " + nextLine + " password=redacted_value", cut: 0 };
+      text: "line " + nextLine + " password=qa-log-marker", cut: 0 };
   }) } });
   const connected = (state) => push("conn", { state, gen: 1, endpoint: { key: "", kind: "local" } });
   window.fleetHost = new Proxy({
     init: { platform: "linux", nativeFrame: true, home: "/fixture", electron: "fixture", ws: "ws://fixture.invalid" },
+    writeClipboard: async (text) => { fixture.copied = text; },
     onWindowState: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },
   }, { get: (o, k) => k in o ? o[k] : async () => undefined });
   window.WebSocket = class {
@@ -182,8 +183,8 @@
     },
     replaceIndexer() { indexer.actionToken = "replacement"; frame({ nodes: [indexer] }); },
     finishCluster(failed) {
-      frame({ sources: sources({ clusters: failed ? [cluster] : [{ ...cluster, state: "on", canStart: false }] }) });
-      if (failed) send({ id: clusterRequest, e: { code: "FailedPrecondition", message: "Not enough memory password=redacted_value" } });
+      frame({ sources: sources({ clusters: failed ? [cluster] : [{ ...cluster, state: "on", detail: "", canStart: false }] }) });
+      if (failed) send({ id: clusterRequest, e: { code: "FailedPrecondition", message: "Not enough memory password=qa-cluster-marker" } });
       else send({ id: clusterRequest, r: {} });
     },
     subscriptions: () => [...active.values()].sort(),
@@ -198,7 +199,7 @@
       for (const [id, method] of active) if (method === "ApplicationLogs") {
         send({ id, ev: { dropped: 2, lines: [] } });
         active.delete(id);
-        send({ id, e: { code: "FailedPrecondition", message: "Log read stopped password=redacted_value" } });
+        send({ id, e: { code: "FailedPrecondition", message: "Log read stopped password=qa-stream-marker" } });
       }
     },
     drop: () => { active.delete(map); send({ id: map, e: { code: "Unavailable", message: "test" } }); },

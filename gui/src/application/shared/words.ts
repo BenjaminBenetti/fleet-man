@@ -121,7 +121,7 @@ export function causeOf(n: AppNode, trouble?: Trouble): string {
   if (n.cause) return n.cause;
   if (trouble === "ended") return `Exit code ${n.exitCode}`;
   for (const [is, words] of CAUSES) { const m = is.exec(r); if (m) return words.replace("$1", m[1] ?? ""); }
-  return r && r.length <= 24 && r.split(/\s+/).length <= 3 ? sentence(r) : STATE[s].word;
+  return r && r.length <= 24 && r.split(/\s+/).length <= 3 ? r : STATE[s].word;
 }
 const CAUSES: [RegExp, string][] = [
   [/^starting again, (try \d+)/i, "Restarting, $1"], [/^starting again/i, "Starting again"],
@@ -137,7 +137,7 @@ export const primaryPort = (n: AppNode) => n.published?.[0] ?? n.ports?.[0];
 
 /** The line under a name on the map. `port` stays when there is no room for all of it. */
 export function noteOf(n: AppNode, trouble?: Trouble): { text: string; port?: string; /** The whole sentence, for a closer look. */ full?: string } {
-  const s = stateOf(n), full = n.reason && sentence(n.reason);
+  const s = stateOf(n), full = n.reason;
   if (n.kind === "external") return { text: n.product ? `${nameOf(n.product)}, outside` : "Outside this instance", full };
   if (trouble === "called") {
     const text = causeOf(n, trouble);

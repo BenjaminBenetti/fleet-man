@@ -90,14 +90,10 @@ func readLogStream(ctx context.Context, r io.Reader, source logSource, emit func
 }
 
 type logBuffer struct {
-	buf        []byte
-	cut        uint64
-	inKey      bool
-	secrets    logSecrets
-	tail       []byte
-	lastMarker string
-	levels     logLevels
-	previous   bool
+	buf      []byte
+	cut      uint64
+	levels   logLevels
+	previous bool
 }
 
 func (b *logBuffer) append(p []byte) {
@@ -112,17 +108,6 @@ func (b *logBuffer) append(p []byte) {
 			b.cut++
 		}
 	}
-	// A discarded suffix can still begin or end a multi-line private key.
-	// Overlap reads by the longest possible PEM marker.
-	const overlap = 80
-	if b.tail == nil {
-		b.tail = append(b.tail, b.buf[len(b.buf)-overlap:]...)
-	}
-	b.tail = append(b.tail, p[n:]...)
-	for _, m := range pemRE.FindAllSubmatch(b.tail, -1) {
-		b.lastMarker = string(m[1])
-	}
-	b.tail = append(b.tail[:0], b.tail[len(b.tail)-overlap:]...)
 }
 
 func (b *logBuffer) flush(source logSource, emit func(*fleetgrpc.AppLogLine)) bool {
@@ -141,38 +126,36 @@ func (b *logBuffer) flush(source logSource, emit func(*fleetgrpc.AppLogLine)) bo
 		}
 		at = time.Now()
 	}
-	inside := b.inKey
-	text, b.inKey = maskPrivateKeys(plainText(text), inside)
-	if b.lastMarker != "" {
-		b.inKey = strings.EqualFold(b.lastMarker, "BEGIN")
-	}
+	text = plainText(text)
 	previous := source.previous || at.Before(source.started)
 	if b.previous != previous {
 		b.levels = logLevels{}
 	}
-	text = b.secrets.maskValues(strings.TrimRight(text, " \t"))
-	// Keep private fields and their continuations out of the classifier.
-	// An SQL literal can hide the entire line, so classify before that.
 	level := b.levels.level(text)
-	text = maskDetails(text)
-	if n := utf8.RuneCountInString(text); n > maxLogChars {
-		b.cut += uint64(n - maxLogChars)
-		i := 0
-		for range maxLogChars {
-			_, width := utf8.DecodeRuneInString(text[i:])
-			i += width
-		}
-		text = text[:i]
-	}
-	if !inside || text != "" {
-		emit(&fleetgrpc.AppLogLine{
-			Time: at.UnixMilli(), Level: level, Text: text, Cut: uint32(min(b.cut, 1<<32-1)),
-			TraceId:  logTraceID(text),
-			Previous: previous,
-		})
-	}
-	*b = logBuffer{buf: b.buf[:0], inKey: b.inKey, secrets: b.secrets, levels: b.levels, previous: previous}
+	text, cut := limitLog(text)
+	emit(&fleetgrpc.AppLogLine{
+		Time: at.UnixMilli(), Level: level, Text: text, Cut: uint32(min(b.cut+uint64(cut), 1<<32-1)),
+		TraceId: logTraceID(text), Previous: previous,
+	})
+	b.buf = b.buf[:0]
+	b.cut = 0
+	b.previous = previous
 	return true
+}
+
+// Count characters, not bytes, in both container logs and OTLP bodies.
+func limitLog(text string) (string, int) {
+	if len(text) <= maxLogChars {
+		return text, 0
+	}
+	n := 0
+	for i := range text {
+		if n == maxLogChars {
+			return text[:i], utf8.RuneCountInString(text[i:])
+		}
+		n++
+	}
+	return text, 0
 }
 
 var traceField = regexp.MustCompile(`(?i)\b(?:trace[._-]?id|traceparent)["']?\s*[:=]\s*["']?(?:[a-f0-9]{2}-)?([a-f0-9]{32})\b`)

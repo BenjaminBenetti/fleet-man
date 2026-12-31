@@ -1,8 +1,8 @@
 package appview
 
 import (
+	"encoding/base64"
 	"encoding/json"
-	"regexp"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -11,84 +11,6 @@ import (
 	logs "go.opentelemetry.io/proto/otlp/logs/v1"
 	trace "go.opentelemetry.io/proto/otlp/trace/v1"
 )
-
-// SQL, raw headers, query parameters and commands can hold credentials
-// without any helpful key name. Never rely on free-text masking for them.
-func privateAttribute(key string) bool {
-	if hasSecretHint(key) && secretName(key) {
-		return true
-	}
-	key = strings.ToLower(key)
-	switch key {
-	case "authorization", "auth", "db.statement", "db.query.text", "db.query.parameter", "db.query.parameters",
-		"db.connection_string", "db.redis.args", "db.mongodb.command",
-		"url.query", "url.fragment", "url.user", "url.userinfo", "url.password", "http.query",
-		"http.request.body", "http.response.body", "http.request.header", "http.response.header",
-		"http.request.headers", "http.response.headers", "messaging.message.body", "exception.stacktrace":
-		return true
-	}
-	if processValues(key) {
-		return true
-	}
-	for _, prefix := range []string{"db.query.parameter.", "db.query.parameters.", "http.request.header.", "http.response.header.",
-		"http.request.headers.", "http.response.headers.",
-		"rpc.grpc.request.metadata.", "rpc.grpc.response.metadata.", "otel.exporter."} {
-		if strings.HasPrefix(key, prefix) {
-			return true
-		}
-	}
-	return false
-}
-
-// Some exporters flatten an argument array or environment into indexed
-// or dotted fields. Treat them like the original array or object.
-func processValues(key string) bool {
-	if key == "process.command" {
-		return true
-	}
-	key = strings.TrimPrefix(key, "process.")
-	if i := strings.IndexAny(key, ".["); i >= 0 {
-		key = key[:i]
-	}
-	switch key {
-	case "env", "environment", "argv", "command_args", "command_line":
-		return true
-	}
-	return false
-}
-
-var (
-	sqlLiteral = regexp.MustCompile("(?is)\\b(select|insert|update|delete|alter|create|exec|execute|call|replace\\s+into|merge\\s+into|grant|copy|pragma)\\b.*(?:['`\"]|\\$[a-z_0-9]*\\$)")
-	urlParams  = regexp.MustCompile(`(/[^\s?#"'<>]*)[?#][^\s"'<>]*`)
-	urlUser    = regexp.MustCompile(`(\\?/\\?/)[^\s/"'<>@]*@`)
-	mysqlUser  = regexp.MustCompile(`(?i)[^\s:/@"'<>]*:[^\s"'<>]*@(tcp|unix)\(`)
-)
-
-// Apply the same policy to span names, errors, OTLP and interactive
-// logs. Even unnamed fields can contain SQL literals, signed URLs or
-// credentials in the username position. Keep the host for peer lookup.
-func maskDetails(text string) string {
-	if strings.ContainsAny(text, "'`\"$") && sqlLiteral.MatchString(text) {
-		return hidden
-	}
-	if strings.Contains(text, "/") {
-		if strings.ContainsAny(text, "?#") {
-			text = urlParams.ReplaceAllString(text, "$1")
-		}
-	}
-	if strings.Contains(text, "@") {
-		text = urlUser.ReplaceAllString(text, "$1")
-		text = mysqlUser.ReplaceAllString(text, hidden+"@$1(")
-	}
-	return text
-}
-
-func telemetryText(s string) string {
-	if len(s) > 8192 {
-		s = s[:8192]
-	}
-	return shortText(maskDetails(maskText(s)))
-}
 
 var httpStatusKeys = []string{"http.response.status_code", "http.status_code"}
 var samplingKeys = []string{"sampling.probability", "sampling.rate", "otel.sampling.probability"}
@@ -121,11 +43,11 @@ func attributes(attrs []*common.KeyValue) map[string]string {
 			if a == nil || a.Key == "" || len(a.Key) > 256 || IsMeasurementKey(a.Key) != needed {
 				continue
 			}
-			key := telemetryText(a.Key)
+			key := display(a.Key)
 			if _, ok := out[key]; ok {
 				continue
 			}
-			value := attributeValue(a, "", 0)
+			value := valueText(a.Value, 0)
 			budget -= len(key) + len(value)
 			if budget < 0 {
 				return out
@@ -139,46 +61,16 @@ func attributes(attrs []*common.KeyValue) map[string]string {
 	return out
 }
 
-func attributeValue(a *common.KeyValue, parent string, depth int) string {
-	if len(a.Key) > 256 {
-		return hidden
-	}
-	key := strings.TrimSpace(plainText(fieldName(a.Key)))
-	if privateAttribute(key) {
-		return hidden
-	}
-	if parent != "" {
-		// An exporter can put http.request.headers in a nested object.
-		// Apply the same policy to the leaf and its qualified name.
-		key = parent + "." + key
-		if privateAttribute(key) {
-			return hidden
-		}
-	}
-	s := valueText(a.Value, key, depth)
-	switch strings.ToLower(key) {
-	case "http.url", "url.full", "http.target", "http.route", "url.original":
-		if i := strings.IndexAny(s, "?#"); i >= 0 {
-			s = s[:i]
-		}
-	}
-	return s
-}
-
-// Mask nested keys before formatting structured log bodies. Byte strings
-// are opaque, and never displayed as a recoverable base64 secret.
-func valueText(v *common.AnyValue, key string, depth int) string {
+func valueText(v *common.AnyValue, depth int) string {
 	if depth > 5 {
 		return "…"
 	}
 	switch x := v.GetValue().(type) {
 	case *common.AnyValue_StringValue:
-		// Opaque payloads and oversized attribute values should neither
-		// pin the original allocation nor dominate masking work.
 		if len(x.StringValue) > 4096 {
 			return "…"
 		}
-		return telemetryText(x.StringValue)
+		return display(x.StringValue)
 	case *common.AnyValue_BoolValue:
 		return strconv.FormatBool(x.BoolValue)
 	case *common.AnyValue_IntValue:
@@ -186,76 +78,71 @@ func valueText(v *common.AnyValue, key string, depth int) string {
 	case *common.AnyValue_DoubleValue:
 		return strconv.FormatFloat(x.DoubleValue, 'g', -1, 64)
 	case *common.AnyValue_BytesValue:
-		return hidden
-	case *common.AnyValue_KvlistValue:
-		// An arbitrary wrapper such as "properties" must not change
-		// which OTLP fields are private inside it.
-		switch root, _, _ := strings.Cut(strings.ToLower(key), "."); root {
-		case "db", "http", "url", "process", "rpc", "messaging", "exception", "otel":
-		default:
-			key = ""
+		// Use the same representation as OTLP/JSON for binary data.
+		if len(x.BytesValue) > 4096 {
+			return "…"
 		}
+		return display(base64.StdEncoding.EncodeToString(x.BytesValue))
+	case *common.AnyValue_KvlistValue:
 		m := make(map[string]string)
 		for _, kv := range x.KvlistValue.GetValues() {
 			if len(m) >= 32 {
 				break
 			}
 			if kv != nil {
-				m[telemetryText(kv.Key)] = attributeValue(kv, key, depth+1)
+				m[display(kv.Key)] = valueText(kv.Value, depth+1)
 			}
 		}
-		b, _ := json.Marshal(m)
-		return display(string(b))
+		return structuredText(m)
 	case *common.AnyValue_ArrayValue:
 		var values []string
 		for _, value := range x.ArrayValue.GetValues() {
 			if len(values) >= 32 {
 				break
 			}
-			values = append(values, valueText(value, key, depth+1))
+			values = append(values, valueText(value, depth+1))
 		}
-		b, _ := json.Marshal(values)
-		return display(string(b))
+		return structuredText(values)
 	}
 	return ""
+}
+
+// The panel renders this JSON as text. Keep URL separators and SQL
+// comparisons readable in structured values too.
+func structuredText(value any) string {
+	var b strings.Builder
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(value)
+	return display(strings.TrimSuffix(b.String(), "\n"))
 }
 
 func logBody(r *logs.LogRecord) (string, uint32) {
 	v, ok := r.Body.GetValue().(*common.AnyValue_StringValue)
 	if !ok {
 		if r.Body == nil {
-			return telemetryText(r.EventName), 0
+			return display(r.EventName), 0
 		}
-		return valueText(r.Body, "", 0), 0
+		return valueText(r.Body, 0), 0
 	}
 	text := v.StringValue
 	var cut int
-	if n := maxLogChars * utf8.UTFMax; len(text) > n {
-		// A partial rune on each side of the byte limit would be
-		// counted repeatedly as invalid UTF-8.
-		for n > 0 && !utf8.RuneStart(text[n]) {
-			n--
+	if end := maxLogChars * utf8.UTFMax; len(text) > end {
+		// Don't count a rune crossing the byte limit in both halves.
+		for end > 0 && !utf8.RuneStart(text[end]) {
+			end--
 		}
-		cut = utf8.RuneCountInString(text[n:])
-		text = text[:n]
+		cut = utf8.RuneCountInString(text[end:])
+		text = text[:end]
 	}
-	text = maskDetails(maskText(text))
-	if n := utf8.RuneCountInString(text); n > maxLogChars {
-		cut += n - maxLogChars
-		i := 0
-		for range maxLogChars {
-			_, width := utf8.DecodeRuneInString(text[i:])
-			i += width
-		}
-		text = text[:i]
-	}
-	return strings.Clone(text), uint32(cut)
+	text, omitted := limitLog(plainText(text))
+	return strings.Clone(text), uint32(cut + omitted)
 }
 
 func spanError(s *trace.Span, a map[string]string) string {
 	failed := s.Status.GetCode() == trace.Status_STATUS_CODE_ERROR
 	if failed && s.Status.Message != "" {
-		if msg := telemetryText(s.Status.Message); strings.TrimSpace(msg) != "" {
+		if msg := display(s.Status.Message); strings.TrimSpace(msg) != "" {
 			return msg
 		}
 	}
@@ -276,7 +163,7 @@ func spanError(s *trace.Span, a map[string]string) string {
 	for _, e := range s.Events {
 		for _, kv := range e.GetAttributes() {
 			if kv.GetKey() == "exception.message" {
-				if message := attributeValue(kv, "", 0); strings.TrimSpace(message) != "" {
+				if message := valueText(kv.Value, 0); strings.TrimSpace(message) != "" {
 					return message
 				}
 			}

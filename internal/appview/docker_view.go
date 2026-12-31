@@ -82,23 +82,27 @@ func (s dockerState) failedCheck() (cause, reason string) {
 		if check.ExitCode == 0 {
 			continue
 		}
-		// Docker retains up to 4 KiB per check. Mask before selecting a
-		// line, so a multi-line credential cannot become the explanation.
 		out := check.Output[:min(len(check.Output), 8192)]
-		for raw := range strings.SplitSeq(maskText(strings.ReplaceAll(out, "\r", "\n")), "\n") {
+		out = strings.ReplaceAll(out, "\r\n", "\n")
+		out = strings.Trim(plainText(strings.ReplaceAll(out, "\r", "\n")), "\n")
+		// Ignore curl progress and shell tracing only when picking the
+		// short map label. The detail view shows the probe's own output.
+		for raw := range strings.SplitSeq(out, "\n") {
 			line := strings.TrimSpace(raw)
 			if line == "" || strings.HasPrefix(line, "+ ") || strings.HasPrefix(line, "% Total") ||
 				strings.HasPrefix(line, "Dload ") || strings.Contains(line, "--:--:--") {
 				continue
 			}
-			if r := []rune(line); len(r) > 240 {
-				line = string(r[:239]) + "…"
-			}
-			reason += ": " + line
 			if match := healthHTTPStatus.FindStringSubmatch(line); match != nil {
 				cause = "Health check " + match[1]
 			}
 			break
+		}
+		if out != "" {
+			if r := []rune(out); len(r) > 240 {
+				out = string(r[:239]) + "…"
+			}
+			reason += ": " + out
 		}
 		break
 	}
@@ -215,6 +219,9 @@ func (i *dockerInspect) apply(n *fleetgrpc.AppNode, exit dockerExit, prev contai
 			n.Reason = withRestarts(n.Reason, i.RestartCount)
 		}
 	}
+	if n.Status == "failing" || n.Status == "stopped" {
+		n.Reason = withMessage(n.Reason, s.Error)
+	}
 	if !since.IsZero() {
 		ms := since.UnixMilli()
 		n.Since = &ms
@@ -322,12 +329,12 @@ func (d *dockerAPI) describe(ctx context.Context, i *dockerInspect, scope docker
 	id := d.identify(ctx, i, prev)
 	restarts := i.RestartCount
 	n := &fleetgrpc.AppNode{
-		Name: maskText(strings.TrimPrefix(i.Name, "/")), Image: maskText(i.Config.Image),
+		Name: plainText(strings.TrimPrefix(i.Name, "/")), Image: plainText(i.Config.Image),
 		Kind: id.Kind, Product: id.Product, Runtime: id.Runtime, Restarts: &restarts,
 	}
 	// Podman's compatibility API can send "die" without "kill" or
 	// "stop". Keep the panel's intent for exactly this run, including
-	// across a relist. Never let it mask a crash after a restart.
+	// across a relist. A crash after a restart belongs to a new run.
 	stop := prev.stopRequested
 	if stop == nil || i.ID != prev.ID || !i.State.StartedAt.Equal(prev.Started) {
 		stop = new(atomic.Bool)

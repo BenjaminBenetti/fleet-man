@@ -62,12 +62,12 @@ func TestConsoleLine(t *testing.T) {
 	id := strings.Repeat("a", 32)
 	line := &fleetgrpc.AppLogLine{Node: "api", Level: "warn", Time: 10, Text: "traceId=" + id + " token=SECRET", TraceId: "SECRET"}
 	got := ConsoleLine(line)
-	if got.TraceId != id || strings.Contains(got.Text, "SECRET") {
+	if got.TraceId != id || got.Text != line.Text {
 		t.Fatal(got)
 	}
 	line.Text = "SELECT name FROM users WHERE id='SECRET'"
-	if ConsoleLine(line).Text != hidden {
-		t.Fatal("unmasked query")
+	if ConsoleLine(line).Text != line.Text {
+		t.Fatal("changed SQL statement")
 	}
 	line.Level = "SECRET"
 	if ConsoleLine(line) != nil {
@@ -126,7 +126,7 @@ func TestConsoleCrashBeforeDiscovery(t *testing.T) {
 			if reads != want || len(c.lines) != 1 {
 				t.Fatalf("run %d: read %d times, got %d new lines", want, reads, len(c.lines))
 			}
-			if line := <-c.lines; line == nil || line.Node != a.nodeID() || line.Level != "error" || line.Text != "FATAL missing template token="+hidden {
+			if line := <-c.lines; line == nil || line.Node != a.nodeID() || line.Level != "error" || line.Text != "FATAL missing template token=qa-secret" {
 				t.Fatal(line)
 			}
 		}

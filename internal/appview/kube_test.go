@@ -250,7 +250,7 @@ func TestKubeListWatchLogsAndStats(t *testing.T) {
 	target := v.Targets[nodeID]
 	var lines []*fleetgrpc.AppLogLine
 	err := target.Logs(ctx, 8, true, func(line *fleetgrpc.AppLogLine) { lines = append(lines, line) })
-	if err != nil || len(lines) != 1 || strings.Contains(lines[0].Text, "private-value") {
+	if err != nil || len(lines) != 1 || lines[0].Text != "token=private-value" {
 		t.Fatalf("logs %v, %v", lines, err)
 	}
 	var o kubeObject
@@ -393,7 +393,7 @@ func TestKubePreviousLogs(t *testing.T) {
 				t.Fatal(err)
 			}
 			if !tc.absent {
-				if len(lines) == 0 || !lines[0].Previous || lines[0].Text != "old token="+hidden {
+				if len(lines) == 0 || !lines[0].Previous || lines[0].Text != "old token=private" {
 					t.Fatalf("previous: %v", lines)
 				}
 				lines = lines[1:]

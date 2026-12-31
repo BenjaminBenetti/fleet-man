@@ -6,7 +6,6 @@ import { useDetail } from "./context";
 import { Button, copyText, cx, IconButton, notify, openMenu, Segmented, Spinner, Toggle, type MenuItem } from "../shared/kit";
 import { filterLogs, logsFor, rowsOf, searchParts, type Level } from "./lib/logs";
 import type { Scope } from "./lib/scope";
-import { HIDDEN } from "../shared/secrets";
 import { Find } from "../shared/Find";
 import { Mark } from "../shared/marks";
 import { clock, count, isOff, lasting, stateOf } from "../shared/words";
@@ -212,8 +211,9 @@ const Line = memo(function Line({ l, who, markPrevious, query, open, onOpen, onT
   );
 });
 
-/** A text with what the search found and what is hidden marked. */
+/** Highlight matches, keeping the original text for copying. */
 export function Text({ text, query = "", cut }: { text: string; query?: string; cut?: boolean }) {
+  if (!query) return text;
   const parts = searchParts(text, query), before = parts[0];
   // A stack can exceed the eight visible rows even with very few characters.
   // Keep a little context on the same line as the first match in a narrow log.
@@ -221,11 +221,7 @@ export function Text({ text, query = "", cut }: { text: string; query?: string; 
     const at = Math.max(before.text.lastIndexOf("\n") + 1, before.text.length - 60);
     before.text = `… ${before.text.slice(at)}`;
   }
-  return parts.map((p, i) => {
-    if (p.hit) return <mark key={i} className="av-d-hit">{p.text}</mark>;
-    if (!p.text.includes(HIDDEN)) return p.text;
-    return p.text.split(HIDDEN).flatMap((part, k) => (k ? [<span key={`${i}.${k}`} className="av-d-hidden" data-tip="Hidden: it looks like a secret">{HIDDEN}</span>, part] : [part]));
-  });
+  return parts.map((p, i) => p.hit ? <mark key={i} className="av-d-hit">{p.text}</mark> : p.text);
 }
 
 /** Whose lines are shown, with a way to put more containers together. */

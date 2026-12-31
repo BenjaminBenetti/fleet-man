@@ -57,9 +57,10 @@ func TestApplicationTelemetrySourcesAndCaller(t *testing.T) {
 		p.hello(t)
 		e := appSnapshot("own")
 		src := e.Frame.Sources
-		src.Telemetry, src.UnservedTarget = "nothing-listening", proto.String("localhost:4317")
+		const target = "http://test:password@localhost:4317/v1/Traces?key=ABC#fragment"
+		src.Telemetry, src.UnservedTarget = "nothing-listening", proto.String(target)
 		p.send(t, e)
-		if (<-frames).Sources.GetUnservedTarget() != "localhost:4317" || a.query(t).Sources.GetUnservedTarget() != "localhost:4317" {
+		if (<-frames).Sources.GetUnservedTarget() != target || a.query(t).Sources.GetUnservedTarget() != target {
 			t.Fatal("unserved target missing from map or query")
 		}
 		src.Telemetry, src.UnservedTarget, src.StandIn, src.Waiting = "none-seen", nil, "otel:4317", proto.Bool(true)
@@ -71,13 +72,21 @@ func TestApplicationTelemetrySourcesAndCaller(t *testing.T) {
 			t.Fatal("missing first listen")
 		}
 		p.send(t, appview.Event{Export: &tap.Record{Node: "n", Body: []byte(`{"resourceSpans":[{"scopeSpans":[{"spans":[{
-			"traceId":"0123456789abcdef0123456789abcdef","spanId":"aabbccdd11223344","kind":2,
+			"traceId":"0123456789abcdef0123456789abcdef","spanId":"aabbccdd11223344","kind":2,"name":"GET /?password=ABC",
 			"startTimeUnixNano":"1000000000","endTimeUnixNano":"1001000000",
-			"attributes":[{"key":"network.peer.address","value":{"stringValue":"10.0.0.2"}}]
+			"attributes":[{"key":"network.peer.address","value":{"stringValue":"10.0.0.2"}},
+			  {"key":"db.statement","value":{"stringValue":"SELECT 'ABC'"}},
+			  {"key":"url.full","value":{"stringValue":"https://User:Pass@db/?key=ABC#frag"}},
+			  {"key":"db.password","value":{"stringValue":"ABC"}}]
 		}]}]}]}`)}})
 		r, err := a.QueryApplicationTelemetry(t.Context(), &fleetgrpc.QueryApplicationTelemetryRequest{Fleet: "alpha", Instance: "i1", Nodes: []string{"gateway"}})
 		if err != nil || r.Sources.GetWaiting() || !r.Sources.GetHasTraces() || len(r.Traces) != 1 || r.Traces[0].Spans[0].GetCaller() != "gateway" {
 			t.Fatal("missing verified root caller or stale state", r, err)
+		}
+		sp := r.Traces[0].Spans[0]
+		if sp.Name != "GET /?password=ABC" || r.Traces[0].Name != sp.Name || sp.Attributes["db.statement"] != "SELECT 'ABC'" ||
+			sp.Attributes["url.full"] != "https://User:Pass@db/?key=ABC#frag" || sp.Attributes["db.password"] != "ABC" {
+			t.Fatal("query changed span text", sp)
 		}
 		synctest.Wait()
 		select {
@@ -139,7 +148,7 @@ func TestApplicationTelemetryLifetime(t *testing.T) {
 		p.send(t, appview.Event{Export: &tap.Record{Node: "other", Body: event.Export.Body}})
 		p.send(t, appview.Event{Export: &tap.Record{Missed: true}})
 		r := a.query(t)
-		if len(r.Lines) != 1 || r.Lines[0].Text != "hello token=••••••" || r.Lines[0].TraceId != "deadbeefdeadbeefdeadbeefdeadbeef" || r.Sources.Telemetry != "receiving" || !r.Sources.Missed {
+		if len(r.Lines) != 1 || r.Lines[0].Text != "hello token=SECRET" || r.Lines[0].TraceId != "deadbeefdeadbeefdeadbeefdeadbeef" || r.Sources.Telemetry != "receiving" || !r.Sources.Missed {
 			t.Fatalf("bad query: %v", r)
 		}
 		dir := state.ApplicationDir("alpha", "i1")
@@ -238,12 +247,12 @@ func TestApplicationConsoleHistory(t *testing.T) {
 		}}}
 		p.send(t, event)
 		r := a.query(t)
-		if len(r.Lines) != 1 || r.Sources.Telemetry != "none-seen" || r.Lines[0].TraceId != "deadbeefdeadbeefdeadbeefdeadbeef" || bytes.Contains([]byte(r.Lines[0].Text), []byte("SECRET")) {
-			t.Fatal("console identity, masking or source status", r)
+		if len(r.Lines) != 1 || r.Sources.Telemetry != "none-seen" || r.Lines[0].TraceId != "deadbeefdeadbeefdeadbeefdeadbeef" || r.Lines[0].Text != event.Logs.Lines[0].Text {
+			t.Fatal("console identity, text or source status", r)
 		}
 		a.collect(t, false)
 		p.send(t, event)
-		if r := a.query(t); len(r.Lines) != 1 || r.Sources.Telemetry != "off" || r.Lines[0].Text != "trace_id=deadbeefdeadbeefdeadbeefdeadbeef token=••••••" {
+		if r := a.query(t); len(r.Lines) != 1 || r.Sources.Telemetry != "off" || r.Lines[0].Text != event.Logs.Lines[0].Text {
 			t.Fatal("console history while off", r)
 		}
 		a.collect(t, true)

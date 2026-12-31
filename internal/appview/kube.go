@@ -114,7 +114,7 @@ func kubeEndpoints(input kubeInput) []kubeEndpoint {
 	nodes := make(map[string]bool)
 	owners := make(map[string]clusterNode)
 	for _, n := range input.Nodes {
-		if n.Name == "" || len(n.Name) > 256 || maskText(n.Name) != n.Name {
+		if n.Name == "" || len(n.Name) > 256 || plainText(n.Name) != n.Name {
 			continue
 		}
 		nodes[n.Name] = nodes[n.Name] || n.Running
@@ -130,7 +130,7 @@ func kubeEndpoints(input kubeInput) []kubeEndpoint {
 	_, lookupErr := exec.LookPath("kubectl")
 	for _, name := range slices.Sorted(maps.Keys(r.contexts)) {
 		c := r.contexts[name]
-		if name == "" || len(name) > 256 || maskText(name) != name || strings.ContainsAny(name, "\r\n\x00") {
+		if name == "" || len(name) > 256 || plainText(name) != name || strings.ContainsAny(name, "\r\n\x00") {
 			continue
 		}
 		server := r.servers[c.Cluster]
@@ -278,7 +278,7 @@ func watchKube(ctx context.Context, saved []ClusterMemory, changes <-chan kubeIn
 			if w := workers[e]; w != nil {
 				v = w.view
 			}
-			cluster := &fleetgrpc.AppCluster{Name: maskText(e.name), Context: e.context, State: "off", Detail: v.detail}
+			cluster := &fleetgrpc.AppCluster{Name: e.name, Context: e.context, State: "off", Detail: v.detail}
 			switch {
 			case e.remote && e.server == "":
 				cluster.State = "remote"

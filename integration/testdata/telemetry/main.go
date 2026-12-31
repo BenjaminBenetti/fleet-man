@@ -27,13 +27,18 @@ func main() {
 				continue
 			}
 			now := time.Now().UnixNano()
-			fmt.Printf("order placed%s trace_id=%032x token=qa-console-secret {\"request\":{\"headers\":{\"X-Feature\":\"qa-header-secret\"}}} argv=\"worker\" qa-console-secret\n", sender, now)
+			fmt.Printf("order placed%s trace_id=%032x token=qa-console-secret\n", sender, now)
 			endpoint := os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT")
 			send(endpoint+"/v1/traces", fmt.Sprintf(`{"resourceSpans":[{"scopeSpans":[{"spans":[{
 "traceId":"%032x","spanId":"%016x","name":"read order%s","kind":3,"startTimeUnixNano":"%d","endTimeUnixNano":"%d",
-"attributes":[{"key":"server.address","value":{"stringValue":"db"}},{"key":"authorization","value":{"stringValue":"qa-trace-secret"}},
+"attributes":[
+{"key":"server.address","value":{"stringValue":"db"}},
+{"key":"authorization","value":{"stringValue":"qa-trace-secret"}},
+{"key":"password","value":{"stringValue":"qa-span-secret"}},
 {"key":"process.env.REGION","value":{"stringValue":"qa-trace-secret"}},
-{"key":"http.request","value":{"kvlistValue":{"values":[{"key":"headers","value":{"stringValue":"qa-header-secret"}}]}}}]
+{"key":"http.request","value":{"kvlistValue":{"values":[{"key":"headers","value":{"stringValue":"qa-app-header-secret"}}]}}},
+{"key":"url.full","value":{"stringValue":"http://tester:qa-url-secret@db:8080/Orders?id=123&token=AbC#total"}},
+{"key":"db.statement","value":{"stringValue":"SELECT * FROM users WHERE password = 'qa-sql-secret' AND id = 123"}}]
 }]}]}]}`, now, now, sender, now-12_000_000, now))
 			send(endpoint+"/v1/logs", fmt.Sprintf(`{"resourceLogs":[{"scopeLogs":[{"logRecords":[{
 "traceId":"%032x","spanId":"%016x","timeUnixNano":"%d","severityNumber":13,"body":{"stringValue":"read order%s password=qa-log-secret"}
@@ -106,7 +111,9 @@ func send(uri, body string) {
 }
 
 func serve(addr string) {
-	srv := http.Server{Addr: addr, ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	// The bridge can connect before docker exec delivers its first bytes.
+	// Give it the same deadline as checkApplicationPort on a busy runner.
+	srv := http.Server{Addr: addr, ReadHeaderTimeout: 15 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
 			_, _ = io.Copy(io.Discard, r.Body)
 			fmt.Println("received", r.URL.Path)

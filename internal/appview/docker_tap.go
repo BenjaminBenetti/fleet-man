@@ -29,6 +29,7 @@ var tapPrefix = "fleet-app-"
 
 type tapSpec struct {
 	mode, alias, network string
+	destinations         []string // displayed by the observer, never used to configure the tap
 	sockets              bool
 	resolver             netip.Addr
 	scope                tap.Scope

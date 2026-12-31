@@ -130,7 +130,7 @@ func (h *History) dockerPart(cfg Config, e engineUpdate, canStart bool, now time
 					}
 				}
 				if len(p.Files) != 0 {
-					if !filepath.IsAbs(p.Dir) || maskText(p.Dir) != p.Dir || root != "" && !dockerUnder(p.Dir, root) {
+					if !filepath.IsAbs(p.Dir) || plainText(p.Dir) != p.Dir || root != "" && !dockerUnder(p.Dir, root) {
 						p.Dir = filepath.Dir(p.Files[0])
 					}
 					break
@@ -210,12 +210,12 @@ func (p *project) location(workspace string) string {
 	if len(p.Files) == 0 {
 		return ""
 	}
-	// The first file is the base, the rest are overrides. Don't expose
-	// host paths for projects outside the checkout.
+	// The first file is the base, the rest are overrides. A basename
+	// alone can't distinguish projects outside the workspace.
 	if rel, err := filepath.Rel(workspace, p.Files[0]); err == nil && filepath.IsLocal(rel) && workspace != "/" {
 		return filepath.ToSlash(rel)
 	}
-	return filepath.Base(p.Files[0])
+	return filepath.ToSlash(p.Files[0])
 }
 
 func (p *project) addTo(out *part, containers []container, e engineUpdate, root, workspace string, canStart bool, now time.Time) {
