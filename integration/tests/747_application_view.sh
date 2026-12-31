@@ -76,7 +76,8 @@ while in_instance pgrep -f '^(/.*/)?fleet appview$' >/dev/null 2>&1; do
   [ "$(date +%s)" -lt "${deadline}" ] || fail "application helper outlived its last viewer"
   sleep 1
 done
-if grep -qE 'qa-(argv|env|health|log)-marker' "${HOME}/.fleet/fleet.log" 2>/dev/null; then
+[ -s "${HOME}/.fleet/fleet.log" ] || fail "missing or empty fleet.log"
+if grep -qE 'qa-(argv|env|health|log)-marker|GET /healthz returned 503' "${HOME}/.fleet/fleet.log"; then
   fail "application data in fleet.log"
 fi
 pass "application map, logs, actions and memory"

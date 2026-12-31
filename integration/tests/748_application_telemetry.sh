@@ -83,7 +83,8 @@ restart_daemon
 phase resumed
 restart_daemon
 phase off
-if grep -qE 'qa-[a-z]+-secret|read order|order placed' "${HOME}/.fleet/fleet.log" 2>/dev/null; then
+[ -s "${HOME}/.fleet/fleet.log" ] || fail "missing or empty fleet.log"
+if grep -qE 'qa-[a-z]+-secret|read order|order placed' "${HOME}/.fleet/fleet.log"; then
   fail "telemetry in fleet.log"
 fi
 pass "application telemetry, background collection and handover"
