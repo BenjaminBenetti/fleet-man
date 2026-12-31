@@ -8,6 +8,7 @@ import type { Situation } from "./situation";
 
 export interface SituationActions {
   startInstance?(): void;
+  startCluster?(context: string): void;
   /** Runs `docker compose up -d` for the file. */
   startFile?(path: string): void;
   openFile?(path: string): void;
@@ -57,8 +58,22 @@ export function SituationView({ of: s, actions: a = {}, busy }: { of: Situation;
     }
     case "denied":
       return <Notice icon={<Lock size={20} />} title="No permission to use Docker" actions={again()} extra={<Command text="id" />}>Docker denied {s.user} access to {s.socket}. Check the groups of the instance user and the permissions on the socket.</Notice>;
-    case "cluster-off":
-      return <Notice icon={<CloudOff size={20} />} title={`The cluster ${s.cluster} is off`} actions={again()} extra={s.detail && <pre className="av-output selectable">{s.detail}</pre>}>kubectl is set up for it, but it does not answer. Start it, or choose another context.</Notice>;
+    case "cluster-starting":
+      return <Notice busy icon={null} title={`Starting ${s.cluster}`}>{s.progress}</Notice>;
+    case "cluster-off": {
+      const { startContext } = s;
+      const start = startContext && a.startCluster && (
+        <Button variant="primary" icon={<Play size={14} />} disabled={busy} onClick={() => a.startCluster!(startContext)}>
+          Start {s.cluster}
+        </Button>
+      );
+      return (
+        <Notice icon={<CloudOff size={20} />} title={`The cluster ${s.cluster} is off`} actions={<>{start}{again()}</>}
+          extra={s.detail && <pre className="av-output selectable">{s.detail}</pre>}>
+          kubectl is set up for it, but it does not answer. {start ? "Starting it can take a minute and a few GB of memory." : "Start it, or choose another context."}
+        </Notice>
+      );
+    }
     case "helper-starting":
       return <Notice busy icon={undefined} title="Getting ready">{s.step ? `${s.step} ` : ""}Fleet uses a small helper to see what runs in the instance. This takes a few seconds the first time.</Notice>;
     case "helper-failed":

@@ -31,8 +31,6 @@ export interface DetailData {
   actions: DetailActions;
   /** What is being done to a node right now. */
   busy: Readonly<Record<string, string>>;
-  /** Nodes whose kind the user chose. */
-  corrected: ReadonlySet<string>;
 }
 
 export type Tab = "overview" | "logs";

@@ -43,4 +43,26 @@ describe("Application before there is a map", () => {
     const sources = live({ clusters, engine: "shared", otherContainers: 3, finishedContainers: 1 }).sources;
     expect(notices(APP, sources).map((n) => n.id)).toEqual(["cluster-test", "shared", "finished"]);
   });
+
+  it("offers the declared local cluster in the empty view and beside a running project", () => {
+    const clusters = [
+      { name: "other", context: "other", state: "off" as const },
+      { name: "minikube", context: "profile", state: "off" as const, canStart: true },
+      { name: "remote", context: "prod", state: "remote" as const },
+    ];
+    const empty = live({ clusters, engine: "none" });
+    expect(situationOf(i(), empty)).toMatchObject({ state: "cluster-off", cluster: "minikube", startContext: "profile" });
+    const list = notices(APP, empty.sources);
+    expect(list.map((n) => n.action)).toEqual([undefined, { id: "start-cluster", label: "Start minikube", context: "profile" }]);
+    expect(notices(APP, { ...empty.sources, helper: "failed" }).some((n) => n.action?.id === "start-cluster")).toBe(false);
+  });
+
+  it("shows startup progress from this window and from another viewer", () => {
+    const cluster = { name: "edge", context: "kind-edge", state: "off" as const };
+    const pending = live({ clusters: [{ ...cluster, detail: "connection refused" }] }, { busy: { "cluster-kind-edge": "Starting cluster" } });
+    expect(situationOf(i(), pending)).toMatchObject({ state: "cluster-starting", progress: expect.stringMatching(/Waiting/) });
+    const started = live({ clusters: [{ ...cluster, starting: true, detail: "Starting nodes" }] });
+    expect(situationOf(i(), started)).toEqual({ state: "cluster-starting", progress: "Starting nodes", cluster: "edge" });
+    expect(notices(APP, started.sources)[0]).toMatchObject({ waiting: true, stays: true, text: "Starting nodes" });
+  });
 });

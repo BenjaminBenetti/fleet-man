@@ -14,7 +14,7 @@ import { Logs, LOG_SETTINGS } from "./Logs";
 import { NodeView } from "./NodeView";
 import { Nothing, useKeptFocus } from "./parts";
 
-export interface DetailProps extends Omit<DetailData, "actions" | "busy" | "corrected" | "now"> {
+export interface DetailProps extends Omit<DetailData, "actions" | "busy" | "now"> {
   /** No selection opens the logs of all containers. */
   selection: Selection;
   onSelect: (s: Selection) => void;
@@ -25,14 +25,13 @@ export interface DetailProps extends Omit<DetailData, "actions" | "busy" | "corr
   onLogs?: (ids: readonly string[]) => void;
   actions?: DetailActions;
   busy?: Readonly<Record<string, string>>;
-  corrected?: ReadonlySet<string>;
   now?: number;
   mode?: Mode;
   expanded?: boolean;
   onExpand?: (on: boolean) => void;
 }
 
-const NONE = new Set<string>(), IDLE = {}, NO_ACTIONS: DetailActions = {}, ALONE: readonly string[] = [];
+const IDLE = {}, NO_ACTIONS: DetailActions = {}, ALONE: readonly string[] = [];
 const keyOf = (s: Selection) => (s ? `${s.type}:${s.id}` : "");
 
 /** What was selected stays to be read if it disappears from the map. */
@@ -45,7 +44,7 @@ function useKept<T>(key: string, value: T | undefined, now: number): { value?: T
 }
 
 export function Detail({
-  selection, onSelect, onClose, among = ALONE, actions = NO_ACTIONS, busy = IDLE, corrected = NONE,
+  selection, onSelect, onClose, among = ALONE, actions = NO_ACTIONS, busy = IDLE,
   now = Date.now(), mode = "beside", expanded, onExpand, app, logs, halted, onLogs, loadingLogs, pollingLogs, logError, retryLogs, droppedLogs,
 }: DetailProps) {
   const [tab, setTab] = useState<Tab>("overview");
@@ -120,7 +119,7 @@ export function Detail({
 
   const data: Data = {
     app, logs: lines, loadingLogs, pollingLogs, logError, retryLogs, droppedLogs, now, halted,
-    actions: halted ? NO_ACTIONS : actions, busy, corrected, nodes, hue, name, go, places,
+    actions: halted ? NO_ACTIONS : actions, busy, nodes, hue, name, go, places,
   };
 
   const cover = mode === "cover";
@@ -242,11 +241,11 @@ const CHOICES: [Kind, string[]][] = [
 ];
 
 /** What the user can say a node is. */
-function kinds(n: AppNode, { actions, corrected }: Data): MenuItem[] {
+function kinds(n: AppNode, { actions }: Data): MenuItem[] {
   const set = (kind: Kind, product?: string) => () => {
     actions.setKind!(n.id, kind, product);
   };
-  const mine = corrected.has(n.id);
+  const mine = !!n.corrected;
   return [
     { heading: "What is this?" },
     mine ? { label: "Use what fleet detects", icon: <RotateCw size={13} />, run: () => actions.setKind!(n.id) } : { label: `${whatIs(n)}, detected`, checked: true, disabled: true },

@@ -157,6 +157,53 @@ describe("a visible Application panel", () => {
     await Promise.all(jobs);
     expect(d.by("ApplicationAction").map((c) => c.p.request.target)).toEqual(["api", "other/compose.yaml", "shop"]);
   });
+
+  it("never stops a new workload under the same name after a confirmation", async () => {
+    const api = { ...node("api"), actionToken: "first" };
+    d.frame({ ...picture, nodes: [api] });
+    d.frame({ nodes: [{ ...api, actionToken: "replacement" }] });
+    await expect(w.act("stop", api.id, { actionToken: "first" })).rejects.toThrow(/workload changed/);
+    expect(d.by("ApplicationAction")).toHaveLength(0);
+    const current = w.act("restart", api.id, { actionToken: "replacement" });
+    const [command] = d.by("ApplicationAction");
+    expect(command!.p.request).toMatchObject({ target: api.id, actionToken: "replacement" });
+    d.reply(command!, { r: {} });
+    await current;
+  });
+
+  it("sets and clears a shared correction without changing the map ahead of the daemon", async () => {
+    const api = { ...node("api"), actionToken: "first", actions: ["set-kind"] };
+    d.frame({ ...picture, nodes: [api] });
+    const set = w.act("set-kind", "api", { kind: "cache", product: "redis", actionToken: "first" });
+    const [command] = d.by("ApplicationAction");
+    expect(command!.p.request).toEqual({ ...ref, action: "set-kind", target: "api", kind: "cache", product: "redis", actionToken: "first" });
+    d.reply(command!, { r: {} });
+    await set;
+    expect(w.get().app.nodes[0]!.kind).toBe("service");
+    d.frame({ nodes: [{ ...api, corrected: true, product: "redis", kind: "cache" }] });
+    expect(w.get().app.nodes[0]).toMatchObject({ corrected: true, product: "redis", kind: "cache" });
+    const reset = w.act("set-kind", "api", { actionToken: "first" });
+    const clear = d.by("ApplicationAction")[1]!;
+    expect(clear.p.request).toEqual({ ...ref, action: "set-kind", target: "api", actionToken: "first" });
+    d.reply(clear, { r: {} });
+    await reset;
+  });
+
+  it("starts a stopped local cluster by name, only once and with its selected version", async () => {
+    const local = { context: "kind-dev", name: "dev", state: "off", actionToken: "local", detail: "", canStart: true, starting: false };
+    d.frame({ ...picture, sources: { ...sources, clusters: [local, { ...local, context: "remote", name: "prod", state: "remote" }] } });
+    await w.act("start-cluster", "prod", { actionToken: "local" });
+    await expect(w.act("start-cluster", "dev", { actionToken: "old" })).rejects.toThrow(/cluster changed/);
+    const start = w.act("start-cluster", "dev", { actionToken: "local" });
+    await w.act("start-cluster", "dev", { actionToken: "local" });
+    expect(d.by("ApplicationAction")).toHaveLength(1);
+    const [command] = d.by("ApplicationAction");
+    expect(command!.p).toMatchObject({ timeoutMs: 300_000, request: { ...ref, action: "start-cluster", target: "dev", actionToken: "local" } });
+    expect(w.get().busy).toEqual({ "cluster-kind-dev": "Starting cluster" });
+    d.fail(command!, "FailedPrecondition");
+    await expect(start).rejects.toThrow();
+    expect(w.get().busy).toEqual({});
+  });
 });
 
 describe("log subscriptions", () => {

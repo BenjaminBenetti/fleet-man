@@ -1,5 +1,5 @@
 // Why something one expects on the map is not there, and what to do about it.
-import type { App, Sources } from "../model";
+import type { App, Cluster, Sources } from "../model";
 
 export type NoticeAction = "retry-helper" | "collect" | "stop-collecting";
 export interface Notice {
@@ -9,21 +9,45 @@ export interface Notice {
   tone: "info" | "warning" | "neutral";
   title: string;
   text: string;
-  action?: { id: NoticeAction; label: string; tip?: string };
+  action?: { id: NoticeAction; label: string; tip?: string } | { id: "start-cluster"; label: string; context: string };
   /** It goes on by itself. */
   waiting?: boolean;
   /** It cannot be hidden: without it the map would be taken for what is so now. */
   stays?: boolean;
 }
 
+/** Local feedback while the request is in flight, then the same progress
+ * for all viewers. Don't repeat the old connection error as progress. */
+export function clusterProgress(c: Cluster, busy?: Readonly<Record<string, string>>): string | undefined {
+  if (c.starting && c.detail) return c.detail;
+  if (c.starting || (busy && Object.hasOwn(busy, `cluster-${c.context}`))) return "Waiting for the cluster to answer. This can take a minute.";
+}
+
+interface NoticeOptions {
+  busy?: Readonly<Record<string, string>>;
+  /** Fleet collects, and nothing has come yet. */
+  waiting?: boolean;
+  /** Where the apps send it. */
+  to?: string;
+}
+
 /** The most important first. */
-export function notices(app: App, s: Sources, { waiting, to }: { /** Fleet collects, and nothing has come yet. */ waiting?: boolean; /** Where the apps send it: "otel-collector:4317". */ to?: string } = {}): Notice[] {
+export function notices(app: App, s: Sources, { busy, waiting, to }: NoticeOptions = {}): Notice[] {
   const out: Notice[] = [];
   if (s.helper === "failed") out.push({ id: "helper", about: "helper", tone: "warning", title: "Fleet's helper has stopped", text: s.detail || "This is how it was then, nothing new comes in.", action: { id: "retry-helper", label: "Try again" }, stays: true });
   if (s.helper === "starting") out.push({ id: "helper-starting", about: "helper", tone: "info", title: "Fleet's helper is starting", text: "This is brought up to date once it is ready.", waiting: true, stays: true });
   if (s.engine === "denied") out.push({ id: "denied", about: "engine", tone: "warning", title: "No permission to use Docker", text: "Fleet cannot open the Docker socket. Its containers are missing here." });
   for (const c of s.clusters ?? []) {
-    if (c.state === "off") out.push({ id: `cluster-${c.context}`, about: "cluster", tone: "neutral", title: `The cluster ${c.name} is off`, text: c.detail || "What runs in it is missing here." });
+    if (c.state !== "off") continue;
+    const progress = clusterProgress(c, busy);
+    out.push(progress ? {
+      id: `cluster-${c.context}`, about: "cluster", tone: "info", title: `Starting ${c.name}`,
+      text: progress, waiting: true, stays: true,
+    } : {
+      id: `cluster-${c.context}`, about: "cluster", tone: "neutral", title: `The cluster ${c.name} is off`,
+      text: c.detail || "What runs in it is missing here.",
+      action: c.canStart && s.helper === "ready" ? { id: "start-cluster", label: `Start ${c.name}`, context: c.context } : undefined,
+    });
   }
   if (s.engine === "shared" && s.otherContainers) out.push({
     id: "shared", about: "engine", tone: "neutral", title: "Shared Docker engine",

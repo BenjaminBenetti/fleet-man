@@ -37,7 +37,6 @@ interface Props {
   situation?: Situation;
   memory?: MapMemory;
   onMemory(memory: MapMemory): void;
-  corrected?: ReadonlySet<string>;
 }
 
 type View = "map" | "list";
@@ -53,7 +52,7 @@ interface Kept {
 }
 const FRESH: Kept = { views: { narrow: "list", wide: "map" }, query: "", hidden: [] };
 
-export function Panel({ instances, at, onInstance, live, actions, visible, situation, memory, onMemory, corrected }: Props) {
+export function Panel({ instances, at, onInstance, live, actions, visible, situation, memory, onMemory }: Props) {
   const find = useRef<HTMLInputElement>(null);
   const root = useRef<HTMLDivElement>(null), colors = useColors(root), map = useRef<MapHandle>(null);
   const [width, setWidth] = useState<"narrow" | "wide">("wide");
@@ -134,7 +133,7 @@ export function Panel({ instances, at, onInstance, live, actions, visible, situa
   const walk = (by: 1 | -1) => { if (found?.length) goTo(found[(foundAt < 0 && by < 0 ? found.length - 1 : foundAt + by + found.length) % found.length]!.id); };
 
   // ---- what is missing --------------------------------------------------------------------
-  const told = useMemo(() => notices(app, live.sources), [app, live.sources]);
+  const told = useMemo(() => notices(app, live.sources, { busy: live.busy }), [app, live.sources, live.busy]);
   // One that was hidden is shown again when its cause comes back.
   useEffect(() => {
     const still = mine.hidden.filter((id) => told.some((n) => n.id === id));
@@ -146,7 +145,8 @@ export function Panel({ instances, at, onInstance, live, actions, visible, situa
   else if (since.current?.at !== at) since.current = { at, time: now };
   const halted = live.lost ? { at: live.lost, why: "no connection" }
     : since.current && { at: since.current.time, why: live.trying ? "refreshing" : "Fleet's helper is not running" };
-  const showNotices = told.filter((n) => (!situation || (situation.state === "nothing-running" && n.about !== "helper"))
+  const showNotices = told.filter((n) => (!situation || (situation.state === "nothing-running" && n.about !== "helper")
+    || (situation.state === "denied" && n.about === "cluster"))
     && (n.stays || !mine.hidden.includes(n.id))).slice(0, 2);
 
   const body = (
@@ -159,7 +159,7 @@ export function Panel({ instances, at, onInstance, live, actions, visible, situa
           logs={live.logs} onLogs={actions.onLogs} loadingLogs={live.loadingLogs} pollingLogs={live.pollingLogs} logError={live.logError}
           retryLogs={actions.retryLogs} droppedLogs={live.droppedLogs} now={now} selection={selection} among={mine.among}
           onSelect={(s) => change({ selection: s, among: s?.type === "edge" && mine.among?.includes(s.id) ? mine.among : undefined, whole: !s })}
-          onClose={onClose} actions={actions} busy={live.busy} corrected={corrected} halted={halted} />
+          onClose={onClose} actions={actions} busy={live.busy} halted={halted} />
       )}
     </Beside>
   );
@@ -213,12 +213,19 @@ export function Panel({ instances, at, onInstance, live, actions, visible, situa
           <Banner tone="warning" icon={<Unplug size={15} aria-hidden />} action={<Button size="sm" busy={live.trying} icon={<RefreshCw size={13} />} onClick={actions.again}>Try now</Button>}>
             <b>The connection to Fleet is lost.</b> This is how it was at {clock(live.lost)}. Fleet keeps trying.
           </Banner>
-        ) : showNotices.map((n) => (
-          <Banner key={n.id} tone={n.tone} icon={iconOf(n)} onDismiss={n.stays ? undefined : () => change({ hidden: [...mine.hidden, n.id] })}
-            action={n.action?.id === "retry-helper" && <Button size="sm" busy={live.trying} onClick={actions.again}>{n.action.label}</Button>}>
-            <b>{n.title}.</b> {n.text}
-          </Banner>
-        ))}
+        ) : showNotices.map((n) => {
+          const { action } = n;
+          const button = action?.id === "retry-helper" ? <Button size="sm" busy={live.trying} onClick={actions.again}>{action.label}</Button>
+            : action?.id === "start-cluster" && actions.startCluster && (
+              <Button size="sm" disabled={!!halted} onClick={() => actions.startCluster!(action.context)}>{action.label}</Button>
+            );
+          return (
+            <Banner key={n.id} tone={n.tone} icon={iconOf(n)} action={button}
+              onDismiss={n.stays ? undefined : () => change({ hidden: [...mine.hidden, n.id] })}>
+              <b>{n.title}.</b> {n.text}
+            </Banner>
+          );
+        })}
         {situation ? <SituationView of={situation} actions={actions} busy={live.trying || !!Object.keys(live.busy).length} /> : body}
       </div>
     </div>

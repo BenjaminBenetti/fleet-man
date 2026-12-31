@@ -3,7 +3,7 @@
 import { BridgeError, errorText, rpc, rpcStream, type Stream } from "../api/client";
 import type { Ref } from "../lib/instance";
 import { ApplicationFrames, EMPTY, logLines, STARTING, type Snapshot } from "./messages";
-import type { AppNode, LogLine } from "./model";
+import type { AppNode, Kind, LogLine } from "./model";
 import { cleanText } from "./shared/clean";
 import { isOff } from "./shared/words";
 
@@ -20,8 +20,12 @@ export interface Live extends Snapshot {
   droppedLogs: number;
 }
 
-const WORK = { start: "Starting", restart: "Restarting", stop: "Stopping", "start-file": "Starting", forget: "Forgetting" };
+const WORK = {
+  start: "Starting", restart: "Restarting", stop: "Stopping", "start-file": "Starting", forget: "Forgetting",
+  "start-cluster": "Starting cluster", "set-kind": "Saving type",
+};
 type Action = keyof typeof WORK;
+interface ActionOptions { actionToken?: string; kind?: Kind; product?: string }
 const MAX_LINES = 4000, MAX_CHARS = 2_000_000;
 // One observer accepts 128 log streams. Allow two full-size viewers per
 // instance. Larger selections read finite tails in small batches.
@@ -149,19 +153,33 @@ export class ApplicationWatch {
     return this.online && !!this.stream && !v.trying && !v.lost && !v.unsupported && v.sources.helper === "ready";
   }
 
-  /** Check the latest snapshot again after any confirmation dialog. */
-  async act(action: Action, target: string): Promise<void> {
+  /** Use the version from the click that opened the dialog or menu. A new
+   * workload can take the same name while the user is deciding. */
+  async act(action: Action, target: string, options: ActionOptions = {}): Promise<void> {
     const { busy, sources, app } = this.value;
-    if (!this.ready || Object.hasOwn(busy, target)) return;
-    const available = action === "start-file" ? sources.files?.some((f) => f.path === target && f.canStart)
-      : action === "forget" ? app.groups.some((g) => g.id === target && g.canForget)
-      : app.nodes.some((n) => n.id === target && n.actions?.includes(action));
-    if (!available) return;
-    this.update({ busy: { ...busy, [target]: WORK[action] } });
+    if (!this.ready) return;
+    let key = target;
+    if (action === "start-file") {
+      if (!sources.files?.some((f) => f.path === target && f.canStart)) return;
+    } else if (action === "forget") {
+      if (!app.groups.some((g) => g.id === target && g.canForget)) return;
+    } else if (action === "start-cluster") {
+      const cluster = sources.clusters?.find((c) => c.name === target && c.state === "off" && c.canStart && !c.starting);
+      if (!cluster) return;
+      if (cluster.actionToken !== options.actionToken) throw new Error("The cluster changed. Check it and try again.");
+      key = `cluster-${cluster.context}`;
+    } else {
+      const node = app.nodes.find((n) => n.id === target);
+      if (!node?.actions?.includes(action)) return;
+      if (node.actionToken !== options.actionToken) throw new Error("The workload changed. Check its details and try again.");
+    }
+    if (Object.hasOwn(busy, key)) return;
+    this.update({ busy: { ...busy, [key]: WORK[action] } });
     try {
-      await rpc("ApplicationAction", { ...this.ref, action, target }, { timeoutMs: action === "start-file" ? 180_000 : 60_000 });
+      const timeoutMs = action === "start-cluster" ? 300_000 : action === "start-file" ? 180_000 : 60_000;
+      await rpc("ApplicationAction", { ...this.ref, action, target, ...options }, { timeoutMs });
     } finally {
-      const { [target]: _done, ...remaining } = this.value.busy;
+      const { [key]: _done, ...remaining } = this.value.busy;
       this.update({ busy: remaining });
     }
   }

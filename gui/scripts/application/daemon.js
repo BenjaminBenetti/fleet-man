@@ -28,14 +28,17 @@
   const sources = (s = {}) => ({ engine: "own", helper: "ready", user: "", detail: "", socket: "", files: [], clusters: [], ...s });
   const empty = (s = {}) => ({ snapshot: true, sources: sources(s) });
   const indexer = node("indexer", {
-    group: "search", kind: "worker", status: "failing", shell: undefined, actions: ["restart", "stop", "logs"],
+    group: "search", kind: "worker", status: "failing", shell: undefined, actions: ["restart", "stop", "logs", "set-kind"],
+    actionToken: "original",
     cause: "Out of memory", reason: "crash loop: out of memory at 512 MiB, restarted 12 times",
     exitCode: 137, restarts: 12, replicas: { ready: 0, want: 1 },
   });
+  const cluster = { context: "local-profile", name: "mini", state: "off", detail: "", canStart: true, actionToken: "local" };
+  let clusterRequest;
   const variants = {
     kube: { ...empty(), nodes: [indexer], groups: [{ id: "search", kind: "kubernetes", name: "search", where: "minikube" }] },
     empty: empty(), denied: empty({ engine: "denied", user: "me", socket: "/var/run/docker.sock" }),
-    cluster: empty({ engine: "none", clusters: [{ context: "mini", name: "mini", state: "off", detail: "" }] }),
+    cluster: empty({ engine: "none", clusters: [cluster] }),
     new: empty({ helper: "starting", detail: "copying the helper" }),
     gone: empty({ helper: "failed", detail: "No space left password=redacted_value" }),
     remote: empty({ engine: "none", clusters: [{ context: "staging", name: "Staging", state: "remote", detail: "" }] }),
@@ -53,7 +56,7 @@
   } });
   const lines = (id, node, count) => send({ id, ev: { dropped: 0, lines: Array.from({ length: count }, () => {
     nextLine++;
-    return { node, time: String(Date.now() + nextLine), level: nextLine % 5 ? "info" : "error",
+    return { node, time: String(Date.now() + nextLine), level: nextLine % 5 ? "info" : "error", previous: node === "indexer" && nextLine % 2 === 0,
       text: "line " + nextLine + " password=redacted_value", cut: 0 };
   }) } });
   const connected = (state) => push("conn", { state, gen: 1, endpoint: { key: "", kind: "local" } });
@@ -90,7 +93,10 @@
             active.delete(id);
             return send({ id, e: { code: "Unimplemented", message: "unknown method" } });
           }
-          if (instance === "remote" && contexts.includes("staging")) return frame({ ...empty(), nodes: [node("pod")], groups });
+          if (instance === "remote" && contexts.includes("staging")) return frame({
+            ...empty(), nodes: [node("pod", { actions: ["logs"], shell: undefined })],
+            groups: [{ id: "shop", kind: "kubernetes", name: "tools", where: "Staging" }],
+          });
           frame(variants[instance] ?? { ...empty(), groups, nodes, edges });
         });
       }
@@ -99,9 +105,17 @@
         return queueMicrotask(() => lines(id, p.request.node, 100));
       }
       if (p?.method === "ApplicationAction") {
-        const { action, target } = p.request;
+        const { action, target, kind, product } = p.request;
         if (action === "start-file") frame({ ...empty(), groups, nodes, edges });
         else if (action === "forget") frame(empty());
+        else if (action === "start-cluster") {
+          clusterRequest = id;
+          return frame({ sources: sources({ clusters: [{ ...cluster, starting: true, detail: "Waiting for nodes" }] }) });
+        }
+        else if (action === "set-kind") {
+          Object.assign(indexer, { kind: kind ?? "worker", product, corrected: !!kind });
+          frame({ nodes: [indexer] });
+        }
         else {
           const n = target === indexer.id ? indexer : nodes.find((item) => item.id === target);
           n.status = action === "stop" ? "stopped" : "running";
@@ -113,7 +127,13 @@
     }
   };
   window.fixture = {
-    calls, prefs, frame, sources, connected,
+    calls, prefs, frame, sources, connected, cluster,
+    replaceIndexer() { indexer.actionToken = "replacement"; frame({ nodes: [indexer] }); },
+    finishCluster(failed) {
+      frame({ sources: sources({ clusters: failed ? [cluster] : [{ ...cluster, state: "on", canStart: false }] }) });
+      if (failed) send({ id: clusterRequest, e: { code: "FailedPrecondition", message: "Not enough memory password=redacted_value" } });
+      else send({ id: clusterRequest, r: {} });
+    },
     subscriptions: () => [...active.values()].sort(),
     visible: (visible) => listeners.forEach((fn) => fn({ visible })),
     interruptLogs: () => {

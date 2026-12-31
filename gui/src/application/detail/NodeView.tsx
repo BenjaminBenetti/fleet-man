@@ -53,8 +53,8 @@ export function NodeView({ n, gone }: { n: AppNode; gone: boolean }) {
       )}
       <Section className="av-d-col av-d-details" title="Details">
         <KeyValue rows={[
-          !group && !d.corrected.has(n.id) && ["Type", whatIs(n)],
-          d.corrected.has(n.id) && ["What it is", <span key="w">{whatIs(n)}<span className="muted">, set manually</span></span>],
+          !group && !n.corrected && ["Type", whatIs(n)],
+          n.corrected && ["What it is", <span key="w">{whatIs(n)}<span className="muted">, set manually</span></span>],
           process && ["Where", "In this instance"],
           !!group && !process && [kubernetes ? "Namespace" : group.kind === "compose" ? "Project" : "Group", <span key="g">{group.name}{group.where && <span className="muted"> ({group.where})</span>}</span>],
           !!n.image && ["Image", <span key="i" className="mono">{n.image.split(/(?<=[/:@])/).map((part, i) => <span key={i}><wbr />{part}</span>)}</span>],
