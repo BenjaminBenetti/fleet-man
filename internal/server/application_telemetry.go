@@ -1,0 +1,270 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
+	"github.com/BenjaminBenetti/fleet-man/internal/appview"
+	"github.com/BenjaminBenetti/fleet-man/internal/appview/tap"
+	"github.com/BenjaminBenetti/fleet-man/internal/atomicfile"
+	"github.com/BenjaminBenetti/fleet-man/internal/fleet"
+	"github.com/BenjaminBenetti/fleet-man/internal/server/telemetry"
+	"github.com/BenjaminBenetti/fleet-man/internal/state"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+)
+
+// Only this preference survives fleetd. Enabled is for this run, off is
+// for this instance (including a stop/start or a changed container id).
+// Absence means the application panel has not been opened yet.
+type collectionPreference struct {
+	Created   time.Time
+	Container string
+	Off       bool
+}
+
+func (key applicationKey) preferencePath() string {
+	return filepath.Join(state.ApplicationDir(key.fleet, key.instance), "collection.json")
+}
+
+func preference(key applicationKey, inst *fleet.Instance) (*collectionPreference, error) {
+	b, err := os.ReadFile(key.preferencePath())
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	var p collectionPreference
+	if err != nil || json.Unmarshal(b, &p) != nil || p.Container == "" {
+		return nil, status.Error(codes.Internal, "Could not read the telemetry setting.")
+	}
+	if !p.Created.Equal(inst.CreatedAt) {
+		return nil, nil
+	}
+	return &p, nil
+}
+
+func savePreference(key applicationKey, inst *fleet.Instance, enabled bool) error {
+	path := key.preferencePath()
+	b, err := json.Marshal(collectionPreference{Created: inst.CreatedAt, Container: inst.ContainerID, Off: !enabled})
+	if err != nil || os.MkdirAll(filepath.Dir(path), 0700) != nil || atomicfile.Write(path, b, 0600) != nil {
+		return status.Error(codes.Internal, "Could not save the telemetry setting.")
+	}
+	return nil
+}
+
+func firstOpen(key applicationKey, inst *fleet.Instance) (bool, error) {
+	p, err := preference(key, inst)
+	if err != nil {
+		return false, err
+	}
+	if p != nil && (p.Off || p.Container == inst.ContainerID) {
+		return !p.Off, nil
+	}
+	return true, savePreference(key, inst, true)
+}
+
+// Resume before accepting clients. Never create a preference on startup,
+// and never attach to another instance that happens to reuse the name.
+func (h *applicationHub) resume(ctx context.Context) {
+	st, err := state.Load()
+	if err != nil {
+		return
+	}
+	h.preferenceMu.Lock()
+	defer h.preferenceMu.Unlock()
+	for name, f := range st.Fleets {
+		for _, inst := range f.Instances {
+			key := applicationKey{name, inst.Name}
+			p, _ := preference(key, inst)
+			if p == nil || p.Off {
+				continue
+			}
+			if p.Container != inst.ContainerID || inst.Status != fleet.StatusRunning {
+				_ = os.Remove(key.preferencePath())
+				continue
+			}
+			h.mu.Lock()
+			if !h.closed && ctx.Err() == nil {
+				h.ensureLocked(ctx, key, inst, true)
+			}
+			h.mu.Unlock()
+		}
+	}
+}
+
+// Called off the state-poller loop. Do not erase a subsequent open or a
+// user choice made while this instance was stopping.
+func (w *applicationWatch) retireCollection() {
+	h := w.hub
+	h.preferenceMu.Lock()
+	defer h.preferenceMu.Unlock()
+	h.mu.Lock()
+	active := h.watches[w.key] != nil
+	h.mu.Unlock()
+	if active {
+		return
+	}
+	if p, _ := preference(w.key, w.inst); p != nil && !p.Off && p.Container == w.inst.ContainerID {
+		_ = os.Remove(w.key.preferencePath())
+	}
+}
+
+func (s *service) SetApplicationTelemetry(_ context.Context, r *fleetgrpc.SetApplicationTelemetryRequest) (*fleetgrpc.SetApplicationTelemetryReply, error) {
+	key := applicationKey{r.GetFleet(), r.GetInstance()}
+	h := s.applications
+	h.preferenceMu.Lock()
+	defer h.preferenceMu.Unlock()
+	inst, err := resolveServerInstance(key.fleet, key.instance)
+	if err != nil {
+		return nil, err
+	}
+	p, err := preference(key, inst)
+	if err != nil {
+		return nil, err
+	}
+	if p == nil || !p.Off && p.Container != inst.ContainerID {
+		return nil, status.Error(codes.FailedPrecondition, "Open the application panel first.")
+	}
+	if inst.Status != fleet.StatusRunning || inst.ContainerID == "" {
+		return nil, status.Error(codes.FailedPrecondition, "Start the instance first.")
+	}
+	if err := savePreference(key, inst, r.Enabled); err != nil {
+		return nil, err
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.closed || s.bgCtx.Err() != nil {
+		return nil, status.Error(codes.Unavailable, "The daemon is stopping.")
+	}
+	w := h.watches[key]
+	if r.Enabled {
+		w = h.ensureLocked(s.bgCtx, key, inst, true)
+		w.cancelIdleLocked()
+	}
+	if w != nil && w.matches(inst) && (w.store != nil) != r.Enabled {
+		w.store = nil
+		w.summary = telemetry.Summary{}
+		if r.Enabled {
+			w.store = telemetry.New(telemetry.DefaultBytes, time.Now())
+		}
+		select {
+		case w.changed <- struct{}{}:
+		default:
+		}
+		w.publishLocked()
+		w.idleLocked()
+	}
+	return &fleetgrpc.SetApplicationTelemetryReply{}, nil
+}
+
+func (s *service) QueryApplicationTelemetry(ctx context.Context, r *fleetgrpc.QueryApplicationTelemetryRequest) (*fleetgrpc.QueryApplicationTelemetryReply, error) {
+	key := applicationKey{r.GetFleet(), r.GetInstance()}
+	inst, err := resolveServerInstance(key.fleet, key.instance)
+	if err != nil {
+		return nil, err
+	}
+	h := s.applications
+	h.mu.Lock()
+	var store *telemetry.Store
+	var sources *fleetgrpc.AppSources
+	if w := h.watches[key]; w != nil && w.matches(inst) {
+		store, sources = w.store, w.view.Sources
+	}
+	h.mu.Unlock()
+	if sources == nil {
+		h.preferenceMu.Lock()
+		p, err := preference(key, inst)
+		h.preferenceMu.Unlock()
+		if err != nil {
+			return nil, err
+		}
+		sources = &fleetgrpc.AppSources{Telemetry: "none-seen", TelemetryDetail: "Open the application panel to start collection."}
+		if p != nil && p.Off {
+			sources.Telemetry, sources.TelemetryDetail = "off", ""
+		} else if inst.Status != fleet.StatusRunning {
+			sources.TelemetryDetail = "The instance is stopped."
+		}
+	}
+	if store == nil {
+		return &fleetgrpc.QueryApplicationTelemetryReply{Sources: sources}, nil
+	}
+	reply, err := store.Query(ctx, r)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	// A query may follow an export before the next map tick. Report the
+	// same source semantics without including unrelated workspace files.
+	v := appview.NewView(&fleetgrpc.AppSources{Engine: sources.Engine, Helper: sources.Helper, Detail: sources.Detail,
+		Telemetry: sources.Telemetry, StandIn: sources.StandIn, Sampled: sources.Sampled, Missed: sources.Missed, TelemetryDetail: sources.TelemetryDetail})
+	store.Summary(time.Now()).Apply(v)
+	reply.Sources = v.Sources
+	return reply, nil
+}
+
+func (s *applicationSource) ingest(r *tap.Record) {
+	w := s.w
+	w.hub.mu.Lock()
+	store := w.store
+	current := w.helper == s && store != nil && w.ctx.Err() == nil
+	w.hub.mu.Unlock()
+	if !current {
+		return
+	}
+	now := time.Now()
+	if r.Missed {
+		store.Add(appview.Batch{Missed: true}, now)
+	}
+	if s.view.Nodes[r.Node] == nil {
+		return
+	}
+	if r.TLS {
+		store.Encrypted(now)
+		return
+	}
+	if len(r.Body) > 0 {
+		store.Add(appview.DecodeOTLP(r, s.routes, now), now)
+	}
+}
+
+func (w *applicationWatch) missedTelemetry() {
+	w.hub.mu.Lock()
+	store := w.store
+	w.hub.mu.Unlock()
+	if store != nil {
+		store.Add(appview.Batch{Missed: true}, time.Now())
+	}
+}
+
+// Do not recompute every viewer's map on each export. A slow reader of
+// history never owns the hub lock or delays other instances.
+func (w *applicationWatch) refreshTelemetry() {
+	t := time.NewTicker(time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-w.ctx.Done():
+			return
+		case now := <-t.C:
+			w.hub.mu.Lock()
+			store := w.store
+			w.hub.mu.Unlock()
+			if store == nil {
+				continue
+			}
+			m := store.Summary(now)
+			w.hub.mu.Lock()
+			if w.store == store {
+				w.summary = m
+				w.publishLocked()
+			}
+			w.hub.mu.Unlock()
+		}
+	}
+}

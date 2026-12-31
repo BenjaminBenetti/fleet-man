@@ -23,6 +23,7 @@ type applicationSource struct {
 	seq           uint64
 	calls         map[uint64]*applicationCall
 	view, pending *appview.View
+	routes        *appview.Routes
 }
 
 func (w *applicationWatch) source(host bool) *applicationSource {
@@ -40,6 +41,13 @@ func (s *applicationSource) accept(e appview.Event) error {
 	if e.ID != 0 {
 		s.deliver(e)
 		return nil
+	}
+	if e.Export != nil {
+		s.ingest(e.Export)
+		return nil
+	}
+	if e.Routes != nil {
+		s.routes = appview.NewRoutes(e.Routes)
 	}
 	if len(e.History) != 0 {
 		s.save(e.History)
@@ -79,6 +87,7 @@ func (s *applicationSource) accept(e appview.Event) error {
 
 func (w *applicationWatch) run() {
 	var sibling sync.WaitGroup
+	sibling.Go(w.refreshTelemetry)
 	if w.inst.Backend == "" || w.inst.Backend == fleet.BackendDevcontainer {
 		sibling.Go(func() {
 			s := w.source(true)
@@ -128,6 +137,7 @@ func (w *applicationWatch) supervise() {
 			}
 			triedRoot = false
 			delay, repaired = w.hub.retry, false
+			w.missedTelemetry()
 			w.progress("failed", "The application helper stopped. Reconnecting…")
 		case !repaired:
 			w.progress("starting", "Installing the application helper…")
@@ -193,7 +203,9 @@ func (s *applicationSource) serve(launch applicationLaunch, tryRoot bool) (out a
 	if launch.socket != "" && !cfg.Private {
 		cfg.Workspace = appview.WorkspaceMount(s.ctx, cfg.ContainerID, s.w.inst.WorkspaceDir)
 	}
-	open := appview.Command{Op: "open", Config: &cfg, History: s.load(), Contexts: s.w.selected()}
+	contexts, collect := s.w.settings()
+	cfg.Collect = collect
+	open := appview.Command{Op: "open", Config: &cfg, History: s.load(), Contexts: contexts}
 	wg.Go(func() { s.write(conn, open, counter.Acks) })
 	timeout.Reset(appview.Lease + 5*time.Second)
 	for s.ctx.Err() == nil {
@@ -235,7 +247,8 @@ func (s *applicationSource) write(conn io.Writer, cmd appview.Command, acks <-ch
 		case ack := <-acks:
 			cmd = appview.Command{Op: "ack", Ack: ack}
 		case <-s.w.changed:
-			cmd = appview.Command{Op: "contexts", Contexts: s.w.selected()}
+			contexts, collect := s.w.settings()
+			cmd = appview.Command{Op: "contexts", Contexts: contexts, Collect: collect}
 		case cmd = <-s.commands:
 		}
 	}

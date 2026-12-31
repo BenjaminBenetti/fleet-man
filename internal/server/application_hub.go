@@ -11,6 +11,7 @@ import (
 	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
 	"github.com/BenjaminBenetti/fleet-man/internal/appview"
 	"github.com/BenjaminBenetti/fleet-man/internal/fleet"
+	"github.com/BenjaminBenetti/fleet-man/internal/server/telemetry"
 	"github.com/BenjaminBenetti/fleet-man/internal/state"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -19,14 +20,15 @@ import (
 
 type applicationKey struct{ fleet, instance string }
 
-// One helper per viewed instance. The lock protects membership and the
+// One helper per viewed or collecting instance. The lock protects membership and the
 // published views. Neither exec nor sending to a viewer holds it.
 type applicationHub struct {
-	mu       sync.Mutex
-	watches  map[applicationKey]*applicationWatch
-	closed   bool
-	wg       sync.WaitGroup
-	memoryMu sync.Mutex
+	mu           sync.Mutex
+	watches      map[applicationKey]*applicationWatch
+	closed       bool
+	wg           sync.WaitGroup
+	memoryMu     sync.Mutex
+	preferenceMu sync.Mutex
 
 	linger, retry time.Duration
 	open          func(context.Context, *fleet.Instance, applicationLaunch) (io.ReadWriteCloser, error)
@@ -56,6 +58,8 @@ type applicationWatch struct {
 
 	helper, host         *applicationSource
 	main, siblings, view *appview.View
+	store                *telemetry.Store
+	summary              telemetry.Summary
 }
 
 type applicationViewer struct {
@@ -73,11 +77,27 @@ func (h *applicationHub) join(ctx context.Context, key applicationKey, inst *fle
 	if inst.Status != fleet.StatusRunning || inst.ContainerID == "" {
 		return nil, status.Error(codes.FailedPrecondition, "Start the instance first.")
 	}
+	h.preferenceMu.Lock()
+	defer h.preferenceMu.Unlock()
+	enabled, err := firstOpen(key, inst)
+	if err != nil {
+		return nil, err
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.closed || ctx.Err() != nil {
 		return nil, status.Error(codes.Unavailable, "The daemon is stopping.")
 	}
+	w := h.ensureLocked(ctx, key, inst, enabled)
+	w.cancelIdleLocked()
+	v := &applicationViewer{w: w, contexts: contexts, wake: make(chan struct{}, 1)}
+	w.viewers[v] = true
+	w.selectContextsLocked()
+	v.wake <- struct{}{}
+	return v, nil
+}
+
+func (h *applicationHub) ensureLocked(ctx context.Context, key applicationKey, inst *fleet.Instance, enabled bool) *applicationWatch {
 	w := h.watches[key]
 	if w != nil && !w.matches(inst) {
 		w.stopLocked()
@@ -90,18 +110,21 @@ func (h *applicationHub) join(ctx context.Context, key applicationKey, inst *fle
 			hub: h, key: key, inst: inst, ctx: bg, cancel: cancel, main: initial, view: initial,
 			viewers: make(map[*applicationViewer]bool), changed: make(chan struct{}, 1),
 		}
+		if enabled {
+			w.store = telemetry.New(telemetry.DefaultBytes, time.Now())
+		}
+		w.publishLocked()
 		h.watches[key] = w
 		h.wg.Go(w.run)
 	}
+	return w
+}
+
+func (w *applicationWatch) cancelIdleLocked() {
 	if w.idle != nil {
 		w.idle.Stop()
 		w.idle = nil
 	}
-	v := &applicationViewer{w: w, contexts: contexts, wake: make(chan struct{}, 1)}
-	w.viewers[v] = true
-	w.selectContextsLocked()
-	v.wake <- struct{}{}
-	return v, nil
 }
 
 func (v *applicationViewer) leave() {
@@ -114,11 +137,15 @@ func (v *applicationViewer) leave() {
 		return
 	}
 	w.selectContextsLocked()
-	if len(w.viewers) != 0 {
+	w.idleLocked()
+}
+
+func (w *applicationWatch) idleLocked() {
+	if len(w.viewers) != 0 || w.store != nil || w.idle != nil {
 		return
 	}
-	// Keep the helper across brief panel switches. A background collector
-	// can retain it here without retaining a viewer or its selected contexts.
+	// Only discovery without collection idles out after a panel switch.
+	h := w.hub
 	var idle *time.Timer
 	idle = time.AfterFunc(h.linger, func() {
 		h.mu.Lock()
@@ -147,17 +174,14 @@ func (w *applicationWatch) selectContextsLocked() {
 	}
 }
 
-func (w *applicationWatch) selected() []string {
+func (w *applicationWatch) settings() ([]string, bool) {
 	w.hub.mu.Lock()
 	defer w.hub.mu.Unlock()
-	return w.contexts
+	return w.contexts, w.store != nil
 }
 
 func (w *applicationWatch) stopLocked() {
-	if w.idle != nil {
-		w.idle.Stop()
-		w.idle = nil
-	}
+	w.cancelIdleLocked()
 	w.cancel()
 	delete(w.hub.watches, w.key)
 }
@@ -172,6 +196,9 @@ func (h *applicationHub) onState(st *state.State) {
 		}
 		if !w.matches(inst) {
 			w.stopLocked()
+			if w.store != nil {
+				h.wg.Go(w.retireCollection)
+			}
 		}
 	}
 }
@@ -197,15 +224,26 @@ func (w *applicationWatch) progress(helper, detail string) {
 }
 
 func (w *applicationWatch) publishLocked() {
-	v := w.main
+	v := w.main.Clone()
+	v.Sources = proto.CloneOf(v.Sources)
 	// With the host socket mounted in the instance, its own filtered
 	// observation already contains the siblings. Wait for that first
 	// answer so a fast host cannot show them briefly under different ids.
 	if s := w.siblings; s != nil && w.helper != nil && v.Sources.Engine != "shared" && len(s.Nodes) != 0 {
-		v = v.Clone()
 		maps.Copy(v.Groups, s.Groups)
 		maps.Copy(v.Nodes, s.Nodes)
 		maps.Copy(v.Edges, s.Edges)
+	}
+	if w.store != nil {
+		w.summary.Apply(v)
+	} else {
+		v.Sources.Telemetry, v.Sources.StandIn, v.Sources.TelemetryDetail = "off", "", ""
+		v.Sources.Sampled, v.Sources.Missed = false, false
+		for id, edge := range v.Edges {
+			if edge.Source == "sockets" || edge.Source == "traces" {
+				delete(v.Edges, id)
+			}
+		}
 	}
 	w.view = v
 	for viewer := range w.viewers {

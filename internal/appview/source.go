@@ -1,6 +1,6 @@
 // Package appview discovers the application running in a fleet instance.
-// Discovery runs beside the applications. Only the map, the small record of
-// what ran here and explicitly requested, masked logs cross the exec stream.
+// Discovery runs beside the applications. The daemon receives map updates,
+// application history, requested logs and scoped exports over the exec stream.
 package appview
 
 import (
@@ -17,6 +17,7 @@ type Config struct {
 	Workspace   string
 	Host        bool
 	Private     bool   // a Kubernetes instance has an engine of its own
+	Collect     bool   // copy telemetry and observe connections
 	Socket      string // original socket when retrying with elevated privileges
 }
 

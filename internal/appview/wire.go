@@ -16,7 +16,7 @@ import (
 
 const (
 	Protocol   = 2
-	Lease      = 15 * time.Second
+	Lease      = tap.Lease
 	maxLine    = 160 << 10
 	MaxHistory = 4 << 20
 
@@ -33,6 +33,7 @@ type Command struct {
 	Config   *Config         `json:"config,omitempty"`
 	History  json.RawMessage `json:"history,omitempty"`
 	Contexts []string        `json:"contexts,omitempty"`
+	Collect  bool            `json:"collect,omitempty"`
 	Target   string          `json:"target,omitempty"`
 	Action   string          `json:"action,omitempty"`
 	Tail     uint32          `json:"tail,omitempty"`
@@ -40,6 +41,7 @@ type Command struct {
 }
 
 type Event struct {
+	Routes  []Route                         `json:"routes,omitempty"`
 	Export  *tap.Record                     `json:"-"`
 	Ready   int                             `json:"ready,omitempty"`
 	Pong    bool                            `json:"pong,omitempty"`

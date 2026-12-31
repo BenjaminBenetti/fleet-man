@@ -200,8 +200,19 @@ func TestApplicationSharedHelper(t *testing.T) {
 		synctest.Wait()
 		time.Sleep(a.applications.linger)
 		synctest.Wait()
+		p.next(t, "ping")
+		p.send(t, appview.Event{Pong: true})
+		if len(a.applications.watches) != 1 || len(a.opens) != 0 {
+			t.Fatal("closing the last viewer interrupted collection")
+		}
+		a.collect(t, false)
+		if c := p.next(t, "contexts"); c.Collect {
+			t.Fatal("off did not reach the helper")
+		}
+		time.Sleep(a.applications.linger)
+		synctest.Wait()
 		if _, ok := <-p.commands; ok || len(a.applications.watches) != 0 {
-			t.Fatal("helper outlived linger")
+			t.Fatal("disabled helper outlived linger")
 		}
 	})
 }
