@@ -1,0 +1,125 @@
+package server
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
+	"github.com/BenjaminBenetti/fleet-man/internal/appview"
+	"github.com/BenjaminBenetti/fleet-man/internal/appview/tap"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// Count the actual JSON a client reads. A single span can exceed the
+// store's page hint. JSON escaping can multiply the size of its attributes.
+func TestMCPApplicationPageSizes(t *testing.T) {
+	appTest(t, func(t *testing.T, a *testApplication) {
+		cs := mcpConnect(t, a.service)
+		frames, leave := a.watch(t)
+		defer leave()
+		<-frames
+		p := <-a.opens
+		p.hello(t)
+		snapshot := appSnapshot("own")
+		text := strings.Repeat("<&>", 320)
+		nodes := make([]string, 25)
+		for i := range nodes {
+			name := fmt.Sprintf("worker-%02d-%s", i, strings.Repeat("x", 190))
+			nodes[i] = "compose/shop/" + name
+			snapshot.Frame.Nodes = append(snapshot.Frame.Nodes, &fleetgrpc.AppNode{
+				Id: nodes[i], Name: name, Status: "failing", Reason: text[:300], Actions: []string{"logs"},
+			})
+		}
+		p.send(t, snapshot)
+		<-frames
+		now := time.Now()
+		for i, node := range nodes {
+			id := fmt.Sprintf("%032x", i+1)
+			shopSpan(t, p, node, id, "0000000000000001", "", text, text, now, 100)
+			shopSpan(t, p, nodes[(i+1)%len(nodes)], id, "0000000000000002", "0000000000000001", text, text, now, 90)
+			p.send(t, appview.Event{Logs: &fleetgrpc.ApplicationLogsReply{Lines: []*fleetgrpc.AppLogLine{
+				{Node: node, Time: now.UnixMilli(), Level: "error", Text: strings.Repeat(text, 6)},
+			}}})
+		}
+		var attrs []string
+		for i := range 16 {
+			attrs = append(attrs, fmt.Sprintf(`{"key":"attr.%d","value":{"stringValue":%q}}`, i, text))
+		}
+		body := fmt.Sprintf(`{"resourceSpans":[{"scopeSpans":[{"spans":[{
+			"traceId":%q,"spanId":"0000000000000001","kind":2,"name":"heavy",
+			"startTimeUnixNano":"%d","endTimeUnixNano":"%d","attributes":[%s]
+		}]}]}]}`, appBadID, now.UnixNano(), now.UnixNano(), strings.Join(attrs, ","))
+		p.send(t, appview.Event{Export: &tap.Record{Node: nodes[0], Body: []byte(body)}})
+		time.Sleep(time.Second)
+		synctest.Wait()
+
+		for _, tc := range []struct {
+			tool          string
+			args          map[string]any
+			key, identity string
+			total         int
+		}{
+			{"map", map[string]any{"limit": 50}, "nodes", "id", 26},
+			{"summary", map[string]any{}, "requests", "", 0},
+			{"traces", map[string]any{"limit": 25}, "traces", "trace_id", 26},
+			{"trace", map[string]any{"trace_id": appBadID}, "spans", "span_id", 1},
+			{"logs", map[string]any{"limit": 25}, "lines", "node", 25},
+		} {
+			tc.args["fleet"], tc.args["instance"] = "alpha", "i1"
+			seen := make(map[string]bool)
+			for {
+				res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "fleet_app_" + tc.tool, Arguments: tc.args})
+				if err != nil || res.IsError {
+					t.Fatalf("%s: %v %v", tc.tool, res, err)
+				}
+				raw := toolText(res)
+				var page map[string]any
+				if err := json.Unmarshal([]byte(raw), &page); err != nil {
+					t.Fatal(err)
+				}
+				if len(raw) > 8<<10 {
+					t.Errorf("%s returned %d bytes", tc.tool, len(raw))
+				}
+				rows, ok := page[tc.key].([]any)
+				if !ok || len(rows) == 0 {
+					t.Fatalf("lost all %s", tc.key)
+				}
+				if tc.tool == "summary" {
+					if page["omitted"] == nil || page["total_traces"] != float64(26) {
+						t.Error("missing summary omissions or counts")
+					}
+					break
+				}
+				for _, r := range rows {
+					row := r.(map[string]any)
+					id := row[tc.identity].(string)
+					if seen[id] {
+						t.Fatalf("duplicate %s row", tc.tool)
+					}
+					seen[id] = true
+					switch tc.tool {
+					case "trace":
+						if int(row["omitted_attributes"].(float64))+len(row["attributes"].(map[string]any)) != len(attrs) || page["more_logs"] != nil {
+							t.Error("wrong omissions on oversized span")
+						}
+					case "logs":
+						if int(row["cut"].(float64))+len(row["text"].(string)) != 6*len(text) {
+							t.Error("wrong log cut")
+						}
+					}
+				}
+				if page["next_cursor"] == nil {
+					break
+				}
+				tc.args["cursor"] = page["next_cursor"]
+			}
+			if len(seen) != tc.total {
+				t.Errorf("%s: got %d of %d", tc.tool, len(seen), tc.total)
+			}
+		}
+	})
+}

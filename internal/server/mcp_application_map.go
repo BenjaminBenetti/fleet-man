@@ -3,7 +3,6 @@ package server
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"hash/maphash"
@@ -58,13 +57,13 @@ type mcpAppConnection struct {
 }
 
 func appNode(n *fleetgrpc.AppNode) mcpAppNode {
-	return mcpAppNode{ID: appview.MaskedText(n.Id), Name: appview.MaskedText(n.Name), Kind: appview.MaskedText(n.Kind),
-		Product: appview.MaskedText(n.Product), Status: appview.MaskedText(n.Status), Reason: appview.MaskedText(cmp.Or(n.Reason, n.Cause)),
+	return mcpAppNode{ID: appNodeID(n.Id), Name: appShort(appview.MaskedText(n.Name), 512), Kind: appShort(appview.MaskedText(n.Kind), 64),
+		Product: appShort(appview.MaskedText(n.Product), 64), Status: appShort(appview.MaskedText(n.Status), 64), Reason: appShort(appview.MaskedText(cmp.Or(n.Reason, n.Cause)), 1024),
 		ExitCode: n.ExitCode, Restarts: n.GetRestarts(), Telemetry: n.GetTelemetry()}
 }
 
 func appConnection(e *fleetgrpc.AppEdge) mcpAppConnection {
-	return mcpAppConnection{From: appview.MaskedText(e.From), To: appview.MaskedText(e.To), Source: appview.MaskedText(e.Source),
+	return mcpAppConnection{From: appNodeID(e.From), To: appNodeID(e.To), Source: appShort(appview.MaskedText(e.Source), 32),
 		RPS: e.Rps, ErrorRate: e.Errors, P50: e.P50, P95: e.P95, Plumbing: e.Plumbing}
 }
 
@@ -131,15 +130,15 @@ func mapCursor(in FleetInstanceInput, nodes, edges []string, n, e int) string {
 
 func mapRows[T any, O any](ids []string, byID map[string]T, pos, limit int, convert func(T) O) ([]O, int) {
 	rows := make([]O, 0, min(limit, len(ids)-pos))
-	left := appPageBytes / 2
+	left := appRowBytes / 2
 	for _, id := range ids[pos:] {
 		row := convert(byID[id])
-		raw, _ := json.Marshal(row)
-		if len(rows) > 0 && len(raw) > left {
+		size := appSize(row) + 1
+		if len(rows) > 0 && size > left {
 			break
 		}
 		rows = append(rows, row)
-		left -= len(raw)
+		left -= size
 		if len(rows) == limit {
 			break
 		}

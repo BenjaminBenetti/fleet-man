@@ -29,6 +29,7 @@ type FleetAppSummaryOutput struct {
 	FailedTraces       *uint32            `json:"failed_traces,omitempty"`
 	Requests           []mcpAppRequest    `json:"requests,omitempty" jsonschema:"up to five root operations, including the slowest success"`
 	ErrorLogs          []mcpAppLog        `json:"error_logs,omitempty"`
+	Omitted            []string           `json:"omitted,omitempty" jsonschema:"additional results and where to find them"`
 }
 
 type mcpAppRequest struct {
@@ -79,7 +80,7 @@ func (s *service) requestSummary(ctx context.Context, in FleetAppSummaryInput, s
 	}
 	var out []mcpAppRequest
 	for i, g := range stats.GetByRoot().GetGroups() {
-		r := mcpAppRequest{Node: appview.MaskedText(g.Node), Name: appShort(g.Name, 160), Total: g.Total, Failed: g.Failed, SameErrors: g.SameErrors}
+		r := mcpAppRequest{Node: appNodeID(g.Node), Name: appShort(g.Name, 160), Total: g.Total, Failed: g.Failed, SameErrors: g.SameErrors}
 		if g.Failed > 0 {
 			r.FailureMS = []float64{g.MinFailedMs, g.MaxFailedMs}
 		}
@@ -110,10 +111,11 @@ func (out *FleetAppSummaryOutput) mapProblems(v *appview.View) {
 		if n.Status == "failing" || n.Status == "unhealthy" || (n.Status == "stopped" && n.GetExitCode() != 0) {
 			node := appNode(n)
 			node.Reason = appShort(node.Reason, 300)
-			out.ProblemNodes = append(out.ProblemNodes, node)
 			if len(out.ProblemNodes) == 4 {
+				out.omit("problem nodes", "map")
 				break
 			}
+			out.ProblemNodes = append(out.ProblemNodes, node)
 		}
 	}
 	var failures []*fleetgrpc.AppEdge
@@ -127,6 +129,45 @@ func (out *FleetAppSummaryOutput) mapProblems(v *appview.View) {
 	})
 	for _, e := range failures[:min(3, len(failures))] {
 		out.FailingConnections = append(out.FailingConnections, appConnection(e))
+	}
+	if len(failures) > len(out.FailingConnections) {
+		out.omit("failing connections", "map")
+	}
+}
+
+func (out *FleetAppSummaryOutput) omit(what, tool string) {
+	item := what + " (fleet_app_" + tool + ")"
+	if !slices.Contains(out.Omitted, item) {
+		out.Omitted = append(out.Omitted, item)
+	}
+}
+
+// Keep the counts and the leading examples ahead of secondary evidence.
+// Even the first few results can overflow a page with long service IDs.
+func (out *FleetAppSummaryOutput) fit() {
+	for appSize(out) > appPageBytes {
+		switch {
+		case len(out.ErrorLogs) > 0:
+			out.omit("error logs", "logs")
+			out.ErrorLogs = out.ErrorLogs[:len(out.ErrorLogs)-1]
+		case len(out.FailingConnections) > 0:
+			out.omit("failing connections", "map")
+			out.FailingConnections = out.FailingConnections[:len(out.FailingConnections)-1]
+		case len(out.ProblemNodes) > 0:
+			out.omit("problem nodes", "map")
+			out.ProblemNodes = out.ProblemNodes[:len(out.ProblemNodes)-1]
+		case len(out.Requests) > 1:
+			out.omit("other operations", "traces")
+			out.Requests = out.Requests[:len(out.Requests)-1]
+		case len(out.Requests) == 1 && out.Requests[0].SlowestSuccess != nil:
+			out.omit("slowest success", "traces")
+			out.Requests[0].SlowestSuccess = nil
+		case len(out.Requests) == 1 && out.Requests[0].LatestFailure != nil:
+			out.omit("failure example", "traces")
+			out.Requests[0].LatestFailure = nil
+		default:
+			return
+		}
 	}
 }
 
@@ -155,6 +196,13 @@ func (s *service) mcpAppSummary(ctx context.Context, _ *mcp.CallToolRequest, in 
 		if err != nil {
 			return nil, out, mcpErr(err)
 		}
+		var shown uint32
+		for _, r := range out.Requests {
+			shown += r.Total
+		}
+		if shown < stats.GetMatchingTraces() {
+			out.omit("other operations", "traces")
+		}
 	} else if out.Telemetry.HasTraces && out.Telemetry.Detail == "" {
 		out.Telemetry.Detail = "No matching traces retained. Try an earlier since or a broader route."
 	}
@@ -167,5 +215,9 @@ func (s *service) mcpAppSummary(ctx context.Context, _ *mcp.CallToolRequest, in 
 	for _, line := range logs.Lines {
 		out.ErrorLogs = append(out.ErrorLogs, appLog(line, 320))
 	}
+	if logs.NextCursor != "" {
+		out.omit("error logs", "logs")
+	}
+	out.fit()
 	return nil, out, nil
 }
