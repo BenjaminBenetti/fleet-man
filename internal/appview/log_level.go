@@ -21,6 +21,7 @@ var (
 	klogHeader     = regexp.MustCompile(`^[IWEF]\d{4} \d\d:\d\d:\d\d[. ]`)
 	postgresHeader = regexp.MustCompile(`^(?:(?:\S+ )?\[(\d+)\] +(?:\S+@\S+ +)?)?(LOG|INFO|NOTICE|DEBUG[1-5]?|WARNING|ERROR|FATAL|PANIC|HINT|DETAIL|STATEMENT|QUERY|CONTEXT|LOCATION):`)
 	redisHeader    = regexp.MustCompile(`^\d+:[A-Z] \d{1,2} \w{3} \d{4} \d\d:\d\d:\d\d\.\d+ ([.#*-]) `)
+	erlangFailure  = regexp.MustCompile(`^(?:BOOT FAILED$|Kernel pid terminated \(|Crash dump is being written to:|\{exit,terminating,)`)
 	accessStatus   = regexp.MustCompile(`(?:^|["\s])(?:[A-Z]+ +\S+ +HTTP/[\d.]+["']?|(?:GET|HEAD|POST|PUT|DELETE|PATCH|OPTIONS) +/\S*) +([1-5]\d\d)\b`)
 	logField       = regexp.MustCompile(`(?i)^(?:\{\s*|(?:[\w.-]+=(?:"(?:[^"\\]|\\.)*"|[^"\s]+)\s+)*?)["']?(?:level|severity|lvl)["']?\s*[:=]\s*["']?(\w+)\b`)
 	// A label at the start of the record, after the logger/thread, or
@@ -73,6 +74,14 @@ func (s *logLevels) classify(line string, indented bool, prev logLevels) string 
 			return "error"
 		}
 	}
+	// RabbitMQ can fail before the logger starts. An Erlang crash
+	// tuple also begins with a brace.
+	if erlangFailure.MatchString(line) {
+		return "error"
+	}
+	if strings.HasPrefix(line, "===") && strings.Trim(line, "=") == "" {
+		return prev.last
+	}
 	if strings.HasPrefix(line, "{") {
 		return jsonLogLevel(line)
 	}
@@ -119,6 +128,10 @@ func (s *logLevels) classify(line string, indented bool, prev logLevels) string 
 	if m := redisHeader.FindStringSubmatch(line); m != nil {
 		switch m[1] {
 		case "#":
+			// Redis uses the warning marker even for fatal startup failures.
+			if label := levelHeader.FindStringSubmatch(line[len(m[0]):]); label != nil && namedLevel(label[1]) == "error" {
+				return "error"
+			}
 			return "warn"
 		case "-", ".":
 			return "debug"
