@@ -144,8 +144,14 @@ func (previous ownership) observe(cs []container, now time.Time) ownership {
 
 type link struct{ from, to string }
 
-func (owners ownership) connections(cs []container, tables []socketTable, joined map[string]bool) map[link]bool {
-	links := make(map[link]bool)
+// A compact observation, referring only to the container list that
+// supplied the addresses. Do not transport the raw socket tables.
+type connection struct {
+	From, To int
+	Remote   netip.AddrPort
+}
+
+func (owners ownership) connectionsBetween(tables []socketTable, visit func(connection)) {
 	for index, t := range tables {
 		for _, r := range t.rows {
 			src, ok := owners[r.local.Addr()]
@@ -156,25 +162,37 @@ func (owners ownership) connections(cs []container, tables []socketTable, joined
 			if !r.closed.IsZero() && (r.closed.Before(src.since) || r.closed.Before(dst.since)) {
 				continue // a previous owner of a reused address
 			}
-			client, server := cs[index], cs[dst.index]
-			if joined[client.ID] || joined[server.ID] || t.listens(r.local) || !tables[dst.index].listens(r.remote) {
+			if t.listens(r.local) || !tables[dst.index].listens(r.remote) {
 				continue
 			}
-			k := link{client.nodeID(), server.nodeID()}
-			if k.from == k.to {
-				continue
-			}
-			port := r.remote.Port()
-			plumbing := port == 4317 || port == 4318 || slices.ContainsFunc(client.Exporter.endpoints, func(e endpoint) bool {
-				return e.port == port && (e.host == r.remote.Addr().String() || server.named(e.host))
-			})
-			// A pair carrying application traffic too must stay visible.
-			if was, exists := links[k]; !exists || was {
-				links[k] = plumbing
-			}
+			visit(connection{index, dst.index, r.remote})
 		}
 	}
+}
+
+func (owners ownership) connections(cs []container, tables []socketTable, joined map[string]bool) map[link]bool {
+	links := make(map[link]bool)
+	owners.connectionsBetween(tables, func(c connection) { c.add(links, cs, joined) })
 	return links
+}
+
+func (c connection) add(links map[link]bool, cs []container, joined map[string]bool) {
+	if c.From < 0 || c.To < 0 || c.From >= len(cs) || c.To >= len(cs) || c.Remote.Port() == 0 {
+		return
+	}
+	client, server := cs[c.From], cs[c.To]
+	k := link{client.nodeID(), server.nodeID()}
+	if k.from == k.to || joined[client.ID] || joined[server.ID] {
+		return
+	}
+	port := c.Remote.Port()
+	plumbing := port == 4317 || port == 4318 || slices.ContainsFunc(client.Exporter.endpoints, func(e endpoint) bool {
+		return e.port == port && (e.host == c.Remote.Addr().String() || server.named(e.host))
+	})
+	// A pair carrying application traffic too must stay visible.
+	if was, exists := links[k]; !exists || was {
+		links[k] = plumbing
+	}
 }
 
 func (v *View) sockets(links map[link]bool) {

@@ -173,6 +173,12 @@ func (d *dockerAPI) watch(ctx context.Context, cfg Config, scope *dockerScope, p
 	v.update = engineUpdate{api: d, userns: slices.Contains(info.SecurityOptions, "name=userns"), ID: info.ID, Engine: "own", SelfProject: v.scope.project, SelfService: v.scope.service}
 	if v.scope.shared {
 		v.update.Engine = "shared"
+	} else if cfg.Private {
+		// A pod can also run Docker in the dev container itself. Only
+		// the pod-local sidecar socket has a separate PID namespace.
+		const sidecar = "/opt/fleet/docker/docker.sock"
+		path, err := filepath.EvalSymlinks(d.socket)
+		v.update.sidecar = err == nil && path == sidecar
 	}
 
 	// Attach first so a change during the initial list is never missed.

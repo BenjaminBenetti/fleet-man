@@ -103,17 +103,20 @@ func (g *withdrawalGuard) draining(s tapSpec) bool {
 }
 
 type captureWatch struct {
-	ctx      context.Context
-	wg       *sync.WaitGroup
-	guard    withdrawalGuard
-	api      *dockerAPI
-	drivers  map[string]string
-	plan     capturePlan
-	jobs     map[string]*captureJob
-	retry    map[string]captureRetry
-	progress chan captureProgress
-	queue    *tap.Queue
-	console  *console
+	ctx       context.Context
+	wg        *sync.WaitGroup
+	guard     withdrawalGuard
+	api       *dockerAPI
+	drivers   map[string]string
+	plan      capturePlan
+	jobs      map[string]*captureJob
+	retry     map[string]captureRetry
+	progress  chan captureProgress
+	queue     *tap.Queue
+	console   *console
+	reader    *socketReader
+	readAfter time.Time
+	samples   chan socketResult
 }
 
 type captureRetry struct {
@@ -137,11 +140,12 @@ type captureProgress struct {
 
 func newCaptureWatch(ctx context.Context, wg *sync.WaitGroup) *captureWatch {
 	return &captureWatch{ctx: ctx, wg: wg, jobs: make(map[string]*captureJob), retry: make(map[string]captureRetry),
-		progress: make(chan captureProgress, 16), queue: tap.NewQueue(), console: newConsole()}
+		progress: make(chan captureProgress, 16), queue: tap.NewQueue(), console: newConsole(), samples: make(chan socketResult)}
 }
 
 func (w *captureWatch) update(enabled bool, engine engineUpdate) {
 	if !enabled || engine.Engine != "own" || w.api != engine.api {
+		w.sampleSidecar(engineUpdate{})
 		for key, job := range w.jobs {
 			job.cancel()
 			delete(w.jobs, key)
@@ -185,8 +189,14 @@ func (w *captureWatch) update(enabled bool, engine engineUpdate) {
 		}
 	}
 	now := time.Now()
-	tables := readTables("/proc", engine.Containers, now)
+	var tables []socketTable
+	if engine.sidecar {
+		tables = make([]socketTable, len(engine.Containers))
+	} else {
+		tables = readTables("/proc", engine.Containers, now)
+	}
 	w.plan = captureFor(engine.Containers, tables, w.drivers, w.plan.owners, now)
+	w.sampleSidecar(engine)
 	w.reconcile(engine)
 }
 
@@ -325,11 +335,22 @@ func (w *captureWatch) valid(r tap.Record) bool {
 
 func (w *captureWatch) apply(v *View, engine engineUpdate) {
 	p := &w.plan
-	v.sockets(p.links)
 	s := v.Sources
 	s.Telemetry = "none-seen"
 	s.Sampled = p.sampled
 	s.TelemetryDetail = p.detail
+	if w.reader != nil {
+		links := make(map[link]bool)
+		for _, c := range w.reader.reply.Pairs {
+			c.add(links, engine.Containers, nil)
+		}
+		v.sockets(links)
+		if w.reader.reply.Partial {
+			s.TelemetryDetail = "Fleet could not read all connections in the Docker sidecar."
+		}
+	} else {
+		v.sockets(p.links)
+	}
 	missing := p.missing
 	receivers := make(map[string]bool)
 	for key, spec := range p.specs {

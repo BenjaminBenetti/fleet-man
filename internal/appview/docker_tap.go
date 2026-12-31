@@ -62,7 +62,12 @@ func (s tapSpec) config(token string, userns bool) map[string]any {
 		"OpenStdin": true, "StdinOnce": true, "AttachStdin": true, "AttachStdout": true,
 		"Labels": map[string]string{tapLabel: token}, "HostConfig": host,
 	}
-	if s.alias == "" {
+	if s.mode == "none" {
+		// Only the pod's private engine gets a socket reader. It cannot
+		// see the pod network or open a packet socket.
+		host["PidMode"], host["CgroupnsMode"] = "host", "host"
+		cfg["Cmd"] = []string{"/fleet", "appview", "sockets"}
+	} else if s.alias == "" {
 		host["CapAdd"] = []string{"NET_RAW"}
 	}
 	return cfg
@@ -141,7 +146,7 @@ func (d *dockerAPI) removeTap(id, token string) {
 
 // Attach before starting. The request owns stdin (StdinOnce), so losing
 // either end also takes the helper down without another API request.
-func (d *dockerAPI) runTap(ctx context.Context, s tapSpec, userns bool, changes <-chan tap.Scope, emit func(tap.Record)) error {
+func (d *dockerAPI) withTap(ctx context.Context, s tapSpec, userns bool, run func(io.ReadWriteCloser, string) error) error {
 	var b [12]byte
 	if _, err := rand.Read(b[:]); err != nil {
 		return errTap
@@ -214,9 +219,15 @@ func (d *dockerAPI) runTap(ctx context.Context, s tapSpec, userns bool, changes 
 	if s.alias == "" {
 		disarm()
 	}
-	return streamTap(ctx, pipe, s, changes, func() error {
-		return d.assignAlias(ctx, s, made.ID)
-	}, emit)
+	return run(pipe, made.ID)
+}
+
+func (d *dockerAPI) runTap(ctx context.Context, s tapSpec, userns bool, changes <-chan tap.Scope, emit func(tap.Record)) error {
+	return d.withTap(ctx, s, userns, func(pipe io.ReadWriteCloser, id string) error {
+		return streamTap(ctx, pipe, s, changes, func() error {
+			return d.assignAlias(ctx, s, id)
+		}, emit)
+	})
 }
 
 // Docker's non-TTY attach stream prefixes each write with an 8-byte

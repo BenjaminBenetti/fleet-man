@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# itest: devcontainer-only: exercises capture and local /proc on the instance's private Docker engine
+# itest: k8s
 # Description: telemetry starts on first open, survives daemon and Compose restarts, and hands off to a collector.
 set -euo pipefail
 source "$(dirname "$0")/../common.sh"
@@ -14,7 +14,13 @@ itest_cleanup() {
   fi
 }
 itest_begin
-FIXTURE_SRC="${INTEGRATION_DIR}/fixture-dind" setup_test
+fixture=fixture-dind
+if itest_backend_is kubernetes; then
+  # The sidecar is a private engine in a different PID namespace. The
+  # trace and socket edges must be the same as with Docker in the instance.
+  fixture=fixture-dood
+fi
+FIXTURE_SRC="${INTEGRATION_DIR}/${fixture}" setup_test
 fleet_up alpha
 deadline=$(( $(date +%s) + $(_scale_timeout 90) ))
 until in_instance docker info >/dev/null 2>&1; do
