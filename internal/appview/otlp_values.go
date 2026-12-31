@@ -98,7 +98,7 @@ var samplingKeys = []string{"sampling.probability", "sampling.rate", "otel.sampl
 // fields used by measurements and trace filters before optional detail.
 var measurementKeys = func() map[string]bool {
 	keys := map[string]bool{"http.route": true, "rpc.grpc.status_code": true, "error.type": true}
-	for _, group := range [][]string{peerKeys, callerKeys, httpStatusKeys, samplingKeys} {
+	for _, group := range [][]string{peerKeys, callerKeys, httpStatusKeys, samplingKeys, deploymentKeys} {
 		for _, key := range group {
 			keys[key] = true
 		}
