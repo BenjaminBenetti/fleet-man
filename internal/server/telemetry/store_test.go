@@ -93,6 +93,19 @@ func TestByteEvictionAndEdgeWindow(t *testing.T) {
 	}
 }
 
+func TestDelayedSnapshot(t *testing.T) {
+	s := New(DefaultBytes, now)
+	tick := now.Add(seconds * time.Second)
+	item := observed("trace", "call", "", "api", "db", 123, 5, true)
+	s.Add(appview.Batch{Spans: []appview.ObservedSpan{item}}, tick)
+	if len(s.Summary(tick.Add(-time.Millisecond)).edges) != 0 {
+		t.Fatal("included next bucket")
+	}
+	if got := s.Summary(tick).edges; len(got) != 1 || got[0].GetErrors() != 1 {
+		t.Fatal("delayed snapshot deleted next bucket")
+	}
+}
+
 func TestRetryAfterEviction(t *testing.T) {
 	s := New(4096, now)
 	for i := range 12 {
