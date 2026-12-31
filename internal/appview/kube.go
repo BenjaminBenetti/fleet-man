@@ -107,15 +107,15 @@ func kubeEndpoints(input kubeInput) []kubeEndpoint {
 	// A familiar context name alone proves nothing. Proxies and credentials
 	// that can run programs also require an explicit selection.
 	nodes := make(map[string]bool)
-	owners := make(map[string]string)
+	owners := make(map[string]clusterNode)
 	for _, n := range input.Nodes {
 		if n.Name == "" || len(n.Name) > 256 || maskText(n.Name) != n.Name {
 			continue
 		}
 		nodes[n.Name] = nodes[n.Name] || n.Running
 		for _, ip := range n.IPs {
-			if _, err := netip.ParseAddr(ip); err == nil {
-				owners[ip] = n.Name
+			if _, err := netip.ParseAddr(ip); err == nil && !owners[ip].Running {
+				owners[ip] = n
 			}
 		}
 	}
@@ -136,7 +136,8 @@ func kubeEndpoints(input kubeInput) []kubeEndpoint {
 		}
 		host := u.Hostname()
 		ip, _ := netip.ParseAddr(host)
-		node := owners[host]
+		owner := owners[host]
+		node := owner.Name
 		if node == "" {
 			node = c.Cluster
 			if _, ok := nodes[node]; !ok {
@@ -144,7 +145,7 @@ func kubeEndpoints(input kubeInput) []kubeEndpoint {
 			}
 		}
 		running, found := nodes[node]
-		local := owners[host] != "" || ip.IsLoopback() || host == "localhost" || (ip.IsUnspecified() && found)
+		local := owner.Name != "" || ip.IsLoopback() || host == "localhost" || (ip.IsUnspecified() && found)
 		e.remote = !local || server.Proxy != "" || r.plugins[c.User] || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/")
 		if e.remote {
 			if !slices.Contains(input.Contexts, name) {
@@ -158,7 +159,7 @@ func kubeEndpoints(input kubeInput) []kubeEndpoint {
 			if found {
 				used[node] = true
 				e.name, e.hasNode = node, true
-				if !running {
+				if !running || owner.Name != "" && !owner.Running {
 					e.detail = "Cluster stopped"
 				}
 			}
