@@ -16,11 +16,13 @@ const Lease = 15 * time.Second
 // Control travels down stdin. A stand-in first probes its name before
 // the parent assigns the alias. Only a ping renews the lease.
 type Control struct {
-	Probe string `json:",omitempty"`
-	Scope *Scope `json:",omitempty"`
-	Alias string `json:",omitempty"`
-	Ack   uint64 `json:",omitempty"`
-	Ping  bool   `json:",omitempty"`
+	Probe    string `json:",omitempty"`
+	Scope    *Scope `json:",omitempty"`
+	Alias    string `json:",omitempty"`
+	Ack      uint64 `json:",omitempty"`
+	Ping     bool   `json:",omitempty"`
+	Withdraw bool   `json:",omitempty"`
+	Drain    *Drain `json:",omitempty"`
 }
 
 // Queue bounds both the record count and bytes queued for a slower pipe.
@@ -64,6 +66,8 @@ func Run(parent context.Context, input io.ReadCloser, output io.WriteCloser) err
 	w := NewWindow(ctx, output)
 	open := make(chan Control, 1)
 	changes := make(chan Scope, 1)
+	withdraw := make(chan struct{}, 1)
+	drain := make(chan *Drain, 1)
 	wg.Go(func() {
 		defer cancel()
 		in := bufio.NewScanner(input)
@@ -97,6 +101,19 @@ func Run(parent context.Context, input io.ReadCloser, output io.WriteCloser) err
 			if cmd.Ack > 0 {
 				w.Ack(cmd.Ack)
 			}
+			if cmd.Withdraw {
+				select {
+				case withdraw <- struct{}{}:
+				default:
+				}
+			}
+			if cmd.Drain != nil {
+				select {
+				case drain <- cmd.Drain:
+				default:
+					return
+				}
+			}
 			if cmd.Scope != nil {
 				select {
 				case <-changes:
@@ -129,14 +146,29 @@ func Run(parent context.Context, input io.ReadCloser, output io.WriteCloser) err
 			}
 		}
 	})
-	ready := func() { q.Push(Record{Ready: true}) }
-	if config.Alias != "" {
-		return standIn(ctx, config.Alias, *config.Scope, changes, ready)
+	if config.Alias != "" || config.Drain != nil {
+		wg.Go(func() {
+			tick := time.NewTicker(150 * time.Millisecond)
+			defer tick.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-tick.C:
+					q.Push(Record{Alive: true})
+				}
+			}
+		})
+		r := receiver{emit: q.Push, changes: changes, withdraw: withdraw, drain: drain}
+		if config.Drain != nil {
+			return r.forward(ctx, config.Drain, *config.Scope)
+		}
+		return r.standIn(ctx, config.Alias, *config.Scope)
 	}
 	if len(config.Scope.Sources) == 0 {
 		return errors.New("empty sender list")
 	}
 	c := capture{emit: q.Push, miss: func() { q.Push(Record{Missed: true}) }}
 	c.configure(*config.Scope)
-	return sniff(ctx, &c, changes, ready)
+	return sniff(ctx, &c, changes, func() { q.Push(Record{Ready: true}) })
 }
