@@ -49,8 +49,11 @@ export function ApplicationPanel({ api }: IDockviewPanelProps) {
     if (at && JSON.stringify(maps[key]) !== JSON.stringify(memory)) setPrefs({ applicationMaps: { ...maps, [key]: memory } });
   }, [at, key]);
 
-  const watch = useMemo(() => new ApplicationWatch(ref), [ref, conn?.gen, instance?.containerId]);
-  const watching = visible && isRunning(instance);
+  // A stopped instance can come back with the same container ID. End its
+  // watch even if a refresh is still pending, so Start stays available.
+  const running = isRunning(instance);
+  const watch = useMemo(() => new ApplicationWatch(ref), [ref, conn?.gen, instance?.containerId, running]);
+  const watching = visible && running;
   useEffect(() => watching ? watch.attach(connected) : undefined, [watch, watching, connected]);
   const snapshot = useSyncExternalStore(watch.subscribe, watch.get);
   const failed = (e: unknown) => notify("error", cleanText(errorText(e)));

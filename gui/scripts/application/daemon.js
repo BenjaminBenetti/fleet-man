@@ -2,7 +2,7 @@
 // the production renderer. All state, including prefs, belongs to this page.
 (() => {
   if (location.protocol !== "http:" || location.pathname.endsWith("popout.html")) return;
-  const instances = ["box", "worker", "stopped", "starting", "rebuild", "failed", "empty", "denied", "cluster", "new", "old", "gone", "remote", "files", "quiet", "kube"];
+  const instances = ["box", "worker", "stopped", "starting", "rebuild", "failed", "empty", "denied", "cluster", "new", "old", "gone", "remote", "files", "quiet", "kube", "waiting"];
   const status = { stopped: "STOPPED", starting: "STARTING", rebuild: "REBUILDING", failed: "FAILED" };
   const rows = instances.map((name) => ({
     name, status: "INSTANCE_STATUS_" + (status[name] ?? "RUNNING"), containerId: name + "-id",
@@ -90,6 +90,7 @@
         active.set(id, p.method);
         return queueMicrotask(() => {
           if (!active.has(id)) return;
+          if (instance === "waiting") return;
           if (instance === "old") {
             active.delete(id);
             return send({ id, e: { code: "Unimplemented", message: "unknown method" } });
@@ -133,6 +134,11 @@
   };
   window.fixture = {
     calls, prefs, frame, sources, connected, cluster,
+    stopWaiting() {
+      const next = structuredClone(state);
+      next.fleets.shop.instances.find((i) => i.name === "waiting").status = "INSTANCE_STATUS_STOPPED";
+      push("stateChanged", { state: next });
+    },
     replaceIndexer() { indexer.actionToken = "replacement"; frame({ nodes: [indexer] }); },
     finishCluster(failed) {
       frame({ sources: sources({ clusters: failed ? [cluster] : [{ ...cluster, state: "on", canStart: false }] }) });

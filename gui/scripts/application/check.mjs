@@ -209,6 +209,14 @@ try {
   await click(".av-detail [data-tip='Show the map again']");
   await click(".av-detail [data-tip=Close]");
   await active("WatchApplication");
+  // An instance can stop before its pending map request ever completes.
+  await select("waiting");
+  await p.locator(".av-state").filter({ hasText: "Getting ready" }).waitFor();
+  await active("WatchApplication");
+  await p.evaluate(() => fixture.stopWaiting());
+  await p.locator(".av-state").filter({ hasText: "waiting is stopped" }).waitFor();
+  await active();
+  assert.ok(await p.locator(".av-state").getByRole("button", { name: "Start", exact: true }).isEnabled());
   for (const [name, message] of [
     ["stopped", "is stopped"], ["starting", "is starting"], ["rebuild", "being rebuilt"], ["failed", "failed"],
     ["new", "Getting ready"], ["empty", "Nothing is running"], ["denied", "No permission"],
