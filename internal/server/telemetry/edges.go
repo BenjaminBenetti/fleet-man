@@ -169,6 +169,7 @@ type Summary struct {
 	active                     map[string]bool
 	edges                      []*fleetgrpc.AppEdge
 	encrypted, missed, sampled bool
+	received, hasTraces        bool
 }
 
 func (s *Store) Summary(now time.Time) Summary {
@@ -181,7 +182,8 @@ func (s *Store) Summary(now time.Time) Summary {
 }
 
 func (s *Store) activity(now time.Time) Summary {
-	out := Summary{active: make(map[string]bool), missed: s.missed || s.stats.missed, sampled: s.sampled, encrypted: now.Sub(s.encrypted) < recent}
+	out := Summary{active: make(map[string]bool), missed: s.missed || s.stats.missed, sampled: s.sampled,
+		encrypted: now.Sub(s.encrypted) < recent, received: s.received, hasTraces: s.hasTraces}
 	for id, last := range s.seen {
 		if now.Sub(last) < recent {
 			out.active[id] = true
@@ -201,6 +203,8 @@ func (s *Store) UpdateSources(now time.Time, sources *fleetgrpc.AppSources) {
 }
 
 func (m Summary) applySources(s *fleetgrpc.AppSources) {
+	s.HasTraces = proto.Bool(m.hasTraces)
+	s.Waiting = proto.Bool(s.GetWaiting() && s.Helper == "ready" && s.StandIn != "" && !m.received && !m.encrypted)
 	s.Sampled = s.Sampled || m.sampled
 	s.Missed = s.Missed || m.missed
 	switch {

@@ -108,6 +108,9 @@ func parseEndpoint(addr, protocol string) (endpoint, bool) {
 	e.host = strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
 	e.tls = u.Scheme == "https"
 	if ip, err := netip.ParseAddr(e.host); err == nil {
+		if ip.Zone() != "" {
+			return endpoint{}, false // an arbitrary interface string is not part of the destination
+		}
 		e.host = ip.Unmap().String()
 		e.local = ip.IsLoopback() || ip.IsUnspecified()
 	} else if hostName.MatchString(e.host) && display(e.host) == e.host {

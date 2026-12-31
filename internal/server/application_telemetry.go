@@ -177,7 +177,8 @@ func (s *service) QueryApplicationTelemetry(ctx context.Context, r *fleetgrpc.Qu
 		// never unrelated workspace files or the entire discovery report.
 		src := w.view.Sources
 		sources = &fleetgrpc.AppSources{Engine: src.Engine, Helper: src.Helper, Detail: src.Detail,
-			Telemetry: src.Telemetry, StandIn: src.StandIn, Sampled: src.Sampled, Missed: src.Missed, TelemetryDetail: src.TelemetryDetail}
+			Telemetry: src.Telemetry, StandIn: src.StandIn, Sampled: src.Sampled, Missed: src.Missed, TelemetryDetail: src.TelemetryDetail,
+			UnservedTarget: src.UnservedTarget, Waiting: src.Waiting, HasTraces: src.HasTraces}
 	}
 	h.mu.Unlock()
 	if sources == nil {
@@ -261,7 +262,13 @@ func (s *applicationSource) ingest(r *tap.Record) {
 		return
 	}
 	if len(r.Body) > 0 {
-		store.Add(appview.DecodeOTLP(r, s.routes, now), now)
+		b := appview.DecodeOTLP(r, s.routes, now)
+		for i, span := range b.Spans {
+			if span.Caller != "" && s.view.Nodes[span.Caller] == nil {
+				b.Spans[i].Caller = "" // the route and map can change in separate frames
+			}
+		}
+		store.Add(b, now)
 	}
 }
 

@@ -99,7 +99,7 @@ func (q query) match(e *entry) bool {
 			return true
 		}
 		sp := s.data
-		matchNode = matchNode || q.nodes[sp.Node] || q.nodes[sp.Peer]
+		matchNode = matchNode || q.nodes[sp.Node] || sp.Peer != "" && q.nodes[sp.Peer] || sp.Caller != nil && q.nodes[sp.GetCaller()]
 		matchText = matchText || strings.Contains(strings.ToLower(sp.Name), q.text) || strings.Contains(strings.ToLower(sp.Attributes["http.route"]), q.text)
 	}
 	return matchNode && matchText

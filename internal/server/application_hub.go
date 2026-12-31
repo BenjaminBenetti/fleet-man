@@ -239,6 +239,7 @@ func (w *applicationWatch) publishLocked() {
 		w.summary.Apply(v)
 	} else {
 		v.Sources.Telemetry, v.Sources.StandIn, v.Sources.TelemetryDetail = "off", "", ""
+		v.Sources.UnservedTarget, v.Sources.Waiting, v.Sources.HasTraces = nil, proto.Bool(false), proto.Bool(false)
 		v.Sources.Sampled, v.Sources.Missed = false, false
 		for id, edge := range v.Edges {
 			if edge.Source == "sockets" || edge.Source == "traces" {

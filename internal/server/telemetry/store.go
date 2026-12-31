@@ -18,16 +18,17 @@ const (
 )
 
 type Store struct {
-	mu              sync.Mutex
-	limit, used     int
-	sequence        uint64
-	history         byAge
-	traces          map[string]*entry
-	evicted         recentSpans
-	seen            map[string]time.Time
-	encrypted       time.Time
-	missed, sampled bool
-	stats           statistics
+	mu                  sync.Mutex
+	limit, used         int
+	sequence            uint64
+	history             byAge
+	traces              map[string]*entry
+	evicted             recentSpans
+	seen                map[string]time.Time
+	encrypted           time.Time
+	missed, sampled     bool
+	received, hasTraces bool
+	stats               statistics
 }
 
 func New(limit int, now time.Time) *Store {
@@ -137,6 +138,8 @@ func (s *Store) Add(b appview.Batch, now time.Time) {
 	defer s.mu.Unlock()
 	s.missed = s.missed || b.Missed
 	s.sampled = s.sampled || b.Sampled
+	s.hasTraces = s.hasTraces || len(b.Spans) != 0
+	s.received = s.received || s.hasTraces || len(b.Logs) != 0
 	for _, item := range b.Spans {
 		s.addSpan(item, now)
 		s.trim()
@@ -197,6 +200,13 @@ func (s *Store) addSpan(item appview.ObservedSpan, now time.Time) {
 	}
 	t.end = max(t.end, item.End)
 	t.failed = t.failed || p.Error != ""
+	// The scoped route is useful only when the trace itself cannot tell
+	// us who sent the call. Charge the caller to the history budget too.
+	p.Caller = nil
+	if (p.Kind == "server" || p.Kind == "consumer") && item.Caller != "" && item.Caller != p.Node &&
+		(p.Parent == "" || t.spans[p.Parent] == nil) {
+		p.Caller = proto.String(item.Caller)
+	}
 	cost := 512 + proto.Size(p) + 96*len(p.Attributes)
 	e.size += cost
 	s.used += cost
@@ -221,8 +231,8 @@ func (s *Store) addSpan(item appview.ObservedSpan, now time.Time) {
 			t.waiting[p.Parent] = append(t.waiting[p.Parent], child)
 		}
 	}
-	if item.Caller != "" && child.call == (pair{}) && (p.Parent == "" || t.spans[p.Parent] == nil) {
-		s.stats.set(child, item.Caller, p.Node, child.failed)
+	if p.Caller != nil {
+		s.stats.set(child, p.GetCaller(), p.Node, child.failed)
 	}
 	for _, other := range t.waiting[p.Id] {
 		s.link(child, other)
@@ -235,6 +245,11 @@ func (s *Store) addSpan(item appview.ObservedSpan, now time.Time) {
 // an address, and may be the only evidence that the call failed.
 func (s *Store) link(parent, child *span) {
 	p, c := parent.data, child.data
+	if c.Caller != nil {
+		// Even a same-node parent supersedes a provisional network hop.
+		c.Caller = nil
+		s.stats.clear(child)
+	}
 	if p.Node == c.Node {
 		return
 	}
