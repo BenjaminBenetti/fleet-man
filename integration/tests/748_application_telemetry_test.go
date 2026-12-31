@@ -86,7 +86,15 @@ func TestApplicationTelemetryLifecycle(t *testing.T) {
 				t.Fatalf("trace %v", tr)
 			}
 			lines := query("logs", tr.Id, since).Lines
-			return len(lines) == 1 && lines[0].TraceId == tr.Id && lines[0].Level == "warn"
+			var console, otlp bool
+			for _, line := range lines {
+				if line.TraceId != tr.Id {
+					t.Fatal("unrelated log line")
+				}
+				console = console || line.Level == "info" && strings.Contains(line.Text, "order placed")
+				otlp = otlp || line.Level == "warn" && strings.Contains(line.Text, "read order")
+			}
+			return len(lines) == 2 && console && otlp
 		})
 	}
 	set := func(on bool) {

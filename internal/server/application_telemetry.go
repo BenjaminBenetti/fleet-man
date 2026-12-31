@@ -218,13 +218,35 @@ func (s *service) QueryApplicationTelemetry(ctx context.Context, r *fleetgrpc.Qu
 	return reply, nil
 }
 
-func (s *applicationSource) ingest(r *tap.Record) {
+func (s *applicationSource) collection() *telemetry.Store {
 	w := s.w
 	w.hub.mu.Lock()
-	store := w.store
-	current := w.helper == s && store != nil && w.ctx.Err() == nil
-	w.hub.mu.Unlock()
-	if !current {
+	defer w.hub.mu.Unlock()
+	if w.helper != s || w.ctx.Err() != nil {
+		return nil
+	}
+	return w.store
+}
+
+func (s *applicationSource) console(batch *fleetgrpc.ApplicationLogsReply) {
+	store := s.collection()
+	if store == nil {
+		return
+	}
+	var lines []*fleetgrpc.AppLogLine
+	for _, l := range batch.Lines {
+		if s.view.Allows("logs", l.Node) {
+			if line := appview.ConsoleLine(l); line != nil {
+				lines = append(lines, line)
+			}
+		}
+	}
+	store.Console(lines, batch.Dropped != 0)
+}
+
+func (s *applicationSource) ingest(r *tap.Record) {
+	store := s.collection()
+	if store == nil {
 		return
 	}
 	now := time.Now()

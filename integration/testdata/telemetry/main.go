@@ -20,6 +20,7 @@ func main() {
 				continue
 			}
 			now := time.Now().UnixNano()
+			fmt.Printf("order placed trace_id=%032x token=qa-console-secret\n", now)
 			endpoint := os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT")
 			send(endpoint+"/v1/traces", fmt.Sprintf(`{"resourceSpans":[{"scopeSpans":[{"spans":[{
 "traceId":"%032x","spanId":"%016x","name":"read order","kind":3,"startTimeUnixNano":"%d","endTimeUnixNano":"%d",

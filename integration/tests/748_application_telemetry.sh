@@ -69,7 +69,7 @@ restart_daemon
 phase resumed
 restart_daemon
 phase off
-if grep -E 'qa-(log|header|trace)-secret|read order' "${HOME}/.fleet/fleet.log" 2>/dev/null; then
+if grep -E 'qa-(log|console|header|trace)-secret|read order|order placed' "${HOME}/.fleet/fleet.log" 2>/dev/null; then
   fail "telemetry in fleet.log"
 fi
 pass "application telemetry, background collection and handover"

@@ -51,6 +51,10 @@ func (s *applicationSource) accept(e appview.Event) error {
 		s.deliver(e)
 		return nil
 	}
+	if e.Logs != nil {
+		s.console(e.Logs)
+		return nil
+	}
 	if e.Export != nil {
 		s.ingest(e.Export)
 		return nil

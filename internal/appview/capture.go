@@ -73,6 +73,7 @@ type captureWatch struct {
 	retry    map[string]time.Time
 	progress chan captureProgress
 	queue    *tap.Queue
+	console  *console
 }
 
 type captureJob struct {
@@ -91,7 +92,7 @@ type captureProgress struct {
 
 func newCaptureWatch(ctx context.Context, wg *sync.WaitGroup) *captureWatch {
 	return &captureWatch{ctx: ctx, wg: wg, jobs: make(map[string]*captureJob), retry: make(map[string]time.Time),
-		progress: make(chan captureProgress, 16), queue: tap.NewQueue()}
+		progress: make(chan captureProgress, 16), queue: tap.NewQueue(), console: newConsole()}
 }
 
 func (w *captureWatch) update(enabled bool, engine engineUpdate) {
@@ -106,6 +107,8 @@ func (w *captureWatch) update(enabled bool, engine engineUpdate) {
 		w.plan = capturePlan{}
 		clear(w.retry)
 		w.queue = tap.NewQueue()
+		w.console.follow(w.ctx, w.wg, nil)
+		w.console = newConsole()
 	}
 	if !enabled {
 		return
@@ -123,6 +126,7 @@ func (w *captureWatch) update(enabled bool, engine engineUpdate) {
 	if w.api == nil {
 		return
 	}
+	w.console.follow(w.ctx, w.wg, engine.Containers)
 	if w.newNetwork(engine.Containers) {
 		var networks []struct{ ID, Driver string }
 		ctx, cancel := context.WithTimeout(w.ctx, time.Second)

@@ -109,6 +109,11 @@ func observe(parent context.Context, cfg Config, saved []byte, contexts []string
 			}
 		case progress := <-capture.progress:
 			capture.changed(progress, docker)
+		case line := <-capture.console.lines:
+			if err := send(capture.console.batch(line)); err != nil {
+				return err
+			}
+			continue
 		case record := <-capture.queue.Records:
 			capture.queue.Done(record)
 			if cfg.Collect {

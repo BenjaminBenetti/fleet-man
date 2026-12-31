@@ -153,3 +153,29 @@ func TestApplicationStopEndsTelemetry(t *testing.T) {
 		}
 	})
 }
+
+func TestApplicationConsoleHistory(t *testing.T) {
+	appTest(t, func(t *testing.T, a *testApplication) {
+		frames, leave := a.watch(t)
+		defer leave()
+		<-frames
+		p := <-a.opens
+		p.hello(t)
+		p.send(t, appSnapshot("own"))
+		<-frames
+		event := appview.Event{Logs: &fleetgrpc.ApplicationLogsReply{Lines: []*fleetgrpc.AppLogLine{
+			{Node: "n", Level: "warn", Time: 11, Text: "trace_id=deadbeefdeadbeefdeadbeefdeadbeef token=SECRET"},
+			{Node: "other", Level: "info", Time: 10, Text: "ignored"},
+		}}}
+		p.send(t, event)
+		r := a.query(t)
+		if len(r.Lines) != 1 || r.Sources.Telemetry != "none-seen" || r.Lines[0].TraceId != "deadbeefdeadbeefdeadbeefdeadbeef" || bytes.Contains([]byte(r.Lines[0].Text), []byte("SECRET")) {
+			t.Fatal("console identity, masking or source status", r)
+		}
+		a.collect(t, false)
+		p.send(t, event)
+		if r := a.query(t); len(r.Lines) != 0 || r.Sources.Telemetry != "off" {
+			t.Fatal("console history while off", r)
+		}
+	})
+}

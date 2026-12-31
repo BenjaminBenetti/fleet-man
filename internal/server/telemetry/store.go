@@ -108,8 +108,23 @@ func (s *Store) Add(b appview.Batch, now time.Time) {
 	}
 	for _, l := range b.Logs {
 		s.observe(l.Node, now)
-		s.insert(&entry{at: l.Time * 1e6, log: l, size: 256 + proto.Size(l)})
-		s.trim()
+		s.log(l)
+	}
+}
+
+func (s *Store) log(l *fleetgrpc.AppLogLine) {
+	s.insert(&entry{at: l.Time * 1e6, log: l, size: 256 + proto.Size(l)})
+	s.trim()
+}
+
+// Console output can be correlated to a trace and searched with OTLP
+// logs. By itself it is not evidence of a working telemetry exporter.
+func (s *Store) Console(lines []*fleetgrpc.AppLogLine, missed bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.missed = s.missed || missed
+	for _, l := range lines {
+		s.log(l)
 	}
 }
 
