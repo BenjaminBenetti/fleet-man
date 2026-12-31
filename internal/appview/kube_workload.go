@@ -107,8 +107,7 @@ func (o *kubeObject) visible() bool {
 		return false
 	}
 	return o.Metadata.DeletionTimestamp.IsZero() && kubeName.MatchString(o.Metadata.Namespace) &&
-		kubeName.MatchString(o.Metadata.Name) && kubeName.MatchString(o.Metadata.UID) &&
-		maskText(o.Metadata.Name) == o.Metadata.Name && maskText(o.Metadata.Namespace) == o.Metadata.Namespace
+		kubeName.MatchString(o.Metadata.Name) && kubeName.MatchString(o.Metadata.UID)
 }
 
 // Kubernetes timestamps have second precision. Break ties for replicas
@@ -183,7 +182,7 @@ func (c kubeClient) mapWorkloads(e kubeEndpoint, uid string, objects map[string]
 		group := "kube/" + uid + "/" + ns
 		if !groups[group] {
 			groups[group] = true
-			p.Groups = append(p.Groups, &fleetgrpc.AppGroup{Id: group, Name: ns, Kind: "kubernetes", Where: maskText(e.name)})
+			p.Groups = append(p.Groups, &fleetgrpc.AppGroup{Id: group, Name: ns, Kind: "kubernetes", Where: e.name})
 		}
 		n := &fleetgrpc.AppNode{Id: group + "/" + w.Kind + "/" + w.Metadata.Name, Group: group, Name: w.Metadata.Name}
 		p.Nodes = append(p.Nodes, n)
@@ -194,7 +193,7 @@ func (c kubeClient) mapWorkloads(e kubeEndpoint, uid string, objects map[string]
 				p.Targets[n.Id] = target{workload: &t}
 			}
 		}
-		if pod == nil || !kubeName.MatchString(container.Name) || maskText(container.Name) != container.Name {
+		if pod == nil || !kubeName.MatchString(container.Name) {
 			continue
 		}
 		if (!e.remote || e.remoteLogs) && (container.State.Running != nil || container.State.Terminated != nil || container.LastState.Terminated != nil) {

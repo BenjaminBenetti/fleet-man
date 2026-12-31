@@ -109,7 +109,7 @@ func (c *console) batch(first *fleetgrpc.AppLogLine) Event {
 }
 
 // ConsoleLine runs in fleetd. Recheck the helper's values before adding
-// them to the shared searchable history. Derive ids only from masked text.
+// them to the shared searchable history. Derive ids from the line itself.
 func ConsoleLine(line *fleetgrpc.AppLogLine) *fleetgrpc.AppLogLine {
 	if line == nil || line.Previous || line.Time <= 0 || len(line.Text) > maxLogChars*4 {
 		return nil
@@ -119,7 +119,7 @@ func ConsoleLine(line *fleetgrpc.AppLogLine) *fleetgrpc.AppLogLine {
 	default:
 		return nil
 	}
-	text := maskDetails(maskText(line.Text))
+	text := plainText(line.Text)
 	return &fleetgrpc.AppLogLine{Time: line.Time, Node: line.Node, Level: line.Level,
 		Text: text, Cut: line.Cut, TraceId: logTraceID(text)}
 }

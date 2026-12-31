@@ -21,7 +21,7 @@ func TestDockerFailedCheckDetail(t *testing.T) {
 		{"\n\x1b[31mGET /healthz returned 503\x1b[0m\ninternal details", "GET /healthz returned 503", "Health check 503"},
 		{"  % Total    % Received\n Dload Upload Total\r 0 0 0 0 --:--:--\rcurl: (22) The requested URL returned error: 404", "curl: (22) The requested URL returned error: 404", "Health check 404"},
 		{"\n+ curl -H private\nHTTP/1.1 502 Bad Gateway", "HTTP/1.1 502 Bad Gateway", "Health check 502"},
-		{"refused after 503 ms token=private", "refused after 503 ms token=" + hidden, "Health check failing"},
+		{"refused after 503 ms token=private", "refused after 503 ms token=private", "Health check failing"},
 		{"", "", "Health check failing"},
 		{strings.Repeat("界", 4000), strings.Repeat("界", 239) + "…", "Health check failing"},
 	} {
@@ -355,7 +355,7 @@ func TestDockerIdentityAndSockets(t *testing.T) {
 func TestDockerShellSocketKinds(t *testing.T) {
 	locations := localSockets("/home/test", "/tmp/private run dir")
 	// A system Podman unit can leave /run/podman inaccessible even
-	// when it is off. It must not mask either rootless service.
+	// when it is off. It must not take precedence over either rootless service.
 	want := []localSocket{
 		{"/var/run/docker.sock", ""}, {"/var/run/docker-host.sock", "host"},
 		{"/tmp/private run dir/docker.sock", "runtime"}, {"/tmp/private run dir/podman/podman.sock", "runtime-podman"},

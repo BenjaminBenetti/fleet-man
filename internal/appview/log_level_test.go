@@ -126,8 +126,8 @@ func TestServiceLogLevels(t *testing.T) {
 				logFrame(&docker, 2, record)
 				kube.WriteString(record)
 			}
-			checkLevels(t, &docker, logSource{multiplex: true}, tc.want)
-			checkLevels(t, &kube, logSource{kube: true}, tc.want)
+			checkLevels(t, &docker, logSource{multiplex: true}, tc.want, tc.lines...)
+			checkLevels(t, &kube, logSource{kube: true}, tc.want, tc.lines...)
 		})
 	}
 }
@@ -139,7 +139,7 @@ func logFrame(b *bytes.Buffer, stream byte, s string) {
 	b.WriteString(s)
 }
 
-func checkLevels(t *testing.T, body *bytes.Buffer, source logSource, levels string) {
+func checkLevels(t *testing.T, body *bytes.Buffer, source logSource, levels string, lines ...string) {
 	t.Helper()
 	want := strings.Fields(levels)
 	i := 0
@@ -150,8 +150,8 @@ func checkLevels(t *testing.T, body *bytes.Buffer, source logSource, levels stri
 		if l.Level != want[i] {
 			t.Errorf("line %d (kube=%t) %q: got %s, want %s", i+1, source.kube, l.Text, l.Level, want[i])
 		}
-		if strings.Contains(l.Text, "private") {
-			t.Fatal("unmasked SQL statement")
+		if i < len(lines) && l.Text != plainText(lines[i]) {
+			t.Errorf("line %d (kube=%t): changed text to %q", i+1, source.kube, l.Text)
 		}
 		i++
 	})

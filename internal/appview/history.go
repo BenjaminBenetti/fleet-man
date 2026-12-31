@@ -130,7 +130,7 @@ func (h *History) dockerPart(cfg Config, e engineUpdate, canStart bool, now time
 					}
 				}
 				if len(p.Files) != 0 {
-					if !filepath.IsAbs(p.Dir) || maskText(p.Dir) != p.Dir || root != "" && !dockerUnder(p.Dir, root) {
+					if !filepath.IsAbs(p.Dir) || plainText(p.Dir) != p.Dir || root != "" && !dockerUnder(p.Dir, root) {
 						p.Dir = filepath.Dir(p.Files[0])
 					}
 					break

@@ -6,7 +6,6 @@ import (
 	"maps"
 	"net/netip"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -306,7 +305,7 @@ func (w *captureWatch) reconcile(engine engineUpdate) {
 		if s.alias != "" && (engine.reserved[networkName{s.network, s.alias}] ||
 			engine.reserved[networkName{s.network, ""}] || w.guard.draining(s)) {
 			delete(w.plan.specs, key)
-			w.plan.note(s.alias, s.scope.Ports...)
+			w.plan.note(s.destinations...)
 		}
 	}
 	// Running scopes are replaced in place, preserving open TCP streams.
@@ -517,14 +516,14 @@ func (w *captureWatch) apply(v *View, engine engineUpdate) {
 			continue
 		}
 		if j != nil && !j.ready || j == nil && !engine.receivers[spec.name("")] {
-			unserved.note(spec.alias, spec.scope.Ports...)
+			unserved.note(spec.destinations...)
 			continue
 		}
 		// A name in a Docker listing alone does not prove the receiver
 		// has finished its probe and opened its sockets.
 		listening = listening || j != nil && j.ready
-		for _, port := range spec.scope.Ports {
-			receivers[spec.alias+":"+strconv.Itoa(int(port))] = true
+		for _, target := range spec.destinations {
+			receivers[target] = true
 		}
 	}
 	s.StandIn = display(strings.Join(slices.Sorted(maps.Keys(receivers)), ", "))

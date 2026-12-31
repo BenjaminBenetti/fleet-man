@@ -61,12 +61,12 @@ func TestConsoleLine(t *testing.T) {
 	id := strings.Repeat("a", 32)
 	line := &fleetgrpc.AppLogLine{Node: "api", Level: "warn", Time: 10, Text: "traceId=" + id + " token=SECRET", TraceId: "SECRET"}
 	got := ConsoleLine(line)
-	if got.TraceId != id || strings.Contains(got.Text, "SECRET") {
+	if got.TraceId != id || got.Text != line.Text {
 		t.Fatal(got)
 	}
 	line.Text = "SELECT name FROM users WHERE id='SECRET'"
-	if ConsoleLine(line).Text != hidden {
-		t.Fatal("unmasked query")
+	if ConsoleLine(line).Text != line.Text {
+		t.Fatal("changed SQL statement")
 	}
 	line.Level = "SECRET"
 	if ConsoleLine(line) != nil {

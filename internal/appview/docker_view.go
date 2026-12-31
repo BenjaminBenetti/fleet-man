@@ -82,10 +82,8 @@ func (s dockerState) failedCheck() (cause, reason string) {
 		if check.ExitCode == 0 {
 			continue
 		}
-		// Docker retains up to 4 KiB per check. Mask before selecting a
-		// line, so a multi-line credential cannot become the explanation.
 		out := check.Output[:min(len(check.Output), 8192)]
-		for raw := range strings.SplitSeq(maskText(strings.ReplaceAll(out, "\r", "\n")), "\n") {
+		for raw := range strings.SplitSeq(plainText(strings.ReplaceAll(out, "\r", "\n")), "\n") {
 			line := strings.TrimSpace(raw)
 			if line == "" || strings.HasPrefix(line, "+ ") || strings.HasPrefix(line, "% Total") ||
 				strings.HasPrefix(line, "Dload ") || strings.Contains(line, "--:--:--") {
@@ -322,12 +320,12 @@ func (d *dockerAPI) describe(ctx context.Context, i *dockerInspect, scope docker
 	id := d.identify(ctx, i, prev)
 	restarts := i.RestartCount
 	n := &fleetgrpc.AppNode{
-		Name: maskText(strings.TrimPrefix(i.Name, "/")), Image: maskText(i.Config.Image),
+		Name: plainText(strings.TrimPrefix(i.Name, "/")), Image: plainText(i.Config.Image),
 		Kind: id.Kind, Product: id.Product, Runtime: id.Runtime, Restarts: &restarts,
 	}
 	// Podman's compatibility API can send "die" without "kill" or
 	// "stop". Keep the panel's intent for exactly this run, including
-	// across a relist. Never let it mask a crash after a restart.
+	// across a relist. A crash after a restart belongs to a new run.
 	stop := prev.stopRequested
 	if stop == nil || i.ID != prev.ID || !i.State.StartedAt.Equal(prev.Started) {
 		stop = new(atomic.Bool)

@@ -28,8 +28,8 @@ type ObservedSpan struct {
 	Span            *fleetgrpc.AppSpan
 }
 
-// Batch is the only form retained by the daemon. No resource attributes,
-// request headers, raw exports or decoder errors go to disk or the GUI.
+// Batch is the only form retained by the daemon. Resource metadata, OTLP
+// transport headers and decoder errors are outside the log and span model.
 type Batch struct {
 	Spans           []ObservedSpan
 	Logs            []*fleetgrpc.AppLogLine
@@ -304,7 +304,7 @@ func (d *decoder) span(s *trace.Span) {
 		kind = "consumer"
 	}
 	span := &fleetgrpc.AppSpan{
-		Id: id, Parent: otlpID(s.ParentSpanId, 8), Node: d.node, Name: telemetryText(s.Name),
+		Id: id, Parent: otlpID(s.ParentSpanId, 8), Node: d.node, Name: display(s.Name),
 		Kind: kind, Duration: float64(s.EndTimeUnixNano-s.StartTimeUnixNano) / 1e6,
 		Attributes: attributes(s.Attributes),
 	}

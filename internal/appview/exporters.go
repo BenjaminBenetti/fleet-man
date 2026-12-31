@@ -8,14 +8,15 @@ import (
 	"strings"
 )
 
-// Keep only the endpoint facts needed locally. In particular never retain
-// exporter headers, a URL path, user information, a query or arbitrary env.
+// The configured destination is for display. Only the parsed host and
+// port drive capture. Exporter headers are not part of the destination.
 type exporterConfig struct {
 	endpoints []endpoint
 	sampled   bool
 }
 
 type endpoint struct {
+	target            string
 	host              string
 	port              uint16
 	tls, local, alias bool
@@ -28,11 +29,11 @@ func exporterSettings(i *dockerInspect) exporterConfig {
 	for _, entry := range i.Config.Env {
 		key, val, _ := strings.Cut(entry, "=")
 		switch key {
+		case "OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT":
+			settings[key] = strings.TrimSpace(val)
 		case "OTEL_SDK_DISABLED", "OTEL_TRACES_SAMPLER", "OTEL_TRACES_SAMPLER_ARG",
-			"OTEL_TRACES_EXPORTER", "OTEL_LOGS_EXPORTER",
-			"OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_PROTOCOL",
-			"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "OTEL_EXPORTER_OTLP_TRACES_PROTOCOL",
-			"OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", "OTEL_EXPORTER_OTLP_LOGS_PROTOCOL":
+			"OTEL_TRACES_EXPORTER", "OTEL_LOGS_EXPORTER", "OTEL_EXPORTER_OTLP_PROTOCOL",
+			"OTEL_EXPORTER_OTLP_TRACES_PROTOCOL", "OTEL_EXPORTER_OTLP_LOGS_PROTOCOL":
 			settings[key] = strings.ToLower(strings.TrimSpace(val))
 		case "OTEL_SERVICE_NAME", "OTEL_RESOURCE_ATTRIBUTES":
 			instrumented = true
@@ -67,12 +68,9 @@ func exporterSettings(i *dockerInspect) exporterConfig {
 			return settings["OTEL_EXPORTER_OTLP_"+key]
 		}
 		addr, protocol := value("ENDPOINT"), value("PROTOCOL")
-		if addr == "" {
-			// A signal-specific endpoint doesn't imply another exporter.
-			if exp == "" && (signal == "LOGS" || !instrumented && protocol == "" || settings["OTEL_EXPORTER_OTLP_LOGS_ENDPOINT"] != "") {
-				continue
-			}
-			addr = "localhost"
+		// A signal-specific endpoint doesn't imply another exporter.
+		if addr == "" && exp == "" && (signal == "LOGS" || !instrumented && protocol == "" || settings["OTEL_EXPORTER_OTLP_LOGS_ENDPOINT"] != "") {
+			continue
 		}
 		e, ok := parseEndpoint(addr, protocol)
 		if !ok {
@@ -97,12 +95,16 @@ func exporterSettings(i *dockerInspect) exporterConfig {
 
 func parseEndpoint(addr, protocol string) (endpoint, bool) {
 	var e endpoint
+	target := addr
+	if addr == "" {
+		addr = "localhost"
+	}
 	scheme := strings.Contains(addr, "://")
 	if !scheme {
 		addr = "//" + addr
 	}
 	u, err := url.Parse(addr)
-	if err != nil || u.User != nil || u.Scheme != "" && u.Scheme != "http" && u.Scheme != "https" {
+	if err != nil || u.Scheme != "" && u.Scheme != "http" && u.Scheme != "https" {
 		return e, false
 	}
 	e.host = strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
@@ -113,7 +115,7 @@ func parseEndpoint(addr, protocol string) (endpoint, bool) {
 		}
 		e.host = ip.Unmap().String()
 		e.local = ip.IsLoopback() || ip.IsUnspecified()
-	} else if hostName.MatchString(e.host) && display(e.host) == e.host {
+	} else if hostName.MatchString(e.host) {
 		e.local = e.host == "localhost"
 		e.alias = !e.local && !strings.Contains(e.host, ".") && len(e.host) <= 63
 	} else {
@@ -135,6 +137,10 @@ func parseEndpoint(addr, protocol string) (endpoint, bool) {
 	default:
 		e.port = 4317
 	}
+	if target == "" {
+		target = "localhost:" + strconv.Itoa(int(e.port))
+	}
+	e.target = display(target)
 	return e, true
 }
 

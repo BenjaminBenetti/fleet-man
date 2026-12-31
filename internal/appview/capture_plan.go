@@ -2,10 +2,8 @@ package appview
 
 import (
 	"maps"
-	"net"
 	"net/netip"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -30,13 +28,12 @@ type unserved struct {
 }
 
 // Report one stable destination even when several exporters have no
-// listener. Reconstruct it only from the parsed host and numeric port.
-func (u *unserved) note(host string, ports ...uint16) {
+// listener. Preserve the original spelling of each exporter URL.
+func (u *unserved) note(targets ...string) {
 	u.missing = true
-	for _, port := range ports {
-		addr := net.JoinHostPort(host, strconv.Itoa(int(port)))
-		if port != 0 && host != "" && display(addr) == addr && (u.target == "" || addr < u.target) {
-			u.target = addr
+	for _, target := range targets {
+		if target != "" && (u.target == "" || target < u.target) {
+			u.target = target
 		}
 	}
 }
@@ -116,7 +113,7 @@ func captureFor(cs []container, tables []socketTable, drivers map[string]string,
 			if e.local {
 				custom = true
 				if !tables[i].loopback(e.port) {
-					p.note(e.host, e.port)
+					p.note(e.target)
 				}
 			} else if e.alias {
 				p.receiver(cs, tables, c, e, drivers)
@@ -244,7 +241,7 @@ func (p *capturePlan) receiver(cs []container, tables []socketTable, sender cont
 		}
 	}
 	if found || len(eligible) == 0 {
-		p.note(e.host, e.port)
+		p.note(e.target)
 		return
 	}
 	slices.Sort(eligible)
@@ -266,5 +263,6 @@ func (p *capturePlan) receiver(cs []container, tables []socketTable, sender cont
 		}
 	}
 	s.scope.Ports = unionPorts(s.scope.Ports, e.port)
+	s.destinations = append(s.destinations, e.target)
 	p.specs[key] = s
 }

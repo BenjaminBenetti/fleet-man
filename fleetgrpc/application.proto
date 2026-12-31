@@ -44,7 +44,7 @@ message AppNode {
   string product = 5;
   string runtime = 6;
   string status = 7; // running, starting, unhealthy, failing, stopped, completed, absent
-  string reason = 8; // bounded, masked failure details, including health check output
+  string reason = 8; // bounded failure details, including health check output
   string cause = 9; // short reason for the map, e.g. Health check 503
   optional int32 exit_code = 10;
   string image = 11;
@@ -104,11 +104,11 @@ message AppSources {
   repeated AppCluster clusters = 8;
   repeated AppComposeFile files = 9; // found in the instance workspace
   string telemetry = 10; // receiving, nothing-listening, encrypted, none-seen, off
-  string stand_in = 11; // host:port where fleet is receiving in place of a collector
+  string stand_in = 11; // destinations where Fleet is receiving in place of a collector
   bool sampled = 12; // known sampling, counts are what arrived
   bool missed = 13; // some data was missed during collection
   string telemetry_detail = 14; // e.g. an unsupported source
-  optional string unserved_target = 15; // one known destination without a listener, host:port only
+  optional string unserved_target = 15; // one known exporter destination without a listener
   optional bool waiting = 16; // Fleet is listening and has not received any OTLP data yet
   optional bool has_traces = 17; // at least one trace has arrived in this in-memory session
 }
