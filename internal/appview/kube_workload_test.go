@@ -145,7 +145,7 @@ func TestKubeConcurrentContainerFailures(t *testing.T) {
 	}
 	for range 2 {
 		h := pod.health("app")
-		if h.container.Name != "app" || h.reason != "Exited with code 23" || h.cause != "" ||
+		if h.container.Name != "app" || h.reason != "Exited with code 23, restarted 3 times" || h.cause != "" ||
 			h.exit == nil || *h.exit != 23 || h.at.Second() != 30 || h.restarts != 4 {
 			t.Fatalf("app failure mixed with sidecar: %+v", h)
 		}
@@ -155,5 +155,27 @@ func TestKubeConcurrentContainerFailures(t *testing.T) {
 			t.Fatalf("image failure mixed with terminated container: %+v", h)
 		}
 		slices.Reverse(pod.Status.ContainerStatuses)
+	}
+}
+
+func TestKubeFailureDetails(t *testing.T) {
+	for _, tc := range []struct{ status, want string }{
+		{`{"phase":"Running","containerStatuses":[{"name":"app","restartCount":4,"state":{"terminated":{"reason":"Error","exitCode":23}},"lastState":{"terminated":{"reason":"Error","exitCode":23}}}]}`, "Crash loop: exited with code 23 (Error), restarted 4 times"},
+		{`{"containerStatuses":[{"name":"app","restartCount":12,"state":{"waiting":{"reason":"CrashLoopBackOff"}},"lastState":{"terminated":{"reason":"Error","exitCode":1,"message":"private"}}}]}`, "Crash loop: exited with code 1 (Error), restarted 12 times"},
+		{`{"containerStatuses":[{"name":"app","restartCount":2,"state":{"waiting":{"reason":"CrashLoopBackOff"}},"lastState":{"terminated":{"reason":"OOMKilled","exitCode":137}}}]}`, "OOMKilled (limit 64 MiB): exited with code 137, restarted 2 times"},
+		{`{"initContainerStatuses":[{"name":"init","state":{"terminated":{"reason":"OOMKilled","exitCode":137}}}]}`, "OOMKilled (limit 1 GiB): exited with code 137"},
+		{`{"containerStatuses":[{"name":"app","state":{"terminated":{"reason":"Error","exitCode":44}}}]}`, "Error: exited with code 44"},
+		{`{"containerStatuses":[{"name":"app","state":{"waiting":{"reason":"ImagePullBackOff","message":"private"}}}]}`, "ImagePullBackOff: Kubernetes could not pull the image"},
+		{`{"conditions":[{"type":"PodScheduled","reason":"Unschedulable","status":"False"}]}`, "Unschedulable: no suitable node"},
+		{`{"phase":"Failed","reason":"Evicted","message":"private"}`, "Pod failed: Evicted"},
+	} {
+		var pod kubeObject
+		if err := json.Unmarshal([]byte(`{"spec":{"restartPolicy":"Always","containers":[{"name":"app","resources":{"limits":{"memory":"64Mi"}}}],"initContainers":[{"name":"init","resources":{"limits":{"memory":"1Gi"}}}]},"status":`+tc.status+"}"), &pod); err != nil {
+			t.Fatal(err)
+		}
+		h := pod.health("app")
+		if h.status != "failing" || h.reason != tc.want {
+			t.Errorf("got %q, want %q", h.reason, tc.want)
+		}
 	}
 }

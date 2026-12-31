@@ -19,11 +19,19 @@ type kubeContainer struct {
 	Name, Image   string
 	Command, Args []string
 	Ports         []struct{ ContainerPort uint32 }
+	Resources     kubeResourcesSpec
+}
+
+type kubeResourcesSpec struct {
+	Limits struct{ Memory string }
 }
 
 type kubePodSpec struct {
-	NodeName   string
-	Containers []kubeContainer
+	NodeName       string
+	RestartPolicy  string
+	Containers     []kubeContainer
+	InitContainers []kubeContainer
+	Resources      kubeResourcesSpec
 }
 
 type kubeTemplate struct {
@@ -73,7 +81,7 @@ type kubeObject struct {
 		}
 	}
 	Status struct {
-		Phase                                    string
+		Phase, Reason                            string
 		ContainerStatuses, InitContainerStatuses []kubeContainerStatus
 		DesiredNumberScheduled                   uint32
 		LastSuccessfulTime                       time.Time
@@ -330,6 +338,31 @@ func (h kubeHealth) rank() int {
 	return 0
 }
 
+var kubeMemoryLimit = regexp.MustCompile(`^([0-9]+(?:\.[0-9]+)?)([KMGTPE]i|[kMGTPEnum]|[eE][+-]?[0-9]+)?$`)
+
+func (o *kubeObject) memoryLimit(name string) string {
+	limit := o.Spec.Resources.Limits.Memory
+	for _, c := range slices.Concat(o.Spec.Containers, o.Spec.InitContainers) {
+		if c.Name == name && c.Resources.Limits.Memory != "" {
+			limit = c.Resources.Limits.Memory
+			break
+		}
+	}
+	if m := kubeMemoryLimit.FindStringSubmatch(limit); m != nil && m[1] != "0" {
+		return m[1] + " " + m[2] + "B"
+	}
+	return ""
+}
+
+// Kubernetes reasons are short identifiers. Never substitute an arbitrary
+// status message, which can contain a probe command or credentials.
+func kubeReason(reason string) string {
+	if kubeName.MatchString(reason) {
+		return display(reason)
+	}
+	return ""
+}
+
 func (o *kubeObject) health(main string) kubeHealth {
 	st := o.Status
 	h := kubeHealth{status: "starting", at: o.Metadata.CreationTimestamp}
@@ -346,7 +379,7 @@ func (o *kubeObject) health(main string) kubeHealth {
 			h.at = cond.LastTransitionTime
 		}
 		if cond.Type == "PodScheduled" && cond.Reason == "Unschedulable" {
-			h.status, h.reason, h.cause = "failing", "No suitable node", "Cannot schedule"
+			h.status, h.reason, h.cause = "failing", "Unschedulable: no suitable node", "Cannot schedule"
 		}
 	}
 	switch {
@@ -357,6 +390,9 @@ func (o *kubeObject) health(main string) kubeHealth {
 		}
 	case st.Phase == "Failed":
 		h.status, h.reason = "failing", "Pod failed"
+		if reason := kubeReason(st.Reason); reason != "" {
+			h.reason += ": " + reason
+		}
 	case ready:
 		h.status = "running"
 	}
@@ -380,21 +416,37 @@ func (o *kubeObject) health(main string) kubeHealth {
 			case "ContainerCreating", "PodInitializing", "":
 				continue
 			case "ImagePullBackOff", "ErrImagePull", "InvalidImageName":
-				f.reason, f.cause = "Kubernetes could not pull the image", "Image pull failed"
+				f.reason, f.cause = state.Waiting.Reason+": Kubernetes could not pull the image", "Image pull failed"
 			default:
 				f.reason, f.cause = "Kubernetes could not start the container", "Cannot start"
+				if reason := kubeReason(state.Waiting.Reason); reason != "" {
+					f.reason += ": " + reason
+				}
 			}
 		} else if t == nil || (t.ExitCode == 0 && t.Reason != "OOMKilled") {
 			continue
+		} else if prev := s.LastState.Terminated; prev != nil && prev.ExitCode != 0 &&
+			st.Phase == "Running" && (o.Spec.RestartPolicy == "Always" || o.Spec.RestartPolicy == "OnFailure") {
+			// Some kubelets keep the latest termination in state during
+			// backoff instead of reporting Waiting/CrashLoopBackOff.
+			f.cause = "Crash loop"
 		}
 		if t != nil {
 			f.at, f.exit = t.FinishedAt, &t.ExitCode
-			if t.Reason == "OOMKilled" {
-				f.reason, f.cause = "Killed for using too much memory", "Out of memory"
-			} else if f.reason == "" {
-				f.reason = fmt.Sprintf("Exited with code %d", t.ExitCode)
+			reason := kubeReason(t.Reason)
+			switch {
+			case reason == "OOMKilled":
+				f.reason, f.cause = exitReason(oomReason(o.memoryLimit(s.Name)), t.ExitCode), "Out of memory"
+			case f.cause == "Crash loop":
+				f.reason = exitReason(f.cause, t.ExitCode)
+				if reason != "" {
+					f.reason += " (" + reason + ")"
+				}
+			default:
+				f.reason = exitReason(reason, t.ExitCode)
 			}
 		}
+		f.reason = withRestarts(f.reason, s.RestartCount)
 		failure = f
 	}
 	if failure.status != "" {
