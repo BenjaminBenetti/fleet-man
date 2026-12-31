@@ -23,6 +23,43 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+func TestXvncOptions(t *testing.T) {
+	const node = "/dev/dri/renderD128"
+	const help = "-rendernode PATH\n  SendPrimary    - Send the PRIMARY\n  SetPrimary     - Set the PRIMARY"
+	for _, tc := range []struct {
+		help, render string
+		want         []string
+	}{
+		{help, node, []string{"-SetPrimary=0", "-SendPrimary=0", "-rendernode", node}},
+		{help, "", []string{"-SetPrimary=0", "-SendPrimary=0"}},
+		{"  SendPrimary    - Send the PRIMARY", node, []string{"-SendPrimary=0"}},
+		{"", node, nil},
+	} {
+		if got := xvncOptions([]byte(tc.help), tc.render); !slices.Equal(got, tc.want) {
+			t.Errorf("xvncOptions(%q, %q) = %q, want %q", tc.help, tc.render, got, tc.want)
+		}
+	}
+}
+
+func TestCinnamonRenderer(t *testing.T) {
+	bin := t.TempDir()
+	const stub = "#!/bin/sh\nprintf '%s' \"$COGL_DRIVER\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "cinnamon-session"), []byte(stub), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ node, driver, want string }{
+		{"", "", "gles2"},
+		{"/dev/dri/renderD128", "", ""},
+		{"", "gl3", "gl3"},
+	} {
+		cmd := exec.Command("sh", "-c", cinnamonSetup)
+		cmd.Env = []string{"PATH=" + bin, "FLEET_DESKTOP_RENDER_NODE=" + tc.node, "COGL_DRIVER=" + tc.driver}
+		if out, err := cmd.CombinedOutput(); err != nil || string(out) != tc.want {
+			t.Errorf("Cinnamon on %q with driver %q: got %q, %v, want %q", tc.node, tc.driver, out, err, tc.want)
+		}
+	}
+}
+
 func testDesktopID() string {
 	var b [16]byte
 	_, _ = rand.Read(b[:])
@@ -57,6 +94,7 @@ func TestDesktopHelperArguments(t *testing.T) {
 		{ListArgs(), []string{"list"}},
 		{RenameArgs(id, name), []string{"rename", id, name}},
 		{AttachArgs(id), []string{"attach", id}},
+		{PointerArgs(id), []string{"pointer", id}},
 		{StopArgs(id), []string{"stop", id}},
 		{ClipboardArgs(id, "set", 12), []string{"clipboard", id, "set", "12"}},
 		{ClipboardArgs(id, "get", 0), []string{"clipboard", id, "get"}},

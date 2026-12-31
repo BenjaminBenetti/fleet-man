@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
 	tea "github.com/charmbracelet/bubbletea"
@@ -101,6 +102,17 @@ func (p *fleetPage) updateAccelerator(m *model, key tea.KeyMsg) tea.Cmd {
 	return nil
 }
 
+func (p *fleetPage) acceleratorName(id string) string {
+	if opts := p.editFleet.accelerators; opts != nil {
+		for _, device := range opts.reply.GetDevices() {
+			if device.GetId() == id {
+				return desktopText(device.GetName())
+			}
+		}
+	}
+	return ""
+}
+
 func (p *fleetPage) renderAccelerator(choice string) string {
 	switch choice {
 	case "":
@@ -108,6 +120,18 @@ func (p *fleetPage) renderAccelerator(choice string) string {
 	case "auto":
 		choice = "Auto"
 	default:
+		// Keep the model number visible in the short field. The footer
+		// shows the full name, memory and any device disambiguator.
+		if name := p.acceleratorName(choice); name != "" {
+			choice, _, _ = strings.Cut(name, " · ")
+			choice = strings.TrimSuffix(choice, " (Docker runtime)")
+			if ansi.StringWidth(choice) > 18 {
+				brand, model, _ := strings.Cut(choice, " ")
+				if brand == "AMD" || brand == "NVIDIA" || brand == "Intel" {
+					choice = model
+				}
+			}
+		}
 		choice = ansi.Truncate(desktopText(choice), 18, "…")
 	}
 	field := "[ " + choice + " ]"
@@ -130,12 +154,9 @@ func (p *fleetPage) acceleratorFooter(id string) string {
 		detail = "Device check failed — " + desktopText(status.Convert(opts.err).Message())
 	case id != "" && id != "auto":
 		applies = "Docker only. Applies on create or rebuild."
-		detail = "This device was not detected on the host."
-		for _, device := range opts.reply.GetDevices() {
-			if device.GetId() == id {
-				detail = desktopText(device.GetName())
-				break
-			}
+		detail = p.acceleratorName(id)
+		if detail == "" {
+			detail = "This device was not detected on the host."
 		}
 	case opts.reply.GetUnavailableReason() != "":
 		detail = desktopText(opts.reply.GetUnavailableReason())

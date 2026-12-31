@@ -39,39 +39,56 @@ class Key extends Event {
   }
 }
 
-function viewer() {
+class Mouse extends Event {
+  constructor(type: string, readonly init: MouseEventInit) { super(type); }
+  get buttons() { return this.init.buttons ?? 0; }
+  get clientX() { return this.init.clientX ?? 0; }
+  get clientY() { return this.init.clientY ?? 0; }
+}
+
+function viewer(width = 1280, height = 800) {
   const states: Display["state"][] = [];
   const clipboard = vi.fn();
   const release = vi.fn();
   class Client extends EventTarget {
     resizeSession = false;
     scaleViewport = false;
+    showDotCursor = true;
+    resize = vi.fn();
     disconnect = vi.fn(() => this.dispatchEvent(new Event("disconnect")));
     constructor(readonly target: HTMLElement, readonly socket: Socket, readonly options: { shared: boolean }) {
       super();
       clients.push(this);
       socket.addEventListener("close", this.disconnect);
     }
-    connect() { this.dispatchEvent(new Event("connect")); }
+    connect() {
+      this.dispatchEvent(new Event("connect"));
+      this._requestRemoteResize();
+    }
+    _screenSize() {
+      const rect = this.target.getBoundingClientRect();
+      return { w: rect.width, h: rect.height };
+    }
+    _requestRemoteResize() {
+      if (this.resizeSession) this.resize(this._screenSize());
+    }
     copy(text: string) { this.dispatchEvent(new CustomEvent("clipboard", { detail: { text } })); }
   }
   const clients: Client[] = [];
-  let resize!: () => void;
-  const disconnect = vi.fn();
-  class Observer {
-    constructor(changed: () => void) { resize = changed; }
-    observe() {}
-    disconnect = disconnect;
-  }
-  const win = { WebSocket: Socket, KeyboardEvent: Key, ResizeObserver: Observer, loadDesktopViewer: vi.fn(async () => ({ default: Client })) };
-  const screen = Object.assign(new EventTarget(), { clientWidth: 1280, clientHeight: 800, ownerDocument: { defaultView: win } }) as unknown as HTMLElement;
+  const win = Object.assign(new EventTarget(), {
+    WebSocket: Socket, KeyboardEvent: Key, MouseEvent: Mouse, loadDesktopViewer: vi.fn(async () => ({ default: Client })),
+  });
+  const overlay = new EventTarget();
+  const doc = { defaultView: win, captureElement: undefined as HTMLElement | undefined, getElementById: () => overlay };
+  const dimensions = (w: number, h: number) => ({
+    clientWidth: Math.round(w), clientHeight: Math.round(h),
+    getBoundingClientRect: () => ({ width: w, height: h }),
+  });
+  const screen = Object.assign(new EventTarget(), dimensions(width, height), { ownerDocument: doc }) as unknown as HTMLElement;
   const display = vi.fn((d: Display) => { states.push(d.state); });
   const stop = attachDesktop(screen, url, { display, clipboard, release });
-  const size = (w: number, h: number) => {
-    Object.assign(screen, { clientWidth: w, clientHeight: h });
-    resize();
-  };
-  return { states, clipboard, release, screen, stop, clients, display, disconnect, size };
+  const size = (w: number, h: number) => Object.assign(screen, dimensions(w, h));
+  return { states, clipboard, release, screen, stop, clients, display, size, doc, overlay };
 }
 
 beforeEach(() => { vi.useFakeTimers(); });
@@ -84,24 +101,65 @@ it("loads a shared, resizable display in the panel's own window and detaches on 
   expect(client.socket.url).toBe(url);
   expect(client.target).toBe(v.screen);
   expect(client.options.shared).toBe(true);
+  expect(client.showDotCursor).toBe(false);
   expect(client.resizeSession && client.scaleViewport).toBe(true);
   client.connect();
-  v.size(170, 90);
-  expect(client.resizeSession).toBe(false);
-  expect(client.scaleViewport).toBe(true);
-  v.size(950, 520);
-  expect(client.resizeSession).toBe(true);
   client.copy("hello");
   expect(v.clipboard).toHaveBeenCalledExactlyOnceWith("hello");
   v.stop();
   client.copy("stale");
   expect(v.clipboard).toHaveBeenCalledOnce();
   expect(client.disconnect).toHaveBeenCalledOnce();
-  expect(v.disconnect).toHaveBeenCalledOnce();
   expect(client.socket.close).toHaveBeenCalledOnce();
   await vi.runAllTimersAsync();
   expect(v.states).toEqual(["opening", "ready"]);
   expect(v.clients).toHaveLength(1);
+});
+
+it("fits fractional splits, page zoom and full screen to whole guest pixels", async () => {
+  const v = viewer(401.5, 761.2);
+  await Promise.resolve();
+  const client = v.clients[0]!;
+  client.connect();
+  expect(client.resize).toHaveBeenCalledExactlyOnceWith({ w: 402, h: 761 });
+  // A 712 × 450 CSS box measured at 110% page zoom in Electron.
+  v.size(711.988586, 449.999969);
+  client._requestRemoteResize();
+  expect(client.resize).toHaveBeenLastCalledWith({ w: 712, h: 450 });
+  v.size(1920, 1049);
+  client._requestRemoteResize();
+  expect(client.resize).toHaveBeenLastCalledWith({ w: 1920, h: 1049 });
+  v.size(32, 32);
+  client._requestRemoteResize();
+  expect(client.resize).toHaveBeenLastCalledWith({ w: 32, h: 32 });
+  v.stop();
+});
+
+it("resumes guest resizing after a hidden panel, below-minimum size or reconnect", async () => {
+  const v = viewer(0, 0);
+  await Promise.resolve();
+  const client = v.clients[0]!;
+  client.connect();
+  expect(client.resize).not.toHaveBeenCalled();
+  v.size(950, 520);
+  client._requestRemoteResize();
+  v.size(31, 520);
+  client._requestRemoteResize();
+  v.size(950, 31);
+  client._requestRemoteResize();
+  v.size(0, 0);
+  // A delayed server reply can run before the next ResizeObserver callback.
+  client._requestRemoteResize();
+  expect(client.resize).toHaveBeenCalledExactlyOnceWith({ w: 950, h: 520 });
+  expect(client.scaleViewport).toBe(true);
+  client.socket.drop();
+  v.size(530.75, 709.1);
+  await vi.advanceTimersByTimeAsync(1000);
+  const replacement = v.clients[1]!;
+  replacement.connect();
+  expect(replacement.resize).toHaveBeenCalledExactlyOnceWith({ w: 531, h: 709 });
+  expect(replacement.showDotCursor).toBe(false);
+  v.stop();
 });
 
 it("does not start an attach after an async viewer load when the tab has since closed", async () => {
@@ -126,6 +184,19 @@ it("releases held keys on panel focus changes and reserves Ctrl+Alt+G for Fleet"
   v.screen.dispatchEvent(new Event("focusout"));
   v.stop();
   expect(sent).toEqual(["KeyG", "ControlLeft", "AltLeft"]);
+});
+
+it.each(["focusout", "blur", "close"])("releases noVNC drags on %s at the last cursor position", (event) => {
+  const v = viewer();
+  const released = vi.fn();
+  v.overlay.addEventListener("mouseup", released);
+  v.screen.dispatchEvent(new Mouse("mousedown", { buttons: 1, clientX: 100, clientY: 200 }));
+  v.doc.captureElement = v.screen;
+  v.screen.dispatchEvent(new Mouse("mousemove", { buttons: 1, clientX: 310, clientY: 240 }));
+  if (event === "blur") v.doc.defaultView.dispatchEvent(new Event(event));
+  if (event === "focusout") v.screen.dispatchEvent(new Event(event));
+  v.stop();
+  expect(released).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ buttons: 0, clientX: 310, clientY: 240 }));
 });
 
 it("reconnects a lost transport but leaves an ended session alone", async () => {

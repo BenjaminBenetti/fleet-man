@@ -253,11 +253,18 @@ class (multi-node mode; `FLEET_ITEST_SHARE_MOVE_MODE=multi-node` asserts it).
 ## Desktop sessions
 
 The opt-in desktop test runs the real package installer and in-instance
-`desktop-helper` against a fresh Docker image. It starts two copies of Xfce
-concurrently and adds KDE Plasma to the same running container. A small RFB
-client reads pixels over the helper's stdio, resizes one display, reconnects
-to verify isolation, then checks rename, stop and cleanup. The test uses a
-regular account for desktops and root for package installation. It needs Go,
+`desktop-helper` in a disposable Docker container. By default it starts two
+copies of Xfce concurrently and adds KDE Plasma to the same container.
+For each environment, an RFB client reads pixels and requests several panel
+sizes, including odd dimensions and a repeat. The test verifies each size
+inside the desktop using the X server and window manager or the Wayland
+compositor. It also transfers multiline Unicode text in both directions
+between Fleet's clipboard stream and a guest application (`xclip` or
+`wl-clipboard`). It checks reconnects, display and clipboard isolation,
+rename, stop and cleanup.
+
+The desktops run under a regular account. Root installs packages, including
+`wayland-utils` for the Wayland monitor checks if needed. The test needs Go,
 Docker, network access to package mirrors and several GiB of free space.
 It creates no host mounts, opens no host ports and leaves the host's Fleet
 state alone.
@@ -280,6 +287,19 @@ By default the container has no GPU access. To test a desktop requiring
 hardware rendering, set `FLEET_DESKTOP_TEST_RENDER_NODE` to a render device
 such as `/dev/dri/renderD128`. This passes just that device through to the
 test image. The test checks that the desktop user can read and write it.
+
+```bash
+FLEET_DESKTOP_TEST_IMAGE=archlinux:base FLEET_DESKTOP_TEST_ENVS=hyprland,kde,gnome \
+  FLEET_DESKTOP_TEST_RENDER_NODE=/dev/dri/renderD128 go test -count=1 -v -timeout=45m ./integration/desktop
+```
+
+For mouse capture coverage, set `FLEET_DESKTOP_TEST_INPUT=1` and use a
+test image with Python 3, `ctypes` and the SDL2 runtime
+(`libSDL2-2.0.so.0`). The test runs a fullscreen SDL application inside
+each selected desktop. It checks signed relative motion while dragging,
+including a resize and reconnect, then verifies that releasing capture
+restores ordinary mouse and keyboard input. These dependencies are only
+needed by the test application.
 
 ### Devcontainer GPU attachment
 

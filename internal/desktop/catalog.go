@@ -23,13 +23,21 @@ type environmentSpec struct {
 const commonCommands = "Xtigervnc|Xvnc dbus-run-session xkbcomp xprop"
 const nestedCommands = "Xwayland xdotool xwininfo xev awk"
 
+type gnomeMode int
+
+const (
+	gnomeX11 gnomeMode = iota
+	gnomeGJS
+	gnomeDevkit
+)
+
 var catalog = []environmentSpec{
 	{"xfce", "Xfce", []string{"startxfce4 xfwm4 xfce4-panel xfdesktop"}},
 	{"kde", "KDE Plasma", []string{
 		"startplasma-x11 kwin_x11 plasmashell",
 		"kwin_wayland plasmashell gdbus " + nestedCommands,
 	}},
-	{"gnome", "GNOME", []string{"gnome-shell gdbus xterm " + nestedCommands}},
+	{"gnome", "GNOME", []string{"gnome-shell gdbus gsettings xterm"}},
 	{"hyprland", "Hyprland", []string{"Hyprland hyprctl kwin_wayland foot wofi " + nestedCommands}},
 	{"mate", "MATE", []string{"mate-session mate-panel marco"}},
 	{"lxqt", "LXQt", []string{"startlxqt lxqt-panel openbox"}},
@@ -61,10 +69,15 @@ func EnvironmentName(id string) string {
 }
 
 // commands returns alternative ways to satisfy all launch requirements.
-func (e environmentSpec) commands(devkit bool) []string {
+func (e environmentSpec) commands(mode gnomeMode) []string {
 	prefix := commonCommands + " "
-	if e.id == "gnome" && devkit {
-		prefix += "mutter-devkit|/usr/libexec/mutter-devkit|/usr/lib/mutter-devkit pipewire wireplumber "
+	if e.id == "gnome" && mode != gnomeX11 {
+		prefix += nestedCommands + " pipewire wireplumber "
+		if mode == gnomeGJS {
+			prefix += "gjs "
+		} else {
+			prefix += "mutter-devkit|/usr/libexec/mutter-devkit|/usr/lib/mutter-devkit "
+		}
 	}
 	var commands []string
 	for _, profile := range e.profiles {

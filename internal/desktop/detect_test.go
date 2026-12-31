@@ -39,16 +39,17 @@ func TestDesktopRecipes(t *testing.T) {
 		{"debian", "", "13", "apt-get", "xfce", "xfce4 tigervnc-standalone-server libgl1-mesa-dri"},
 		{"linuxmint", "ubuntu debian", "22", "apt-get", "cinnamon", "cinnamon-session dbus-x11"},
 		{"ubuntu", "debian", "26.04", "apt-get", "kde", "plasma-session-x11 kwin-x11 systemsettings"},
+		{"ubuntu", "debian", "25.10", "apt-get", "gnome", "gjs gir1.2-gtk-3.0 gir1.2-gst-plugins-base-1.0 gstreamer1.0-pipewire gstreamer1.0-x"},
 		{"ubuntu", "debian", "26.04", "apt-get", "gnome", "mutter-dev-bin pipewire-bin wl-clipboard"},
 		{"fedora", "", "44", "dnf", "gnome", "tigervnc-x11-server mutter-devkit xev libglvnd-gles"},
 		{"fedora", "", "44", "dnf", "kde", "kwin xorg-x11-server-Xwayland xdotool wl-clipboard"},
-		{"fedora", "", "43", "dnf", "gnome", "mutter-devel wireplumber"},
+		{"fedora", "", "43", "dnf", "gnome", "gjs gstreamer1-plugins-base pipewire-gstreamer wireplumber"},
 		{"fedora", "", "44", "dnf", "lxqt", "lxqt-x11-session openbox"},
 		{"fedora", "", "42", "dnf", "xfce", "tigervnc-server-minimal xfce4-session"},
 		{"rocky", "rhel centos fedora", "9.4", "microdnf", "mate", "mate-session-manager xorg-x11-utils"},
 		{"arch", "", "", "pacman", "hyprland", "hyprland kwin xorg-xwayland xorg-xev mesa wl-clipboard"},
 		{"alpine", "", "3.23", "apk", "kde", "kwin xwayland mesa-dri-gallium"},
-		{"alpine", "", "3.23", "apk", "gnome", "gdm polkit-common pipewire"},
+		{"alpine", "", "3.23", "apk", "gnome", "gdm polkit-common pipewire gjs gst-plugins-base gst-plugin-pipewire"},
 		{"opensuse-tumbleweed", "opensuse suse", "20261001", "zypper", "xfce", "xfce4-session"},
 		{"opensuse-leap", "suse", "15.6", "zypper", "kde", "dbus-1 plasma5-workspace kwin5"},
 		{"opensuse-leap", "suse", "16.0", "zypper", "kde", "dbus-1-daemon plasma6-session-x11 kwin6-x11"},
@@ -82,6 +83,9 @@ func TestDesktopRecipes(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				if !strings.Contains(" "+p.distro.packages(e.ID)+" ", " xclip ") {
+					t.Errorf("missing X11 clipboard tool for %s on %s", e.ID, p.Distribution)
+				}
 				if out, err := exec.Command("sh", "-n", "-c", s).CombinedOutput(); err != nil {
 					t.Fatalf("%s %s: %v: %s", tt.id, e.ID, err, out)
 				}
@@ -91,20 +95,62 @@ func TestDesktopRecipes(t *testing.T) {
 }
 
 func TestDesktopExistingShellCapabilitiesOverrideDistro(t *testing.T) {
-	const shell = "HAVE=Xvnc dbus-run-session xkbcomp xprop gnome-shell xdotool gdbus xwininfo xev Xwayland xterm awk\n"
+	const shell = "HAVE=Xvnc dbus-run-session xkbcomp xprop gnome-shell gdbus gsettings xterm\n"
+	const viewer = "HAVE=/usr/libexec/mutter-devkit pipewire wireplumber"
 	for _, tt := range []struct {
 		fields string
 		ready  bool
 	}{
-		{"ID=fedora\nVERSION_ID=44\nGNOME=nested", true},
+		{"ID=fedora\nVERSION_ID=44\nGNOME=x11", true},
 		{"ID=debian\nVERSION_ID=13\nGNOME=devkit", false},
-		{"ID=debian\nVERSION_ID=13\nGNOME=devkit\nHAVE=/usr/libexec/mutter-devkit pipewire wireplumber", true},
+		{"ID=debian\nVERSION_ID=13\nGNOME=devkit\n" + viewer, false},
+		{"ID=debian\nVERSION_ID=13\nGNOME=devkit\n" + viewer + " Xwayland xwininfo xev xdotool awk", true},
 		{"ID=alpine\nVERSION_ID=3.23", false},
+		{"ID=alpine\nVERSION_ID=3.23\n" + viewer + " Xwayland xwininfo xev xdotool awk", false},
+		{"ID=fedora\nVERSION_ID=43\nHAVE=gjs pipewire wireplumber Xwayland xwininfo xev xdotool awk", true},
+		{"ID=custom\nGNOME=49\nHAVE=gjs pipewire wireplumber Xwayland xwininfo xev xdotool awk", true},
 		{"ID=alpine\nVERSION_ID=3.9", true},
 	} {
 		p := probeFor(t, "USER=user\n"+shell+tt.fields, false)
 		if got := optionFor(t, p, "gnome").Installed; got != tt.ready {
 			t.Errorf("GNOME readiness for %s: got %t", tt.fields, got)
+		}
+		// Existing sessions can use the VNC clipboard or install clipboard
+		// tools separately. Missing them must never trigger provisioning.
+		if tt.ready {
+			if script, err := InstallScript("gnome", p); err != nil || script != ":" {
+				t.Errorf("unexpected install for %s: %q, %v", tt.fields, script, err)
+			}
+		}
+	}
+}
+
+func TestDesktopGNOMEInstallerMatchesLaunchMode(t *testing.T) {
+	for _, tc := range []struct {
+		version, shell string
+		mode           gnomeMode
+	}{
+		{"24.04", "", gnomeX11},
+		{"25.10", "", gnomeGJS},
+		{"26.04", "", gnomeDevkit},
+		{"26.04", "x11", gnomeX11},
+		{"26.04", "49", gnomeGJS},
+		{"24.04", "devkit", gnomeDevkit},
+	} {
+		p := probeFor(t, "ID=ubuntu\nUSER=sudo\nHAVE=apt-get\nVERSION_ID="+tc.version+"\nGNOME="+tc.shell, false)
+		script, err := InstallScript("gnome", p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for tool, want := range map[string]bool{
+			"xwayland": tc.mode != gnomeX11, "xdotool": tc.mode != gnomeX11,
+			"wl-clipboard": tc.mode != gnomeX11, "pipewire-bin": tc.mode != gnomeX11,
+			"wireplumber": tc.mode != gnomeX11, "gjs": tc.mode == gnomeGJS,
+			"mutter-dev-bin": tc.mode == gnomeDevkit,
+		} {
+			if strings.Contains(script, tool) != want {
+				t.Errorf("Ubuntu %s shell %q: expected %s present=%v", tc.version, tc.shell, tool, want)
+			}
 		}
 	}
 }
@@ -114,7 +160,7 @@ func TestDesktopPreinstalledNoPrivileges(t *testing.T) {
 		if !ValidEnvironment(spec.id) || EnvironmentName(spec.id) != spec.name {
 			t.Errorf("invalid catalog entry %v", spec)
 		}
-		for _, commands := range spec.commands(false) {
+		for _, commands := range spec.commands(gnomeX11) {
 			for _, server := range []string{"Xvnc", "Xtigervnc"} {
 				have := strings.Replace(commands, "Xtigervnc|Xvnc", server, 1)
 				fields := "ID=custom\nUSER=user\nRENDER=yes\nHAVE=" + have

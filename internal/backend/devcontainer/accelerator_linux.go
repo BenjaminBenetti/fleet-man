@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 
 	"github.com/BenjaminBenetti/fleet-man/internal/fleet"
 	"golang.org/x/sys/unix"
@@ -24,7 +23,22 @@ func renderNodes() []Accelerator {
 			out = append(out, d)
 		}
 	}
+	distinguishRenderNodes(out)
 	return out
+}
+
+// Keep Linux device names out of the picker unless two options would
+// otherwise look identical. IDs and ordering are independent of the labels.
+func distinguishRenderNodes(devices []Accelerator) {
+	count := make(map[string]int, len(devices))
+	for _, d := range devices {
+		count[d.Name]++
+	}
+	for i, d := range devices {
+		if count[d.Name] > 1 {
+			devices[i].Name += " · " + d.ID
+		}
+	}
 }
 
 // Only share real Linux DRM render nodes. Never expose card*, input devices,
@@ -43,18 +57,14 @@ func renderDevice(id string, st unix.Stat_t, sysDir string) (Accelerator, bool) 
 		}
 		d.group = strconv.FormatUint(uint64(st.Gid), 10)
 	}
-	vendor, _ := os.ReadFile(filepath.Join(sysDir, "vendor"))
-	label := map[string]string{"0x1002": "AMD", "0x8086": "Intel", "0x10de": "NVIDIA", "0x1af4": "Virtio"}[strings.TrimSpace(string(vendor))]
-	if label == "" {
-		label = "DRM"
+	dev := os.DirFS(sysDir)
+	d.Name = gpuModel(dev, os.DirFS("/"))
+	if n, err := strconv.ParseUint(gpuField(dev, "mem_info_vram_total"), 10, 64); err == nil && n > 0 {
+		if n >= 10<<30 {
+			d.Name += fmt.Sprintf(" · %.0f GiB", float64(n)/(1<<30))
+		} else {
+			d.Name += fmt.Sprintf(" · %.2g GiB", float64(n)/(1<<30))
+		}
 	}
-	d.Name = label + " GPU"
-	// AMD exposes VRAM here. It helps distinguish an integrated GPU from
-	// a discrete one on the same machine without requiring vendor CLIs.
-	memory, _ := os.ReadFile(filepath.Join(sysDir, "mem_info_vram_total"))
-	if n, err := strconv.ParseUint(strings.TrimSpace(string(memory)), 10, 64); err == nil && n > 0 {
-		d.Name += fmt.Sprintf(" · %.2g GiB", float64(n)/(1<<30))
-	}
-	d.Name += " · " + id
 	return d, true
 }

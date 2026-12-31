@@ -45,7 +45,13 @@ func Accelerators(ctx context.Context) ([]Accelerator, string) {
 	var devices []Accelerator
 	// NVIDIA's runtime supplies the driver libraries as well as one GPU.
 	if slices.Contains(fields[1:], "nvidia") {
-		devices = append(devices, Accelerator{ID: "nvidia", Name: "NVIDIA GPU (Docker runtime)"})
+		name := "NVIDIA GPU"
+		if local {
+			if model := localNVIDIAModel(); model != "" {
+				name = model
+			}
+		}
+		devices = append(devices, Accelerator{ID: "nvidia", Name: name + " (Docker runtime)"})
 	}
 	if local {
 		devices = append(devices, renderNodes()...)

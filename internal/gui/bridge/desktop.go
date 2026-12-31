@@ -11,14 +11,16 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
 	"github.com/BenjaminBenetti/fleet-man/internal/desktop"
 	"github.com/BenjaminBenetti/fleet-man/internal/execstream"
 	"github.com/gorilla/websocket"
 )
 
 type desktopClipboardResult struct {
-	Text string `json:"text,omitempty"`
-	RFB  bool   `json:"rfb,omitempty"`
+	Text    string `json:"text,omitempty"`
+	RFB     bool   `json:"rfb,omitempty"`
+	Changed bool   `json:"changed,omitempty"`
 }
 
 // A nested compositor can own a different clipboard from the outer X server.
@@ -36,7 +38,7 @@ func (b *Bridge) desktopClipboard(c *Call, raw json.RawMessage) (any, error) {
 		return nil, err
 	}
 	if p.Fleet == "" || p.Instance == "" || !desktop.ValidID(p.ID) || p.Gen == nil ||
-		(p.Direction != "get" && p.Direction != "set") || (p.Direction == "get" && p.Text != "") {
+		(p.Direction != "get" && p.Direction != "before-copy" && p.Direction != "set") || (p.Direction != "set" && p.Text != "") {
 		return nil, errors.New("invalid desktop clipboard request")
 	}
 	if len(p.Text) > desktop.MaxClipboardBytes || strings.ContainsRune(p.Text, 0) {
@@ -44,40 +46,67 @@ func (b *Bridge) desktopClipboard(c *Call, raw json.RawMessage) (any, error) {
 	}
 	ctx, cancel := context.WithTimeout(c.ctx, 10*time.Second)
 	defer cancel()
+	if *p.Gen != b.link.generation() {
+		return nil, errors.New("switched to another fleet")
+	}
 	svc, err := b.link.service(ctx)
 	if err != nil {
 		return nil, err
 	}
+	target := clipboardTarget{instanceRef: p.instanceRef, id: p.ID, gen: *p.Gen}
+	result, err := c.Session.transferClipboard(ctx, svc, target, p.Direction, p.Text)
 	if *p.Gen != b.link.generation() {
 		return nil, errors.New("switched to another fleet")
 	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	return result, err
+}
+
+// Older Fleet helpers support individual transfers only. The viewer still
+// needs to distinguish the helper's explicit RFB fallback from a failure.
+func (target clipboardTarget) oneShot(ctx context.Context, svc fleetgrpc.FleetServiceClient, direction, text string) (desktopClipboardResult, error) {
 	out := &cappedBuffer{limit: desktop.MaxClipboardBytes}
 	detail := &cappedBuffer{limit: 512}
 	code, err := execstream.Run(ctx, svc, execstream.Options{
-		Fleet: p.Fleet, Instance: p.Instance, Argv: desktop.ClipboardArgs(p.ID, p.Direction, len(p.Text)), Quiet: true,
-		Stdin: strings.NewReader(p.Text), Stdout: out, Stderr: detail,
+		Fleet: target.Fleet, Instance: target.Instance, Argv: desktop.ClipboardArgs(target.id, direction, len(text)), Quiet: true,
+		Stdin: strings.NewReader(text), Stdout: out, Stderr: detail,
 	})
+	if code == 0 && err == nil && direction == "get" {
+		if out.over || !utf8.Valid(out.Bytes()) || strings.ContainsRune(out.String(), 0) {
+			return desktopClipboardResult{}, errors.New("the desktop clipboard accepts up to 256 KiB of text")
+		}
+		return desktopClipboardResult{Text: out.String()}, nil
+	}
+	if err != nil && code == 0 {
+		return desktopClipboardResult{}, err
+	}
+	return clipboardResult(code, detail.String(), false)
+}
+
+func clipboardResult(code int, text string, get bool) (desktopClipboardResult, error) {
 	switch {
+	case code == desktop.ClipboardChanged && get:
+		return desktopClipboardResult{Text: text, Changed: true}, nil
 	case code == desktop.ExitClipboardFallback:
 		return desktopClipboardResult{RFB: true}, nil
 	case code == desktop.ExitNotFound:
-		return nil, errors.New("desktop session ended")
-	case err != nil || code != 0:
-		if message := strings.TrimSpace(detail.String()); message != "" {
-			return nil, errors.New(message)
+		return desktopClipboardResult{}, errors.New("desktop session ended")
+	case code != 0:
+		if message := strings.TrimSpace(text); message != "" {
+			return desktopClipboardResult{}, errors.New(message)
 		}
-		return nil, errors.New("the desktop clipboard is unavailable")
-	case p.Direction == "set":
-		return desktopClipboardResult{}, nil
-	case out.over || !utf8.Valid(out.Bytes()) || strings.ContainsRune(out.String(), 0):
-		return nil, errors.New("the desktop clipboard accepts up to 256 KiB of text")
+		return desktopClipboardResult{}, errors.New("the desktop clipboard is unavailable")
+	case get:
+		return desktopClipboardResult{Text: text}, nil
 	default:
-		return desktopClipboardResult{Text: out.String()}, nil
+		return desktopClipboardResult{}, nil
 	}
 }
 
-// serveDesktop carries one raw RFB stream on the GUI's authenticated loopback
-// listener. The desktop's own socket is private to the instance user. Only
+// serveDesktop carries an RFB stream or an explicitly captured mouse on the
+// GUI's authenticated loopback listener. The desktop's socket is private. Only
 // the session id crosses this boundary, never a path, command or VNC port.
 // Keep the framebuffer off the main WebSocket so a busy desktop cannot block
 // the renderer's terminal input, Watch events or other desktops.
@@ -94,6 +123,15 @@ func (b *Bridge) serveDesktop(w http.ResponseWriter, r *http.Request) {
 	}
 	if gen != b.link.generation() {
 		http.Error(w, "switched to another fleet", http.StatusConflict)
+		return
+	}
+	argv := desktop.AttachArgs(id)
+	switch q.Get("channel") {
+	case "":
+	case "pointer":
+		argv = desktop.PointerArgs(id)
+	default:
+		http.Error(w, "invalid desktop channel", http.StatusBadRequest)
 		return
 	}
 	// As on /ws, the token is the credential. The renderer has a custom origin.
@@ -122,13 +160,15 @@ func (b *Bridge) serveDesktop(w http.ResponseWriter, r *http.Request) {
 	}
 	stderr := &cappedBuffer{limit: 1024}
 	code, err := execstream.Run(ctx, svc, execstream.Options{
-		Fleet: fleet, Instance: instance, Argv: desktop.AttachArgs(id), Quiet: true,
+		Fleet: fleet, Instance: instance, Argv: argv, Quiet: true,
 		Stdin: pipe, Stdout: pipe, Stderr: stderr,
 	})
 	if ctx.Err() != nil {
 		return
 	}
 	switch {
+	case q.Get("channel") == "pointer" && code == 0 && err == nil:
+		pipe.close(websocket.CloseNormalClosure, "Mouse released")
 	case code == desktop.ExitNotFound || (code == 0 && err == nil):
 		pipe.close(websocket.CloseNormalClosure, "Desktop session ended")
 	case stderr.Len() > 0:

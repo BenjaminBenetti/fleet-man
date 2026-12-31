@@ -154,9 +154,12 @@ snapshots, such as those `FLEET_WORKFLOW_E2E_RUNS` makes
 
 The desktop session walkthrough runs the built renderer and noVNC in headless
 Chrome with a synthetic Fleet daemon and a small RFB server. It checks the
-session picker, install progress, independent desktops, reconnecting, and the
-accelerator setting. It saves screenshots and the observed requests in the
-last directory. Run it after `make gui` with Node 24 or newer.
+session picker, install progress, independent desktops, reconnects, panel
+size changes, cursor shapes, clipboard shortcuts, fullscreen mouse capture
+and the accelerator setting. It saves screenshots and the observed requests
+in the output directory. An optional final argument selects the keyboard
+mapping (`linux`, `darwin` or `win32`). Run it after `make gui` with Node 24
+or newer.
 
 ```sh
 node gui/scripts/desktop-sessions/walkthrough.mjs google-chrome gui/dist/renderer /tmp/fleet-desktop-proof
@@ -164,7 +167,9 @@ node gui/scripts/desktop-sessions/walkthrough.mjs google-chrome gui/dist/rendere
 
 For the [container integration tests](integration/README.md#desktop-sessions),
 choose a disposable Linux image. The tests exercise the package manager,
-independent displays, RFB attachment, resize, reconnect and cleanup. A
+independent displays, RFB attachment, in-guest resize, clipboard transfers,
+reconnect and cleanup. Set `FLEET_DESKTOP_TEST_INPUT=1` on an image with
+Python and SDL2 to exercise a fullscreen application that grabs the mouse. A
 separate opt-in Linux test provisions a devcontainer with one GPU render
 node and checks the effect of enabling and disabling it across rebuilds.
 

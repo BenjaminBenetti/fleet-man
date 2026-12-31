@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -71,24 +72,7 @@ func TestDesktop(t *testing.T) {
 		done
 	`, "sh", a, b})
 
-	// A resize made through one viewer survives disconnect and reconnect.
-	// It must never resize the other session, even with identical desktops.
-	before := c.view(b, size{})
-	changed := size{1120, 736}
-	if before == changed {
-		changed = size{1200, 800}
-	}
-	if actual := c.view(a, changed); actual != changed {
-		// Pre-devkit GNOME has a fixed nested output. Fleet deliberately
-		// declines the resize there so the viewer can scale it to fit.
-		if envs[0] != "gnome" || !strings.Contains(c.run([]string{"sh", "-c", "gnome-shell --help 2>&1"}), "--nested") {
-			t.Fatalf("%s declined the resize to %v", envs[0], changed)
-		}
-		t.Logf("fixed GNOME output, verifying reconnect at %v", actual)
-		changed = actual
-	}
-	c.checkSize(a, changed)
-	c.checkSize(b, before)
+	before := c.view(second)
 
 	// Install and start other desktops without stopping the first two.
 	sessions := []desktop.Session{first, second}
@@ -97,25 +81,63 @@ func TestDesktop(t *testing.T) {
 		id := fmt.Sprintf("%032x", i+1)
 		s := c.launch(id, env, fmt.Sprintf("test %d %s", i+1, env))()
 		sessions = append(sessions, s)
-		c.view(id, size{})
 	}
 	c.checkSessions(sessions...)
 	c.checkDisplays()
-	c.checkSize(a, changed)
+	c.prepareGuestTools()
+
+	// A panel can grow, shrink and revisit an odd size on one connection.
+	// A viewer reconnect must retain that size, and other sessions must
+	// keep their own displays and clipboard contents throughout.
+	changed := size{1001, 713}
+	if before == changed {
+		changed = size{1203, 801}
+	}
+	var copied []desktop.Session
+	for _, s := range sessions {
+		if s.ID != b {
+			t.Run(s.Name+"/resize", func(t *testing.T) {
+				guest := instance{t, c.id}
+				guest.view(s, changed, size{533, 301}, size{1759, 1021}, size{1280, 800}, changed)
+				guest.checkSize(s, changed)
+			})
+			if os.Getenv("FLEET_DESKTOP_TEST_INPUT") == "1" {
+				t.Run(s.Name+"/input", func(t *testing.T) {
+					instance{t, c.id}.checkInput(s)
+				})
+			}
+		}
+		t.Run(s.Name+"/clipboard", func(t *testing.T) {
+			instance{t, c.id}.checkClipboard(s)
+			copied = append(copied, s)
+		})
+	}
+	t.Run("resize-isolation", func(t *testing.T) {
+		instance{t, c.id}.checkSize(second, before)
+	})
+	if len(copied) > 1 {
+		t.Run("clipboard-isolation", func(t *testing.T) {
+			guest := instance{t, c.id}
+			for _, s := range copied {
+				guest.checkGuestClipboard(s, guestText(s))
+			}
+		})
+	}
 
 	// Registry mutations, exit statuses and cleanup via the same helper the
 	// daemon and GUI use. The remaining desktops must still serve pixels.
+	previous := c.view(first)
 	c.wantExit(desktop.ExitDuplicate, desktop.RenameArgs(a, second.Name))
 	sessions[0].Name = "renamed desktop"
 	c.run(desktop.RenameArgs(a, sessions[0].Name))
 	c.checkSessions(sessions...)
-	c.checkSize(a, changed)
+	c.checkSize(first, previous)
 	for i, s := range sessions {
 		c.run(desktop.StopArgs(s.ID))
 		c.wantExit(desktop.ExitNotFound, desktop.AttachArgs(s.ID))
 		c.checkSessions(sessions[i+1:]...)
 		if i+1 < len(sessions) {
-			c.view(sessions[i+1].ID, size{})
+			c.view(sessions[i+1])
 		}
 	}
 	c.run([]string{"sh", "-ec", `
@@ -148,7 +170,7 @@ func newInstance(t *testing.T, image string) instance {
 	bin := fleetBinary(t)
 	// No bind mounts, host display, privileged mode or systemd. Only expose a
 	// GPU render node when explicitly requested for a compositor that needs it.
-	args := []string{"run", "--init", "-d", "--rm", "--entrypoint", "sleep"}
+	args := []string{"run", "--init", "-d", "--rm", "--ulimit", "core=0:0", "--entrypoint", "sleep"}
 	node := os.Getenv("FLEET_DESKTOP_TEST_RENDER_NODE")
 	if node != "" {
 		st, err := os.Lstat(node)
@@ -177,7 +199,9 @@ func newInstance(t *testing.T, image string) instance {
 	run(t, exec.CommandContext(t.Context(), "docker", "cp", bin, id+":/usr/bin/fleet"))
 	c := instance{t, id}
 	run(t, c.command(t.Context(), "root", []string{"sh", "-ec", `
-		if command -v useradd >/dev/null; then
+		if id -u desk >/dev/null 2>&1; then
+			test "$(id -u desk)" != 0
+		elif command -v useradd >/dev/null; then
 			useradd -m -s /bin/sh desk
 		else
 			adduser -D -s /bin/sh desk
@@ -191,6 +215,36 @@ func newInstance(t *testing.T, image string) instance {
 
 func (c instance) command(ctx context.Context, user string, args []string) *exec.Cmd {
 	return exec.CommandContext(ctx, "docker", append([]string{"exec", "-i", "-u", user, c.id}, args...)...)
+}
+
+// Keep a non-TTY docker exec open across several requests, like the GUI.
+func (c instance) stream(args []string, budget time.Duration) (io.Reader, io.Writer, func()) {
+	c.t.Helper()
+	ctx, cancel := context.WithTimeout(c.t.Context(), budget)
+	cmd := c.command(ctx, "desk", args)
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		cancel()
+		c.t.Fatal(err)
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		cancel()
+		c.t.Fatal(err)
+	}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		cancel()
+		c.t.Fatal(err)
+	}
+	return out, in, func() {
+		defer cancel()
+		_ = in.Close()
+		if err := cmd.Wait(); err != nil {
+			c.t.Errorf("close %s stream: %v: %s", args[0], err, &stderr)
+		}
+	}
 }
 
 func run(t *testing.T, cmd *exec.Cmd) string {

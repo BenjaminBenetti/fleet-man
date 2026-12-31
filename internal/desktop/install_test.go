@@ -100,16 +100,23 @@ func TestDesktopProbeActualServerCapabilities(t *testing.T) {
 	}
 	b.fake("zypper", "exit 1")
 	b.fake("Xvnc", "echo '-geometry WIDTHxHEIGHT' >&2")
-	b.fake("gnome-shell", "echo '--nested' >&2")
+	b.fake("gnome-shell", "echo '--wayland --nested --headless --x11' >&2")
 	p := b.probe()
-	if p.devkit || !strings.Contains(optionFor(t, p, "kde").UnavailableReason, "DRI3") {
-		t.Fatalf("expected software-only server and nested GNOME, got %+v", p)
+	if p.distro.gnomeMode() != gnomeX11 || !strings.Contains(optionFor(t, p, "kde").UnavailableReason, "DRI3") {
+		t.Fatalf("expected software-only server and X11 GNOME, got %+v", p)
 	}
 	b.fake("Xtigervnc", "echo '-rendernode PATH' >&2")
-	b.fake("gnome-shell", "echo '--headless' >&2")
+	b.fake("gnome-shell", "echo '--no-x11 --devkit' >&2")
 	p = b.probe()
-	if !p.devkit || strings.Contains(optionFor(t, p, "kde").UnavailableReason, "DRI3") {
+	if p.distro.gnomeMode() != gnomeDevkit || strings.Contains(optionFor(t, p, "kde").UnavailableReason, "DRI3") {
 		t.Fatalf("expected custom rendering server and headless GNOME, got %+v", p)
+	}
+	b.fake("gnome-shell", `case "$1" in
+  --help) echo '--wayland --no-x11';;
+  --version) echo 'GNOME Shell 49.10';;
+esac`)
+	if p := b.probe(); p.distro.gnomeMode() != gnomeGJS {
+		t.Fatalf("expected GNOME 49 viewer, got %+v", p)
 	}
 }
 

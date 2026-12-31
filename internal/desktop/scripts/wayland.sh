@@ -112,11 +112,8 @@ HYPR
     fi
 }
 
-geometry=$(xdotool getdisplaygeometry)
-width=${geometry% *} height=${geometry#* }
-devkit=
+viewer_mode=
 viewer=
-resize=yes
 session=$1
 case "$session" in
 gnome)
@@ -129,22 +126,31 @@ gnome)
     terminal=xterm.desktop
     [ ! -f /usr/share/applications/debian-xterm.desktop ] || terminal=debian-xterm.desktop
     gsettings set org.gnome.shell favorite-apps "['$terminal', 'org.gnome.Nautilus.desktop']" || :
-    # Ask Mutter for the separate Xwayland display range starting at
-    # :1024. In the default range it reads Hyprland's zero-padded lock
-    # PIDs as octal and can replace a live session's X11 sockets.
-    if gnome-shell --help 2>&1 | grep -q -- --nested; then
-        # Older Mutter takes its output size at launch. The client scales
-        # that fixed framebuffer when the panel changes size.
-        resize=no
-        export MUTTER_DEBUG_DUMMY_MODE_SPECS="${width}x${height}"
-        RUNNING_UNDER_GDM=1 gnome-shell --wayland --nested --sm-disable 3<&- &
+    shell_options=$(gnome-shell --help 2>&1)
+    case "$shell_options" in
+    *--x11*)
+        # Mutter's old nested backend only reads its dummy monitor size
+        # once. Its X11 backend follows Xvnc's RandR changes directly.
+        export XDG_SESSION_TYPE=x11
+        set -- --x11
+        case "$shell_options" in *--sm-disable*) set -- "$@" --sm-disable;; esac
+        gnome-shell "$@" 3<&- &
         desktop=$!
-    else
+        ;;
+    *)
         # GNOME 49+ uses PipeWire for the headless shell's virtual monitor.
         # Start the viewer separately on the *outer* display. Launching it
         # via --devkit can inherit the inner Xwayland cookie or even connect
         # back into the new Wayland session itself.
-        devkit=$(command -v mutter-devkit || command -v /usr/libexec/mutter-devkit || command -v /usr/lib/mutter-devkit) || fail "Mutter devkit is missing"
+        # The pointer-lock helper needs this session's private Mutter bus.
+        printf '%s' "$DBUS_SESSION_BUS_ADDRESS" > "$XDG_RUNTIME_DIR/fleet-gnome-bus"
+        case "$(LC_ALL=C gnome-shell --version)" in
+        *' 49.'*) viewer_mode=gnome49;;
+        *)
+            viewer_mode=devkit
+            devkit=$(command -v mutter-devkit || command -v /usr/libexec/mutter-devkit || command -v /usr/lib/mutter-devkit) || fail "Mutter devkit is missing"
+            ;;
+        esac
         pipewire 3<&- &
         pipe=$!
         while [ ! -S "$XDG_RUNTIME_DIR/pipewire-0" ]; do
@@ -152,11 +158,17 @@ gnome)
             sleep 0.1
         done
         wireplumber 3<&- &
+        # Ask Mutter for the separate Xwayland display range starting at
+        # :1024. In the default range it reads Hyprland's zero-padded lock
+        # PIDs as octal and can replace a live session's X11 sockets.
         RUNNING_UNDER_GDM=1 gnome-shell --wayland --headless 3<&- &
         desktop=$!
-    fi
+        ;;
+    esac
     ;;
 kde|hyprland)
+    geometry=$(xdotool getdisplaygeometry)
+    width=${geometry% *} height=${geometry#* }
     export QT_FORCE_STDERR_LOGGING=1
     kwin=$(command -v kwin_wayland) || fail "KWin Wayland is missing"
     if ! "$kwin" --help >/dev/null 2>&1; then
@@ -188,10 +200,31 @@ exec 3<&-
 case "$session" in
 gnome)
     await_service org.gnome.Shell
-    if [ -n "$devkit" ]; then
-        GDK_BACKEND=x11 "$devkit" &
+    await_service org.gnome.Mutter.DisplayConfig
+    case "$viewer_mode" in
+    gnome49)
+        # Version 49's devkit has a fixed 1280x800 virtual monitor.
+        GDK_BACKEND=x11 GDK_SCALE=1 gjs -c "$2" &
         viewer=$!
-    fi
+        ;;
+    devkit)
+        # The virtual monitor follows the viewer's content allocation.
+        # GTK reserves a resize border even when fullscreen on bare Xvnc.
+        # Remove it only for this viewer, leaving guest applications alone.
+        viewer_config="$XDG_RUNTIME_DIR/devkit"
+        mkdir -p "$viewer_config/gtk-4.0"
+        cat > "$viewer_config/gtk-4.0/gtk.css" <<'CSS'
+window, window.csd, window.solid-csd {
+    margin: 0;
+    padding: 0;
+    border: none;
+    box-shadow: none;
+}
+CSS
+        XDG_CONFIG_HOME="$viewer_config" GDK_BACKEND=x11 GDK_SCALE=1 "$devkit" &
+        viewer=$!
+        ;;
+    esac
     ;;
 kde)
     await_service org.kde.plasmashell
@@ -206,11 +239,19 @@ hyprland)
     ;;
 esac
 
-await_window
-if [ -n "$viewer" ]; then
-    xprop -id "$preview" -f _NET_WM_STATE 32a -set _NET_WM_STATE _NET_WM_STATE_FULLSCREEN
-fi
-if [ "$resize" = yes ]; then
+if [ "$XDG_SESSION_TYPE" = x11 ]; then
+    while ! xprop -root _NET_SUPPORTING_WM_CHECK | grep -q 0x; do
+        running "$desktop" "GNOME Shell"
+        sleep 0.1
+    done
+else
+    await_window
+    if [ -n "$viewer" ]; then
+        xprop -id "$preview" -f _NET_WM_STATE 32a -set _NET_WM_STATE _NET_WM_STATE_FULLSCREEN
+        echo "$viewer_mode" > "$XDG_RUNTIME_DIR/fleet-wayland-clipboard"
+    else
+        : > "$XDG_RUNTIME_DIR/fleet-wayland-clipboard"
+    fi
     # No window manager runs on the outer display. Track its ConfigureNotify
     # events instead of polling the dimensions of every connected desktop.
     LC_ALL=C xev -root -event structure | while read -r event _; do
@@ -218,12 +259,23 @@ if [ "$resize" = yes ]; then
             xdotool windowsize "$preview" 100% 100% || exit
         fi
     done &
+    xdotool windowsize "$preview" 100% 100% windowfocus "$preview"
 fi
-xdotool windowsize "$preview" 100% 100% windowfocus "$preview"
-# Only Mutter's devkit relays clipboard events to the outer X display.
-# Otherwise the explicit viewer controls need the inner Wayland selection.
-if [ -z "$devkit" ]; then
-    : > "$XDG_RUNTIME_DIR/fleet-wayland-clipboard"
+if [ "$session" = gnome ]; then
+    # An initial resize while Shell is loading its backgrounds can leave
+    # the startup overlay intercepting all clicks. Wait for the overview
+    # before attaching the viewer. Some Shell profiles skip it entirely.
+    n=0
+    while [ "$n" -lt 20 ]; do
+        if gdbus call --session --timeout 1 --dest org.gnome.Shell --object-path /org/gnome/Shell \
+            --method org.freedesktop.DBus.Properties.Get org.gnome.Shell OverviewActive 2>/dev/null | grep -q true; then
+            break
+        fi
+        running "$desktop" "GNOME Shell"
+        [ -z "$viewer" ] || running "$viewer" "Mutter viewer"
+        n=$((n + 1))
+        sleep 0.1
+    done
 fi
 : > "$XDG_RUNTIME_DIR/fleet-desktop-ready"
 if [ -n "$viewer" ]; then

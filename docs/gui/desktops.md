@@ -73,14 +73,57 @@ need its own profile option to open a second copy.
 - Click a desktop in Explorer to return to it. Right-click for **Open to the
   right**, **Open in a window**, **Rename** and **Delete**. You can also drag
   a session into the workspace to split or stack it.
-- Click inside a desktop to send it keyboard and mouse input. Press
-  **Ctrl+Alt+G** to return keyboard shortcuts to Fleet. The viewer toolbar
-  also lets you release the keyboard or enter full screen.
-- The two clipboard buttons transfer plain text in either direction on
-  request, up to 256 KiB. After sending text, paste it in the remote
-  application. A preinstalled Wayland desktop may need `wl-clipboard`.
-- Most desktops resize to the panel. Fleet scales the picture locally for
-  very small panels and displays that can't resize, including GNOME 48.
+- Drag a panel divider, resize a window or choose **Full screen**. All seven
+  environments adjust the guest display to match the available space. Fleet
+  scales the picture while the desktop catches up and when the panel is
+  smaller than the display minimum of 32 × 32.
+- Click inside a desktop to send it keyboard and mouse input. **Ctrl+Alt+G**
+  returns both to Fleet.
+
+<details>
+<summary>See a running GNOME session resize</summary>
+
+The same GTK test app shows the resolution that GNOME reports. The note
+was pasted from the computer running Fleet.
+
+| Narrow panel | After dragging the divider |
+| --- | --- |
+| ![GNOME reports 690 × 716](desktops/resize-narrow.png) | ![The same GNOME desktop reports 1086 × 716](desktops/resize-wide.png) |
+
+</details>
+
+### Copy and paste
+
+Use **Ctrl+C**, **Ctrl+X** and **Ctrl+V** in the focused desktop. On macOS
+you can also use **⌘C**, **⌘X** and **⌘V**. In a terminal, use **Ctrl+Shift+C**
+and **Ctrl+Shift+V** so **Ctrl+C** can still interrupt a command.
+
+Fleet transfers up to 256 KiB of plain text per request. A background
+desktop can't overwrite your computer's clipboard. To transfer text copied
+through an application's menus, click **Copy desktop clipboard text to this
+computer**. **Send clipboard text to desktop** lets you paste from the
+application's own menu.
+
+New installations include clipboard tools. For preinstalled desktops, use
+`xclip` on X11 and `wl-clipboard` on Wayland. The fallback on older VNC
+servers can be limited to Latin-1 text.
+
+### Mouse capture
+
+Most apps need only a click inside the desktop. For a 3D application that
+turns the camera as you move the mouse, click **Capture mouse** or press
+**Ctrl+Alt+M**. Fleet sends movement even after the pointer would have
+reached a screen edge. Capture works in a panel and in full screen.
+
+![The mouse icon is active and the toolbar shows Esc to release the mouse](desktops/mouse-capture.png)
+
+Press **Esc** to release the mouse. **Ctrl+Alt+G** releases the mouse and
+keyboard while keeping the panel in full screen. Click inside the desktop
+to resume ordinary input. Switching away releases held keys and buttons.
+
+After updating Fleet, create a new desktop session to get the latest
+display and input setup. You can leave the existing session running while
+you move your work. Reopening a tab reconnects to the original display.
 
 <details>
 <summary>Explorer, command palette, tabs and separate windows</summary>
@@ -96,7 +139,7 @@ Right-click a tab to rearrange the workspace. In a separate window, click
 
 | Tab menu | Desktop toolbar |
 | --- | --- |
-| ![Move to a window in the tab menu](desktops/tab-menu.png) | ![Release keys, send and receive clipboard text and enter full screen](desktops/toolbar.png) |
+| ![Move to a window in the tab menu](desktops/tab-menu.png) | ![Release keys, capture the mouse, send and receive clipboard text and enter full screen](desktops/toolbar.png) |
 
 ![GNOME in a separate Fleet window over the KDE Plasma workspace, with Back to the main window highlighted](desktops/popout.webp)
 
@@ -133,7 +176,7 @@ execution path. Fleet also needs to stage its helper at `/usr/bin/fleet`.
 | --- | --- |
 | Xfce, MATE, LXQt, Cinnamon | Run on a virtual X display. Xfce is a useful first choice on CPU-only instances. |
 | KDE Plasma | Uses Plasma X11 where installed. Wayland-only packages on Fedora 44, Arch and openSUSE Tumbleweed need a GPU render node. Alpine 3.23 and 3.24 can use software rendering. |
-| GNOME | Runs GNOME Shell inside a nested display. A login manager and some system services may be absent. Screen locking can be unavailable. |
+| GNOME | Uses GNOME Shell on X11 where available and a resizable virtual Wayland monitor on newer releases. A login manager and some system services may be absent. Screen locking can be unavailable. |
 | Hyprland | Needs a non-root user and a GPU render node. Fleet starts a terminal and sets up a launcher for the session. |
 
 <details>
@@ -182,7 +225,12 @@ third-party repositories.
    Saving the setting never starts a rebuild. Turning off the setting also
    takes effect at the next create or rebuild.
 
-![Instances settings with Attach an accelerator enabled and a choice of Auto or two AMD render devices](desktops/accelerator.png)
+![The accelerator picker offers Auto, AMD Radeon RX 9070 XT with 16 GiB and AMD Radeon 610M with 2 GiB](desktops/accelerator.png)
+
+Fleet shows the GPU model and memory size when the Docker host reports
+enough information. If two choices would look identical, Fleet adds the
+Linux device name (for example, `renderD128`) to each. The setting still
+uses the device ID, so an existing selection keeps working after an update.
 
 <details>
 <summary>Find the setting and apply it to an existing instance</summary>
@@ -239,7 +287,7 @@ right arrows to change devices, and **r** to refresh.
 
 | New session | Edit fleet |
 | --- | --- |
-| ![KDE Plasma selected for a new session called design](desktops/tui-new.png) | ![Attach an accelerator set to Auto](desktops/tui-accelerator.png) |
+| ![KDE Plasma selected for a new session called design](desktops/tui-new.png) | ![Radeon RX 9070 XT selected, with the full model and 16 GiB shown below](desktops/tui-accelerator.png) |
 
 ![The TUI lists all eight running sessions with hyprland-2 selected](desktops/tui-sessions.png)
 

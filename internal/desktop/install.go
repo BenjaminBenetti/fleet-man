@@ -38,16 +38,16 @@ func InstallScript(id string, p Probe) (string, error) {
 		// Only built-in, allowlisted values. Never splice a user-supplied
 		// session name, OS release string or path into a command.
 		return dotfiles.SetupLockScript() + fmt.Sprintf(installTemplate,
-			spec.readyCheck(p.devkit), spec.name, packages, transaction, hint), nil
+			spec.readyCheck(p.distro.gnomeMode()), spec.name, packages, transaction, hint), nil
 	}
 	return "", errors.New("desktop environment was not probed")
 }
 
 // readyCheck is the shell equivalent of hasCommands. Recheck under the lock
 // in case another install completed while we waited.
-func (e environmentSpec) readyCheck(devkit bool) string {
+func (e environmentSpec) readyCheck(mode gnomeMode) string {
 	var paths []string
-	for _, profile := range e.commands(devkit) {
+	for _, profile := range e.commands(mode) {
 		var commands []string
 		for _, word := range strings.Fields(profile) {
 			commands = append(commands, "have "+strings.ReplaceAll(word, "|", " "))

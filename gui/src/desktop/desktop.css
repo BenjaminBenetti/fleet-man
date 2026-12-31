@@ -8,7 +8,16 @@
   background: var(--panel); border-bottom: 1px solid var(--border-soft);
 }
 .desktop-release { display: flex; align-items: center; gap: 6px; font-size: 11px; }
-@container (max-width: 375px) { .desktop-release { display: none; } }
+@container (max-width: 375px) {
+  .desktop-release:not(.desktop-mouse), .desktop-mouse > span { display: none; }
+}
 .desktop-screen { flex: 1; min-height: 0; overflow: hidden; }
+/* A game can leave the guest cursor invisible. Show a local pointer until
+   the next click sends input to the guest again. */
+.desktop-screen[data-pointer-paused] canvas { cursor: default !important; }
+/* noVNC sets overflow:auto inline. The fitted canvas can exceed a fractional
+   split by less than a pixel at some zoom levels. Keep scrollbars from taking
+   space away from the display or feeding back into its resize observer. */
+.desktop-screen > div { overflow: clip !important; }
 .desktop-view > .empty { position: absolute; inset: 0; background: var(--panel); overflow-wrap: anywhere; }
 .desktop-view > .empty h3 { color: var(--text-strong); }

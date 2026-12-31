@@ -11,6 +11,15 @@ const TREE: [string, string][] = [
 ];
 
 const MS = mac ? "⌘⇧" : "Ctrl+Shift+";
+const DESKTOP: [string, string][] = [
+  ["Ctrl+T", "Switch type in New session"],
+  ["Ctrl+Alt+G", "Release keyboard and mouse"],
+  ["Ctrl+Alt+M", "Capture mouse for 3D apps"],
+  ["Esc", "Release a captured mouse"],
+  [mac ? "⌘C  ⌘X  ⌘V" : "Ctrl+C  Ctrl+X  Ctrl+V", "Copy, cut or paste text"],
+  ["Ctrl+Shift+C  Ctrl+Shift+V", "Copy or paste in a desktop terminal"],
+  ["Ctrl+PgUp  Ctrl+PgDn", "Previous, next session after releasing the keyboard"],
+];
 const FILES: [string, string][] = [
   [mac ? "⌘C  ⌘V" : "Ctrl+C  Ctrl+V", "Copy, paste files"],
   [mac ? "⌘A" : "Ctrl+A", "Select all visible files"],
@@ -44,7 +53,7 @@ export function showKeys(): void {
       <div className="keys">
         <KeyTable title="Everywhere" rows={commands().filter((c) => c.keys && !c.id.startsWith("pane.") && !c.id.startsWith("group.")).map((c) => [c.keys!, c.title])} more={[[`${MS}P`, "Command palette"], ["Ctrl+Tab", "Next tab"]]} />
         <KeyTable title="Explorer" rows={TREE} />
-        <KeyTable title="Desktop sessions" rows={[["Ctrl+T", "Switch type in New session"], ["Ctrl+Alt+G", "Give the keyboard back to Fleet"], ["Ctrl+PgUp  Ctrl+PgDn", "Previous, next session after releasing the keyboard"]]} />
+        <KeyTable title="Desktop sessions" rows={DESKTOP} />
         <KeyTable title="File browser" rows={FILES} />
         <KeyTable title="Terminals" rows={TERM} />
         <KeyTable title="Panes" rows={PANES} />
