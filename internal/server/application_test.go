@@ -330,13 +330,20 @@ func TestApplicationRetriesInterruptedInstall(t *testing.T) {
 		frames, stop := a.watch(t)
 		defer stop()
 		deadline := time.After(time.Minute)
+		var advice string
 		for {
 			select {
 			case p := <-a.opens:
 				p.hello(t)
 				p.send(t, appSnapshot("own"))
 			case f := <-frames:
+				if f.Sources.GetHelper() == "failed" {
+					advice = f.Sources.GetDetail()
+				}
 				if f.Sources.GetHelper() == "ready" {
+					if !strings.Contains(advice, "running") || !strings.Contains(advice, "free space") {
+						t.Errorf("missing advice for a stopped instance or failed install: %q", advice)
+					}
 					return
 				}
 			case <-deadline:

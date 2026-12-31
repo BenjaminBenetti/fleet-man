@@ -165,7 +165,7 @@ func (w *applicationWatch) supervise() {
 			}
 			fallthrough
 		default:
-			w.progress("failed", "Fleet could not start the application helper. Check the instance connection and free space. Retrying…")
+			w.progress("failed", "Fleet could not start the application helper. Check that the instance is running, reachable and has free space. Retrying…")
 		}
 		select {
 		case <-w.ctx.Done():
