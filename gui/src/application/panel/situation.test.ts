@@ -64,5 +64,8 @@ describe("Application before there is a map", () => {
     const started = live({ clusters: [{ ...cluster, starting: true, detail: "Starting nodes" }] });
     expect(situationOf(i(), started)).toEqual({ state: "cluster-starting", progress: "Starting nodes", cluster: "edge" });
     expect(notices(APP, started.sources)[0]).toMatchObject({ waiting: true, stays: true, text: "Starting nodes" });
+    const first = live({ clusters: [{ ...cluster, starting: true, detail: "Starting edge…" }] });
+    expect(notices(APP, first.sources)[0]).toMatchObject({ title: "Starting edge", text: expect.stringMatching(/Waiting/) });
+    expect(situationOf(i(), first)).toMatchObject({ state: "cluster-starting", progress: expect.stringMatching(/Waiting/) });
   });
 });

@@ -19,7 +19,7 @@ export interface Notice {
 /** Local feedback while the request is in flight, then the same progress
  * for all viewers. Don't repeat the old connection error as progress. */
 export function clusterProgress(c: Cluster, busy?: Readonly<Record<string, string>>): string | undefined {
-  if (c.starting && c.detail) return c.detail;
+  if (c.starting && c.detail && c.detail !== `Starting ${c.name}…`) return c.detail;
   if (c.starting || (busy && Object.hasOwn(busy, `cluster-${c.context}`))) return "Waiting for the cluster to answer. This can take a minute.";
 }
 
