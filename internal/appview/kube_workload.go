@@ -313,7 +313,8 @@ func (w *kubeWorkload) fill(n *fleetgrpc.AppNode, stats map[string]kubeUsage) (*
 		n.Status = "starting"
 	}
 	if r := n.Replicas; r != nil && r.Ready < r.Want && (n.Status == "running" || n.Status == "starting") {
-		n.Status, n.Reason = "starting", fmt.Sprintf("%d of %d pods ready", r.Ready, r.Want)
+		n.Status = "starting"
+		n.Reason = withMessage(fmt.Sprintf("%d of %d pods ready", r.Ready, r.Want), n.Reason)
 		for _, cond := range w.Status.Conditions {
 			if cond.Reason == "ProgressDeadlineExceeded" && cond.Status == "False" {
 				n.Status, n.Cause = "unhealthy", "Rollout stalled"
@@ -339,8 +340,9 @@ func (w *kubeWorkload) jobStatus(n *fleetgrpc.AppNode) {
 					n.Status, n.Reason, n.Cause, n.ExitCode = "completed", "", "", proto.Int32(0)
 				case "Failed":
 					if n.Status != "failing" {
-						n.Status, n.Reason = "failing", withMessage("Job failed", cond.Message)
+						n.Status, n.Reason = "failing", "Job failed"
 					}
+					n.Reason = withMessage(n.Reason, cond.Message)
 				}
 			}
 		}
@@ -395,6 +397,7 @@ func (o *kubeObject) health(main string) kubeHealth {
 	st := o.Status
 	h := kubeHealth{status: "starting", at: o.Metadata.CreationTimestamp}
 	ready := len(st.ContainerStatuses) > 0
+	var readiness string
 	for _, s := range st.ContainerStatuses {
 		ready = ready && s.Ready
 		if s.Name == main {
@@ -404,6 +407,7 @@ func (o *kubeObject) health(main string) kubeHealth {
 	for _, cond := range st.Conditions {
 		if cond.Type == "Ready" {
 			ready = cond.Status == "True"
+			readiness = cond.Message
 			if h.status != "failing" && !cond.LastTransitionTime.IsZero() {
 				h.at = cond.LastTransitionTime
 			}
@@ -426,9 +430,10 @@ func (o *kubeObject) health(main string) kubeHealth {
 		if reason := display(st.Reason); reason != "" {
 			h.reason += ": " + reason
 		}
-		h.reason = withMessage(h.reason, st.Message)
 	case ready:
 		h.status = "running"
+	case h.status == "starting":
+		h.reason = display(readiness)
 	}
 
 	// Prefer a failing primary container. Keep its reason, exit time
@@ -448,6 +453,9 @@ func (o *kubeObject) health(main string) kubeHealth {
 				f.reason, f.cause = "The container keeps restarting", "Crash loop"
 				t = s.LastState.Terminated
 			case "ContainerCreating", "PodInitializing", "":
+				if s.Name == main && h.status == "starting" {
+					h.reason = withMessage(h.reason, state.Waiting.Message)
+				}
 				continue
 			case "ImagePullBackOff", "ErrImagePull", "InvalidImageName":
 				f.reason, f.cause = state.Waiting.Reason+": Kubernetes could not pull the image", "Image pull failed"
@@ -491,7 +499,10 @@ func (o *kubeObject) health(main string) kubeHealth {
 	}
 	if failure.status != "" {
 		failure.restarts = h.restarts
-		return failure
+		h = failure
+	}
+	if st.Phase == "Failed" {
+		h.reason = withMessage(h.reason, st.Message)
 	}
 	return h
 }

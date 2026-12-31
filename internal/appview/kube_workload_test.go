@@ -112,7 +112,7 @@ func TestKubeDeploymentReadiness(t *testing.T) {
 		"kind":"Deployment",
 		"spec":{"template":{"metadata":{"labels":{"app.kubernetes.io/name":"redis"}},
 			"spec":{"containers":[{"name":"cache","image":"local/custom","ports":[{"containerPort":6379}]}]}}},
-		"status":{"conditions":[{"type":"Progressing","status":"False","reason":"ProgressDeadlineExceeded"}]}
+		"status":{"conditions":[{"type":"Progressing","status":"False","reason":"ProgressDeadlineExceeded","message":"rollout stopped"}]}
 	}`), &deployment); err != nil {
 		t.Fatal(err)
 	}
@@ -121,6 +121,16 @@ func TestKubeDeploymentReadiness(t *testing.T) {
 	w.fill(n, nil)
 	if n.Product != "redis" || n.Status != "unhealthy" || n.Replicas.GetWant() != 1 {
 		t.Fatalf("stalled rollout: %v", n)
+	}
+	var pod kubeObject
+	if err := json.Unmarshal([]byte(`{"phase":"Running","conditions":[{"type":"Ready","status":"False","message":"GET /ready?password=qa-ready returned 503"}]}`), &pod.Status); err != nil {
+		t.Fatal(err)
+	}
+	w.pods = []*kubeObject{&pod}
+	n = &fleetgrpc.AppNode{}
+	w.fill(n, nil)
+	if n.Reason != "0 of 1 pods ready\nGET /ready?password=qa-ready returned 503\nrollout stopped" {
+		t.Fatalf("readiness detail: %q", n.Reason)
 	}
 }
 
@@ -187,6 +197,7 @@ func TestKubeFailureDetails(t *testing.T) {
 		{`{"containerStatuses":[{"name":"app","state":{"waiting":{"reason":"ImagePullBackOff","message":"token=private"}}}]}`, "ImagePullBackOff: Kubernetes could not pull the image\ntoken=private"},
 		{`{"conditions":[{"type":"PodScheduled","reason":"Unschedulable","status":"False"}]}`, "Unschedulable: no suitable node"},
 		{`{"phase":"Failed","reason":"Evicted","message":"\u001b[31mpassword=private\u001b[0m"}`, "Pod failed: Evicted\npassword=private"},
+		{`{"phase":"Failed","message":"pod stopped","containerStatuses":[{"name":"app","state":{"terminated":{"reason":"Error","exitCode":1,"message":"password=private"}}}]}`, "Error: exited with code 1\npassword=private\npod stopped"},
 	} {
 		var pod kubeObject
 		if err := json.Unmarshal([]byte(`{"spec":{"restartPolicy":"Always","containers":[{"name":"app","resources":{"limits":{"memory":"64Mi"}}}],"initContainers":[{"name":"init","resources":{"limits":{"memory":"1Gi"}}}]},"status":`+tc.status+"}"), &pod); err != nil {
