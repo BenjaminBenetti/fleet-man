@@ -269,8 +269,11 @@ func (w *applicationWatch) publishLocked() {
 		w.summary.Apply(v)
 	} else {
 		w.summary.Off(v.Sources)
+	}
+	if !w.collecting || v.Sources.Engine == "shared" {
+		keepSockets := v.Sources.Engine == "own" && v.Sources.Helper == "ready"
 		for id, edge := range v.Edges {
-			if edge.Source == "traces" || edge.Source == "sockets" && v.Sources.Helper != "ready" {
+			if edge.Source == "traces" || edge.Source == "sockets" && !keepSockets {
 				delete(v.Edges, id)
 			}
 		}

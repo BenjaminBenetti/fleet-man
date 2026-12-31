@@ -240,7 +240,9 @@ func (s *applicationSource) collection() *telemetry.Store {
 	w := s.w
 	w.hub.mu.Lock()
 	defer w.hub.mu.Unlock()
-	if w.helper != s || w.ctx.Err() != nil || !w.collecting {
+	// Node ids can be the same on a private engine and a shared one.
+	// Only the current private source can contribute background records.
+	if w.helper != s || w.ctx.Err() != nil || !w.collecting || s.view.Sources.GetEngine() != "own" {
 		return nil
 	}
 	return w.store
@@ -297,7 +299,7 @@ func (w *applicationWatch) missedTelemetry() {
 	w.records.Lock()
 	defer w.records.Unlock()
 	w.hub.mu.Lock()
-	collecting := w.collecting
+	collecting := w.collecting && w.main.Sources.GetEngine() == "own"
 	w.hub.mu.Unlock()
 	if collecting {
 		w.store.Add(appview.Batch{Missed: true}, time.Now())

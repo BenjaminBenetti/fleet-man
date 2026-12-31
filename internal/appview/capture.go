@@ -252,6 +252,10 @@ func (w *captureWatch) update(enabled bool, engine engineUpdate) {
 	case "own":
 		w.api = engine.api
 	case "shared":
+		// Another project can join a verified sender's network namespace.
+		// Its traffic then has the same IP, MAC and socket tables, even
+		// at a verified collector. A project bridge also publishes aliases
+		// to later joiners before we can act on the network event.
 		w.plan.detail = SharedTelemetryDetail
 		return
 	default:
