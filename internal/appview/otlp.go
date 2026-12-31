@@ -65,7 +65,9 @@ func DecodeOTLP(r *tap.Record, routes *Routes, now time.Time) Batch {
 		}
 	}
 	var err error
-	if bytes.HasPrefix(bytes.TrimSpace(b), []byte("{")) {
+	// A protobuf resource of length 123 also starts with a newline and
+	// an opening brace. Do not strip the field tag before sniffing.
+	if len(b) > 0 && (b[0] == '{' || bytes.HasPrefix(bytes.TrimSpace(b), []byte("{")) && json.Valid(b)) {
 		err = d.json(b)
 	} else {
 		err = d.binary(b, r.Signal)
