@@ -128,3 +128,23 @@ func TestCatalogue(t *testing.T) {
 		t.Errorf("only %d products", len(seen))
 	}
 }
+
+func TestApplicationCorrections(t *testing.T) {
+	for _, choice := range [][2]string{
+		{"", ""}, {"worker", ""}, {"job", ""}, {"admin", ""}, {"database", "postgresql"}, {"cache", "redis"}, {"proxy", "caddy"}, {"proxy", "nginx"}, {"web", "httpd"}, {"collector", "opentelemetry"}, {"observability", "jaeger"},
+	} {
+		if !ValidCorrection(choice[0], choice[1]) {
+			t.Error(choice)
+		}
+	}
+	for _, p := range products().Products {
+		if !ValidCorrection(p.Kind, p.ID) {
+			t.Errorf("catalogue product rejected: %s %s", p.Kind, p.ID)
+		}
+	}
+	for _, bad := range [][2]string{{"", "nginx"}, {"database", "nginx"}, {"custom", ""}, {"worker", "something unknown"}, {"process", ""}} {
+		if ValidCorrection(bad[0], bad[1]) {
+			t.Error(bad)
+		}
+	}
+}

@@ -67,5 +67,6 @@ func (h *applicationHub) destroy(fleetName, instance string) {
 	dir := state.ApplicationDir(fleetName, instance)
 	_ = os.Remove(filepath.Join(dir, "instance.json"))
 	_ = os.Remove(filepath.Join(dir, "siblings.json"))
+	_ = os.Remove(filepath.Join(dir, "corrections.json"))
 	_ = os.Remove(dir)
 }

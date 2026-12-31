@@ -56,6 +56,7 @@ type applicationWatch struct {
 
 	helper, host         *applicationSource
 	main, siblings, view *appview.View
+	corrections          map[string]applicationKind
 }
 
 type applicationViewer struct {
@@ -207,7 +208,7 @@ func (w *applicationWatch) publishLocked() {
 		maps.Copy(v.Nodes, s.Nodes)
 		maps.Copy(v.Edges, s.Edges)
 	}
-	w.view = v
+	w.view = w.corrected(v)
 	for viewer := range w.viewers {
 		select {
 		case viewer.wake <- struct{}{}:

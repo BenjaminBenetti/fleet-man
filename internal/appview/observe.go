@@ -171,6 +171,7 @@ func observe(parent context.Context, cfg Config, saved []byte, contexts []string
 		v.stateTimes(last, now.UnixMilli())
 		targets = d.Targets
 		maps.Copy(targets, kube.Targets)
+		v.offerCorrections(targets)
 		var discovered []*fleetgrpc.AppComposeFile
 		if available {
 			discovered = ws.files

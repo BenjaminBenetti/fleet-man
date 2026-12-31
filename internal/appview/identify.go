@@ -59,6 +59,31 @@ var products = sync.OnceValue(func() *catalogue {
 	return &c
 })
 
+// ValidCorrection accepts the panel's types and catalogue products. A
+// blank pair restores detection. Web servers may also act as proxies.
+func ValidCorrection(kind, id string) bool {
+	switch kind {
+	case "":
+		return id == ""
+	case "service", "web", "worker", "job", "database", "cache", "queue", "proxy", "search",
+		"storage", "identity", "observability", "collector", "mail", "admin":
+	default:
+		return false
+	}
+	if id == "" {
+		return true
+	}
+	if id == "opentelemetry" {
+		id = "otel-collector"
+	}
+	for _, p := range products().Products {
+		if id == p.ID {
+			return kind == p.Kind || kind == "proxy" && p.Kind == "web"
+		}
+	}
+	return false
+}
+
 func matches(pattern, word string) bool {
 	if !strings.Contains(pattern, "*") {
 		return pattern == word
