@@ -249,10 +249,18 @@ func differences(ctx context.Context, rows []request, slowAt int64) []*fleetgrpc
 			cmp.Compare(a.key, b.key), cmp.Compare(a.value, b.value), cmp.Compare(a.node, b.node))
 	})
 	var out []*fleetgrpc.AppTraceDifference
+	var shared map[string]int
 	for _, d := range best {
-		// A value passed along the entire call chain is one lead.
-		if len(out) > 0 && d.kind == out[0].Kind && d.key == out[0].Attribute && d.value == out[0].Value {
-			continue
+		// A propagated label is one lead. Equal version numbers on two
+		// services are separate leads if they occur in different traces.
+		first := best[0]
+		if len(out) > 0 && d.kind == first.kind && d.key == first.key && d.value == first.value && d.total == first.total {
+			if shared == nil {
+				shared = first.sharedNodes(rows)
+			}
+			if shared[d.node] == d.total {
+				continue
+			}
 		}
 		item := &fleetgrpc.AppTraceDifference{
 			Outcome: "failed", Kind: d.kind, Node: d.node, Attribute: d.key, Value: d.value,
@@ -270,15 +278,39 @@ func differences(ctx context.Context, rows []request, slowAt int64) []*fleetgrpc
 	return out
 }
 
-func (f feature) without(controls []request) string {
-next:
-	for _, r := range controls {
+func (r request) has(f feature) bool {
+	for other := range r.features {
+		if other == f {
+			return true
+		}
+	}
+	return false
+}
+
+// Check all matching nodes in one pass. Advance a node once per trace
+// and only while it has matched every trace containing f so far.
+func (f feature) sharedNodes(rows []request) map[string]int {
+	shared := make(map[string]int)
+	seen := 0
+	for _, r := range rows {
+		if !r.has(f) {
+			continue
+		}
 		for other := range r.features {
-			if other == f {
-				continue next
+			if other.kind == f.kind && other.key == f.key && other.value == f.value && shared[other.node] == seen {
+				shared[other.node]++
 			}
 		}
-		return r.id
+		seen++
+	}
+	return shared
+}
+
+func (f feature) without(controls []request) string {
+	for _, r := range controls {
+		if !r.has(f) {
+			return r.id
+		}
 	}
 	return ""
 }

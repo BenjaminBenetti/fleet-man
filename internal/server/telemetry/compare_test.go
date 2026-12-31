@@ -271,3 +271,30 @@ func TestFailureSymptomsDoNotHideRequestContext(t *testing.T) {
 		t.Fatalf("lost the two distinct associations: %v", ds)
 	}
 }
+
+func TestComparisonSeparatesRolloutsOnDifferentServices(t *testing.T) {
+	var rows []request
+	for i := range 100 {
+		r := request{id: fmt.Sprint(i), failed: i < 40}
+		// Two services with the same release number can be on different
+		// versions in the same trace. The third always mirrors the first.
+		for _, node := range []string{"api", "proxy", "tax"} {
+			v := "1"
+			if i == 0 || i == 39 || node == "tax" && i > 20 && i < 39 || node != "tax" && i > 0 && i < 19 {
+				v = "2"
+			}
+			sp := spanValues{node: node, attributes: map[string]string{"service.version": v}}
+			r.spans = append(r.spans, sp, sp) // repeated calls
+		}
+		rows = append(rows, r)
+	}
+	ds := differences(t.Context(), rows, 0)
+	if len(ds) != 2 || ds[0].Node != "api" || ds[1].Node != "tax" {
+		t.Fatalf("independent rollouts collapsed or propagated value repeated: %v", ds)
+	}
+	for _, d := range ds {
+		if d.Value != "2" || d.Total != 20 || d.Affected != 20 || d.OthersTotal != 80 || d.OthersAffected != 20 {
+			t.Fatal(d)
+		}
+	}
+}
