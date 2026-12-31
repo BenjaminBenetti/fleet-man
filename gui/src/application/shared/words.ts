@@ -109,9 +109,9 @@ export function whatIs(n: AppNode): string {
 
 /** Why it is in trouble, in at most three words. */
 export function causeOf(n: AppNode, trouble?: Trouble): string {
-  if (n.cause) return n.cause;
   const s = stateOf(n), r = n.reason ?? "";
   if (trouble === "called") return `${STATE[s].word}, still called`;
+  if (n.cause) return n.cause;
   if (trouble === "ended") return `Exit code ${n.exitCode}`;
   for (const [is, words] of CAUSES) { const m = is.exec(r); if (m) return words.replace("$1", m[1] ?? ""); }
   return r && r.length <= 24 && r.split(/\s+/).length <= 3 ? sentence(r) : STATE[s].word;
@@ -132,6 +132,10 @@ export const primaryPort = (n: AppNode) => n.published?.[0] ?? n.ports?.[0];
 export function noteOf(n: AppNode, trouble?: Trouble): { text: string; port?: string; /** The whole sentence, for a closer look. */ full?: string } {
   const s = stateOf(n), full = n.reason && sentence(n.reason);
   if (n.kind === "external") return { text: n.product ? `${nameOf(n.product)}, outside` : "Outside this instance", full };
+  if (trouble === "called") {
+    const text = causeOf(n, trouble);
+    return { text, full: full ? `${text}. ${full}` : text };
+  }
   if (trouble) return { text: causeOf(n, trouble), full };
   if (s === "starting") return { text: n.replicas ? `${n.replicas.ready} of ${n.replicas.want} ready` : STATE[s].word, full };
   if (s !== "running") return { text: STATE[s].word, full };
@@ -142,14 +146,17 @@ export function noteOf(n: AppNode, trouble?: Trouble): { text: string; port?: st
 /** All of it for a screen reader. */
 export function describe(n: AppNode, app: App): string {
   const name = (id: string) => app.nodes.find((x) => x.id === id)?.name ?? id, group = app.groups.find((g) => g.id === n.group)?.name, s = stateOf(n);
-  const others = (at: "from" | "to", other: "from" | "to") => [...new Set(app.edges.filter((e) => e[at] === n.id && !e.plumbing && e.source !== "declared").map((e) => name(e[other])))];
+  const others = (at: "from" | "to", other: "from" | "to") => [...new Set(app.edges.filter((e) => e[at] === n.id && !e.plumbing && e.source === "traces").map((e) => name(e[other])))];
   const calls = others("from", "to"), by = others("to", "from");
+  const connected = app.edges.filter((e) => e.source === "sockets" && !e.plumbing && (e.from === n.id || e.to === n.id))
+    .map((e) => name(e.from === n.id ? e.to : e.from));
   const depends = app.edges.filter((e) => e.source === "declared" && e.from === n.id).map((e) => name(e.to));
   return [
     `${n.name}, ${whatIs(n)}${n.kind === "external" ? ", outside this instance" : group ? ` in ${group}` : ""}`,
     n.kind === "external" ? "" : STATE[s].word + (n.reason && s !== "running" ? `: ${n.reason}` : ""),
     depends.length ? `Depends on ${short(depends)}` : "",
-    calls.length ? `Calls ${short(calls)}` : "", by.length ? `Called by ${short(by)}` : "", n.telemetry ? "Sends telemetry" : "",
+    calls.length ? `Calls ${short(calls)}` : "", by.length ? `Called by ${short(by)}` : "",
+    connected.length ? `Connection seen with ${short(connected)}, call rate unknown` : "", n.telemetry ? "Sends telemetry" : "",
   ].filter(Boolean).join(". ");
 }
 
