@@ -267,17 +267,23 @@ func (c kubeClient) uid(ctx context.Context) (string, error) {
 	return ns.Metadata.UID, err
 }
 
-// Permission to list a namespace and read pod logs does not grant pods/exec.
-// Check once per selected remote watch, never while listing contexts or
-// through the read-only proxy. A failed check must not hide the map.
-func (e kubeEndpoint) canExec(ctx context.Context) bool {
+// Listing pods, reading logs and opening shells are separate permissions.
+// Only check a selected remote context, outside the read-only proxy.
+func (e kubeEndpoint) podAccess(ctx context.Context) (shell, logs bool) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	scope := "--all-namespaces"
 	if e.route.Namespace != "" {
 		scope = "--namespace=" + e.route.Namespace
 	}
-	return e.kubectl(ctx, "auth", "can-i", "create", "pods", "--subresource=exec", "--quiet", scope).Run() == nil
+	check := func(verb, subresource string) bool {
+		return e.kubectl(ctx, "auth", "can-i", verb, "pods", "--subresource="+subresource, "--quiet", scope).Run() == nil
+	}
+	var wg sync.WaitGroup
+	wg.Go(func() { shell = check("create", "exec") })
+	logs = check("get", "log")
+	wg.Wait()
+	return shell, logs
 }
 
 func (c kubeClient) watch(parent context.Context, endpoint kubeEndpoint, publish func(kubeResult)) {
@@ -285,9 +291,7 @@ func (c kubeClient) watch(parent context.Context, endpoint kubeEndpoint, publish
 	if err != nil {
 		return
 	}
-	if endpoint.remote {
-		endpoint.remoteShell = endpoint.canExec(parent)
-	}
+	var checkAccess time.Time
 	ctx, cancel := context.WithCancel(parent)
 	var wg sync.WaitGroup
 	defer func() { cancel(); wg.Wait() }()
@@ -363,11 +367,18 @@ func (c kubeClient) watch(parent context.Context, endpoint kubeEndpoint, publish
 		case <-flush:
 			flush = nil
 		}
+		if endpoint.remote && !time.Now().Before(checkAccess) {
+			endpoint.remoteShell, endpoint.remoteLogs = endpoint.podAccess(ctx)
+			checkAccess = time.Now().Add(30 * time.Second)
+		}
 		v := kubeResult{part: c.mapWorkloads(endpoint, uid, objects, stats), uid: uid, online: true}
 		if endpoint.remote {
 			v.detail = "Remote clusters are read-only. Fleet cannot control workloads, forward ports or collect telemetry there."
 			if !endpoint.remoteShell {
-				v.detail += " Fleet could not confirm permission to open a shell."
+				v.detail += " Opening a shell needs create permission on pods/exec."
+			}
+			if !endpoint.remoteLogs {
+				v.detail += " Reading logs needs get permission on pods/log."
 			}
 		}
 		for _, blocked := range denied {

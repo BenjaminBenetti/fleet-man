@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -407,7 +408,9 @@ func TestKubePreviousLogs(t *testing.T) {
 func TestRemoteKubeNamespace(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("PATH", dir)
-	writeKubeFile(t, filepath.Join(dir, "kubectl"), "#!/bin/sh\nexit 1\n")
+	writeKubeFile(t, filepath.Join(dir, "kubectl"), `#!/bin/sh
+test "$*" = "--context=dev auth can-i get pods --subresource=log --quiet --namespace=shop"
+`)
 	t.Setenv("KUBECONFIG", writeKubeFile(t, filepath.Join(dir, "config"), `
 clusters:
 - {name: api, cluster: {server: "https://kubernetes.default.svc"}}
@@ -463,5 +466,8 @@ test "$*" = "--context=dev auth can-i create pods --subresource=exec --quiet --n
 	client.watch(allowed, e[1], func(result kubeResult) { v = result; done() })
 	if len(v.Nodes) != 1 || v.Nodes[0].GetShell().GetNamespace() != "shop" || strings.Contains(v.detail, "shell") {
 		t.Error("did not offer a shell for an authorized account")
+	}
+	if v.Targets[v.Nodes[0].Id].Logs != nil || slices.Contains(v.Nodes[0].Actions, "logs") || !strings.Contains(v.detail, "pods/log") {
+		t.Error("offered logs to an account with only shell permission")
 	}
 }

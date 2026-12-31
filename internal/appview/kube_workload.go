@@ -197,7 +197,7 @@ func (c kubeClient) mapWorkloads(e kubeEndpoint, uid string, objects map[string]
 		if pod == nil || !kubeName.MatchString(container.Name) || maskText(container.Name) != container.Name {
 			continue
 		}
-		if container.State.Running != nil || container.State.Terminated != nil || container.LastState.Terminated != nil {
+		if (!e.remote || e.remoteLogs) && (container.State.Running != nil || container.State.Terminated != nil || container.LastState.Terminated != nil) {
 			n.Actions = append(n.Actions, "logs")
 			t := c.logTarget(pod, container)
 			t.workload = p.Targets[n.Id].workload

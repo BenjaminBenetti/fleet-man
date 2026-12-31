@@ -50,11 +50,11 @@ type kubeContext struct{ Cluster, User, Namespace string }
 var kubeNamespace = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$`)
 
 type kubeEndpoint struct {
-	name, context, server string
-	route                 kubeContext
-	hasNode, remote       bool
-	remoteShell           bool
-	detail                string
+	name, context, server   string
+	route                   kubeContext
+	hasNode, remote         bool
+	remoteShell, remoteLogs bool
+	detail                  string
 }
 
 type kubeRoutes struct {
