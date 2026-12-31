@@ -338,3 +338,43 @@ func TestSharedDevcontainerReadsSiblingDeclarations(t *testing.T) {
 		t.Fatal(n)
 	}
 }
+
+func TestComposeProxyNeedsProjectDependency(t *testing.T) {
+	now := time.Now()
+	file := writeCompose(t, t.TempDir(), `
+services:
+  api: {}
+  edge: {image: nginx, depends_on: [api]}
+  site: {image: httpd, depends_on: {api: {condition: service_started}}}
+  front: {image: caddy}
+  gateway: {image: nginx}
+  data: {image: redis, depends_on: [api]}
+`)
+	c := serviceContainer(file, "front", now)
+	c.Node.Kind, c.Node.Product, c.Depends = "web", "caddy", "api:service_started:false"
+	standalone := serviceContainer(file, "gateway", now)
+	standalone.Node.Kind, standalone.Node.Product = "web", "nginx"
+	standalone.Depends = "missing:service_started:false,gateway:service_started:false"
+	e := engineUpdate{ID: "docker", Engine: "own", Containers: []container{c, standalone}}
+	var h History
+	view := h.dockerPart(Config{}, e, true, now)
+	for name, product := range map[string]string{"edge": "nginx", "site": "httpd", "front": "caddy"} {
+		if n := named(t, view, name); n.Kind != "proxy" || n.Product != product {
+			t.Errorf("expected %s proxy, got %v", product, n)
+		}
+	}
+	if n := named(t, view, "gateway"); n.Kind != "web" {
+		t.Error(n)
+	}
+	if n := named(t, view, "data"); n.Kind != "cache" {
+		t.Error(n)
+	}
+	e.Containers = nil
+	view = h.dockerPart(Config{}, e, true, now)
+	if n := named(t, view, "front"); n.Kind != "web" || n.Status != "stopped" {
+		t.Errorf("kept an obsolete dependency from the old container: %v", n)
+	}
+	if n := named(t, view, "edge"); n.Kind != "proxy" {
+		t.Error(n)
+	}
+}

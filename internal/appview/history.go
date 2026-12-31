@@ -227,9 +227,11 @@ func (p *project) addTo(out *part, containers []container, e engineUpdate, root 
 	group := p.groupID()
 	out.Groups = append(out.Groups, &fleetgrpc.AppGroup{Id: group, Name: p.Name, Kind: "compose", CanForget: len(containers) == 0})
 	jobs := make(map[string]bool)
+	hasDeps := make(map[string]bool)
 	for from := range byService {
 		for to, condition := range deps[from] {
 			if _, ok := byService[to]; ok && from != to {
+				hasDeps[from] = true
 				jobs[to] = jobs[to] || condition == "service_completed_successfully"
 				out.Edges = append(out.Edges, &fleetgrpc.AppEdge{Id: group + "/" + from + ">" + to, From: group + "/" + from, To: group + "/" + to, Source: "declared"})
 			}
@@ -265,6 +267,10 @@ func (p *project) addTo(out *part, containers []container, e engineUpdate, root 
 		}
 		if jobs[name] {
 			n.Kind = "job"
+		} else if n.Kind == "web" && hasDeps[name] {
+			// nginx, httpd and Caddy can also serve standalone sites.
+			// Recompute the role from the same edges the map shows.
+			n.Kind = "proxy"
 		}
 		n.Id, n.Group, n.Name = id, group, name
 		out.Nodes = append(out.Nodes, n)
