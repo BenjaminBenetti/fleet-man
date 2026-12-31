@@ -249,7 +249,7 @@ func (d *dockerAPI) target(scope dockerScope, source *dockerInspect, stop *atomi
 		if !scope.shared {
 			return &i, scope
 		}
-		c := dockerSummary{dockerMeta: i.dockerMeta, Names: []string{i.Name}, Labels: i.Config.Labels}
+		c := dockerSummary{dockerMeta: i.dockerMeta, Names: []string{i.Name}, Labels: i.Config.Labels, State: i.State.Status, Image: i.Config.Image}
 		if !now.includes(c) || c.hidden() {
 			return nil, now
 		}

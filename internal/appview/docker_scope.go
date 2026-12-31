@@ -100,6 +100,7 @@ type dockerSummary struct {
 	dockerMeta
 	Names  []string
 	Labels map[string]string
+	Image  string
 	State  string
 }
 
@@ -260,7 +261,27 @@ func (c dockerSummary) hidden() bool {
 			return true
 		}
 	}
-	return strings.EqualFold(c.Labels["org.testcontainers"], "true")
+	// A test's live database is part of the app. Its cleanup and port
+	// forwarding helpers aren't. They may be shared by several instances.
+	for _, role := range []string{"ryuk", "reaper", "sshd"} {
+		if strings.EqualFold(c.Labels["org.testcontainers."+role], "true") {
+			return true
+		}
+	}
+	if !strings.EqualFold(c.Labels["org.testcontainers"], "true") {
+		return false
+	}
+	if c.State == "exited" || c.State == "dead" {
+		return true
+	}
+	for _, name := range c.Names {
+		if strings.HasPrefix(name, "/testcontainers-ryuk-") || strings.HasPrefix(name, "/testcontainers-sshd-") {
+			return true
+		}
+	}
+	image, _, _ := strings.Cut(c.Image, "@")
+	name, _, _ := strings.Cut(filepath.Base(image), ":")
+	return filepath.Base(filepath.Dir(image)) == "testcontainers" && (name == "ryuk" || name == "sshd")
 }
 
 func (c dockerSummary) cluster() (clusterNode, bool) {
