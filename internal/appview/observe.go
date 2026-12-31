@@ -81,6 +81,7 @@ func observe(parent context.Context, cfg Config, saved []byte, contexts []string
 		cfg.guard = &capture.guard
 	}
 	var routes []Route
+	cfg.ContainerID = dockerSelfID(cfg)
 	wg.Go(func() { watchDocker(ctx, cfg, publisher(ctx, engine)) })
 	if !cfg.Host {
 		// Never discover or invoke credential plugins as a different user.
@@ -191,7 +192,7 @@ func observe(parent context.Context, cfg Config, saved []byte, contexts []string
 		if !cfg.Host && cfg.Socket == "" {
 			in := kubeInput{Nodes: docker.Clusters, UnknownNodes: !available, Contexts: contexts, EngineID: docker.ID}
 			if docker.Engine == "shared" {
-				in.SelfID, in.Workspace = dockerSelfID(cfg), cfg.Workspace
+				in.SelfID, in.Workspace = cfg.ContainerID, cfg.Workspace
 			}
 			if input == nil || !reflect.DeepEqual(*input, in) {
 				input = &in

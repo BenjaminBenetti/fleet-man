@@ -365,11 +365,17 @@ func TestDockerEngines(t *testing.T) {
 		want          int
 	}{
 		{"inner", false, false, "own", 2},
+		{"vm", false, false, "own", 2},
 		{"pod", false, true, "own", 2},
 		{"siblings", true, false, "shared", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			me, db, other := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)
+			if tc.name == "vm" {
+				// Coder can run directly on a VM, with no hostname
+				// mount to identify a containing Docker container.
+				me = ""
+			}
 			socket := testDockerSocket(t, func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/_ping":

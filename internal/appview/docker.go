@@ -31,7 +31,7 @@ const dockerSamplePeriod = 4 * time.Second
 func watchDocker(ctx context.Context, config Config, publish func(engineUpdate)) {
 	scope := dockerScope{host: config.Host, workspace: config.Workspace, localPorts: !config.Host, forwardSibling: config.ForwardSibling}
 	if !config.Private {
-		scope.self = dockerSelfID(config)
+		scope.self = config.ContainerID
 	}
 	for ctx.Err() == nil {
 		socket := config.Socket
@@ -51,10 +51,6 @@ func watchDocker(ctx context.Context, config Config, publish func(engineUpdate))
 		}
 		err := os.ErrNotExist
 		if filepath.IsAbs(socket) {
-			if scope.self == "" && !config.Private && !service {
-				publish(engineUpdate{Engine: "none", Detail: errDockerScope.Error()})
-				return
-			}
 			api := newDockerAPI(socket)
 			err = api.watch(ctx, config, &scope, publish)
 			api.client.CloseIdleConnections()
@@ -190,9 +186,9 @@ func (d *dockerAPI) watch(ctx context.Context, cfg Config, scope *dockerScope, p
 		sidecar = err == nil && path == "/opt/fleet/docker/docker.sock"
 	}
 	if !v.scope.shared && !sidecar {
-		// A filtered host socket can return 404 for the instance.
-		// Only a local peer can establish a private engine. Enforce it
-		// on subsequent connections too, including a replaced socket.
+		// A VM may have no container id, and a filtered host socket
+		// can return 404 for it. Only a direct local peer establishes
+		// a private engine, including on subsequent connections.
 		d.localOnly.Store(true)
 		if !d.local.Load() {
 			return errDockerScope
