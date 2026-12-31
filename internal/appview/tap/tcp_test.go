@@ -286,3 +286,40 @@ func TestInterruptedExport(t *testing.T) {
 		})
 	}
 }
+
+func TestHTTP2BodyLimits(t *testing.T) {
+	var sizes []int
+	gaps := 0
+	p := parser{emit: func(r Record) { sizes = append(sizes, len(r.Body)) }, miss: func() { gaps++ }}
+	p.feed([]byte(preface))
+	// A peer may negotiate DATA frames larger than a MiB.
+	p.feed(frame(1, 4, 1, []byte("h")))
+	p.feed(frame(0, 1, 1, bytes.Repeat([]byte{'a'}, 2<<20)))
+	if gaps != 0 || !slices.Equal(sizes, []int{2 << 20}) {
+		t.Errorf("lost negotiated frame: sizes %v gaps %d", sizes, gaps)
+	}
+	// Only a framed gRPC export can use five extra bytes. An oversize
+	// h2c body must not reach Write, which would end the entire tap.
+	p.feed(frame(1, 4, 3, []byte("h")))
+	chunk := frame(0, 0, 3, bytes.Repeat([]byte{'a'}, 512<<10))
+	for range MaxBody / (512 << 10) {
+		p.feed(chunk)
+	}
+	p.feed(frame(0, 1, 3, []byte{'a'}))
+	p.feed(rpc(5, "ok"))
+	if gaps != 1 || !slices.Equal(sizes, []int{2 << 20, 2}) || p.buffered != 0 {
+		t.Errorf("oversize h2c export or failed recovery: sizes %v gaps %d bytes %d", sizes, gaps, p.buffered)
+	}
+}
+
+func TestHTTP2ResetReportsPartialExport(t *testing.T) {
+	gaps := 0
+	p := parser{emit: func(r Record) { t.Fatal("reset request exported") }, miss: func() { gaps++ }}
+	p.feed([]byte(preface))
+	p.feed(frame(1, 4, 1, []byte("h")))
+	p.feed(frame(0, 0, 1, []byte{0, 0, 0, 0, 5, 7}))
+	p.feed(frame(3, 0, 1, []byte{0, 0, 0, 8}))
+	if p.buffered != 0 || len(p.streams) != 0 || gaps != 1 {
+		t.Fatalf("reset left %d bytes, %d streams, %d gaps", p.buffered, len(p.streams), gaps)
+	}
+}
