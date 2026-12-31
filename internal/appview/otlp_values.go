@@ -23,7 +23,6 @@ func privateAttribute(key string) bool {
 	case "authorization", "auth", "db.statement", "db.query.text", "db.query.parameter", "db.query.parameters",
 		"db.connection_string", "db.redis.args", "db.mongodb.command",
 		"url.query", "url.fragment", "url.user", "url.userinfo", "url.password", "http.query",
-		"process.command", "process.command_line",
 		"http.request.body", "http.response.body", "http.request.header", "http.response.header",
 		"http.request.headers", "http.response.headers", "messaging.message.body", "exception.stacktrace":
 		return true
@@ -44,6 +43,9 @@ func privateAttribute(key string) bool {
 // Some exporters flatten an argument array or environment into indexed
 // or dotted fields. Treat them like the original array or object.
 func processValues(key string) bool {
+	if key == "process.command" {
+		return true
+	}
 	key = strings.TrimPrefix(key, "process.")
 	if i := strings.IndexAny(key, ".["); i >= 0 {
 		key = key[:i]
@@ -119,7 +121,7 @@ func attributes(attrs []*common.KeyValue) map[string]string {
 			if _, ok := out[key]; ok {
 				continue
 			}
-			value := attributeValue(a, 0)
+			value := attributeValue(a, "", 0)
 			budget -= len(key) + len(value)
 			if budget < 0 {
 				return out
@@ -133,12 +135,24 @@ func attributes(attrs []*common.KeyValue) map[string]string {
 	return out
 }
 
-func attributeValue(a *common.KeyValue, depth int) string {
-	if privateAttribute(a.Key) {
+func attributeValue(a *common.KeyValue, parent string, depth int) string {
+	if len(a.Key) > 256 {
 		return hidden
 	}
-	s := valueText(a.Value, depth)
-	switch strings.ToLower(a.Key) {
+	key := strings.TrimSpace(plainText(fieldName(a.Key)))
+	if privateAttribute(key) {
+		return hidden
+	}
+	if parent != "" {
+		// An exporter can put http.request.headers in a nested object.
+		// Apply the same policy to the leaf and its qualified name.
+		key = parent + "." + key
+		if privateAttribute(key) {
+			return hidden
+		}
+	}
+	s := valueText(a.Value, key, depth)
+	switch strings.ToLower(key) {
 	case "http.url", "url.full", "http.target", "http.route", "url.original":
 		if i := strings.IndexAny(s, "?#"); i >= 0 {
 			s = s[:i]
@@ -149,7 +163,7 @@ func attributeValue(a *common.KeyValue, depth int) string {
 
 // Mask nested keys before formatting structured log bodies. Byte strings
 // are opaque, and never displayed as a recoverable base64 secret.
-func valueText(v *common.AnyValue, depth int) string {
+func valueText(v *common.AnyValue, key string, depth int) string {
 	if depth > 5 {
 		return "…"
 	}
@@ -170,13 +184,20 @@ func valueText(v *common.AnyValue, depth int) string {
 	case *common.AnyValue_BytesValue:
 		return hidden
 	case *common.AnyValue_KvlistValue:
+		// An arbitrary wrapper such as "properties" must not change
+		// which OTLP fields are private inside it.
+		switch root, _, _ := strings.Cut(strings.ToLower(key), "."); root {
+		case "db", "http", "url", "process", "rpc", "messaging", "exception", "otel":
+		default:
+			key = ""
+		}
 		m := make(map[string]string)
 		for _, kv := range x.KvlistValue.GetValues() {
 			if len(m) >= 32 {
 				break
 			}
 			if kv != nil {
-				m[telemetryText(kv.Key)] = attributeValue(kv, depth+1)
+				m[telemetryText(kv.Key)] = attributeValue(kv, key, depth+1)
 			}
 		}
 		b, _ := json.Marshal(m)
@@ -187,7 +208,7 @@ func valueText(v *common.AnyValue, depth int) string {
 			if len(values) >= 32 {
 				break
 			}
-			values = append(values, valueText(value, depth+1))
+			values = append(values, valueText(value, key, depth+1))
 		}
 		b, _ := json.Marshal(values)
 		return display(string(b))
@@ -201,7 +222,7 @@ func logBody(r *logs.LogRecord) (string, uint32) {
 		if r.Body == nil {
 			return telemetryText(r.EventName), 0
 		}
-		return valueText(r.Body, 0), 0
+		return valueText(r.Body, "", 0), 0
 	}
 	text := v.StringValue
 	var cut int
@@ -247,7 +268,7 @@ func spanError(s *trace.Span, a map[string]string) string {
 	for _, e := range s.Events {
 		for _, kv := range e.GetAttributes() {
 			if kv.GetKey() == "exception.message" {
-				if message := attributeValue(kv, 0); strings.TrimSpace(message) != "" {
+				if message := attributeValue(kv, "", 0); strings.TrimSpace(message) != "" {
 					return message
 				}
 			}

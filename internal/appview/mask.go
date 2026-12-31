@@ -223,6 +223,15 @@ func maskPairs(text string, rule *regexp.Regexp) string {
 		value, open, close := quotedSecret(rest)
 		switch {
 		case value != "":
+			// In argv="worker" --flag value, the first quote closes
+			// one argument. Keep the rest of the command private too.
+			if processValues(name) {
+				tail := rest[len(value):]
+				next := strings.TrimLeft(tail, " \t")
+				if next != tail && next != "" && !strings.ContainsAny(next[:1], ",}]\n") {
+					value, _, _ = strings.Cut(rest, "\n")
+				}
+			}
 		case rest[0] == '[' || rest[0] == '{':
 			// Headers commonly have a list of values. On a truncated
 			// object or list, keep the entire remainder private.

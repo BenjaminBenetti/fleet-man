@@ -166,7 +166,7 @@ func FuzzDecodeOTLP(f *testing.F) {
 
 func TestMaskedTelemetryValues(t *testing.T) {
 	for _, key := range []string{"clientSecret", "refreshToken", "HTTP.REQuest.Header.foo", "sessionId", "db.query.parameter.1", "process.command_args", "process.environment", "rpc.grpc.request.metadata.e", "messaging.message.body"} {
-		if attributeValue(field(key, "marker-secret"), 0) != hidden {
+		if attributeValue(field(key, "marker-secret"), "", 0) != hidden {
 			t.Errorf("unmasked %s", key)
 		}
 	}
@@ -175,17 +175,17 @@ func TestMaskedTelemetryValues(t *testing.T) {
 		t.Errorf("unmasked SQL: %s", text)
 	}
 	large := strings.Repeat("q", 8192)
-	if text := attributeValue(field("opaque", large), 0); text != "…" {
+	if text := attributeValue(field("opaque", large), "", 0); text != "…" {
 		t.Error("large attribute was retained")
 	}
-	if text := attributeValue(field("URL.FULL", "http://example.test/item?private=marker-secret"), 0); text != "http://example.test/item" {
+	if text := attributeValue(field("URL.FULL", "http://example.test/item?private=marker-secret"), "", 0); text != "http://example.test/item" {
 		t.Error("query in URL")
 	}
 }
 
 func TestApplicationProcessDetailsStayPrivate(t *testing.T) {
 	for _, key := range []string{"env", "argv", "process.env", "process.argv", "process.env.REGION", "process.command_args.1", "process.command_args[2]"} {
-		if got := attributeValue(field(key, "QA-CANARY"), 0); got != hidden {
+		if got := attributeValue(field(key, "QA-CANARY"), "", 0); got != hidden {
 			t.Errorf("unmasked attribute %s", key)
 		}
 	}
@@ -311,6 +311,11 @@ func TestOTLPBodyLimit(t *testing.T) {
 
 func TestTelemetrySecretCanaries(t *testing.T) {
 	const marker = "av-sensitive-marker"
+	nested := func(key string, fields ...*common.KeyValue) *common.KeyValue {
+		return &common.KeyValue{Key: key, Value: &common.AnyValue{Value: &common.AnyValue_KvlistValue{
+			KvlistValue: &common.KeyValueList{Values: fields},
+		}}}
+	}
 	s := otlpSpan()
 	s.Name = "GET /checkout?redirect=" + marker
 	s.Status = &trace.Status{Code: trace.Status_STATUS_CODE_ERROR, Message: "upstream https://example.test/return?code=" + marker + " rejected"}
@@ -322,6 +327,14 @@ func TestTelemetrySecretCanaries(t *testing.T) {
 		field("url.userinfo", marker),
 		field("message", "POST https://db/path#"+marker),
 		field("exception.message", "SELECT $$"+marker+"$$"),
+		field("process.ar\x1b[0mgv.1", marker),
+		field(" http.request.header.custom ", marker),
+		nested("http.request", field("headers", marker), field("method", "GET")),
+		nested("db", nested("query", field("text", marker))),
+		nested("properties", nested("http.request", field("headers", marker)), field("url.full", "?code="+marker)),
+	}
+	if text, _ := logBody(&logs.LogRecord{Body: nested("", s.Attributes...).Value}); strings.Contains(text, marker) {
+		t.Error("leaked a private value in a structured OTLP body")
 	}
 	data := &trace.TracesData{ResourceSpans: []*trace.ResourceSpans{{ScopeSpans: []*trace.ScopeSpans{{Spans: []*trace.Span{s}}}}}}
 	routes := NewRoutes([]Route{{"net", "api", nil}, {"net", "database", []string{"db"}}})
@@ -330,6 +343,9 @@ func TestTelemetrySecretCanaries(t *testing.T) {
 		t.Fatal("missing span")
 	}
 	p := b.Spans[0].Span
+	if !strings.Contains(p.Attributes["http.request"], "GET") {
+		t.Error("discarded a safe sibling of a private value")
+	}
 	for k, v := range p.Attributes {
 		if strings.Contains(v, marker) {
 			t.Errorf("attribute %q leaked", k)
@@ -346,6 +362,9 @@ func TestTelemetrySecretCanaries(t *testing.T) {
 		"credential: auth=" + marker,
 		"auth=" + marker,
 		"clientsecret=" + marker,
+		`argv="server" --region ` + marker,
+		`process.command_args='worker' '` + marker + `'`,
+		"process.command=worker " + marker,
 	} {
 		if text, _ := logBody(&logs.LogRecord{Body: field("", msg).Value}); strings.Contains(text, marker) {
 			t.Errorf("leaked OTLP log %q", msg)
