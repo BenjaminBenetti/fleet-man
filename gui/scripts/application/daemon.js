@@ -109,7 +109,13 @@
     calls, prefs, frame, sources, connected,
     subscriptions: () => [...active.values()].sort(),
     visible: (visible) => listeners.forEach((fn) => fn({ visible })),
-    burst: (n) => { for (const [id, method] of active) if (method === "ApplicationLogs") lines(id, "api", n); },
+    interruptLogs: () => {
+      for (const [id, method] of active) if (method === "ApplicationLogs") {
+        send({ id, ev: { dropped: 2, lines: [] } });
+        active.delete(id);
+        send({ id, e: { code: "FailedPrecondition", message: "Log read stopped password=redacted_value" } });
+      }
+    },
     drop: () => { active.delete(map); send({ id: map, e: { code: "Unavailable", message: "test" } }); },
   };
 })();
