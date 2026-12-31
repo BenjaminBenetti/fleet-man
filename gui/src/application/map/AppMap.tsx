@@ -312,6 +312,8 @@ function News({ app }: { app: App }) {
     const now = troubles(app), old = known.current, fresh = app.nodes.filter((n) => now.has(n.id) && old?.get(n.id) !== now.get(n.id));
     known.current = now;
     if (fresh.length) setText(fresh.map((n) => `${n.name}: ${n.reason && now.get(n.id) !== "called" ? sentence(n.reason) : causeOf(n, now.get(n.id))}`).join(". "));
+    // Retire resolved warnings, so the same failure can be announced again.
+    else if (old && old.size > now.size) setText("");
   }, [app]);
   return <p className="av-said" aria-live="polite">{text}</p>;
 }

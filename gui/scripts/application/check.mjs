@@ -417,6 +417,12 @@ try {
   assert.equal(await p.locator(".av-detail").count(), 0);
   assert.deepEqual(await p.evaluate(() => fixture.calls.findLast((c) => c.p?.method === "WatchApplication").p.target),
     { gen: 2, containerId: "rebuilt" });
+  const news = p.locator(".av-said[aria-live=polite]");
+  await news.filter({ hasText: "api" }).waitFor({ state: "attached" });
+  await p.evaluate(() => fixture.frame({ removedNodes: ["api"] }));
+  await p.waitForFunction(() => document.querySelector(".av-said")?.textContent === "");
+  await p.evaluate(() => fixture.replaceApi());
+  await news.filter({ hasText: "api" }).waitFor({ state: "attached" });
   assert.deepEqual(errors, []);
   console.log("Application browser checks passed");
 } catch (error) {
