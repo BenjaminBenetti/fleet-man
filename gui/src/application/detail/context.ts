@@ -3,7 +3,7 @@ import type { App, AppEdge, AppNode, ForwardedPort, Kind, LogLine, Selection, So
 import type { Highlight } from "../shared/highlight";
 import type { Scope } from "./lib/scope";
 
-export type DetailAction = "logs" | "start" | "stop" | "restart" | "shell" | "openPort" | "forwardPort" | "setKind";
+type DetailAction = "logs" | "start" | "stop" | "restart" | "shell" | "openPort" | "forwardPort" | "setKind";
 
 export interface DetailActions {
   /** Check against the actions advertised for this node in the latest snapshot. */

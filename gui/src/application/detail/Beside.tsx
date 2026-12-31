@@ -9,7 +9,7 @@ import { placeFor, sizeFor, type Mode } from "./lib/place";
 
 const SHARE = { beside: 0.4, below: 0.54 };
 
-export interface BesideProps {
+interface BesideProps {
   map: (covered: boolean) => ReactNode;
   open: boolean;
   /** The detail has the whole panel. */

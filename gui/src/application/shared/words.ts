@@ -44,7 +44,6 @@ export function worst(states: readonly State[]): Sign {
   if (!states.includes("running")) return states[0] ?? "unknown";
   return states.some((s) => s === "stopped" || s === "absent") ? "partly" : "running";
 }
-export const wordOf = (s: Sign): string => (s === "partly" ? "Partly running" : STATE[s].word);
 
 /** From this share of failed calls on, a line is drawn as failing. */
 const MANY = 0.01;
@@ -166,9 +165,6 @@ export function isPast(e: { from: string; to: string; source: EdgeSource }, node
   return e.source === "sockets" && (off(e.from) || off(e.to));
 }
 
-/** How fleet knows about a line of the map. */
-export const SOURCE: Record<EdgeSource, string> = { traces: "Seen in traces", sockets: "Open connection", declared: "Declared only" };
-
 const NO_PAGE: ReadonlySet<number> = new Set([5432, 5433, 3306, 27017, 6379, 5672, 9092, 4222, 1025, 4317, 4318]);
 /** Whether a port is likely to answer a browser. */
 export const hasPage = (n: AppNode, port: number): boolean => n.kind !== "database" && n.kind !== "cache" && n.kind !== "collector" && !NO_PAGE.has(port);
@@ -199,8 +195,6 @@ export function share(x: number): string {
   if (x < 0.001) return "< 0.1%";
   return x < 0.0995 ? `${Number((x * 100).toFixed(1))}%` : `${Math.round(x * 100)}%`;
 }
-
-export const percent = (v: number): string => `${v < 10 ? v.toFixed(1) : Math.round(v)}%`;
 
 /** How long something has been so: "6 min", "3 h". */
 export function lasting(from: number, now: number): string {

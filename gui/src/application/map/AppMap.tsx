@@ -29,7 +29,7 @@ export interface MapHandle {
   focus: (id?: string) => void;
 }
 
-export interface AppMapProps {
+interface AppMapProps {
   app: App;
   view: "map" | "list";
   /** What the reader searches for: the rest steps back, or leaves the list. */

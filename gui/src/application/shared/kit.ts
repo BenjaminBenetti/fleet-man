@@ -1,5 +1,5 @@
 // Shared controls and formatters used by the application panel.
-export { Badge, Button, Callout, cx, IconButton, KeyValue, Segmented, Select, Spinner, Toggle } from "../../ui/basic";
+export { Badge, Button, cx, IconButton, KeyValue, Segmented, Spinner, Toggle } from "../../ui/basic";
 export { Boundary } from "../../dock/Boundary";
 export { confirm, openMenu, type MenuItem } from "../../ui/overlay";
 export { copyText } from "../../api/host";
