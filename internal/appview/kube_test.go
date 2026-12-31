@@ -403,3 +403,53 @@ func TestKubePreviousLogs(t *testing.T) {
 		})
 	}
 }
+
+func TestRemoteKubeNamespace(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	writeKubeFile(t, filepath.Join(dir, "kubectl"), "#!/bin/sh\nexit 1\n")
+	t.Setenv("KUBECONFIG", writeKubeFile(t, filepath.Join(dir, "config"), `
+clusters:
+- {name: api, cluster: {server: "https://kubernetes.default.svc"}}
+contexts:
+- {name: bad, context: {cluster: api, namespace: "../another"}}
+- {name: dev, context: {cluster: api, namespace: shop}}
+`))
+	e := kubeEndpoints(kubeInput{Contexts: []string{"dev", "bad"}})
+	if len(e) != 2 || !e[1].remote || e[1].detail != "" {
+		t.Fatal(e)
+	}
+	if e[0].detail == "" {
+		t.Error("did not reject an invalid namespace")
+	}
+	client := testKubeClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/namespaces/kube-system" {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		if !strings.Contains(r.URL.Path, "/namespaces/shop/") {
+			t.Errorf("requested %s outside the selected namespace", r.URL.Path)
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		if r.URL.Query().Get("watch") == "true" {
+			<-r.Context().Done()
+			return
+		}
+		items := ""
+		if r.URL.Path == "/api/v1/namespaces/shop/pods" {
+			items = `{"metadata":{"name":"web","namespace":"shop","uid":"web"},"spec":{"containers":[{"name":"main","image":"nginx"}]},"status":{"containerStatuses":[{"name":"main","state":{"running":{}},"ready":true}]}}`
+		}
+		io.WriteString(w, `{"metadata":{"resourceVersion":"1"},"items":[`+items+`]}`)
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	var v kubeResult
+	client.watch(ctx, e[1], func(result kubeResult) { v = result; cancel() })
+	if !v.online || len(v.Nodes) != 1 || v.Nodes[0].Name != "web" || v.Targets[v.Nodes[0].Id].Logs == nil {
+		t.Fatalf("no logs or map on the namespaced account: %+v", v)
+	}
+	if !strings.Contains(v.detail, "read-only") || v.Targets[v.Nodes[0].Id].Action != nil {
+		t.Error("remote cluster must be marked read-only")
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -44,7 +45,9 @@ type kubeServer struct {
 	Proxy  string `yaml:"proxy-url"`
 }
 
-type kubeContext struct{ Cluster, User string }
+type kubeContext struct{ Cluster, User, Namespace string }
+
+var kubeNamespace = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$`)
 
 type kubeEndpoint struct {
 	name, context, server string
@@ -151,6 +154,8 @@ func kubeEndpoints(input kubeInput) []kubeEndpoint {
 		if e.remote {
 			if !slices.Contains(input.Contexts, name) {
 				e.server = ""
+			} else if c.Namespace != "" && !kubeNamespace.MatchString(c.Namespace) {
+				e.detail = "Invalid namespace in this context."
 			}
 		} else {
 			if used[node] || active[e.server] {

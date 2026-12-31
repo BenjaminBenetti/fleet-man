@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"sync"
 	"time"
@@ -274,9 +275,14 @@ func (c kubeClient) watch(parent context.Context, endpoint kubeEndpoint, publish
 	var wg sync.WaitGroup
 	defer func() { cancel(); wg.Wait() }()
 	events := make(chan kubeEvent)
-	for kind, path := range kubeResources {
+	for kind, resource := range kubeResources {
+		// A pod's credentials may grant list and watch only in the
+		// selected namespace. Do not try a cluster-wide list first.
+		if ns := endpoint.route.Namespace; endpoint.remote && ns != "" {
+			resource = path.Join(path.Dir(resource), "namespaces", ns, path.Base(resource))
+		}
 		wg.Go(func() {
-			c.resource(ctx, kind, path, func(e kubeEvent) {
+			c.resource(ctx, kind, resource, func(e kubeEvent) {
 				select {
 				case events <- e:
 				case <-ctx.Done():
@@ -341,6 +347,9 @@ func (c kubeClient) watch(parent context.Context, endpoint kubeEndpoint, publish
 			flush = nil
 		}
 		v := kubeResult{part: c.mapWorkloads(endpoint, uid, objects, stats), uid: uid, online: true}
+		if endpoint.remote {
+			v.detail = "Remote clusters are read-only. Fleet cannot control workloads, forward ports or collect telemetry there."
+		}
 		for _, blocked := range denied {
 			if blocked {
 				v.detail = "Some workloads could not be read"
