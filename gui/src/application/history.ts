@@ -36,6 +36,7 @@ interface HistoryResult extends Omit<Page, "cursor"> {
 }
 
 const EMPTY: HistoryResult = { traces: [], lines: [], loading: false, fetching: false, retry() {} };
+const REFRESH_MS = 2_000;
 const Context = createContext<{ ref: ApplicationRef; active: boolean; live: boolean } | undefined>(undefined);
 export const HistoryProvider = Context.Provider;
 
@@ -136,6 +137,7 @@ export class History {
   private lookups = 0;
   private active = false;
   private live = true;
+  private covered = false;
 
   constructor(private readonly ref: ApplicationRef, private readonly query: HistoryQuery) {}
 
@@ -149,15 +151,24 @@ export class History {
     for (const listener of this.listeners) listener();
   }
 
-  start = (live = true) => {
+  start = (live = true, covered = false) => {
+    const returning = this.covered && live === this.live && this.value !== EMPTY && !this.value.fetching && !this.value.error;
+    this.covered = covered;
+    if (covered) return idle();
     this.active = true;
     this.live = live;
     this.lookups = 0;
-    // A fresh map can arrive well before the first page after a reconnect.
-    // Keep the reader's place, but don't claim a prior answer is current.
-    this.update({ loading: true, fetching: true, error: undefined });
-    if (this.query.text) this.timer = setTimeout(this.retry, 180);
-    else this.retry();
+    if (returning) {
+      // Give the virtual list time to restore the opener and hold its rows
+      // under the keyboard. The next quiet refresh can offer new arrivals.
+      if (live) this.timer = setTimeout(this.retry, REFRESH_MS);
+    } else {
+      // A fresh map can arrive well before the first page after a reconnect.
+      // Keep the reader's place, but don't claim a prior answer is current.
+      this.update({ loading: true, fetching: true, error: undefined });
+      if (this.query.text) this.timer = setTimeout(this.retry, 180);
+      else this.retry();
+    }
     return () => {
       this.active = false;
       clearTimeout(this.timer);
@@ -225,7 +236,7 @@ export class History {
       const again = this.live && (!single || (recent && ++this.lookups < 4));
       this.update({ traces, counts: page.counts, lines: reuseLines(this.value.lines, page.lines), loading: !!single && !trace && again,
         fetching: false, retry: this.retry, more: this.cursor ? this.more : undefined });
-      if (again && !signal.aborted) this.timer = setTimeout(this.retry, 2_000);
+      if (again && !signal.aborted) this.timer = setTimeout(this.retry, REFRESH_MS);
     } catch (error) {
       if (!signal.aborted) this.update({ error: applicationError(error, "Application telemetry"), loading: false, fetching: false,
         retry: cursor ? this.more : this.retry });
@@ -239,12 +250,12 @@ const idle = () => () => {};
 const empty = () => EMPTY;
 const FIRST = { ...EMPTY, loading: true };
 
-export function useHistory(query?: HistoryQuery): HistoryResult {
+export function useHistory(query?: HistoryQuery, covered = false): HistoryResult {
   const ctx = useContext(Context);
   const key = query && JSON.stringify(query);
   const ref = ctx?.ref;
   const history = useMemo(() => ref && key ? new History(ref, JSON.parse(key)) : undefined, [ref, key]);
-  useEffect(() => ctx?.active && history ? history.start(ctx.live) : undefined, [history, ctx?.active, ctx?.live]);
+  useEffect(() => ctx?.active && history ? history.start(ctx.live, covered) : undefined, [history, ctx?.active, ctx?.live, covered]);
   const result = useSyncExternalStore(history?.subscribe ?? idle, history?.get ?? empty, empty);
   return history && ctx?.active && result === EMPTY ? FIRST : result;
 }

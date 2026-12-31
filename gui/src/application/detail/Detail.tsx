@@ -208,7 +208,7 @@ export function Detail({
   here.current = { selection, tab: at, picked, span: span?.id, trace, streams: requested };
   const originPlace = traceId ? trail.at(-1) : here.current;
   const originEdge = originPlace?.selection?.type === "edge" ? edges.get(originPlace.selection.id) : undefined;
-  const history = useHistory(traceQuery(originPlace, traceSettings, edge ?? originEdge));
+  const history = useHistory(traceQuery(originPlace, traceSettings, edge ?? originEdge), !!traceId);
   useEffect(() => {
     onLogs?.(JSON.parse(requested));
   }, [requested, onLogs]);

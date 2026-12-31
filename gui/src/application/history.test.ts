@@ -270,6 +270,28 @@ describe("retained application telemetry", () => {
     stop();
   });
 
+  it("keeps the opener's page while reading a trace, then resumes quiet refreshes", async () => {
+    const history = new History(ref, {});
+    const stop = history.start();
+    await reply(0, { traces: [trace("b")], nextCursor: "older" });
+    history.get().more!();
+    await reply(1, { traces: [trace("a")] });
+    stop();
+    const reading = history.start(true, true);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(calls).toHaveLength(2);
+    reading();
+    const back = history.start();
+    expect(history.get().traces.map((t) => t.id)).toEqual(["b", "a"]);
+    expect(history.get().fetching).toBe(false);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(calls).toHaveLength(3);
+    await reply(2, { traces: [trace("c")], nextCursor: "next" });
+    expect(history.get().traces.map((t) => t.id)).toEqual(["c"]);
+    expect(history.get().more).toBeDefined();
+    back();
+  });
+
   it("drops loaded pages and their cursor when the retained history expires", async () => {
     const history = new History(ref, {});
     const stop = history.start();
