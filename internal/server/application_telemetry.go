@@ -248,8 +248,11 @@ func (s *service) QueryApplicationTelemetry(ctx context.Context, r *fleetgrpc.Qu
 		sources := &fleetgrpc.AppSources{Telemetry: "none-seen", TelemetryDetail: applicationNotStarted}
 		if p != nil && p.Off {
 			sources.Telemetry, sources.TelemetryDetail = "off", ""
-		} else if inst.Status != fleet.StatusRunning {
-			sources.TelemetryDetail = "The instance is stopped."
+		}
+		if inst.Status == fleet.StatusStopped {
+			sources.TelemetryDetail = "The instance is stopped. Start it first."
+		} else if inst.Status != fleet.StatusRunning || inst.ContainerID == "" {
+			sources.TelemetryDetail = "The instance is not running. Collection requires a running instance."
 		} else if change != nil && change.mode.collecting() && sameApplicationRun(change.inst, inst) {
 			sources.Helper, sources.TelemetryDetail = "starting", "Waiting to start telemetry."
 		}

@@ -238,6 +238,70 @@ func TestAppLogClipping(t *testing.T) {
 	}
 }
 
+func TestMCPAppEmptyScope(t *testing.T) {
+	appTest(t, func(t *testing.T, a *testApplication) {
+		cs := mcpConnect(t, a.service)
+		frames, leave := a.watch(t)
+		<-frames
+		p := <-a.opens
+		p.hello(t)
+		snapshot := appSnapshot("own")
+		snapshot.Frame.Nodes = []*fleetgrpc.AppNode{
+			{Id: appRoot, Name: "api", Actions: []string{"logs"}},
+			{Id: appBilling, Name: "billing"},
+		}
+		p.send(t, snapshot)
+		<-frames
+		leave()
+		shopSpan(t, p, appRoot, appBadID, "0000000000000001", "", "GET /cart", "HTTP 503", time.Now().Add(-time.Minute), 50)
+		p.send(t, appview.Event{Logs: &fleetgrpc.ApplicationLogsReply{Lines: []*fleetgrpc.AppLogLine{
+			{Time: time.Now().UnixMilli(), Node: appRoot, Level: "info", Text: "ready"},
+		}}})
+		for _, tc := range []struct {
+			tool string
+			args map[string]any
+		}{
+			{"traces", map[string]any{"service": "bililng"}},
+			{"logs", map[string]any{"nodes": []string{"api", "bililng"}}},
+		} {
+			tc.args["fleet"], tc.args["instance"] = "alpha", "i1"
+			res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "fleet_app_" + tc.tool, Arguments: tc.args})
+			if err != nil || !res.IsError || !strings.Contains(toolText(res), "fleet_app_map") {
+				t.Errorf("unknown service silently accepted: %v, %v", res, err)
+			}
+		}
+		for _, args := range []map[string]any{
+			{"service": "billing"}, {"service": "compose/shop/missing"}, {"since": "5s"},
+		} {
+			var page FleetAppTracesOutput
+			appTool(t, cs, "traces", args, &page)
+			if page.FailedTraces != nil || page.Telemetry.Detail == "" {
+				t.Errorf("reported an empty scope as healthy: %+v", page)
+			}
+		}
+		var logs FleetAppLogsOutput
+		appTool(t, cs, "logs", map[string]any{"nodes": []string{"compose/shop/missing"}}, &logs)
+		if !strings.Contains(logs.Telemetry.Detail, "fleet_app_map") {
+			t.Errorf("unknown id without guidance: %+v", logs)
+		}
+		// Exact IDs must still reach retained records when the helper is gone.
+		a.collect(t, false)
+		time.Sleep(a.applications.linger + time.Second)
+		synctest.Wait()
+		var old FleetAppTracesOutput
+		appTool(t, cs, "traces", map[string]any{"service": appRoot}, &old)
+		if len(old.Traces) != 1 || old.Telemetry.State != "off" {
+			t.Fatal(old)
+		}
+		a.changeFleet(t, func(f *fleet.Fleet) { f.Instances[0].Status = fleet.StatusStopped })
+		var stopped FleetAppTracesOutput
+		appTool(t, cs, "traces", nil, &stopped)
+		if !strings.Contains(stopped.Telemetry.Detail, "stopped") || stopped.Telemetry.State != "off" {
+			t.Fatal("disabled instance cannot be enabled until started", stopped.Telemetry)
+		}
+	})
+}
+
 func TestAppFailureOrigin(t *testing.T) {
 	// The first failed attempt had a successful child. A later retry was
 	// slower, but neither that nor the outer HTTP 503 started this failure.

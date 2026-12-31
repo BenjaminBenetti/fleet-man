@@ -147,8 +147,9 @@ func (s *service) mcpAppTraces(ctx context.Context, _ *mcp.CallToolRequest, in F
 	if err != nil {
 		return nil, out, err
 	}
+	var note string
 	if in.Service != "" {
-		req.Nodes, err = s.appNodes(in.FleetInstanceInput, []string{in.Service})
+		req.Nodes, note, err = s.appNodes(in.FleetInstanceInput, []string{in.Service})
 		if err != nil {
 			return nil, out, err
 		}
@@ -159,9 +160,12 @@ func (s *service) mcpAppTraces(ctx context.Context, _ *mcp.CallToolRequest, in F
 		return nil, out, mcpErr(err)
 	}
 	out.mcpAppInfo = appInfo(reply.Sources)
-	if reply.GetTotalTraces() != 0 || reply.Sources.GetHasTraces() {
+	out.Telemetry.note(note)
+	if reply.GetTotalTraces() != 0 {
 		out.TotalTraces, out.FailedTraces = reply.TotalTraces, reply.FailedTraces
 		out.MatchingTraces, out.MatchingFailed = reply.MatchingTraces, reply.MatchingFailedTraces
+	} else if out.Telemetry.HasTraces {
+		out.Telemetry.note("No traces retained for this service and time range.")
 	}
 	out.Traces = make([]mcpAppTraceSample, 0, len(reply.Traces))
 	for _, tr := range reply.Traces {

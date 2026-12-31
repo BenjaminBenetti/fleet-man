@@ -103,6 +103,10 @@ func appInfo(src *fleetgrpc.AppSources) mcpAppInfo {
 	return mcpAppInfo{Notice: appDataNotice, Telemetry: t}
 }
 
+func (t *mcpAppTelemetry) note(detail string) {
+	t.Detail = strings.TrimSpace(t.Detail + " " + detail)
+}
+
 func (in FleetInstanceInput) validateApp() error {
 	if in.Fleet == "" || in.Instance == "" {
 		return errors.New("fleet and instance are required")
@@ -189,12 +193,12 @@ func appCursor(anchor time.Time, next string) string {
 
 // Names are conveniences for the current map. Exact node IDs work even
 // after a service has disappeared or discovery has gone idle.
-func (s *service) appNodes(in FleetInstanceInput, names []string) ([]string, error) {
+func (s *service) appNodes(in FleetInstanceInput, names []string) ([]string, string, error) {
 	if len(names) == 0 {
-		return nil, nil
+		return nil, "", nil
 	}
 	if len(names) > 64 {
-		return nil, errors.New("at most 64 nodes per query")
+		return nil, "", errors.New("at most 64 nodes per query")
 	}
 	h := s.applications
 	h.mu.Lock()
@@ -204,12 +208,21 @@ func (s *service) appNodes(in FleetInstanceInput, names []string) ([]string, err
 	}
 	h.mu.Unlock()
 	nodes := make([]string, 0, len(names))
+	var note string
 	for _, name := range names {
 		if strings.TrimSpace(name) == "" || len(name) > 1024 {
-			return nil, errors.New("use node IDs from fleet_app_map")
+			return nil, "", errors.New("use node IDs from fleet_app_map")
 		}
 		id := name
-		if view != nil && view.Nodes[name] == nil && !strings.Contains(name, "/") {
+		switch {
+		case view != nil && view.Nodes[name] != nil:
+		case strings.Contains(name, "/"):
+			if view != nil && view.Sources.Helper == "ready" {
+				note = "A requested ID is absent from the current map. Check fleet_app_map. Older records may still match."
+			}
+		case view == nil || view.Sources.Helper != "ready":
+			note = "Cannot resolve service names without a current map. Use node IDs from fleet_app_map."
+		default:
 			matches := 0
 			for _, n := range view.Nodes {
 				if n.Name == name {
@@ -217,13 +230,16 @@ func (s *service) appNodes(in FleetInstanceInput, names []string) ([]string, err
 					matches++
 				}
 			}
+			if matches == 0 {
+				return nil, "", errors.New("unknown service name. Use node IDs from fleet_app_map")
+			}
 			if matches > 1 {
-				return nil, errors.New("multiple services have that name. Use node IDs from fleet_app_map")
+				return nil, "", errors.New("multiple services have that name. Use node IDs from fleet_app_map")
 			}
 		}
 		nodes = append(nodes, id)
 	}
-	return nodes, nil
+	return nodes, note, nil
 }
 
 type FleetAppLogsInput struct {
@@ -270,7 +286,8 @@ func (s *service) mcpAppLogs(ctx context.Context, _ *mcp.CallToolRequest, in Fle
 	if err != nil {
 		return nil, out, err
 	}
-	req.Nodes, err = s.appNodes(in.FleetInstanceInput, in.Nodes)
+	var note string
+	req.Nodes, note, err = s.appNodes(in.FleetInstanceInput, in.Nodes)
 	if err != nil {
 		return nil, out, err
 	}
@@ -281,6 +298,10 @@ func (s *service) mcpAppLogs(ctx context.Context, _ *mcp.CallToolRequest, in Fle
 		return nil, out, mcpErr(err)
 	}
 	out.mcpAppInfo, out.NextCursor = appInfo(reply.Sources), appCursor(anchor, reply.NextCursor)
+	out.Telemetry.note(note)
+	if len(reply.Lines) == 0 && out.Telemetry.Detail == "" {
+		out.Telemetry.Detail = "No retained log lines match. Check the filters and time range."
+	}
 	out.Lines = make([]mcpAppLog, 0, len(reply.Lines))
 	for _, line := range reply.Lines {
 		out.Lines = append(out.Lines, appLog(line, 4096))
