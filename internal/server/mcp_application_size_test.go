@@ -123,3 +123,28 @@ func TestMCPApplicationPageSizes(t *testing.T) {
 		}
 	})
 }
+
+func TestOversizedSpanKeepsRequestEvidence(t *testing.T) {
+	// The store retains route, status and peer fields even if an exporter
+	// sends many large custom tags. The agent needs them for the same span.
+	attrs := map[string]string{
+		"http.route":                "/orders/" + strings.Repeat("group/", 40),
+		"http.response.status_code": "503",
+		"server.address":            "database",
+		"error.type":                "timeout",
+	}
+	for i := range 44 {
+		attrs[fmt.Sprintf("extra.%02d", i)] = strings.Repeat("x", 200)
+	}
+	out := FleetAppTraceOutput{Spans: []mcpAppSpan{{Node: "api", Name: "GET", Error: "timeout", Attributes: attrs}}}
+	out.fit()
+	got := out.Spans[0]
+	for _, key := range []string{"http.route", "http.response.status_code", "server.address", "error.type"} {
+		if got.Attributes[key] != attrs[key] {
+			t.Errorf("lost %s to lower-priority tags", key)
+		}
+	}
+	if appSize(out) > appPageBytes || got.OmittedAttributes+len(got.Attributes) != len(attrs) {
+		t.Error("invalid page or omission count")
+	}
+}

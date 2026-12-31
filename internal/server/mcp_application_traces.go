@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
+	"github.com/BenjaminBenetti/fleet-man/internal/appview"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"google.golang.org/protobuf/proto"
 )
@@ -238,12 +239,18 @@ func (out *FleetAppTraceOutput) fit() {
 			sp.Attributes = make(map[string]string)
 			sp.OmittedAttributes = len(attrs)
 			left := appPageBytes - appSize(out) - len(`,"attributes":{}`)
-			for _, k := range slices.Sorted(maps.Keys(attrs)) {
-				cost := appSize(k) + appSize(attrs[k]) + 2
-				if cost <= left {
-					sp.Attributes[k] = attrs[k]
-					sp.OmittedAttributes--
-					left -= cost
+			keys := slices.Sorted(maps.Keys(attrs))
+			for _, needed := range []bool{true, false} {
+				for _, k := range keys {
+					if appview.IsMeasurementKey(k) != needed {
+						continue
+					}
+					cost := appSize(k) + appSize(attrs[k]) + 2
+					if cost <= left {
+						sp.Attributes[k] = attrs[k]
+						sp.OmittedAttributes--
+						left -= cost
+					}
 				}
 			}
 			return
