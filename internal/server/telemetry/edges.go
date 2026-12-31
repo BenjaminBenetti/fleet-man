@@ -166,7 +166,13 @@ func (s *Store) Summary(now time.Time) Summary {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	edges, sampled := s.stats.snapshot(now)
-	out := Summary{active: make(map[string]bool), edges: edges, missed: s.missed || s.stats.missed, sampled: s.sampled || sampled, encrypted: now.Sub(s.encrypted) < recent}
+	out := s.activity(now)
+	out.edges, out.sampled = edges, out.sampled || sampled
+	return out
+}
+
+func (s *Store) activity(now time.Time) Summary {
+	out := Summary{active: make(map[string]bool), missed: s.missed || s.stats.missed, sampled: s.sampled, encrypted: now.Sub(s.encrypted) < recent}
 	for id, last := range s.seen {
 		if now.Sub(last) < recent {
 			out.active[id] = true
@@ -177,8 +183,15 @@ func (s *Store) Summary(now time.Time) Summary {
 	return out
 }
 
-func (m Summary) Apply(v *appview.View) {
-	s := v.Sources
+// UpdateSources includes exports since the last map tick without sorting
+// every edge's latency samples again for each page of a log or trace query.
+func (s *Store) UpdateSources(now time.Time, sources *fleetgrpc.AppSources) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.activity(now).applySources(sources)
+}
+
+func (m Summary) applySources(s *fleetgrpc.AppSources) {
 	s.Sampled = s.Sampled || m.sampled
 	s.Missed = s.Missed || m.missed
 	switch {
@@ -192,6 +205,10 @@ func (m Summary) Apply(v *appview.View) {
 	case s.Telemetry == "":
 		s.Telemetry = "none-seen"
 	}
+}
+
+func (m Summary) Apply(v *appview.View) {
+	m.applySources(v.Sources)
 	for id := range m.active {
 		if n := v.Nodes[id]; n != nil {
 			n = proto.CloneOf(n)

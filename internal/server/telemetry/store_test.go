@@ -1,6 +1,7 @@
 package telemetry
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"slices"
@@ -195,6 +196,46 @@ func TestLargeTrace(t *testing.T) {
 	}
 	if len(seen) != 1000 {
 		t.Errorf("returned %d spans", len(seen))
+	}
+}
+
+func TestBoundedSelection(t *testing.T) {
+	s := New(DefaultBytes, now)
+	// Unordered batches, repeated timestamps and many pages of ties.
+	for i := range 1003 {
+		s.Add(appview.Batch{Logs: []*fleetgrpc.AppLogLine{{Time: int64(i * 279 % 57), Text: fmt.Sprint(i)}}}, now)
+	}
+	req := &fleetgrpc.QueryApplicationTelemetryRequest{Kind: "logs", Limit: 19}
+	seen := make(map[string]bool)
+	previous := int64(100)
+	for {
+		page := read(t, s, req)
+		if len(page.Lines) == 0 || len(page.Lines) > 19 {
+			t.Fatalf("page length %d", len(page.Lines))
+		}
+		for _, l := range page.Lines {
+			if seen[l.Text] || l.Time > previous {
+				t.Fatalf("duplicate or out-of-order result %v", l)
+			}
+			previous, seen[l.Text] = l.Time, true
+		}
+		if page.NextCursor == "" {
+			break
+		}
+		req.Cursor = page.NextCursor
+	}
+	if len(seen) != 1003 {
+		t.Fatalf("returned %d entries", len(seen))
+	}
+	for i, e := range s.history {
+		if e.index != i {
+			t.Fatal("corrupted the eviction heap")
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := s.Query(ctx, &fleetgrpc.QueryApplicationTelemetryRequest{TraceId: "missing"}); err != context.Canceled {
+		t.Fatal("ignored a cancelled lookup")
 	}
 }
 

@@ -172,7 +172,12 @@ func (s *service) QueryApplicationTelemetry(ctx context.Context, r *fleetgrpc.Qu
 	var store *telemetry.Store
 	var sources *fleetgrpc.AppSources
 	if w := h.watches[key]; w != nil && w.matches(inst) {
-		store, sources = w.store, w.view.Sources
+		store = w.store
+		// A query includes the reason for the current collection state,
+		// never unrelated workspace files or the entire discovery report.
+		src := w.view.Sources
+		sources = &fleetgrpc.AppSources{Engine: src.Engine, Helper: src.Helper, Detail: src.Detail,
+			Telemetry: src.Telemetry, StandIn: src.StandIn, Sampled: src.Sampled, Missed: src.Missed, TelemetryDetail: src.TelemetryDetail}
 	}
 	h.mu.Unlock()
 	if sources == nil {
@@ -199,12 +204,17 @@ func (s *service) QueryApplicationTelemetry(ctx context.Context, r *fleetgrpc.Qu
 		}
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
-	// A query may follow an export before the next map tick. Report the
-	// same source semantics without including unrelated workspace files.
-	v := appview.NewView(&fleetgrpc.AppSources{Engine: sources.Engine, Helper: sources.Helper, Detail: sources.Detail,
-		Telemetry: sources.Telemetry, StandIn: sources.StandIn, Sampled: sources.Sampled, Missed: sources.Missed, TelemetryDetail: sources.TelemetryDetail})
-	store.Summary(time.Now()).Apply(v)
-	reply.Sources = v.Sources
+	store.UpdateSources(time.Now(), sources)
+	// Do not return the old collection after the switch was turned off,
+	// or the instance replaced, while processing a large search.
+	h.mu.Lock()
+	w := h.watches[key]
+	current := w != nil && w.store == store
+	h.mu.Unlock()
+	if !current {
+		return nil, status.Error(codes.Aborted, "Telemetry collection changed. Try again.")
+	}
+	reply.Sources = sources
 	return reply, nil
 }
 

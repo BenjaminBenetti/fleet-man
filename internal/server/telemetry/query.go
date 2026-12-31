@@ -2,6 +2,7 @@ package telemetry
 
 import (
 	"cmp"
+	"container/heap"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -95,13 +96,34 @@ func (q query) match(e *entry) bool {
 	matchNode, matchText := len(q.nodes) == 0, q.text == "" || strings.Contains(t.id, q.text)
 	for _, s := range t.spans {
 		if matchNode && matchText {
-			break
+			return true
 		}
 		sp := s.data
 		matchNode = matchNode || q.nodes[sp.Node] || q.nodes[sp.Peer]
 		matchText = matchText || strings.Contains(strings.ToLower(sp.Name), q.text) || strings.Contains(strings.ToLower(sp.Attributes["http.route"]), q.text)
 	}
 	return matchNode && matchText
+}
+
+// Keep one extra match to decide whether to issue a cursor. A query for
+// ten lines should not sort or allocate a copy of the entire log history.
+// This heap has its own order. Never change the eviction heap's indices.
+type selection struct {
+	items   []*entry
+	slowest bool
+}
+
+func (h selection) Len() int { return len(h.items) }
+func (h selection) Less(i, j int) bool {
+	return h.items[i].key(h.slowest).compare(h.items[j].key(h.slowest)) < 0
+}
+func (h selection) Swap(i, j int) { h.items[i], h.items[j] = h.items[j], h.items[i] }
+func (h *selection) Push(x any)   { h.items = append(h.items, x.(*entry)) }
+func (h *selection) Pop() any {
+	n := len(h.items) - 1
+	e := h.items[n]
+	h.items = h.items[:n]
+	return e
 }
 
 // Query reads a single bounded page. No returned message aliases writable
@@ -114,6 +136,9 @@ func (s *Store) Query(ctx context.Context, req *fleetgrpc.QueryApplicationTeleme
 	out := &fleetgrpc.QueryApplicationTelemetryReply{}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if q.oneTrace() {
 		e := s.traces[strings.ToLower(req.TraceId)]
 		if e != nil && q.match(e) && (q.after.Sequence == 0 || q.after.Sequence == e.seq) {
@@ -123,20 +148,31 @@ func (s *Store) Query(ctx context.Context, req *fleetgrpc.QueryApplicationTeleme
 		}
 		return out, nil
 	}
-	var matched []*entry
-	for _, e := range s.history {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		if q.match(e) {
-			matched = append(matched, e)
-		}
-	}
-	slices.SortFunc(matched, func(a, b *entry) int { return b.key(req.Slowest).compare(a.key(req.Slowest)) })
-	limit := min(1000, int(req.Limit))
+	limit := int(min(1000, req.Limit))
 	if limit == 0 {
 		limit = 100
 	}
+	best := selection{slowest: req.Slowest, items: make([]*entry, 0, min(len(s.history), limit+1))}
+	// Most recent entries tend to be near the back of the eviction heap.
+	for _, e := range slices.Backward(s.history) {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if best.Len() > limit && e.key(req.Slowest).compare(best.items[0].key(req.Slowest)) <= 0 {
+			continue
+		}
+		if !q.match(e) {
+			continue
+		}
+		if best.Len() <= limit {
+			heap.Push(&best, e)
+		} else {
+			best.items[0] = e
+			heap.Fix(&best, 0)
+		}
+	}
+	matched := best.items
+	slices.SortFunc(matched, func(a, b *entry) int { return b.key(req.Slowest).compare(a.key(req.Slowest)) })
 	left := pageBytes
 	var last *entry
 	for i, e := range matched {
