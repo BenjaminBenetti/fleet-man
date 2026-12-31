@@ -199,8 +199,9 @@ func (w *applicationWatch) progress(helper, detail string) {
 func (w *applicationWatch) publishLocked() {
 	v := w.main
 	// With the host socket mounted in the instance, its own filtered
-	// observation already contains the siblings.
-	if s := w.siblings; s != nil && v.Sources.Engine != "shared" && len(s.Nodes) != 0 {
+	// observation already contains the siblings. Wait for that first
+	// answer so a fast host cannot show them briefly under different ids.
+	if s := w.siblings; s != nil && w.helper != nil && v.Sources.Engine != "shared" && len(s.Nodes) != 0 {
 		v = v.Clone()
 		maps.Copy(v.Groups, s.Groups)
 		maps.Copy(v.Nodes, s.Nodes)
