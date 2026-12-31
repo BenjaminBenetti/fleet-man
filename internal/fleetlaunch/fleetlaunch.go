@@ -104,6 +104,10 @@ func containerArch(b backend.Backend, workspaceDir string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("probe container architecture: %w (%s)", err, strings.TrimSpace(string(out)))
 	}
+	return linuxArch(out)
+}
+
+func linuxArch(out []byte) (string, error) {
 	fields := strings.Fields(string(out))
 	if len(fields) == 2 && fields[0] == "Linux" {
 		switch fields[1] {
