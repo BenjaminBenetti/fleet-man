@@ -75,7 +75,9 @@ func replicas(all []container, want uint32) (*fleetgrpc.AppNode, target) {
 	n.Published = slices.Compact(n.Published)
 	slices.Sort(n.Actions)
 	n.Actions = slices.Compact(n.Actions)
-	if n.Status == "running" && n.Replicas.Ready < n.Replicas.Want {
+	// Compose CLI scale overrides leave the configured count unchanged.
+	// Only a non-running container is evidence of a degraded service.
+	if n.Status == "running" && n.Replicas.Ready < uint32(len(current)) {
 		n.Status, n.Reason = "unhealthy", "Some replicas are not running"
 	}
 	return n, target{
