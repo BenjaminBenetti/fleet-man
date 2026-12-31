@@ -22,6 +22,8 @@ import (
 
 var errDockerEvents = errors.New("Docker events disconnected")
 
+const dockerSamplePeriod = 4 * time.Second
+
 // Each connection starts from scratch. Docker's event replay buffer is
 // small and can be exhausted just by a few containers' health checks.
 func watchDocker(ctx context.Context, config Config, publish func(engineUpdate)) {
@@ -143,7 +145,7 @@ func (d *dockerAPI) watch(ctx context.Context, cfg Config, scope *dockerScope, p
 	if events == nil {
 		return errDockerEvents // fall back to listing while events are unavailable
 	}
-	stats := time.NewTicker(4 * time.Second)
+	stats := time.NewTicker(dockerSamplePeriod)
 	defer stats.Stop()
 	relist := time.NewTicker(time.Minute)
 	defer relist.Stop()
@@ -412,11 +414,14 @@ func (v *dockerView) sample(ctx context.Context) {
 				Stats map[string]uint64 `json:"stats"`
 			} `json:"memory_stats"`
 		}
+		e := v.entries[c.ID]
+		n := proto.CloneOf(c.Node)
+		c.Node = n
+		c.checkWorker("/proc", time.Now())
+		e.Node = n
 		if v.api.get(ctx, "/containers/"+c.ID+"/stats?stream=false&one-shot=true", &stats) != nil {
 			return
 		}
-		e := v.entries[c.ID]
-		n := proto.CloneOf(c.Node)
 		n.Cpu, e.cpu = stats.CPU.percent(e.cpu), stats.CPU
 		n.Memory = stats.Memory.Usage
 		if n.Memory != nil {
@@ -425,7 +430,6 @@ func (v *dockerView) sample(ctx context.Context) {
 				*n.Memory -= cache
 			}
 		}
-		c.Node, e.Node = n, n
 	})
 	v.update.Containers = cs
 }

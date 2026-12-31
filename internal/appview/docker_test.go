@@ -222,3 +222,82 @@ func TestDockerPortAndActionScope(t *testing.T) {
 		t.Fatalf("exposed host access: %v", host)
 	}
 }
+
+func TestStoppedDockerWorker(t *testing.T) {
+	started := time.Now().Add(-time.Minute)
+	before := container{Started: started, Node: &fleetgrpc.AppNode{Kind: "worker", Runtime: "nodejs"}}
+	i := dockerInspect{Path: "node", State: dockerState{Status: "exited", StartedAt: started}}
+	d := newDockerAPI("")
+	for _, tc := range []struct {
+		previous container
+		want     string
+	}{
+		{before, "worker"},
+		{container{}, "service"},
+		{container{Started: started.Add(-time.Hour), Node: before.Node}, "service"},
+	} {
+		got := d.describe(t.Context(), &i, dockerScope{}, tc.previous, exitUnobserved)
+		if got.Node.Kind != tc.want || got.Node.Runtime != "nodejs" {
+			t.Errorf("after stop got %v, want %s", got.Node, tc.want)
+		}
+	}
+}
+
+func TestDockerWorkerNeedsListenerEvidence(t *testing.T) {
+	root, now := t.TempDir(), time.Now()
+	id := strings.Repeat("b", 64)
+	if err := os.MkdirAll(filepath.Join(root, "42/net"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(path, data string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(root, "42", path), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const header = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt uid timeout inode\n"
+	const dns = "   0: 0B00007F:A1B2 00000000:0000 0A 0:0 00:00 0 0 0 41\n"
+	owner := "0::/docker/" + id + "\n"
+	write("cgroup", owner)
+	write("net/tcp", header+dns+" 1: 0100007F:C000 0100007F:0050 01 0:0 00:00 0 0 0 43\n")
+	write("net/udp", header+strings.Replace(dns, "0A", "07", 1))
+	write("net/udp6", header)
+	c := container{ID: id, PID: 42, Started: now.Add(-time.Minute), Node: &fleetgrpc.AppNode{
+		Name: "worker", Status: "running", Kind: "service", Runtime: "nodejs",
+	}}
+	check := func(want string) {
+		t.Helper()
+		c.checkWorker(root, now)
+		if c.Node.Kind != want {
+			t.Errorf("got %s, want %s", c.Node.Kind, want)
+		}
+	}
+	check("service") // missing IPv6 table
+	write("net/tcp6", header)
+	check("worker")
+	write("net/tcp6", header+" 0: 00000000000000000000000000000000:1F90 00000000:0000 0A 0:0 00:00 0 0 0 42\n")
+	check("service") // late, undeclared IPv6 listener
+	write("net/tcp6", header)
+	write("net/udp6", header+" 0: 00000000000000000000000000000000:0035 00000000:0000 07 0:0 00:00 0 0 0 42\n")
+	check("service")
+	write("net/udp6", header)
+	write("cgroup", "0::/docker/"+strings.Repeat("a", 64)+"\n")
+	check("service") // a PID on a different engine
+	write("cgroup", "0::/system.slice/docker-"+id+".scope\n")
+	c.Node.Ports = []uint32{8080}
+	check("service")
+	c.Node.Ports, c.Node.Product = nil, "localstack"
+	check("service")
+	c.Node.Product, c.Node.Kind = "", "job"
+	check("job")
+	c.Node.Kind, c.Started = "service", now
+	check("service")
+	c.Started = now.Add(-time.Minute)
+	check("worker")
+	// The stats tick can race die. Losing the PID is not evidence
+	// that the worker grew a listener just before it stopped.
+	if err := os.Remove(filepath.Join(root, "42/cgroup")); err != nil {
+		t.Fatal(err)
+	}
+	check("worker")
+}
