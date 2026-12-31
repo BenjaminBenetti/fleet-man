@@ -24,7 +24,7 @@ export function EdgeView({ edge, gone, among, onPick, history }: {
   const from = d.name(edge.from), to = d.name(edge.to);
   const traces = history.traces;
   const known = useMemo(() => edge.source === "traces" ? callsOn(edge, traces) : [], [edge.source, edge.from, edge.to, traces]);
-  const list = useHeld(known, `${edge.id}:${edge.source}`), calls = list.value.length ? list.value : known;
+  const list = useHeld(known, `${edge.id}:${edge.source}:${history.loading}`), calls = list.value.length ? list.value : known;
   const fresh = calls === known ? 0 : known.filter((c) => c.time > (calls[0]?.time ?? 0)).length;
   const open = (c: Call) => d.go({ selection: { type: "trace", id: c.trace.id }, span: c.span.id, trace: c.trace });
   const Icon = SOURCE_ICON[edge.source], past = gone || isPast(edge, d.nodes);
@@ -59,7 +59,7 @@ export function EdgeView({ edge, gone, among, onPick, history }: {
       </div>
       {edge.source === "traces" && (
         <Section className="av-d-col" title="Recent calls"
-          note={!!calls.length && `${calls.length.toLocaleString("en-US")}${failed ? `, ${failed.toLocaleString("en-US")} failed` : ""}`}
+          note={!!calls.length && (history.loading ? <span role="status">Refreshing calls…</span> : `${calls.length.toLocaleString("en-US")}${failed ? `, ${failed.toLocaleString("en-US")} failed` : ""}`)}
           actions={fresh > 0 && <button type="button" className="link" onClick={list.renew}>{count(fresh, "new call")}</button>}>
           {history.error && <ReadWarning retry={history.retry} busy={history.fetching}>{history.error}</ReadWarning>}
           {calls.length ? (

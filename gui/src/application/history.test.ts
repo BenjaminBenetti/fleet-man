@@ -179,6 +179,25 @@ describe("retained application telemetry", () => {
     expect(calls).toHaveLength(3);
   });
 
+  it("marks the previous answer as loading again until a resumed query finishes", async () => {
+    const history = new History(ref, {});
+    const first = history.start();
+    await reply(0, {});
+    first();
+    const second = history.start();
+    expect(history.get()).toMatchObject({ loading: true, fetching: true });
+    await reply(1, { traces: [trace("a")], nextCursor: "more" });
+    expect(history.get()).toMatchObject({ loading: false, fetching: false });
+    second();
+    const third = history.start();
+    expect(history.get()).toMatchObject({ loading: true, fetching: true, traces: [{ id: "a" }] });
+    history.get().more?.();
+    expect(calls).toHaveLength(3);
+    await reply(2, { traces: [trace("b")] });
+    expect(history.get()).toMatchObject({ loading: false, fetching: false, traces: [{ id: "b" }] });
+    third();
+  });
+
   it("reads retained traces and pages once while off, then resumes live updates", async () => {
     const history = new History(ref, {});
     const stop = history.start(false);

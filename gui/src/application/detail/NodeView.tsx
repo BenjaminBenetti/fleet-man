@@ -60,6 +60,8 @@ export function NodeView({ n, gone }: { n: AppNode; gone: boolean }) {
           {dependencies && <>
             <Calls title={observed ? "Called by" : "Required by"} edges={into} end="from"
               none={!observed || n.kind === "process" ? undefined
+                : history.loading ? "Checking recent traces…"
+                : history.error ? history.error
                 : outside ? `${count(outside, "recent trace")} ${outside === 1 ? "begins" : "begin"} with a request to ${n.name} from outside the map.`
                 : "No container on the map was seen calling it."} />
             <Calls title={observed ? "Calls" : "Depends on"} edges={out} end="to"

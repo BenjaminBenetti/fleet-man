@@ -299,8 +299,11 @@ export async function checkTelemetry(p, { select, click, wait, key, active }) {
   const before = await queries();
   await p.waitForTimeout(2200);
   assert.equal(await queries(), before);
-  await p.evaluate(() => fixture.visible(true));
+  await p.evaluate(() => { fixture.delayHistory = true; fixture.visible(true); });
   await active("WatchApplication");
+  await wait(".av-d-traces [role=status]:has-text('Refreshing')");
+  await p.evaluate(() => fixture.resumeHistory());
+  await p.locator(".av-d-traces [role=status]").waitFor({ state: "detached" });
   await wait(".av-d-trace");
   await select("box");
   await wait('[data-label="db"] .av-name');

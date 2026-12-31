@@ -57,6 +57,7 @@ export function Traces({ of, settings, onSettings, remember, history }: {
           { value: "errors", label: <>Failed{failed > 0 && <span className="av-d-count">{failed}</span>}</>, tip: "Requests in which something failed" },
         ]} />
         <Find value={settings.query} onValue={(query) => onSettings({ ...settings, query })} label="Filter by name or id" />
+        {history.loading && here.length > 0 && <span className="muted av-d-tally" role="status">Refreshing traces…</span>}
         {!history.loading && !history.error && <span className="muted av-d-tally">{tally}</span>}
         {history.more && <Button size="sm" busy={history.fetching} onClick={history.more}>Load more</Button>}
       </div>

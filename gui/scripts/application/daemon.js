@@ -118,6 +118,11 @@
         return queueMicrotask(snapshot);
       }
       if (p?.method === "QueryApplicationTelemetry") {
+        if (fixture.delayHistory && !p.request.traceId && p.request.kind === "traces") {
+          fixture.delayHistory = false;
+          fixture.resumeHistory = () => send({ id, r: fixture.signals.query(p.request) });
+          return;
+        }
         if (fixture.failTrace && p.request.traceId && p.request.kind === "traces") {
           fixture.failTrace = false;
           return queueMicrotask(() => send({ id, e: { code: "Unavailable", message: "Trace lookup interrupted" } }));

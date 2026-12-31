@@ -155,6 +155,7 @@ export function Logs({ of, traceId, shown = [], available = [], onPick, remember
           {live && <label className="row muted av-d-follow">Follow <Toggle checked={following} onChange={(on) => (changeFollow(on), on && list.current?.toEnd())} label="Follow" /></label>}
         </div>
       </div>}
+      {d.loadingLogs && !d.halted && !frozen && inScope.length > 0 && <p className="muted av-d-hint" role="status">Refreshing logs…</p>}
       {!traceId && !d.halted && !frozen && !!d.droppedLogs && (
         <p className="av-d-log-warning" role="status">{count(d.droppedLogs, "line")} skipped because logs arrived too quickly.</p>
       )}

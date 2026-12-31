@@ -153,10 +153,11 @@ export class History {
     this.active = true;
     this.live = live;
     this.lookups = 0;
-    if (this.query.text) {
-      if (this.value === EMPTY) this.update({ loading: true });
-      this.timer = setTimeout(this.retry, 180);
-    } else this.retry();
+    // A fresh map can arrive well before the first page after a reconnect.
+    // Keep the reader's place, but don't claim a prior answer is current.
+    this.update({ loading: true, fetching: true, error: undefined });
+    if (this.query.text) this.timer = setTimeout(this.retry, 180);
+    else this.retry();
     return () => {
       this.active = false;
       clearTimeout(this.timer);
@@ -180,7 +181,7 @@ export class History {
     clearTimeout(this.timer);
     const controller = this.request = new AbortController();
     const { signal } = controller;
-    if (this.value === EMPTY || cursor || this.value.error) {
+    if (cursor || this.value.error) {
       const loading = !cursor && !this.value.traces.length && !this.value.lines.length;
       this.update({ loading, fetching: true, error: undefined });
     }

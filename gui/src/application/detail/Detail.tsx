@@ -259,7 +259,8 @@ export function Detail({
   } else if (trace) {
     title = <h2 className="truncate" title={trace.name}>{trace.name}</h2>;
     sub = <span className="av-d-facts"><b>{ms(trace.duration)}</b><span>{clock(trace.time)}</span><span>{count(touched(trace).length, "part")}</span><span>{count(trace.spans.length, "step")}</span>
-      <button type="button" className="link muted mono" aria-label="Copy the trace id" data-tip="Copy the trace id" onClick={() => void copyText(trace.id).then(() => notify("success", "Trace id copied to clipboard"))}>{trace.id.slice(0, 8)}</button>{!kept && !found.loading && !found.error && <span data-tip="Newer traces took its place. It stays here until you close it.">no longer kept</span>}</span>;
+      <button type="button" className="link muted mono" aria-label="Copy the trace id" data-tip="Copy the trace id" onClick={() => void copyText(trace.id).then(() => notify("success", "Trace id copied to clipboard"))}>{trace.id.slice(0, 8)}</button>
+      {found.loading ? <span role="status">Refreshing trace…</span> : !kept && !found.error && <span data-tip="Newer traces took its place. It stays here until you close it.">no longer kept</span>}</span>;
     badge = trace.error ? <Badge tone="danger"><Failed size={10} /> Failed</Badge> : undefined;
     why = failure && <Why tone="danger" mark={<Failed />} action={<button type="button" className="link" onClick={() => (setTraceTab("time"), ask(failure.id))}>Show it</button>}>Failed in {name(failure.node)}{failure.peer && `, in its call to ${name(failure.peer)}`}: {failure.error}</Why>;
     const said = lines.length;
