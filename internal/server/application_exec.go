@@ -16,6 +16,7 @@ import (
 )
 
 type applicationLaunch struct {
+	fleet  string // local background exec only
 	home   bool
 	socket string // only on the privileged socket retry
 }
@@ -39,10 +40,10 @@ func stageApplication(ctx context.Context, inst *fleet.Instance) (bool, error) {
 
 func openApplication(ctx context.Context, inst *fleet.Instance, launch applicationLaunch) (io.ReadWriteCloser, error) {
 	b := applicationBackend(ctx, inst)
-	argv := []string{"sh", "-c", `if [ -x /usr/bin/fleet ]; then exec /usr/bin/fleet appview; fi
-exec "$HOME/.fleet/bin/fleet" appview`}
+	argv := []string{"sh", "-c", `if [ -x /usr/bin/fleet ]; then exec /usr/bin/fleet appview "$@"; fi
+exec "$HOME/.fleet/bin/fleet" appview "$@"`}
 	if launch.home {
-		argv = []string{"sh", "-c", `exec "$HOME/.fleet/bin/fleet" appview`}
+		argv = []string{"sh", "-c", `exec "$HOME/.fleet/bin/fleet" appview "$@"`}
 	}
 	if ex, ok := b.(backend.StreamExecer); ok {
 		req := backend.ExecRequest{
@@ -84,6 +85,11 @@ exec "$HOME/.fleet/bin/fleet" appview`}
 			return startApplicationPipe(cmd)
 		}
 		return nil, errors.New("no root helper")
+	}
+	if launch.fleet != "" && instanceSocketsSupported {
+		if c := localApplication(ctx, inst, launch.fleet, argv); c != nil {
+			return c, nil
+		}
 	}
 	return startApplicationPipe(b.ExecCommandQuiet(inst.WorkspaceDir, argv).Cmd)
 }

@@ -194,7 +194,15 @@ func retryApplicationSocket(socket, user string) bool {
 }
 
 func (s *applicationSource) serve(launch applicationLaunch, tryRoot bool) (out applicationExit) {
-	conn, err := s.w.hub.open(s.ctx, s.w.inst, launch)
+	w := s.w
+	if launch.socket == "" && (w.inst.Backend == "" || w.inst.Backend == fleet.BackendDevcontainer) {
+		w.hub.mu.Lock()
+		if w.mode.collecting() && len(w.viewers) == 0 {
+			launch.fleet = w.key.fleet
+		}
+		w.hub.mu.Unlock()
+	}
+	conn, err := w.hub.open(s.ctx, w.inst, launch)
 	if err != nil {
 		return out
 	}

@@ -11,6 +11,7 @@ import (
 
 	"github.com/BenjaminBenetti/fleet-man/internal/appview"
 	"github.com/BenjaminBenetti/fleet-man/internal/appview/tap"
+	"github.com/BenjaminBenetti/fleet-man/internal/control"
 	"github.com/spf13/cobra"
 )
 
@@ -21,6 +22,12 @@ func newAppViewCmd() *cobra.Command {
 			return appview.RunHelper(cmd.Context(), appPipe(os.Stdin), appPipe(os.Stdout))
 		},
 	}
+	view.AddCommand(&cobra.Command{
+		Use: "attach", Hidden: true, Args: cobra.ExactArgs(1), SilenceUsage: true, SilenceErrors: true,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return appview.RunAttached(cmd.Context(), control.ContainerMountDir, args[0], cmd.InOrStdin())
+		},
+	})
 	view.AddCommand(&cobra.Command{
 		Use: "tap", Hidden: true, Args: cobra.NoArgs, SilenceUsage: true, SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
