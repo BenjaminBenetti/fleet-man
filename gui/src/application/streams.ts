@@ -23,9 +23,9 @@ export interface Live extends Snapshot {
 const WORK = { start: "Starting", restart: "Restarting", stop: "Stopping", "start-file": "Starting", forget: "Forgetting" };
 type Action = keyof typeof WORK;
 const MAX_LINES = 4000, MAX_CHARS = 2_000_000;
-// An observer accepts 32 requests, including actions. Leave room for those
-// and read finite tails in small batches for an unusually large selection.
-const MAX_FOLLOWS = 24;
+// One observer accepts 128 log streams. Allow two full-size viewers per
+// instance. Larger selections read finite tails in small batches.
+const MAX_FOLLOWS = 64;
 
 /** Keep the newest lines across all the containers. A fresh tail replaces
  * the old one from that node, including after a restart or a tab switch. */

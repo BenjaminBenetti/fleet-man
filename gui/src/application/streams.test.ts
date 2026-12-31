@@ -159,8 +159,19 @@ describe("a visible Application panel", () => {
 });
 
 describe("log subscriptions", () => {
-  it("reads all 60 tails with bounded concurrency, then resumes individual streams", async () => {
+  it("keeps every log live for a 60-service project", () => {
     const ids = Array.from({ length: 60 }, (_, i) => String(i));
+    d.frame({ snapshot: true, sources, nodes: ids.map(node) });
+    w.requestLogs(ids);
+    const open = d.by("ApplicationLogs");
+    expect(open).toHaveLength(60);
+    expect(open.every((c) => c.p.request.follow)).toBe(true);
+    close();
+    expect(open.every((c) => d.cancelled(c))).toBe(true);
+  });
+
+  it("reads all 96 tails with bounded concurrency, then resumes individual streams", async () => {
+    const ids = Array.from({ length: 96 }, (_, i) => String(i));
     d.frame({ snapshot: true, sources, nodes: ids.map(node) });
     w.requestLogs(ids);
     let served = 0;
@@ -178,23 +189,23 @@ describe("log subscriptions", () => {
         await vi.advanceTimersByTimeAsync(1);
       }
     };
-    await cycle(60);
+    await cycle(96);
     const first = w.get().logs;
     expect(new Set(first.map((l) => l.node))).toEqual(new Set(ids));
     expect(w.get().pollingLogs).toBe(true);
     d.frame({ nodes: [node("1")] });
-    expect(d.by("ApplicationLogs")).toHaveLength(60);
+    expect(d.by("ApplicationLogs")).toHaveLength(96);
     await vi.advanceTimersByTimeAsync(3000);
-    await cycle(120);
+    await cycle(192);
     expect(w.get().logs[0]).toBe(first[0]);
     await vi.advanceTimersByTimeAsync(3000);
-    const last = d.by("ApplicationLogs").slice(120);
+    const last = d.by("ApplicationLogs").slice(192);
     w.requestLogs(["1"]);
     expect(last.every((c) => d.cancelled(c))).toBe(true);
     expect(d.log("1").p.request.follow).toBe(true);
     expect(w.get().pollingLogs).toBe(false);
     await vi.advanceTimersByTimeAsync(30_000);
-    expect(d.by("ApplicationLogs")).toHaveLength(129);
+    expect(d.by("ApplicationLogs")).toHaveLength(201);
   });
 
   it("leaves the empty state visible while following a quiet container", () => {
