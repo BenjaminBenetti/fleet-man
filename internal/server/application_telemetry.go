@@ -18,6 +18,7 @@ import (
 	"github.com/BenjaminBenetti/fleet-man/internal/state"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 )
 
 // Only this preference survives fleetd. Enabled is for this run, off is
@@ -60,6 +61,7 @@ func savePreference(key applicationKey, inst *fleet.Instance, enabled bool) erro
 type collectionMode uint8
 
 const applicationNotStarted = "Open the application panel or enable Auto-start telemetry for the fleet."
+const applicationQueued = "Waiting to start telemetry. Retry shortly."
 
 const (
 	collectionUnopened collectionMode = iota
@@ -75,6 +77,18 @@ func (a *applicationHistory) inactiveSources(s *fleetgrpc.AppSources) {
 	if a.mode == collectionUnopened {
 		s.TelemetryDetail = applicationNotStarted
 	}
+}
+
+// Discovery can finish before the staggered collection queue reaches this
+// instance. Qualify the snapshot at read time, without changing the shared
+// map or overriding an explicit opt-out.
+func (h *applicationHub) querySourcesLocked(key applicationKey, inst *fleet.Instance, src *fleetgrpc.AppSources) *fleetgrpc.AppSources {
+	c := h.pending[key]
+	if src.TelemetryDetail == applicationNotStarted && c != nil && c.mode.collecting() && sameApplicationRun(c.inst, inst) {
+		src = proto.CloneOf(src)
+		src.Telemetry, src.TelemetryDetail = "none-seen", applicationQueued
+	}
+	return src
 }
 
 func viewerCollection(key applicationKey, inst *fleet.Instance, panel bool) (collectionMode, error) {
@@ -222,7 +236,6 @@ func (s *service) QueryApplicationTelemetry(ctx context.Context, r *fleetgrpc.Qu
 	h := s.applications
 	h.mu.Lock()
 	history := h.histories[key]
-	change := h.pending[key]
 	h.mu.Unlock()
 	if id := r.TraceId; id != "" && (!queryTraceID.MatchString(id) || id == "00000000000000000000000000000000") {
 		return nil, status.Error(codes.InvalidArgument, "Use a nonzero 32-digit hexadecimal trace id.")
@@ -253,9 +266,10 @@ func (s *service) QueryApplicationTelemetry(ctx context.Context, r *fleetgrpc.Qu
 			sources.TelemetryDetail = "The instance is stopped. Start it first."
 		} else if inst.Status != fleet.StatusRunning || inst.ContainerID == "" {
 			sources.TelemetryDetail = "The instance is not running. Collection requires a running instance."
-		} else if change != nil && change.mode.collecting() && sameApplicationRun(change.inst, inst) {
-			sources.Helper, sources.TelemetryDetail = "starting", "Waiting to start telemetry."
 		}
+		h.mu.Lock()
+		sources = h.querySourcesLocked(key, inst, sources)
+		h.mu.Unlock()
 		return &fleetgrpc.QueryApplicationTelemetryReply{Sources: sources}, nil
 	}
 	// The watcher may have gone idle while the search was running.
@@ -276,6 +290,7 @@ func (s *service) QueryApplicationTelemetry(ctx context.Context, r *fleetgrpc.Qu
 		sources.Engine = history.lastEngine
 		history.inactiveSources(sources)
 	}
+	sources = h.querySourcesLocked(key, inst, sources)
 	h.mu.Unlock()
 	if sources.Telemetry != "off" {
 		history.store.UpdateSources(time.Now(), sources)

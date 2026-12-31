@@ -420,6 +420,49 @@ func TestMCPAppMapDoesNotCollect(t *testing.T) {
 	})
 }
 
+func TestMCPAppQueuedCollection(t *testing.T) {
+	for _, off := range []bool{false, true} {
+		t.Run(fmt.Sprintf("off=%t", off), func(t *testing.T) {
+			appTest(t, func(t *testing.T, a *testApplication) {
+				cs := mcpConnect(t, a.service)
+				k := applicationKey{"alpha", "i1"}
+				inst, err := resolveServerInstance(k.fleet, k.instance)
+				if err != nil {
+					t.Fatal(err)
+				}
+				want := "starting"
+				if off {
+					want = "off"
+					if err := savePreference(k, inst, false); err != nil {
+						t.Fatal(err)
+					}
+				}
+				// A fleet start is still queued behind other instances. The
+				// opt-out is checked when that queue reaches this instance.
+				a.applications.pending = map[applicationKey]*collectionChange{k: {inst, collectionAuto}}
+				check := func(tool string) {
+					var result mcpAppInfo
+					appTool(t, cs, tool, nil, &result)
+					if got := result.Telemetry; got.State != want || !off && strings.Contains(got.Detail, "fleet_edit") {
+						t.Errorf("%s before start: got %+v, want %s", tool, got, want)
+					}
+				}
+				check("traces")
+				go func() {
+					p := <-a.opens
+					p.hello(t)
+					p.send(t, appSnapshot("own"))
+				}()
+				check("map")
+				check("summary")
+				time.Sleep(a.applications.linger + time.Second)
+				synctest.Wait()
+				check("logs")
+			})
+		})
+	}
+}
+
 func TestMCPAppPeerErrors(t *testing.T) {
 	appTest(t, func(t *testing.T, a *testApplication) {
 		frames, leave := a.watch(t)

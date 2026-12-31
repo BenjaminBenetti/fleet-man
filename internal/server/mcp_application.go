@@ -103,6 +103,8 @@ func appInfo(src *fleetgrpc.AppSources) mcpAppInfo {
 		t.State, t.Detail = "starting", "Application discovery is starting. Retry shortly."
 	case src.Helper == "failed":
 		t.State, t.Detail = "failed", "Application discovery failed. Fleet will retry. Results may be stale."
+	case detail == applicationQueued:
+		t.State = "starting"
 	case src.Engine == "shared":
 		t.State, t.Detail = "unsupported", "Fleet cannot isolate telemetry, socket connections or background logs on a shared engine. Use a private engine."
 	case src.Engine == "denied":

@@ -102,10 +102,11 @@ func (s *service) appSnapshot(ctx context.Context, in FleetInstanceInput, wait b
 			expired = true
 		}
 		h.mu.Lock()
-		view := v.w.view
+		view := *v.w.view
+		view.Sources = h.querySourcesLocked(key, inst, view.Sources)
 		h.mu.Unlock()
 		if expired || view.Sources.Helper != "starting" {
-			return view, nil
+			return &view, nil
 		}
 	}
 }
