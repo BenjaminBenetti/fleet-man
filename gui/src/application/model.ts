@@ -49,7 +49,7 @@ export interface AppNode {
 }
 
 export type ShellTarget =
-  | { dockerId: string }
+  | { dockerId: string; dockerSocket?: string }
   | { podmanId: string }
   | { context: string; namespace: string; pod: string; container: string };
 

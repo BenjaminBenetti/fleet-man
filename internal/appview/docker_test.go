@@ -234,8 +234,8 @@ func TestDockerIdentityAndSockets(t *testing.T) {
 		t.Fatal("remote DOCKER_HOST should not fall through to the local socket")
 	}
 	t.Setenv("DOCKER_HOST", "unix:///custom.sock")
-	if got := dockerSocket(); got != "/custom.sock" {
-		t.Fatalf("socket=%q", got)
+	if got, selected, kind := dockerEndpoint(); got != "/custom.sock" || !selected || kind != "" {
+		t.Fatalf("explicit endpoint = %q, selected %v, shell kind %q", got, selected, kind)
 	}
 	t.Setenv("DOCKER_HOST", "")
 	meta := filepath.Join(dir, "contexts", "meta", fmt.Sprintf("%x", sha256.Sum256([]byte("mycontext"))))
@@ -248,8 +248,20 @@ func TestDockerIdentityAndSockets(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(meta, "meta.json"), []byte(`{"Endpoints":{"docker":{"Host":"unix:///my/context.sock"}}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if got := dockerSocket(); got != "/my/context.sock" {
-		t.Fatalf("context socket=%q", got)
+	if got, selected, kind := dockerEndpoint(); got != "/my/context.sock" || !selected || kind != "" {
+		t.Fatalf("context endpoint = %q, selected %v, shell kind %q", got, selected, kind)
+	}
+}
+
+func TestDockerShellSocketKinds(t *testing.T) {
+	locations := localSockets("/home/test", "/tmp/private run dir")
+	want := []localSocket{
+		{"/var/run/docker.sock", ""}, {"/var/run/docker-host.sock", "host"},
+		{"/run/podman/podman.sock", "podman"}, {"/tmp/private run dir/docker.sock", "runtime"},
+		{"/tmp/private run dir/podman/podman.sock", "runtime-podman"}, {"/home/test/.docker/run/docker.sock", "home"},
+	}
+	if !slices.Equal(locations, want) {
+		t.Fatalf("unexpected local endpoints or shell kinds: %v", locations)
 	}
 }
 

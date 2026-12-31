@@ -63,7 +63,10 @@ services:
     volumes:
       - ..:/workspaces/${FIXTURE_REPO_NAME}
 YAML
-  if [ "${mode}" != host ]; then
+  if [ "${mode}" = mounted ]; then
+    # No default socket. Check the route the panel needs for Docker exec.
+    echo '      - /var/run/docker.sock:/var/run/docker-host.sock' >>"${dir}/compose.yaml"
+  elif [ "${mode}" = restricted ]; then
     echo '      - /var/run/docker.sock:/var/run/docker.sock' >>"${dir}/compose.yaml"
   fi
   git -C "${FIXTURE_REPO_DIR}" add .devcontainer
@@ -71,6 +74,8 @@ YAML
   fleet_up "${mode}"
   if [ "${mode}" = restricted ]; then
     "${FLEET_BIN}" exec "${FIXTURE_REPO_NAME}/${mode}" -- sh -ec 'test "$(id -u)" != 0; ! command -v sudo; ! command -v docker; test ! -w /var/run/docker.sock'
+  elif [ "${mode}" = mounted ]; then
+    "${FLEET_BIN}" exec "${FIXTURE_REPO_NAME}/${mode}" -- docker --host=unix:///var/run/docker-host.sock exec -- "${project}-web" sh -c true
   fi
   # A matching project name alone must never grant access to another checkout.
   name=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' "${project}-web")

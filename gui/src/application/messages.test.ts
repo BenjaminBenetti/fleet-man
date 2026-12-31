@@ -10,7 +10,7 @@ const web: Wire.AppNode = {
   reason: "", cause: "", actions: ["logs", "shell", "stop"], ports: [80, 8080], published: [8080],
   forwardable: [80], corrected: false, actionToken: "first",
   memory: "10485760", since: "1800000123456", restarts: 0, cpu: 0,
-  shell: { dockerId: "a".repeat(64), podmanId: "", context: "", namespace: "", pod: "", container: "" },
+  shell: { dockerId: "a".repeat(64), dockerSocket: "", podmanId: "", context: "", namespace: "", pod: "", container: "" },
 };
 const db: Wire.AppNode = { ...web, id: "db", name: "data", kind: "vector-db", runtime: "", product: "qdrant", shell: undefined };
 const site: Wire.AppGroup = { id: "site", name: "shop", kind: "compose", where: "compose.yaml", canForget: false };
@@ -75,7 +75,7 @@ describe("WatchApplication", () => {
     const shell = { context: "kind-dev", namespace: "default", pod: "web-56d9", container: "nginx" };
     const snap = new ApplicationFrames().receive(frame({
       snapshot: true, sources: { ...sources, clusters: [cluster, { ...remote, actionToken: "", canStart: true }] },
-      nodes: [{ ...web, corrected: true, replicas: { ready: 0, want: 0 }, shell: { ...shell, dockerId: "", podmanId: "" } }],
+      nodes: [{ ...web, corrected: true, replicas: { ready: 0, want: 0 }, shell: { ...web.shell!, ...shell, dockerId: "" } }],
     }))!;
     expect(snap.sources.clusters).toEqual([cluster, remote]);
     expect(snap.app.nodes[0]).toMatchObject({ shell, replicas: { ready: 0, want: 0 }, corrected: true, actionToken: "first", forwardable: [80] });
@@ -114,4 +114,10 @@ it("keeps a Podman shell distinct from a Docker or instance shell", () => {
   const shell = { ...web.shell!, dockerId: "", podmanId };
   const view = new ApplicationFrames().receive(frame({ snapshot: true, nodes: [{ ...web, shell }] }))!;
   expect(view.app.nodes[0]?.shell).toEqual({ podmanId });
+});
+
+it("keeps the socket selection when opening an auto-detected engine's shell", () => {
+  const shell = { ...web.shell!, dockerSocket: "runtime" };
+  const view = new ApplicationFrames().receive(frame({ snapshot: true, nodes: [{ ...web, shell }] }))!;
+  expect(view.app.nodes[0]?.shell).toEqual({ dockerId: shell.dockerId, dockerSocket: "runtime" });
 });

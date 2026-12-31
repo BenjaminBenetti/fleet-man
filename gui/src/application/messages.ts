@@ -36,7 +36,7 @@ function groupOf({ id, name, kind, where, canForget }: Wire.AppGroup): AppGroup 
 
 function shellOf(s: Wire.AppShell | undefined): ShellTarget | undefined {
   if (!s) return;
-  if (s.dockerId) return { dockerId: s.dockerId };
+  if (s.dockerId) return { dockerId: s.dockerId, dockerSocket: s.dockerSocket || undefined };
   if (s.podmanId) return { podmanId: s.podmanId };
   const { context, namespace, pod, container } = s;
   if (context && namespace && pod && container) return { context, namespace, pod, container };

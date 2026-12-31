@@ -35,6 +35,9 @@ func TestApplicationTelemetryLifecycle(t *testing.T) {
 		engine = "podman"
 	}
 	runEngine := func(args ...string) ([]byte, error) {
+		if engine == "docker" && os.Getenv("FLEET_TELEMETRY_PHASE") == "rootless" {
+			args = append([]string{"--host=unix:///run/user/1000/docker.sock"}, args...)
+		}
 		cmd := append([]string{"exec", ref, "--", engine}, args...)
 		return exec.CommandContext(ctx, os.Getenv("FLEET_BIN"), cmd...).CombinedOutput()
 	}
@@ -163,6 +166,9 @@ func TestApplicationTelemetryLifecycle(t *testing.T) {
 				cache = v.Nodes[group+"cache"]
 				return cache.GetStatus() == "running"
 			})
+			if engine == "docker" && cache.GetShell().GetDockerSocket() != "runtime" {
+				t.Fatal("the terminal would try the default socket instead of the rootless engine")
+			}
 			checkApplicationForward(t, ctx, client, fleet, instance, cache, 8080)
 			// A stale DNS alias survives the container and prevents the next
 			// stand-in from ever claiming the name.

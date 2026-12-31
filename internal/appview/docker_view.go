@@ -362,7 +362,7 @@ func (d *dockerAPI) describe(ctx context.Context, i *dockerInspect, scope docker
 			if d.libpod != nil && !scope.shared {
 				n.Shell = &fleetgrpc.AppShell{PodmanId: i.ID}
 			} else {
-				n.Shell = &fleetgrpc.AppShell{DockerId: i.ID}
+				n.Shell = &fleetgrpc.AppShell{DockerId: i.ID, DockerSocket: scope.shellSocket}
 			}
 		}
 	}

@@ -560,7 +560,8 @@ type AppShell struct {
 	Namespace     string                 `protobuf:"bytes,3,opt,name=namespace,proto3" json:"namespace,omitempty"`
 	Pod           string                 `protobuf:"bytes,4,opt,name=pod,proto3" json:"pod,omitempty"`
 	Container     string                 `protobuf:"bytes,5,opt,name=container,proto3" json:"container,omitempty"`
-	PodmanId      string                 `protobuf:"bytes,6,opt,name=podman_id,json=podmanId,proto3" json:"podman_id,omitempty"` // local Podman, independent of the Docker context
+	PodmanId      string                 `protobuf:"bytes,6,opt,name=podman_id,json=podmanId,proto3" json:"podman_id,omitempty"`             // local Podman, independent of the Docker context
+	DockerSocket  string                 `protobuf:"bytes,7,opt,name=docker_socket,json=dockerSocket,proto3" json:"docker_socket,omitempty"` // auto-detected socket kind, never a path. Empty uses the CLI's configured endpoint.
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -633,6 +634,13 @@ func (x *AppShell) GetContainer() string {
 func (x *AppShell) GetPodmanId() string {
 	if x != nil {
 		return x.PodmanId
+	}
+	return ""
+}
+
+func (x *AppShell) GetDockerSocket() string {
+	if x != nil {
+		return x.DockerSocket
 	}
 	return ""
 }
@@ -2098,14 +2106,15 @@ const file_application_proto_rawDesc = "" +
 	"_telemetry\"7\n" +
 	"\vAppReplicas\x12\x14\n" +
 	"\x05ready\x18\x01 \x01(\rR\x05ready\x12\x12\n" +
-	"\x04want\x18\x02 \x01(\rR\x04want\"\xac\x01\n" +
+	"\x04want\x18\x02 \x01(\rR\x04want\"\xd1\x01\n" +
 	"\bAppShell\x12\x1b\n" +
 	"\tdocker_id\x18\x01 \x01(\tR\bdockerId\x12\x18\n" +
 	"\acontext\x18\x02 \x01(\tR\acontext\x12\x1c\n" +
 	"\tnamespace\x18\x03 \x01(\tR\tnamespace\x12\x10\n" +
 	"\x03pod\x18\x04 \x01(\tR\x03pod\x12\x1c\n" +
 	"\tcontainer\x18\x05 \x01(\tR\tcontainer\x12\x1b\n" +
-	"\tpodman_id\x18\x06 \x01(\tR\bpodmanId\"\xf6\x01\n" +
+	"\tpodman_id\x18\x06 \x01(\tR\bpodmanId\x12#\n" +
+	"\rdocker_socket\x18\a \x01(\tR\fdockerSocket\"\xf6\x01\n" +
 	"\aAppEdge\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04from\x18\x02 \x01(\tR\x04from\x12\x0e\n" +

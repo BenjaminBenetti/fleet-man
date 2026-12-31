@@ -77,6 +77,7 @@ message AppShell {
   string pod = 4;
   string container = 5;
   string podman_id = 6; // local Podman, independent of the Docker context
+  string docker_socket = 7; // auto-detected socket kind, never a path. Empty uses the CLI's configured endpoint.
 }
 
 message AppEdge {

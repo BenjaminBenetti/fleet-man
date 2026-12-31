@@ -24,13 +24,15 @@ import (
 // Follow the CLI's selected Docker endpoint, but never contact a remote
 // engine or silently fall through to another engine when one is selected.
 func dockerSocket() string {
-	socket, _ := dockerEndpoint()
+	socket, _, _ := dockerEndpoint()
 	return socket
 }
 
 // selected also distinguishes an explicit, unavailable connection from
 // the absence of an API socket on a daemonless Podman installation.
-func dockerEndpoint() (socket string, selected bool) {
+// A nonempty shellSocket tells the client which local fallback to use.
+// Paths from the user's environment stay inside the instance.
+func dockerEndpoint() (socket string, selected bool, shellSocket string) {
 	dir := os.Getenv("DOCKER_CONFIG")
 	home, _ := os.UserHomeDir()
 	if dir == "" {
@@ -50,41 +52,52 @@ func dockerEndpoint() (socket string, selected bool) {
 		}
 		key := fmt.Sprintf("%x", sha256.Sum256([]byte(name)))
 		if !readDockerConfig(filepath.Join(dir, "contexts", "meta", key, "meta.json"), &meta) {
-			return "", true
+			return "", true, ""
 		}
 		host = meta.Endpoints["docker"].Host
 		if host == "" {
-			return "", true
+			return "", true, ""
 		}
 	}
 	if name == "" && host == "" {
 		host = os.Getenv("CONTAINER_HOST")
 		if host == "" && os.Getenv("CONTAINER_CONNECTION") != "" {
-			return "", true
+			return "", true, ""
 		}
 	}
 	if host != "" {
 		sock, ok := strings.CutPrefix(host, "unix://")
 		if !ok || !filepath.IsAbs(sock) {
-			return "", true
+			return "", true, ""
 		}
-		return sock, true
+		return sock, true, ""
 	}
-	paths := []string{"/var/run/docker.sock", "/var/run/docker-host.sock", "/run/podman/podman.sock"}
 	runtime := os.Getenv("XDG_RUNTIME_DIR")
 	if !filepath.IsAbs(runtime) {
 		runtime = filepath.Join("/run/user", strconv.Itoa(os.Getuid()))
 	}
-	paths = append(paths, filepath.Join(runtime, "docker.sock"), filepath.Join(runtime, "podman/podman.sock"))
-	if filepath.IsAbs(home) {
-		paths = append(paths, filepath.Join(home, ".docker/run/docker.sock"))
-	}
-	for _, path := range paths {
-		if info, err := os.Stat(path); errors.Is(err, os.ErrPermission) || err == nil && info.Mode()&os.ModeSocket != 0 {
-			return path, false
+	for _, candidate := range localSockets(home, runtime) {
+		if info, err := os.Stat(candidate.path); errors.Is(err, os.ErrPermission) || err == nil && info.Mode()&os.ModeSocket != 0 {
+			return candidate.path, false, candidate.kind
 		}
 	}
-	return "", name != ""
+	return "", name != "", ""
+}
+
+type localSocket struct{ path, kind string }
+
+func localSockets(home, runtime string) []localSocket {
+	paths := []localSocket{
+		{"/var/run/docker.sock", ""},
+		{"/var/run/docker-host.sock", "host"},
+		{"/run/podman/podman.sock", "podman"},
+		{filepath.Join(runtime, "docker.sock"), "runtime"},
+		{filepath.Join(runtime, "podman/podman.sock"), "runtime-podman"},
+	}
+	if filepath.IsAbs(home) {
+		paths = append(paths, localSocket{filepath.Join(home, ".docker/run/docker.sock"), "home"})
+	}
+	return paths
 }
 
 func readDockerConfig(path string, v any) bool {

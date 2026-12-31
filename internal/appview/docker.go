@@ -37,7 +37,7 @@ func watchDocker(ctx context.Context, config Config, publish func(engineUpdate))
 		socket := config.Socket
 		var selected, service bool
 		if socket == "" {
-			socket, selected = dockerEndpoint()
+			socket, selected, scope.shellSocket = dockerEndpoint()
 			if socket == "" && !selected && !scope.shared && config.podman != nil {
 				if cli, err := exec.LookPath("podman"); err == nil {
 					service = true

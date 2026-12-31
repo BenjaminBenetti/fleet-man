@@ -303,6 +303,7 @@ export interface AppShell {
   pod: string;
   container: string;
   podmanId: string;
+  dockerSocket: string;
 }
 
 export interface AppSources {

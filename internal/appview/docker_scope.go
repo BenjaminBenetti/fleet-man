@@ -111,7 +111,7 @@ type dockerScope struct {
 	host, shared, shell, localPorts   bool
 	ambiguous                         bool
 	self, project, service, workspace string
-	projectDir                        string
+	projectDir, shellSocket           string
 	binds                             []string
 	networks                          map[string]dockerNetwork
 }
