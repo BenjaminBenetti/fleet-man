@@ -56,6 +56,21 @@ describe("Application details", () => {
     expect(html).toContain("Exit code</dt><dd>0");
     expect(html).not.toMatch(/Logs|Restart|Shell/);
   });
+  it("dates a scale to zero from the daemon's timestamp and freezes the age on disconnect", () => {
+    const since = 1_800_000_000_000;
+    const scaled: App = {
+      groups: [{ id: "g", name: "search", kind: "kubernetes", where: "minikube" }],
+      nodes: [{ ...api, status: "stopped", actions: ["start"], replicas: { ready: 0, want: 0 }, since }],
+      edges: [],
+    };
+    const now = since + 120_000;
+    const live = render({ app: scaled, now });
+    expect(live).toContain("0 of 0 ready");
+    expect(live).toContain("2 min ago");
+    expect(live).toContain(new Date(since).toLocaleString());
+    const stale = render({ app: scaled, now: now + 60_000, halted: { at: now, why: "connection lost" } });
+    expect(stale).toContain("2 min ago");
+  });
   it("a stale map has no action buttons", () => {
     const html = render({ halted: { at: 1, why: "connection lost" } });
     expect(html).toContain("Was running");
