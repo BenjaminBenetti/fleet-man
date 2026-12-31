@@ -3,6 +3,7 @@ package appview
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -14,6 +15,34 @@ import (
 	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
 	"github.com/BenjaminBenetti/fleet-man/internal/devmeta"
 )
+
+func TestDockerFailedCheckDetail(t *testing.T) {
+	for _, tc := range []struct{ output, reason, cause string }{
+		{"\n\x1b[31mGET /healthz returned 503\x1b[0m\ninternal details", "GET /healthz returned 503", "Health check 503"},
+		{"  % Total    % Received\n Dload Upload Total\r 0 0 0 0 --:--:--\rcurl: (22) The requested URL returned error: 404", "curl: (22) The requested URL returned error: 404", "Health check 404"},
+		{"\n+ curl -H private\nHTTP/1.1 502 Bad Gateway", "HTTP/1.1 502 Bad Gateway", "Health check 502"},
+		{"refused after 503 ms token=private", "refused after 503 ms token=" + hidden, "Health check failing"},
+		{"", "", "Health check failing"},
+		{strings.Repeat("界", 4000), strings.Repeat("界", 239) + "…", "Health check failing"},
+	} {
+		var s dockerState
+		encoded, _ := json.Marshal(tc.output)
+		err := json.Unmarshal(fmt.Appendf(nil, `{"Status":"running","Health":{"Status":"unhealthy","FailingStreak":451,"Log":[
+			{"ExitCode":1,"Output":"older failure"},{"ExitCode":1,"Output":%s}]}}`, encoded), &s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := new(fleetgrpc.AppNode)
+		s.apply(n, exitUnobserved)
+		want := "Health check failing"
+		if tc.reason != "" {
+			want += ": " + tc.reason
+		}
+		if n.Cause != tc.cause || n.Reason != want+" (451 consecutive failures)" {
+			t.Errorf("cause %q, reason %q", n.Cause, n.Reason)
+		}
+	}
+}
 
 func TestDockerStatus(t *testing.T) {
 	for _, tc := range []struct {
