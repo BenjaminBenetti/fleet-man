@@ -172,6 +172,23 @@ func (d *dockerAPI) target(scope dockerScope, source *dockerInspect, stop *atomi
 	status, started := source.State.Status, source.State.StartedAt
 	path := "/containers/" + id + "/"
 	current := func(ctx context.Context, action bool) (*dockerInspect, dockerScope) {
+		now := scope
+		if scope.shared {
+			var me dockerInspect
+			if d.get(ctx, "/containers/"+scope.self+"/json", &me) != nil || me.ID != scope.self {
+				return nil, scope
+			}
+			now.setSelf(&me)
+			// Inspect includes arguments and environment. Verify membership
+			// using just a fresh list before requesting any of those fields.
+			var all []dockerSummary
+			filter := dockerFilters(map[string][]string{"id": {id}})
+			if d.get(ctx, "/containers/json?all=1&filters="+filter, &all) != nil || !slices.ContainsFunc(all, func(c dockerSummary) bool {
+				return c.ID == id && now.includes(c) && !c.hidden() && c.Labels[tapLabel] == ""
+			}) {
+				return nil, now
+			}
+		}
 		var i dockerInspect
 		if d.get(ctx, path+"json", &i) != nil || i.ID != id || action && (i.State.Status != status || !i.State.StartedAt.Equal(started)) {
 			return nil, scope
@@ -179,12 +196,6 @@ func (d *dockerAPI) target(scope dockerScope, source *dockerInspect, stop *atomi
 		if !scope.shared {
 			return &i, scope
 		}
-		var me dockerInspect
-		if d.get(ctx, "/containers/"+scope.self+"/json", &me) != nil || me.ID != scope.self {
-			return nil, scope
-		}
-		now := scope
-		now.setSelf(&me)
 		c := dockerSummary{dockerMeta: i.dockerMeta, Names: []string{i.Name}, Labels: i.Config.Labels}
 		if !now.includes(c) || c.hidden() {
 			return nil, now

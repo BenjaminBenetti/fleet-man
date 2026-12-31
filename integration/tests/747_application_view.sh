@@ -8,6 +8,11 @@ project="av-daemon-test-${RANDOM}-$$"
 inst="${FIXTURE_REPO_NAME}/alpha"
 in_instance() { "${FLEET_BIN}" exec "${inst}" -- "$@"; }
 itest_cleanup() {
+  if [ -n "${outsider_net:-}" ]; then
+    [ -z "${outsider_id:-}" ] || docker rm -f "${outsider_id}" >/dev/null 2>&1 || true
+    docker network disconnect "${outsider_net}" "${self}" >/dev/null 2>&1 || true
+    docker network rm "${outsider_net}" >/dev/null 2>&1 || true
+  fi
   # On the shared host engine the containers outlive the devcontainer.
   if [ -n "${created:-}" ]; then
     in_instance docker compose -p "${project}" down -t 1 --remove-orphans -v >/dev/null 2>&1 || true
@@ -16,6 +21,15 @@ itest_cleanup() {
 itest_begin
 FIXTURE_SRC="${INTEGRATION_DIR}/fixture-dood" setup_test
 fleet_up alpha
+if itest_backend_is devcontainer; then
+  # Sharing an external network does not give this instance ownership.
+  # The gRPC test rejects the marker anywhere in the map.
+  self=$(itest_container_id "${inst}")
+  outsider="av-prov-qa-env-marker-${RANDOM}-$$"
+  outsider_net=$(docker network create "av-prov-external-${RANDOM}-$$")
+  docker network connect "${outsider_net}" "${self}"
+  outsider_id=$(docker run -d --name "${outsider}" --network "${outsider_net}" alpine:3.20 sleep 300)
+fi
 created=1
 in_instance sh -c 'cat >compose.yaml' <<YAML
 name: ${project}

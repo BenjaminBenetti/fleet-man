@@ -269,8 +269,8 @@ func (v *dockerView) subscribe(ctx context.Context) (<-chan dockerEvent, func())
 		"pause", "unpause", "destroy", "remove", "rename", "health_status", "update",
 	}
 	if !v.scope.host {
-		// Network membership grants visibility and can change on either
-		// end without a container event.
+		// Forwardable addresses can change on either end without a
+		// container event.
 		filters["type"] = append(filters["type"], "network")
 		filters["event"] = append(filters["event"], "connect", "disconnect")
 	}
@@ -305,7 +305,7 @@ func (v *dockerView) subscribe(ctx context.Context) (<-chan dockerEvent, func())
 			if !dockerID.MatchString(e.ID) {
 				continue
 			}
-			if v.guard != nil && e.Actor.Attributes[tapLabel] == "" {
+			if !v.scope.shared && v.guard != nil && e.Actor.Attributes[tapLabel] == "" {
 				v.guard.event(ctx, v.api, e)
 			}
 			select {

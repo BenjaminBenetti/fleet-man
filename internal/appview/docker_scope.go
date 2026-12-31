@@ -187,19 +187,8 @@ func (s dockerScope) includes(c dockerSummary) bool {
 			return true
 		}
 	}
-	for name := range c.NetworkSettings.Networks {
-		switch name {
-		case "host", "none", "bridge", "default", "podman", "":
-			continue
-		}
-		// Every instance in this fleet can reach its caches on this network.
-		if strings.HasPrefix(name, "fleet-") && strings.HasSuffix(name, "-net") {
-			continue
-		}
-		if _, ok := s.networks[name]; ok {
-			return true
-		}
-	}
+	// External networks are often shared by unrelated projects. A network
+	// establishes reachability for forwarding, never ownership.
 	return false
 }
 

@@ -380,9 +380,11 @@ func TestDockerLostScope(t *testing.T) {
 	events := make(chan struct{}, 1)
 	socket := testDockerSocket(t, func(w http.ResponseWriter, r *http.Request) {
 		const network = `"NetworkSettings":{"Networks":{"project":{}}}`
+		owner := `"Labels":{"com.docker.compose.project.working_dir":"/workspaces/shop"}`
 		networks := network
 		if detached.Load() {
 			networks = `"NetworkSettings":{"Networks":{}}`
+			owner = `"Labels":{"com.docker.compose.project.working_dir":"/workspaces/elsewhere"}`
 		}
 		switch r.URL.Path {
 		case "/_ping":
@@ -402,16 +404,19 @@ func TestDockerLostScope(t *testing.T) {
 			}
 			<-r.Context().Done()
 		case "/containers/json":
-			fmt.Fprintf(w, `[{"Id":%q,%s},{"Id":%q,%s}]`, me, networks, peer, network)
+			fmt.Fprintf(w, `[{"Id":%q,%s},{"Id":%q,%s,%s}]`, me, networks, peer, network, owner)
 		case "/containers/" + me + "/json":
 			fmt.Fprintf(w, `{"Id":%q,%s}`, me, networks)
 		case "/containers/" + peer + "/json":
-			fmt.Fprintf(w, `{"Id":%q,%s,"State":{"Status":"running"}}`, peer, network)
+			if detached.Load() {
+				touched.Store(true)
+			}
+			fmt.Fprintf(w, `{"Id":%q,%s,"Config":{%s},"State":{"Status":"running"}}`, peer, network, owner)
 		default:
 			touched.Store(true)
 		}
 	})
-	next := testDockerWatch(t, Config{Socket: socket, ContainerID: me})
+	next := testDockerWatch(t, Config{Socket: socket, ContainerID: me, Workspace: "/workspaces/shop"})
 	first := next()
 	if len(first.Containers) != 1 {
 		t.Fatalf("missing network peer: %+v", first)
@@ -420,7 +425,7 @@ func TestDockerLostScope(t *testing.T) {
 	detached.Store(true)
 	// The action can arrive before the disconnect event.
 	if handle.Action(t.Context(), "stop") == nil || handle.Logs(t.Context(), 1, true, func(*fleetgrpc.AppLogLine) {}) == nil || touched.Load() {
-		t.Error("used a handle after the instance left the network")
+		t.Error("inspected or used a target after ownership was lost")
 	}
 	if !observed.Load() {
 		t.Error("network changes are not watched")
