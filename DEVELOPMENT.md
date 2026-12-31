@@ -278,6 +278,8 @@ docker run --rm --privileged --name "fleet-itest-$RANDOM" \
   comma-separated list of test basenames to skip.
 - `FLEET_ITEST_RETRIES=N` runs a failed test up to N more times; one that
   passes only on a retry passes, and the summary names it flaky. CI sets 1.
+- `749_application_rootless` runs rootless Docker and Podman. An Ubuntu host
+  blocks them until `sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0`.
 - Shard a full run by starting several containers at once, each with its own
   range and `--name`.
 - The image tag is `qa:latest`. After changing `qa/env/`, build and use your own:

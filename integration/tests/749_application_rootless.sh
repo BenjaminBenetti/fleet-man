@@ -59,7 +59,11 @@ for engine in "${engines[@]}"; do
   fi
   deadline=$(( $(date +%s) + $(_scale_timeout 60) ))
   until in_instance "${cli[@]}" info >/dev/null 2>&1; do
-    [ "$(date +%s)" -lt "${deadline}" ] || fail "${phase} ${engine} did not start"
+    if [ "$(date +%s)" -ge "${deadline}" ]; then
+      in_instance "${cli[@]}" info 2>&1 | tail -n 20 >&2 || true
+      in_instance sh -c 'tail -n 20 /tmp/engine.log 2>/dev/null' >&2 || true
+      fail "${phase} ${engine} did not start. On Ubuntu, rootless engines need: sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0"
+    fi
     sleep 1
   done
   tar -C "${TEST_SCRATCH_DIR}" -cf - fixture | in_instance "${cli[@]}" import - "${project}:test"
