@@ -4,6 +4,7 @@
 import { useImperativeHandle, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { KeyboardEventHandler, ReactNode, Ref } from "react";
 import { cx } from "../shared/kit";
+import { usePanelResize } from "../visibility";
 import { useDetail, type Anchor } from "./context";
 import { useKeptFocus } from "./parts";
 
@@ -52,24 +53,14 @@ export function VirtualList<T>({ items, keyOf, estimate, children, follow, onFol
   const anchor = useRef<Anchor | undefined>(remember ? places.get(remember) : undefined);
   const last = useRef(0);
 
-  useLayoutEffect(() => {
-    const el = root.current!;
-    const look = () => {
-      const { clientWidth: width, clientHeight: height, scrollTop: top } = el;
-      if (width && height) setView((v) => v.height === height && v.width === width ? v : { top, height, width });
-    };
-    const Observer = el.ownerDocument.defaultView?.ResizeObserver ?? ResizeObserver;
-    const observer = new Observer(look);
-    observer.observe(el);
-    look();
-    return () => {
-      observer.disconnect();
-      if (remember) {
-        if (anchor.current) places.set(remember, anchor.current);
-        else places.delete(remember);
-      }
-    };
-  }, []);
+  usePanelResize(root, ({ clientWidth: width, clientHeight: height, scrollTop: top }) => {
+    if (width && height) setView((v) => v.height === height && v.width === width ? v : { top, height, width });
+  });
+  useLayoutEffect(() => () => {
+    if (!remember) return;
+    if (anchor.current) places.set(remember, anchor.current);
+    else places.delete(remember);
+  }, [remember, places]);
 
   const offsets = useMemo(() => {
     const s = sizes.current;

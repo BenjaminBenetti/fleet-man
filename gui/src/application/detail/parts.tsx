@@ -3,6 +3,7 @@ import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, 
 import { useDetail } from "./context";
 import { Button, cx } from "../shared/kit";
 import { Mark } from "../shared/marks";
+import { usePanelDocument } from "../visibility";
 
 /** The colour of a node. Never without its name. */
 export const Swatch = ({ id }: { id: string }) => <i className="av-d-swatch" style={{ "--hue": useDetail().hue(id) } as CSSProperties} aria-hidden />;
@@ -87,6 +88,7 @@ export function useHeld<T>(value: T, key = "") {
 /** The browser drops the focus when the element that has it goes away, and with
  * it every key. This hands it to the frame around that element instead. */
 export function useKeptFocus(frame: RefObject<HTMLElement | null>) {
+  const doc = usePanelDocument();
   // Remember all enclosing frames so the innermost surviving one gets
   // focus, regardless of the order in which their observers run.
   const path = useRef<HTMLElement[]>([]);
@@ -99,7 +101,7 @@ export function useKeptFocus(frame: RefObject<HTMLElement | null>) {
     });
     watch.observe(el, { childList: true, subtree: true });
     return () => watch.disconnect();
-  }, [frame]);
+  }, [frame, doc]);
   return {
     "data-av-focus": "",
     onFocus: (e: React.FocusEvent<HTMLElement>) => {

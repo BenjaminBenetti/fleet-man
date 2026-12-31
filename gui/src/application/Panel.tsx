@@ -1,6 +1,6 @@
 // Instance picker, status counts, search and details around the map.
 import { Cloud, CloudOff, Container, List as ListIcon, Lock, Map as MapIcon, Radio, RefreshCw, ScrollText, TriangleAlert, Unplug, Waypoints } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Beside, Detail, type DetailActions } from "./detail";
 import { mergeLogs, useHistory } from "./history";
 import { AppMap, NARROW, search, type MapHandle, type MapMemory } from "./map";
@@ -19,6 +19,7 @@ import { Button, cx, IconButton, notify, openMenu, Segmented, Spinner } from "./
 import { Mark } from "./shared/marks";
 import { steady, type Fall } from "./shared/steady";
 import { clock, short, STATE, tally, troubles } from "./shared/words";
+import { usePanelResize } from "./visibility";
 import "./shared/shared.css";
 import "./panel/panel.css";
 
@@ -64,13 +65,9 @@ export function Panel({ instances, at: chosen, onInstance, live, actions, visibl
   const find = useRef<HTMLInputElement>(null);
   const root = useRef<HTMLDivElement>(null), colors = useColors(root), map = useRef<MapHandle>(null);
   const [width, setWidth] = useState<"narrow" | "wide">("wide");
-  useLayoutEffect(() => {
-    const look = () => root.current!.clientWidth && setWidth(root.current!.clientWidth < NARROW ? "narrow" : "wide");
-    const watch = new ResizeObserver(look);
-    watch.observe(root.current!);
-    look();
-    return () => watch.disconnect();
-  }, []);
+  usePanelResize(root, ({ clientWidth }) => {
+    if (clientWidth) setWidth(clientWidth < NARROW ? "narrow" : "wide");
+  });
 
   const [time, setTime] = useState(Date.now);
   const running = visible && !situation && !live.lost && !live.trying && live.sources.helper === "ready";

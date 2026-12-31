@@ -1,5 +1,6 @@
 // The last calls along a line: when each was, how long it took, whether it failed.
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
+import { usePanelResize } from "../visibility";
 import type { Call } from "./lib/spans";
 import { bounds, sample, ticks } from "./lib/stats";
 import { clock, ms, tick } from "../shared/words";
@@ -13,15 +14,7 @@ export function CallChart({ calls: all, now, p50, p95, onOpen }: { calls: readon
   const root = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   const [near, setNear] = useState<Call>();
-  useLayoutEffect(() => {
-    const el = root.current!;
-    const look = () => setWidth(el.clientWidth);
-    const Observer = el.ownerDocument.defaultView?.ResizeObserver ?? ResizeObserver;
-    const observer = new Observer(look);
-    observer.observe(el);
-    look();
-    return () => observer.disconnect();
-  }, []);
+  usePanelResize(root, (el) => setWidth(el.clientWidth));
   const calls = useMemo(() => sample(all, MOST_MARKS), [all]), marks = useMemo(() => [...calls].reverse(), [calls]);
   const steps = ticks(bounds(calls.map((c) => c.duration), Infinity, Math.max(p95 ?? 0, p50 ?? 0)).high, 3);
   const top = steps[steps.length - 1]! || 1;

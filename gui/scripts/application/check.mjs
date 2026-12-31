@@ -380,7 +380,23 @@ try {
   await q.locator(".av-p-at").click();
   await q.locator(".av-p-choice").first().waitFor();
   await q.keyboard.press("Escape");
+  // Mount fresh details in the pop-out. Once its window has closed the
+  // layout still has to respond to the main window's dimensions.
+  await q.locator(".av-p-at").click();
+  await p.evaluate(() => { fixture.delayWatch = true; });
+  await q.locator(".av-p-choice").filter({ hasText: /^worker$/ }).click();
+  await q.locator(".av-state").waitFor();
+  await p.evaluate(() => fixture.resumeWatch());
+  await q.locator('[data-row="other"]').click();
+  await q.locator(".av-detail.is-cover").waitFor();
   await q.locator("[data-tip='Back to the main window']").click();
+  const panel = p.locator(".av-panel");
+  await panel.evaluate((el) => { el.style.width = "580px"; });
+  await wait(".av-detail.is-below");
+  await panel.evaluate((el) => { el.style.removeProperty("width"); });
+  await wait(".av-d-gutter");
+  await click(".av-detail [data-tip=Close]");
+  await select("box");
   await sameMap();
   await active("WatchApplication");
   await clean();

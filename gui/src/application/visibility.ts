@@ -1,5 +1,5 @@
 import type { DockviewPanelApi } from "dockview-react";
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useEffectEvent, useLayoutEffect, useState, type RefObject } from "react";
 import type { WindowState } from "../api/host";
 
 /** A covered tab stays mounted. A move to a pop-out changes its document
@@ -7,6 +7,21 @@ import type { WindowState } from "../api/host";
 const Location = createContext<Document | undefined>(undefined);
 export const PanelDocument = Location.Provider;
 export const usePanelDocument = () => useContext(Location);
+
+/** A ResizeObserver created by a pop-out stops delivering once it closes,
+ * even when its element has already moved back to the main window. */
+export function usePanelResize(ref: RefObject<HTMLElement | null>, measure: (el: HTMLElement) => void) {
+  const doc = usePanelDocument();
+  const read = useEffectEvent(measure);
+  useLayoutEffect(() => {
+    const el = ref.current!;
+    const Observer = el.ownerDocument.defaultView?.ResizeObserver ?? ResizeObserver;
+    const observer = new Observer(() => read(el));
+    observer.observe(el);
+    read(el);
+    return () => observer.disconnect();
+  }, [doc, ref]);
+}
 
 export function useApplicationWindow(api: DockviewPanelApi) {
   const [visible, setVisible] = useState(false);

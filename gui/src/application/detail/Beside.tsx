@@ -3,6 +3,7 @@
 // keeps its element, so it never starts again.
 import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { cx } from "../shared/kit";
+import { usePanelResize } from "../visibility";
 import { useKeptFocus } from "./parts";
 import { placeFor, sizeFor, type Mode } from "./lib/place";
 
@@ -21,18 +22,9 @@ export function Beside({ map, open, expanded, children }: BesideProps) {
   const kept = useKeptFocus(root);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [share, setShare] = useState(SHARE);
-  useLayoutEffect(() => {
-    const el = root.current!;
-    const look = () => {
-      const { clientWidth: width, clientHeight: height } = el;
-      if (width && height) setSize((s) => s.width === width && s.height === height ? s : { width, height });
-    };
-    const Observer = el.ownerDocument.defaultView?.ResizeObserver ?? ResizeObserver;
-    const observer = new Observer(look);
-    observer.observe(el);
-    look();
-    return () => observer.disconnect();
-  }, []);
+  usePanelResize(root, ({ clientWidth: width, clientHeight: height }) => {
+    if (width && height) setSize((s) => s.width === width && s.height === height ? s : { width, height });
+  });
   // What has the keyboard goes behind the details: the keyboard moves over with
   // them, in the same step. An element that is inert takes no keys, and hands none on.
   const under = useRef<HTMLDivElement>(null), side = useRef<HTMLDivElement>(null);
