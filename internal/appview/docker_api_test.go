@@ -407,3 +407,68 @@ func TestDockerStaleAction(t *testing.T) {
 		t.Fatal("restarted a new generation using the old target")
 	}
 }
+
+func TestDockerReconnectCannotWidenScope(t *testing.T) {
+	me, other := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	var loseSelf, inspected atomic.Bool
+	socket := testDockerSocket(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/_ping":
+		case "/info":
+			fmt.Fprint(w, `{"ID":"shared"}`)
+		case "/containers/" + me + "/json":
+			if loseSelf.Load() {
+				w.WriteHeader(http.StatusNotFound)
+			} else {
+				fmt.Fprintf(w, `{"Id":%q}`, me)
+			}
+		case "/events":
+			w.(http.Flusher).Flush()
+			if loseSelf.Load() {
+				<-r.Context().Done()
+			}
+		case "/containers/json":
+			if loseSelf.Load() {
+				fmt.Fprintf(w, `[{"Id":%q}]`, other)
+			} else {
+				fmt.Fprintf(w, `[{"Id":%q},{"Id":%q}]`, me, other)
+				loseSelf.Store(true)
+			}
+		case "/containers/" + other + "/json":
+			inspected.Store(true)
+			fmt.Fprintf(w, `{"Id":%q,"State":{"Status":"running"}}`, other)
+		}
+	})
+	next := testDockerWatch(t, Config{Socket: socket, ContainerID: me})
+	if first := next(); first.Engine != "shared" || first.Other != 1 {
+		t.Fatal(first)
+	}
+	if changed := next(); changed.Engine == "own" || len(changed.Containers) > 0 || inspected.Load() {
+		t.Fatal("a missing self after reconnect exposed the whole shared engine")
+	}
+}
+
+func TestDockerAmbiguousSelf(t *testing.T) {
+	me, other := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	var inspected atomic.Bool
+	socket := testDockerSocket(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/_ping":
+		case "/info":
+			fmt.Fprint(w, `{"ID":"shared"}`)
+		case "/containers/" + me + "/json":
+			w.WriteHeader(http.StatusNotFound)
+		case "/events":
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+		case "/containers/json":
+			fmt.Fprintf(w, `[{"Id":%q},{"Id":%q}]`, me, other)
+		case "/containers/" + other + "/json":
+			inspected.Store(true)
+			fmt.Fprintf(w, `{"Id":%q,"State":{"Status":"running"}}`, other)
+		}
+	})
+	if u := testDockerWatch(t, Config{Socket: socket, ContainerID: me})(); u.Engine == "own" || inspected.Load() {
+		t.Fatal("trusted a 404 even though the engine lists the instance itself")
+	}
+}

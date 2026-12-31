@@ -25,24 +25,27 @@ var errDockerEvents = errors.New("Docker events disconnected")
 // Each connection starts from scratch. Docker's event replay buffer is
 // small and can be exhausted just by a few containers' health checks.
 func watchDocker(ctx context.Context, config Config, publish func(engineUpdate)) {
-	self := dockerSelfID(config)
+	scope := dockerScope{host: config.Host, workspace: config.Workspace, localPorts: !config.Host}
+	if !config.Private {
+		scope.self = dockerSelfID(config)
+	}
 	for ctx.Err() == nil {
 		socket := config.Socket
 		if socket == "" {
 			socket = dockerSocket()
 		}
-		if config.Host && (self == "" || socket == "") {
+		if config.Host && (scope.self == "" || socket == "") {
 			publish(engineUpdate{})
 			return
 		}
 		err := os.ErrNotExist
 		if filepath.IsAbs(socket) {
-			if self == "" && !config.Private {
+			if scope.self == "" && !config.Private {
 				publish(engineUpdate{Engine: "none", Detail: "Fleet could not tell which Docker containers belong to this instance."})
 				return
 			}
 			api := newDockerAPI(socket)
-			err = api.watch(ctx, config, self, publish)
+			err = api.watch(ctx, config, &scope, publish)
 			api.client.CloseIdleConnections()
 			if err == nil || ctx.Err() != nil {
 				return
@@ -87,14 +90,12 @@ type dockerView struct {
 	entries map[string]*dockerEntry
 }
 
-func (d *dockerAPI) watch(ctx context.Context, cfg Config, self string, publish func(engineUpdate)) error {
-	v := dockerView{api: d, exits: make(map[string]dockerExit)}
-	v.scope = dockerScope{host: cfg.Host, workspace: cfg.Workspace, localPorts: !cfg.Host}
+func (d *dockerAPI) watch(ctx context.Context, cfg Config, scope *dockerScope, publish func(engineUpdate)) error {
 	if err := d.ping(ctx); err != nil {
 		return err
 	}
 	// A host-side view does no further work on a non-Compose instance.
-	if self != "" && !cfg.Private {
+	if self := scope.self; self != "" {
 		var me dockerInspect
 		err := d.get(ctx, "/containers/"+self+"/json", &me)
 		switch {
@@ -102,11 +103,14 @@ func (d *dockerAPI) watch(ctx context.Context, cfg Config, self string, publish 
 			if !dockerID.MatchString(me.ID) || !strings.HasPrefix(me.ID, self) {
 				return errors.New("unexpected Docker container id")
 			}
-			v.scope.setSelf(&me)
-		case !errors.Is(err, os.ErrNotExist):
-			return err // an ambiguous response must never open the entire host
+			scope.setSelf(&me)
+		case scope.shared || !errors.Is(err, os.ErrNotExist):
+			// Once identified as shared, a missing instance after a
+			// reconnect is never evidence of a private engine.
+			return err
 		}
 	}
+	v := dockerView{api: d, scope: *scope, exits: make(map[string]dockerExit)}
 	if cfg.Host && v.scope.project == "" {
 		publish(engineUpdate{})
 		return nil
@@ -279,12 +283,14 @@ func (v *dockerView) refresh(ctx context.Context, dirty map[string]bool) error {
 	}
 	slices.SortFunc(all, func(a, b dockerSummary) int { return strings.Compare(a.ID, b.ID) })
 	all = slices.CompactFunc(all, func(a, b dockerSummary) bool { return a.ID == b.ID })
-	if v.scope.shared && !v.scope.host {
-		self := slices.IndexFunc(all, func(c dockerSummary) bool { return c.ID == v.scope.self })
-		if self < 0 {
-			return errors.New("missing instance on shared Docker engine")
+	if v.scope.self != "" && !v.scope.host {
+		self := slices.IndexFunc(all, func(c dockerSummary) bool { return strings.HasPrefix(c.ID, v.scope.self) })
+		if v.scope.shared != (self >= 0) {
+			return errors.New("Docker list and inspect disagree about the instance")
 		}
-		v.scope.networks = all[self].NetworkSettings.Networks
+		if self >= 0 {
+			v.scope.networks = all[self].NetworkSettings.Networks
+		}
 	}
 	v.update.Other, v.update.Finished = 0, 0
 	v.update.Containers, v.update.Clusters = nil, nil
