@@ -54,12 +54,31 @@ type query struct {
 }
 
 func newQuery(req *fleetgrpc.QueryApplicationTelemetryRequest) (query, error) {
-	q := query{req: req, text: strings.ToLower(strings.TrimSpace(req.Text)), nodes: make(map[string]bool)}
-	if _, ok := levels[req.Level]; !ok || req.Kind != "" && req.Kind != "traces" && req.Kind != "logs" ||
-		len(req.Nodes) > 256 || len(req.Text) > 4096 || len(req.TraceId) > 64 || req.Since < 0 || req.Until < 0 || req.Since > req.Until && req.Until != 0 {
-		return q, errors.New("Invalid telemetry filter.")
+	q := query{req: req}
+	switch {
+	case req.Kind != "" && req.Kind != "traces" && req.Kind != "logs":
+		return q, errors.New("Choose traces or logs.")
+	case req.Level != "" && req.Kind != "logs":
+		return q, errors.New("Level applies only to logs.")
+	case req.Level != "" && levels[req.Level] == 0:
+		return q, errors.New("Use debug, info, warn or error for the log level.")
+	case req.Slowest && req.Kind == "logs":
+		return q, errors.New("Slowest applies only to traces.")
+	case req.Since < 0 || req.Until < 0:
+		return q, errors.New("Since and until must be non-negative Unix milliseconds.")
+	case req.Since > req.Until && req.Until != 0:
+		return q, errors.New("Since cannot be later than until.")
+	case len(req.Text) > 4096:
+		return q, errors.New("Search text is limited to 4096 bytes.")
+	case len(req.Nodes) > 256:
+		return q, errors.New("Select at most 256 nodes.")
 	}
+	q.text = strings.ToLower(strings.TrimSpace(req.Text))
+	q.nodes = make(map[string]bool, len(req.Nodes))
 	for _, id := range req.Nodes {
+		if len(id) > 1024 || strings.TrimSpace(id) == "" || strings.ContainsRune(id, 0) {
+			return q, errors.New("Use a node id from the application map.")
+		}
 		q.nodes[id] = true
 	}
 	if req.Cursor != "" {
@@ -141,7 +160,8 @@ func (h *selection) Pop() any {
 	return e
 }
 
-// Query reads a single bounded page. No returned message aliases writable
+// Query reads a single bounded page. A nil store validates the request
+// before first open. No returned message aliases writable
 // state, including the peer of a client that might still gain a child.
 func (s *Store) Query(ctx context.Context, req *fleetgrpc.QueryApplicationTelemetryRequest) (*fleetgrpc.QueryApplicationTelemetryReply, error) {
 	q, err := newQuery(req)
@@ -149,6 +169,9 @@ func (s *Store) Query(ctx context.Context, req *fleetgrpc.QueryApplicationTeleme
 		return nil, err
 	}
 	out := &fleetgrpc.QueryApplicationTelemetryReply{}
+	if s == nil {
+		return out, ctx.Err()
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := ctx.Err(); err != nil {

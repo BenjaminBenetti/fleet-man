@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -292,5 +293,44 @@ func TestApplicationSharedTelemetry(t *testing.T) {
 				t.Fatalf("shared engine enabled=%t: %v", enabled, r)
 			}
 		}
+	})
+}
+
+func TestApplicationTelemetryRejectsInvalidQueriesEvenBeforeFirstOpen(t *testing.T) {
+	appTest(t, func(t *testing.T, a *testApplication) {
+		check := func() {
+			t.Helper()
+			for _, tc := range []struct {
+				req  *fleetgrpc.QueryApplicationTelemetryRequest
+				hint string
+			}{
+				{&fleetgrpc.QueryApplicationTelemetryRequest{Kind: "counters"}, "traces"},
+				{&fleetgrpc.QueryApplicationTelemetryRequest{Kind: "logs", Level: "loud"}, "level"},
+				{&fleetgrpc.QueryApplicationTelemetryRequest{Kind: "logs", Slowest: true}, "slowest"},
+				{&fleetgrpc.QueryApplicationTelemetryRequest{Kind: "traces", Level: "warn"}, "level"},
+				{&fleetgrpc.QueryApplicationTelemetryRequest{TraceId: strings.Repeat("g", 32)}, "trace id"},
+				{&fleetgrpc.QueryApplicationTelemetryRequest{TraceId: strings.Repeat("0", 32)}, "trace id"},
+				{&fleetgrpc.QueryApplicationTelemetryRequest{TraceId: "1234"}, "trace id"},
+				{&fleetgrpc.QueryApplicationTelemetryRequest{Until: 12, Since: 13}, "since"},
+				{&fleetgrpc.QueryApplicationTelemetryRequest{Text: strings.Repeat("t", 4097)}, "text"},
+				{&fleetgrpc.QueryApplicationTelemetryRequest{Nodes: []string{""}}, "node"},
+				{&fleetgrpc.QueryApplicationTelemetryRequest{Nodes: []string{strings.Repeat("x", 4097)}}, "node"},
+				{&fleetgrpc.QueryApplicationTelemetryRequest{Cursor: "x"}, "cursor"},
+			} {
+				tc.req.Fleet, tc.req.Instance = "alpha", "i1"
+				_, err := a.QueryApplicationTelemetry(t.Context(), tc.req)
+				if status.Code(err) != codes.InvalidArgument || !strings.Contains(strings.ToLower(status.Convert(err).Message()), tc.hint) {
+					t.Errorf("wanted argument error mentioning %s, got %v", tc.hint, err)
+				}
+			}
+		}
+		check()
+		if len(a.opens) != 0 {
+			t.Fatal("validation opened a viewer")
+		}
+		v, stop := a.watch(t)
+		defer stop()
+		<-v
+		check()
 	})
 }
