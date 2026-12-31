@@ -1,5 +1,6 @@
 // Opening, finding and arranging dock panels.
 import type { DockviewApi, DockviewGroupPanel, IDockviewPanel } from "dockview-react";
+import type { ShellTarget } from "../application/model";
 import type { Ref } from "../lib/instance";
 import { compactFiles } from "../lib/files";
 import type { ResolveWorkflowQuestionReply } from "../api/proto.gen";
@@ -20,7 +21,7 @@ export interface PanelParams {
   settings: { section?: string };
   /** A session group: `sessions` is only set for a session of its own. */
   group: Ref & { group: string; grouped: boolean };
-  shell: Ref & { n: number; question?: ResolveWorkflowQuestionReply & { questionId: string; runId: string; workflow: string; stage: string; round: number } };
+  shell: Ref & { n: number; application?: ShellTarget; question?: ResolveWorkflowQuestionReply & { questionId: string; runId: string; workflow: string; stage: string; round: number } };
   local: { kind: string; arg?: string; title: string; n: number };
   logs: Ref;
   /** VS Code in the instance; `n` tells panels of one instance apart. */

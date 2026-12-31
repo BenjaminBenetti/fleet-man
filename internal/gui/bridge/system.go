@@ -609,12 +609,17 @@ func (b *Bridge) registerSystem() {
 	b.on("browser.open", func(c *Call, raw json.RawMessage) (any, error) {
 		var p struct {
 			instanceRef
-			Replace bool `json:"replace"`
+			Replace    bool `json:"replace"`
+			TargetPort *int `json:"targetPort"`
 		}
 		if err := bind(raw, &p); err != nil {
 			return nil, err
 		}
-		port, err := b.svc.browsers.open(c.ctx, p.instanceRef, p.Replace, "")
+		target, err := browserPortURL(p.TargetPort)
+		if err != nil {
+			return nil, err
+		}
+		port, err := b.svc.browsers.open(c.ctx, p.instanceRef, p.Replace, target)
 		return map[string]int{"port": port}, err
 	})
 

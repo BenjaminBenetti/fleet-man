@@ -3,6 +3,7 @@
 import type { IDockviewPanelProps } from "dockview-react";
 import { Activity, AppWindow, CheckCheck, Code2, Copy, FileText, FolderOpen, GitBranch, GitPullRequest, Globe, Hammer, History, ListX, Network, Play, Plus, RotateCw, Server, Square, SquareTerminal, Tag, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { shellCommand } from "../application/shell";
 import { bridge, errorText, rpcStream, type Stream } from "../api/client";
 import { copyText, host } from "../api/host";
 import { cloneInstance, deleteInstance, newInstance, newSession, openBrowser, openEditor, openInstance, openPr, plainShell, portForward, rebuildInstance, shipPr, showLogs, tagInstance, toggleInstance } from "../actions/instances";
@@ -578,11 +579,12 @@ export function LogsPanel({ params: r }: IDockviewPanelProps<Ref>) {
 
 // ---- terminals of their own --------------------------------------------------------
 
-/** A plain shell, or an attachment to the existing pane of a workflow question. */
+/** An instance shell, a shell in its application, or a workflow question. */
 export function ShellPanel({ params, api }: IDockviewPanelProps<PanelParams["shell"]>) {
   const { fleet, instance, question } = params;
   const t = useTerminal(() => new FleetTerminal({ method: "pty.attach", params: {
-    fleet, instance, session: question?.session ?? "", pane: question?.pane, containerId: question?.containerId, questionId: question?.questionId,
+    fleet, instance, command: params.application && shellCommand(params.application),
+    session: question?.session ?? "", pane: question?.pane, containerId: question?.containerId, questionId: question?.questionId,
     runId: question?.runId, stage: question?.stage, round: question?.round,
   } }), api, (s) => {
     if (question && s.state === "exited" && s.exit.code !== 0) {
