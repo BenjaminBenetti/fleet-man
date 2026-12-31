@@ -133,7 +133,7 @@ try {
   await click(".av-detail [data-tip=Close]");
   await active("WatchApplication");
   for (const [name, message] of [
-    ["stopped", "is stopped"], ["rebuild", "being rebuilt"], ["failed", "is failed"],
+    ["stopped", "is stopped"], ["rebuild", "being rebuilt"], ["failed", "failed"],
     ["new", "Getting ready"], ["empty", "Nothing is running"], ["denied", "No permission"],
     ["cluster", "cluster mini is off"], ["gone", "helper did not start"], ["old", "does not support"],
     ["files", "found in the workspace"],

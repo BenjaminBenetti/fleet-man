@@ -54,6 +54,11 @@ describe("causes", () => {
 });
 
 describe("notes and lines", () => {
+  it("shows a published port on the map even when internal ports come first", () => {
+    const web = { ...node("storefront/web"), ports: [80, 8080], published: [8080] };
+    expect(noteOf(web)).toEqual({ text: "Node.js · :8080", port: ":8080" });
+    expect(whatIs({ ...node("platform/otel-collector"), product: "otel-collector" })).toBe("OpenTelemetry 0.121 collector");
+  });
   it("says what is wrong before what it is", () => {
     expect(noteOf(node("storefront/api"), "unhealthy")).toEqual({ text: "Health check 503", full: "Health check failing: GET /healthz returned 503" });
     expect(noteOf(node("storefront/web"))).toEqual({ text: "Node.js · :3000", port: ":3000" });

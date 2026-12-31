@@ -74,7 +74,7 @@ export function gist(nodes: readonly AppNode[]): string {
 
 export const KIND: Record<Kind, string> = {
   service: "service", worker: "worker", job: "job", web: "web app", proxy: "proxy", database: "database", cache: "cache", queue: "message queue", search: "search engine", storage: "object storage",
-  observability: "monitoring", collector: "telemetry collector", identity: "sign-in service", mail: "mail server", admin: "admin tool", unknown: "container", process: "process", external: "outside service",
+  observability: "monitoring", collector: "collector", identity: "sign-in service", mail: "mail server", admin: "admin tool", unknown: "container", process: "process", external: "outside service",
 };
 const kindOf = (kind: string): string => (Object.hasOwn(KIND, kind) ? KIND[kind as Kind] : KIND.unknown);
 export const sentence = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
@@ -84,7 +84,7 @@ export const imageName = (image: string): string => image.replace(/@.*$/, "").sp
 const versionOf = (image: string | undefined): string | undefined => /:v?(\d{1,3}(?:\.\d+)?)(?!\d)[^/]*$/.exec((image ?? "").replace(/@.*$/, ""))?.[1];
 
 /** What it is made of: "PostgreSQL 16", "Node.js". */
-const makerOf = (n: AppNode): string => (n.product ? [nameOf(n.product), versionOf(n.image)].filter(Boolean).join(" ") : n.runtime ? nameOf(n.runtime) : "");
+const makerOf = (n: AppNode): string => (n.product ? [nameOf(n.product === "otel-collector" ? "opentelemetry" : n.product), versionOf(n.image)].filter(Boolean).join(" ") : n.runtime ? nameOf(n.runtime) : "");
 
 /** What a thing is, in few words: its product or language, or else its image. */
 export const whatOf = (n: AppNode): string => makerOf(n) || (n.image ? imageName(n.image) : sentence(kindOf(n.kind)));
@@ -95,7 +95,7 @@ const STORES: Record<string, Kind> = { postgresql: "database", mysql: "database"
 export function whatIs(n: AppNode): string {
   const maker = makerOf(n), kind = n.kind === "external" ? kindOf(STORES[n.product ?? ""] ?? "external") : kindOf(n.kind);
   if (!maker) return n.kind === "unknown" ? "Not recognised" : sentence(kind);
-  return `${maker} ${n.product === "opentelemetry" ? kind.replace("telemetry ", "") : kind}`;
+  return `${maker} ${kind}`;
 }
 
 /** Why it is in trouble, in at most three words. */
@@ -116,6 +116,9 @@ const CAUSES: [RegExp, string][] = [
   [/exit(?:ed)?(?: with)?(?: exit)? code (\d+)/i, "Exit code $1"], [/probe/i, "Probe failing"], [/health ?check/i, "Health check failing"], [/crash ?loop/i, "Crash loop"],
 ];
 
+/** Prefer the address the user can open in the instance. */
+export const primaryPort = (n: AppNode) => n.published?.[0] ?? n.ports?.[0];
+
 /** The line under a name on the map. `port` stays when there is no room for all of it. */
 export function noteOf(n: AppNode, trouble?: Trouble): { text: string; port?: string; /** The whole sentence, for a closer look. */ full?: string } {
   const s = stateOf(n), full = n.reason && sentence(n.reason);
@@ -123,7 +126,7 @@ export function noteOf(n: AppNode, trouble?: Trouble): { text: string; port?: st
   if (trouble) return { text: causeOf(n, trouble), full };
   if (s === "starting") return { text: n.replicas ? `${n.replicas.ready} of ${n.replicas.want} ready` : STATE[s].word, full };
   if (s !== "running") return { text: STATE[s].word, full };
-  const port = n.ports?.length ? `:${n.ports[0]}` : undefined;
+  const p = primaryPort(n), port = p ? `:${p}` : undefined;
   return { text: n.replicas && n.replicas.want > 1 ? `${whatOf(n)} · ${n.replicas.ready}/${n.replicas.want}` : [whatOf(n), port].filter(Boolean).join(" · "), port };
 }
 

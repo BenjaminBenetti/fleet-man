@@ -5,7 +5,7 @@ import { cpuOf, cx, memoryOf } from "../shared/kit";
 import type { AppNode } from "../model";
 import { GroupIcon, Mark, NodeIcon } from "../shared/marks";
 import { OUTSIDE, type Item, type Scene } from "./prepare";
-import { count, gist, isOff, sentence, STATE, stateOf, whatIs } from "../shared/words";
+import { count, gist, isOff, primaryPort, sentence, STATE, stateOf, whatIs } from "../shared/words";
 
 const WORST = ["failing", "unhealthy", "called", "ended"];
 
@@ -35,7 +35,7 @@ export function List({ scene, searched, selected, describe, onPick }: { scene: S
     at.current?.querySelector<HTMLElement>(`[data-row="${CSS.escape(next)}"]`)?.focus();
   };
   const row = (item: Item, key = rowId(item.id), group?: string) => {
-    const n = item.node!, s = stateOf(n), outside = n.kind === "external", port = n.ports?.[0], why = n.reason && s !== "running" ? sentence(n.reason) : undefined;
+    const n = item.node!, s = stateOf(n), outside = n.kind === "external", port = primaryPort(n), why = n.reason && s !== "running" ? sentence(n.reason) : undefined;
     return (
       <button key={key} type="button" role="option" data-row={key} aria-selected={selected === n.id} aria-label={describe(n)} tabIndex={key === stop ? 0 : -1}
         className={cx("av-row", `is-${s}`, selected === n.id && "is-selected")} onFocus={() => setCurrent(key)} onClick={() => onPick(n)}>
