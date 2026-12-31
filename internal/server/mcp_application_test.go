@@ -325,6 +325,49 @@ func TestAppFailureOrigin(t *testing.T) {
 	}
 }
 
+func TestAppRouteAndRelativeBounds(t *testing.T) {
+	appTest(t, func(t *testing.T, a *testApplication) {
+		cs := mcpConnect(t, a.service)
+		frames, leave := a.watch(t)
+		defer leave()
+		<-frames
+		p := <-a.opens
+		p.hello(t)
+		p.send(t, appSnapshot("own"))
+		<-frames
+		time.Sleep(500 * time.Microsecond)
+		now := time.Now()
+		for i, name := range []string{"GET /cart", "GET /fee", "GET /cart", "GET /cart"} {
+			// Every trace ID contains "fee", only one operation does.
+			shopSpan(t, p, "n", fmt.Sprintf("fee%029x", i), "0000000000000001", "", name, "", now.Add(-time.Duration(i)*time.Second), 1)
+		}
+		var summary FleetAppSummaryOutput
+		appTool(t, cs, "summary", map[string]any{"route": "fee"}, &summary)
+		var search FleetAppTracesOutput
+		appTool(t, cs, "traces", map[string]any{"route": "FEE"}, &search)
+		if summary.TotalTraces == nil || *summary.TotalTraces != 1 || len(search.Traces) != 1 || search.Traces[0].Name != "GET /fee" {
+			t.Errorf("matched a route in trace IDs: %v, %v", summary.Requests, search.Traces)
+		}
+		// The panel's general name-or-id filter still matches partial IDs.
+		page, err := a.QueryApplicationTelemetry(t.Context(), &fleetgrpc.QueryApplicationTelemetryRequest{Fleet: "alpha", Instance: "i1", Text: "fee"})
+		if err != nil || page.GetMatchingTraces() != 4 {
+			t.Fatal(page, err)
+		}
+		args := map[string]any{"since": "last 2.0001s", "until": "now", "limit": 1}
+		var first, last FleetAppTracesOutput
+		appTool(t, cs, "traces", args, &first)
+		if len(first.Traces) != 1 || first.Traces[0].Name != "GET /fee" || first.NextCursor == "" {
+			t.Fatal(first)
+		}
+		time.Sleep(time.Second)
+		args["cursor"] = first.NextCursor
+		appTool(t, cs, "traces", args, &last)
+		if len(last.Traces) != 1 || last.Traces[0].Name != "GET /cart" || last.NextCursor != "" || *last.TotalTraces != 2 {
+			t.Fatal(last)
+		}
+	})
+}
+
 func TestMCPAppMapDoesNotCollect(t *testing.T) {
 	appTest(t, func(t *testing.T, a *testApplication) {
 		cs := mcpConnect(t, a.service)

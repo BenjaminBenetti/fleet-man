@@ -1538,7 +1538,9 @@ type QueryApplicationTelemetryRequest struct {
 	PageBytes *uint32 `protobuf:"varint,14,opt,name=page_bytes,json=pageBytes,proto3,oneof" json:"page_bytes,omitempty"`
 	// Include up to five groups of matching traces, by root service and
 	// operation. The counts and example IDs cover all pages.
-	GroupByRoot   *bool `protobuf:"varint,15,opt,name=group_by_root,json=groupByRoot,proto3,oneof" json:"group_by_root,omitempty"`
+	GroupByRoot *bool `protobuf:"varint,15,opt,name=group_by_root,json=groupByRoot,proto3,oneof" json:"group_by_root,omitempty"`
+	// Match text only against span names and HTTP routes, excluding trace IDs.
+	RouteOnly     *bool `protobuf:"varint,16,opt,name=route_only,json=routeOnly,proto3,oneof" json:"route_only,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1674,6 +1676,13 @@ func (x *QueryApplicationTelemetryRequest) GetPageBytes() uint32 {
 func (x *QueryApplicationTelemetryRequest) GetGroupByRoot() bool {
 	if x != nil && x.GroupByRoot != nil {
 		return *x.GroupByRoot
+	}
+	return false
+}
+
+func (x *QueryApplicationTelemetryRequest) GetRouteOnly() bool {
+	if x != nil && x.RouteOnly != nil {
+		return *x.RouteOnly
 	}
 	return false
 }
@@ -2476,7 +2485,7 @@ const file_application_proto_rawDesc = "" +
 	"\x05error\x18\x05 \x01(\bR\x05error\x12(\n" +
 	"\x05spans\x18\x06 \x03(\v2\x12.fleetgrpc.AppSpanR\x05spans\x12\x1d\n" +
 	"\n" +
-	"more_spans\x18\a \x01(\bR\tmoreSpans\"\xc6\x03\n" +
+	"more_spans\x18\a \x01(\bR\tmoreSpans\"\xf9\x03\n" +
 	" QueryApplicationTelemetryRequest\x12\x14\n" +
 	"\x05fleet\x18\x01 \x01(\tR\x05fleet\x12\x1a\n" +
 	"\binstance\x18\x02 \x01(\tR\binstance\x12\x12\n" +
@@ -2495,9 +2504,12 @@ const file_application_proto_rawDesc = "" +
 	"\x06cursor\x18\r \x01(\tR\x06cursor\x12\"\n" +
 	"\n" +
 	"page_bytes\x18\x0e \x01(\rH\x00R\tpageBytes\x88\x01\x01\x12'\n" +
-	"\rgroup_by_root\x18\x0f \x01(\bH\x01R\vgroupByRoot\x88\x01\x01B\r\n" +
+	"\rgroup_by_root\x18\x0f \x01(\bH\x01R\vgroupByRoot\x88\x01\x01\x12\"\n" +
+	"\n" +
+	"route_only\x18\x10 \x01(\bH\x02R\trouteOnly\x88\x01\x01B\r\n" +
 	"\v_page_bytesB\x10\n" +
-	"\x0e_group_by_root\"\xff\x02\n" +
+	"\x0e_group_by_rootB\r\n" +
+	"\v_route_only\"\xff\x02\n" +
 	"\rAppTraceGroup\x12\x12\n" +
 	"\x04node\x18\x01 \x01(\tR\x04node\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x14\n" +

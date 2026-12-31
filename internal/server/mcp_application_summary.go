@@ -184,7 +184,7 @@ func (s *service) mcpAppSummary(ctx context.Context, _ *mcp.CallToolRequest, in 
 	out.Since = appTimestamp(since)
 	out.mapProblems(v)
 	stats, err := s.QueryApplicationTelemetry(ctx, &fleetgrpc.QueryApplicationTelemetryRequest{
-		Fleet: in.Fleet, Instance: in.Instance, Since: since, Text: in.Route, Limit: 1, GroupByRoot: proto.Bool(true),
+		Fleet: in.Fleet, Instance: in.Instance, Since: since, Text: in.Route, RouteOnly: proto.Bool(true), Limit: 1, GroupByRoot: proto.Bool(true),
 	})
 	if err != nil {
 		return nil, out, mcpErr(err)

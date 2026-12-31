@@ -157,7 +157,7 @@ func (s *service) mcpAppTraces(ctx context.Context, _ *mcp.CallToolRequest, in F
 			return nil, out, err
 		}
 	}
-	req.Text, req.ErrorsOnly, req.Slowest = in.Route, in.ErrorsOnly, in.Slowest
+	req.Text, req.RouteOnly, req.ErrorsOnly, req.Slowest = in.Route, proto.Bool(true), in.ErrorsOnly, in.Slowest
 	// A trace preview can repeat long node IDs in the path and notable
 	// spans. Ask the store for a smaller page to keep its cursor exact.
 	for {

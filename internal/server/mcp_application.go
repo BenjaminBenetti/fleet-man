@@ -193,7 +193,9 @@ type mcpAppSearch struct {
 }
 
 func (in mcpAppSearch) request(kind string) (*fleetgrpc.QueryApplicationTelemetryRequest, time.Time, error) {
-	now := time.Now()
+	// Use the cursor's precision from the first page, even for a lookback
+	// with a fractional millisecond.
+	now := time.Now().Truncate(time.Millisecond)
 	if err := in.validateApp(); err != nil {
 		return nil, now, err
 	}

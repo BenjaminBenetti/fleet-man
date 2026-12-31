@@ -200,6 +200,8 @@ message QueryApplicationTelemetryRequest {
   // Include up to five groups of matching traces, by root service and
   // operation. The counts and example IDs cover all pages.
   optional bool group_by_root = 15;
+  // Match text only against span names and HTTP routes, excluding trace IDs.
+  optional bool route_only = 16;
 }
 
 message AppTraceGroup {

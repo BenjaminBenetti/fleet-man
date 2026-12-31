@@ -94,6 +94,8 @@ func newQuery(req *fleetgrpc.QueryApplicationTelemetryRequest) (query, error) {
 		return q, errors.New("Use debug, info, warn or error for the log level.")
 	case req.Slowest && req.Kind == "logs":
 		return q, errors.New("Slowest applies only to traces.")
+	case req.GetRouteOnly() && req.Kind == "logs":
+		return q, errors.New("Route applies only to traces.")
 	case req.GetGroupByRoot() && (req.Kind == "logs" || req.TraceId != ""):
 		return q, errors.New("Grouping applies only to trace searches.")
 	case req.Since < 0 || req.Until < 0:
@@ -158,7 +160,7 @@ func (q query) matchTrace(t *trace) bool {
 	if q.req.ErrorsOnly && !t.failed {
 		return false
 	}
-	if q.text == "" || strings.Contains(t.id, q.text) {
+	if q.text == "" || !q.req.GetRouteOnly() && strings.Contains(t.id, q.text) {
 		return true
 	}
 	for _, s := range t.spans {

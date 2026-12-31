@@ -1706,6 +1706,7 @@ export interface QueryApplicationTelemetryRequest {
   cursor: string;
   pageBytes?: number;
   groupByRoot?: boolean;
+  routeOnly?: boolean;
 }
 
 export interface RebuildInstanceRequest {
