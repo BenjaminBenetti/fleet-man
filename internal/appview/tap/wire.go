@@ -25,6 +25,10 @@ type Record struct {
 	Node        string `json:",omitempty"`
 	Signal      string `json:",omitempty"` // HTTP path hint, not available mid-stream on gRPC
 	Ready       bool   `json:",omitempty"`
+	Alive       bool   `json:",omitempty"`
+	Drained     bool   `json:",omitempty"`
+	LostAlias   int64  `json:",omitempty"`
+	DrainUntil  int64  `json:",omitempty"`
 	TLS         bool   `json:",omitempty"`
 	Missed      bool   `json:",omitempty"`
 	Body        []byte `json:"-"`

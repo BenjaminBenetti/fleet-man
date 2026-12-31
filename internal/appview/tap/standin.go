@@ -62,34 +62,40 @@ func (o *aliasOwner) confirm() bool {
 	return !o.lost
 }
 
+type receiver struct {
+	emit     func(Record)
+	changes  <-chan Scope
+	withdraw <-chan struct{}
+	drain    <-chan *Drain
+}
+
+func (a receiver) forward(ctx context.Context, route *Drain, scope Scope) error {
+	err := route.serve(ctx, scope)
+	// Distinguish an orderly exit from a killed process. A stuck
+	// observer cannot prevent the exit.
+	a.emit(Record{Drained: true})
+	select {
+	case <-ctx.Done():
+	case <-time.After(150 * time.Millisecond):
+	}
+	return err
+}
+
 // This process lives on the application's network with a missing Docker
 // alias. The passive tap copies the requests as usual. Acknowledgements are
 // local to the namespace and never depend on fleetd reading its pipe.
-func standIn(ctx context.Context, alias string, scope Scope, changes <-chan Scope, ready func()) error {
-	own := make(map[netip.Addr]bool)
+func (a receiver) standIn(ctx context.Context, alias string, scope Scope) error {
+	var own []netip.Addr
 	addrs, err := net.InterfaceAddrs()
 	if err != nil {
 		return err
 	}
 	for _, a := range addrs {
-		if ip, err := netip.ParsePrefix(a.String()); err == nil {
-			own[ip.Addr().Unmap()] = true
+		if ip, err := netip.ParsePrefix(a.String()); err == nil && ip.Addr().IsGlobalUnicast() {
+			own = append(own, ip.Addr().Unmap())
 		}
 	}
-	ownsName := func() bool {
-		check, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
-		defer cancel()
-		ips, err := resolveAlias(check, alias)
-		if err != nil || len(ips) == 0 {
-			return false
-		}
-		for _, ip := range ips {
-			if !own[ip.Unmap()] {
-				return false
-			}
-		}
-		return true
-	}
+	ownsName := func() bool { return matchesAlias(ctx, alias, own) }
 	owner := &aliasOwner{check: ownsName, retire: make(chan struct{})}
 	if !owner.confirm() {
 		return errors.New("alias unavailable")
@@ -104,11 +110,7 @@ func standIn(ctx context.Context, alias string, scope Scope, changes <-chan Scop
 		}
 		receive(w, r, owner.confirm)
 	})
-	var protocols http.Protocols
-	protocols.SetHTTP1(true)
-	protocols.SetUnencryptedHTTP2(true)
-	srv := &http.Server{Handler: h, ErrorLog: log.New(io.Discard, "", 0), Protocols: &protocols, ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout: 15 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: maxHeaders}
+	srv := receiverServer(h)
 	defer srv.Close()
 	failed := make(chan struct{}, len(scope.Ports))
 	for _, port := range scope.Ports {
@@ -121,27 +123,79 @@ func standIn(ctx context.Context, alias string, scope Scope, changes <-chan Scop
 			failed <- struct{}{}
 		}()
 	}
-	ready()
+	a.emit(Record{Ready: true})
 	// Independent of Docker events, its parent and fleetd. One container
 	// name per (network,alias) prevents a second fleet claiming the alias.
 	check := time.NewTicker(40 * time.Millisecond)
 	defer check.Stop()
+	independent := false
+serving:
 	for {
 		select {
 		case <-owner.retire:
-			return nil
+			// A live collector can join the bridge without a create
+			// event. Start shutdown even if our observer is frozen.
+			a.emit(Record{LostAlias: time.Now().UnixMilli()})
+			independent = true
+			break serving
+		case <-a.withdraw:
+			owner.mu.Lock()
+			owner.lost = true
+			owner.mu.Unlock()
+			break serving
 		case <-ctx.Done():
 			return nil
 		case <-failed:
 			return errors.New("stand-in stopped")
-		case next := <-changes:
+		case next := <-a.changes:
 			allowed.Store(&next)
 		case <-check.C:
-			if !owner.confirm() {
-				return nil
-			}
+			owner.confirm() // closes retire on failure
 		}
 	}
+	check.Stop()
+	// Shutdown sends GOAWAY and lets accepted streams finish while the
+	// interface still exists. Bound a slow or idle peer's hold on the name.
+	until := time.Now().Add(DrainLimit)
+	ctx, cancel := context.WithDeadline(ctx, until)
+	defer cancel()
+	shutdownReceiver(ctx, srv)
+	if independent {
+		// The observer normally answers while the HTTP streams end.
+		// If it is absent, release the name now.
+		select {
+		case <-a.withdraw:
+		case <-ctx.Done():
+			return nil
+		case <-time.After(10 * time.Millisecond):
+			return nil
+		}
+	}
+	a.emit(Record{DrainUntil: until.UnixMilli()})
+	// Even if the observer froze, give up the name on our own. No new
+	// listener until Docker has reattached us without the alias.
+	select {
+	case <-ctx.Done():
+	case <-time.After(750 * time.Millisecond):
+	case route := <-a.drain:
+		return a.forward(ctx, route, *allowed.Load())
+	}
+	return nil
+}
+
+func receiverServer(h http.Handler) *http.Server {
+	var protocols http.Protocols
+	protocols.SetHTTP1(true)
+	protocols.SetUnencryptedHTTP2(true)
+	return &http.Server{Handler: h, ErrorLog: log.New(io.Discard, "", 0), Protocols: &protocols, ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout: 15 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: maxHeaders}
+}
+
+func shutdownReceiver(ctx context.Context, srv *http.Server) {
+	grace, stop := context.WithTimeout(ctx, 80*time.Millisecond)
+	_ = srv.Shutdown(grace)
+	stop()
+	_ = srv.Close()
 }
 
 func receive(w http.ResponseWriter, r *http.Request, confirm func() bool) {

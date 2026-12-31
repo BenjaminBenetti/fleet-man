@@ -130,6 +130,7 @@ func (r *Drain) relay(parent context.Context, scope Scope, owner *aliasOwner) er
 			if active == 0 {
 				return nil
 			}
+			first = nil
 		case c := <-incoming:
 			if active >= maxClients {
 				c.peer.Close()
@@ -143,7 +144,7 @@ func (r *Drain) relay(parent context.Context, scope Scope, owner *aliasOwner) er
 		case connected := <-finished:
 			active--
 			used = used || connected
-			if active == 0 && used {
+			if active == 0 && (used || first == nil) {
 				return nil
 			}
 		}
