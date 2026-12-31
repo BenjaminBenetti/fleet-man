@@ -48,6 +48,7 @@ const appComparisonNotice = " Differences are correlations only. They do not est
 type mcpAppComparison struct {
 	Node              string             `json:"node"`
 	Name              string             `json:"name"`
+	Route             string             `json:"route,omitempty" jsonschema:"HTTP route of the root span"`
 	Differences       []mcpAppDifference `json:"differences,omitempty" jsonschema:"strongest observed differences within this operation, including successful controls even with errors_only"`
 	ComparisonLimited bool               `json:"comparison_limited,omitempty" jsonschema:"only the newest whole traces fit the comparison"`
 }
@@ -68,7 +69,7 @@ type mcpAppDifference struct {
 }
 
 func appComparison(g *fleetgrpc.AppTraceGroup) mcpAppComparison {
-	c := mcpAppComparison{Node: appNodeID(g.Node), Name: appShort(g.Name, 160), ComparisonLimited: g.Comparison.GetLimited()}
+	c := mcpAppComparison{Node: appNodeID(g.Node), Name: appShort(g.Name, 160), Route: appShort(g.GetRoute(), 160), ComparisonLimited: g.Comparison.GetLimited()}
 	for _, d := range g.Comparison.GetDifferences() {
 		c.Differences = append(c.Differences, mcpAppDifference{
 			Outcome: d.Outcome, SlowAtMS: d.SlowAtMs, Kind: d.Kind, Node: d.Node, Attribute: d.Attribute, Value: d.Value,

@@ -220,6 +220,7 @@ message AppTraceGroup {
   // errors by node, peer, operation and error message.
   optional bool same_errors = 11;
   AppTraceComparison comparison = 12;
+  optional string route = 13; // root http.route, when supplied
 }
 
 // Observed associations, not causes. Compare each value against its

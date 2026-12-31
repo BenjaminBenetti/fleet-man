@@ -383,6 +383,7 @@ export interface AppTraceGroup {
   maxSuccessMs: number;
   sameErrors?: boolean;
   comparison?: AppTraceComparison;
+  route?: string;
 }
 
 export interface AppTraceGroups {

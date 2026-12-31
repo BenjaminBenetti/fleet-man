@@ -205,3 +205,24 @@ func TestComparisonLimitsAndRanking(t *testing.T) {
 		t.Fatal(g)
 	}
 }
+
+func TestComparisonKeepsHTTPRoutesSeparate(t *testing.T) {
+	s := New(DefaultBytes, now)
+	for i := range 20 {
+		bad := i%4 == 0
+		route, market := "/items", "US"
+		if bad {
+			route, market = "/checkout", "EU"
+		}
+		r := observed(fmt.Sprint(i), "s", "", "api", "", int64(i), 1, bad)
+		r.Span.Name = "POST"
+		r.Span.Attributes = map[string]string{"http.route": route, "market": market}
+		s.Add(appview.Batch{Spans: []appview.ObservedSpan{r}}, now)
+	}
+	out := read(t, s, &fleetgrpc.QueryApplicationTelemetryRequest{GroupByRoot: proto.Bool(true), Limit: 1})
+	groups := out.GetByRoot().GetGroups()
+	if len(groups) != 2 || groups[0].GetRoute() != "/checkout" || groups[0].Total != 5 || groups[0].Comparison != nil ||
+		groups[1].GetRoute() != "/items" || groups[1].Total != 15 || groups[1].Comparison != nil {
+		t.Fatal(groups)
+	}
+}

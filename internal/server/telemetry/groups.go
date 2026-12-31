@@ -10,7 +10,7 @@ import (
 
 // Build only when requested, during the query's existing scan. Late root
 // spans and evictions are reflected in the next query without another index.
-type traceRoot struct{ node, name string }
+type traceRoot struct{ node, name, route string }
 type traceGroups map[traceRoot]*traceGroup
 
 type traceGroup struct {
@@ -40,7 +40,9 @@ func reportedErrors(t *trace) map[spanError]bool {
 
 func (groups traceGroups) add(e *entry, include, compare bool) {
 	t := e.trace
-	key := traceRoot{t.root.data.Node, t.root.data.Name}
+	// Some HTTP servers use just the method for every root span.
+	root := t.root.data
+	key := traceRoot{root.Node, root.Name, root.Attributes["http.route"]}
 	g := groups[key]
 	if g == nil {
 		g = &traceGroup{root: key}
@@ -87,7 +89,7 @@ func newer(a, b *entry) bool {
 
 func groupOrder(a, b *traceGroup) int {
 	return cmp.Or(cmp.Compare(b.failed, a.failed), cmp.Compare(b.maxOK, a.maxOK),
-		cmp.Compare(a.root.node, b.root.node), cmp.Compare(a.root.name, b.root.name))
+		cmp.Compare(a.root.node, b.root.node), cmp.Compare(a.root.name, b.root.name), cmp.Compare(a.root.route, b.root.route))
 }
 
 // Keep the longest successful request visible even if five other operations
@@ -116,6 +118,9 @@ func (groups traceGroups) top() []*fleetgrpc.AppTraceGroup {
 		r := &fleetgrpc.AppTraceGroup{Node: g.root.node, Name: g.root.name, Total: g.total, Failed: g.failed,
 			MinFailedMs: float64(g.minFailed) / 1e6, MaxFailedMs: float64(g.maxFailed) / 1e6,
 			MinSuccessMs: float64(g.minOK) / 1e6, MaxSuccessMs: float64(g.maxOK) / 1e6}
+		if route := g.root.route; route != "" {
+			r.Route = &route
+		}
 		if g.failure != nil {
 			r.LatestFailure = g.failure.trace.id
 		}

@@ -1704,6 +1704,7 @@ type AppTraceGroup struct {
 	// errors by node, peer, operation and error message.
 	SameErrors    *bool               `protobuf:"varint,11,opt,name=same_errors,json=sameErrors,proto3,oneof" json:"same_errors,omitempty"`
 	Comparison    *AppTraceComparison `protobuf:"bytes,12,opt,name=comparison,proto3" json:"comparison,omitempty"`
+	Route         *string             `protobuf:"bytes,13,opt,name=route,proto3,oneof" json:"route,omitempty"` // root http.route, when supplied
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1820,6 +1821,13 @@ func (x *AppTraceGroup) GetComparison() *AppTraceComparison {
 		return x.Comparison
 	}
 	return nil
+}
+
+func (x *AppTraceGroup) GetRoute() string {
+	if x != nil && x.Route != nil {
+		return *x.Route
+	}
+	return ""
 }
 
 // Observed associations, not causes. Compare each value against its
@@ -2705,7 +2713,7 @@ const file_application_proto_rawDesc = "" +
 	"route_only\x18\x10 \x01(\bH\x02R\trouteOnly\x88\x01\x01B\r\n" +
 	"\v_page_bytesB\x10\n" +
 	"\x0e_group_by_rootB\r\n" +
-	"\v_route_only\"\xbe\x03\n" +
+	"\v_route_only\"\xe3\x03\n" +
 	"\rAppTraceGroup\x12\x12\n" +
 	"\x04node\x18\x01 \x01(\tR\x04node\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x14\n" +
@@ -2722,8 +2730,10 @@ const file_application_proto_rawDesc = "" +
 	"sameErrors\x88\x01\x01\x12=\n" +
 	"\n" +
 	"comparison\x18\f \x01(\v2\x1d.fleetgrpc.AppTraceComparisonR\n" +
-	"comparisonB\x0e\n" +
-	"\f_same_errors\"o\n" +
+	"comparison\x12\x19\n" +
+	"\x05route\x18\r \x01(\tH\x01R\x05route\x88\x01\x01B\x0e\n" +
+	"\f_same_errorsB\b\n" +
+	"\x06_route\"o\n" +
 	"\x12AppTraceComparison\x12?\n" +
 	"\vdifferences\x18\x01 \x03(\v2\x1d.fleetgrpc.AppTraceDifferenceR\vdifferences\x12\x18\n" +
 	"\alimited\x18\x02 \x01(\bR\alimited\"\xf8\x02\n" +

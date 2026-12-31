@@ -307,7 +307,7 @@ func (s *Store) page(ctx context.Context, q *query) (*fleetgrpc.QueryApplication
 		if groups != nil {
 			out.ByRoot = &fleetgrpc.AppTraceGroups{Groups: groups.top()}
 			for _, g := range out.ByRoot.Groups {
-				if rows := groups[traceRoot{g.Node, g.Name}].rows; len(rows) >= 2*minExamples {
+				if rows := groups[traceRoot{g.Node, g.Name, g.GetRoute()}].rows; len(rows) >= 2*minExamples {
 					q.comparisons = append(q.comparisons, snapshot(g, rows))
 				}
 			}
