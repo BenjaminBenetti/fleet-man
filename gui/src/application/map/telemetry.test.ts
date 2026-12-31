@@ -8,7 +8,10 @@ import { Key } from "./Key";
 import { List } from "./List";
 import { lineOf, litBy, lookAt, pickedEdges } from "./look";
 import { forMap, prepare } from "./prepare";
-import { lineNote } from "./Tags";
+import { failureChip, lineNote } from "./Tags";
+import { HOME, viewOf } from "./camera";
+import { placeChips } from "./chips";
+import { STEP, type Route } from "./routing";
 
 // Shared GUI controls read these on import.
 vi.hoisted(() => {
@@ -94,6 +97,21 @@ test("a filtered row still counts all its measured callers, except telemetry", (
   expect(only).toContain("50/s");
   expect(only).toContain("10% fail");
   expect(list("outside")).toContain('<span class="av-row-number"></span>');
+});
+
+test("neighbouring failure labels stay put as the percentages fluctuate", () => {
+  const routes = new Map<string, Route>();
+  for (const [id, y] of [["one", 0], ["two", 2 * STEP]] as const) {
+    const cells = Array.from({ length: 20 }, (_, i) => ({ x: i * STEP, y }));
+    routes.set(id, { id, from: "caller", to: "db", points: cells, cells, rev: 1, bad: 0 });
+  }
+  const positions = (a: number, b: number) => Object.fromEntries(placeChips(
+    [failureChip("one", a), failureChip("two", b)], routes, viewOf(HOME), 0.7, [],
+  ).map(({ id, x, y }) => [id, [x, y]]));
+  const before = positions(0.19, 0.21);
+  expect(Object.keys(before)).toHaveLength(2);
+  expect(positions(0.21, 0.19)).toEqual(before);
+  expect(positions(0.09, 0.096)).toEqual(before);
 });
 
 test("the map key explains all line styles and never makes up a failure percentage", () => {

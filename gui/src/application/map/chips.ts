@@ -5,11 +5,23 @@ import { type } from "./camera";
 import { meet, type Box, type P, type View } from "./geometry";
 import { sharedCells, type Route } from "./routing";
 
-export interface Wish { id: string; text: string; /** The higher come first. */ weight: number; /** It is what the reader asked for: it always finds a place. */ must?: boolean }
+export interface Wish {
+  id: string;
+  text: string;
+  /** Reserve a little space when a live value can change width. */
+  minChars?: number;
+  /** The higher come first. */
+  weight: number;
+  /** It is what the reader asked for: it always finds a place. */
+  must?: boolean;
+}
 /** Its middle. */
 export interface Chip extends P { id: string; text: string; must?: boolean }
 
-export const chipBox = (text: string, zoom: number): { width: number; height: number } => ({ width: text.length * 0.55 * type(zoom).note + 14 / zoom, height: type(zoom).note * 1.45 + 4 / zoom });
+export const chipBox = (text: string, zoom: number, minChars = 0): { width: number; height: number } => ({
+  width: Math.max(text.length, minChars) * 0.55 * type(zoom).note + 14 / zoom,
+  height: type(zoom).note * 1.45 + 4 / zoom,
+});
 
 // One projected cell per visit. At 200 lines there can be over 17,000
 // of them: only inspect those near the proposed position of a label.
@@ -64,7 +76,7 @@ export function placeChips(wishes: readonly Wish[], routes: ReadonlyMap<string, 
   for (const w of [...wishes].sort((a, b) => b.weight - a.weight || (a.id < b.id ? -1 : 1))) {
     const r = routes.get(w.id);
     if (!r) continue;
-    const { width, height } = chipBox(w.text, zoom), alone = r.cells.map((c) => !grid.shared(c)), n = r.cells.length, tries: { at: P; cost: number }[] = [];
+    const { width, height } = chipBox(w.text, zoom, w.minChars), alone = r.cells.map((c) => !grid.shared(c)), n = r.cells.length, tries: { at: P; cost: number }[] = [];
     r.cells.forEach((c, i) => {
       // The ends belong to the blocks and the arrowhead.
       if (i < 1 || i > n - 3) return;

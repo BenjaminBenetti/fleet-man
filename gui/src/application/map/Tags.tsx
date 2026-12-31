@@ -5,7 +5,7 @@ import { memo, useMemo, type MouseEvent } from "react";
 import type { AppGroup } from "../model";
 import { ASIDE, ASIDE_UP, flagCorner, hasFlag, labelTop, noteAt, titleBox } from "./boxes";
 import { zoomOf } from "./camera";
-import type { Chip } from "./chips";
+import type { Chip, Wish } from "./chips";
 import type { View } from "./geometry";
 import type { Lit } from "./Ground";
 import type { World } from "./world";
@@ -89,6 +89,12 @@ export function lineNote(l: Line): string {
   const many = l.edges.length > 1 ? `${count(l.edges.length, "connection")} · ` : "";
   if (l.source === "sockets") return l.past ? `${many}was connected` : `${many}open connection, call rate unknown`;
   return many + [l.rps === undefined ? "call rate unknown" : rate(l.rps), isFailing(l) ? `${share(l.errors!)} fail` : "", l.p95 === undefined ? "" : `p95 ${ms(l.p95)}`].filter(Boolean).join(" · ");
+}
+
+export function failureChip(id: string, errors: number): Wish {
+  // Use the line ID to break ties, not a fluctuating percentage. Leave
+  // room for a decimal or a third digit without moving the other labels.
+  return { id, text: `${share(errors)} fail`, weight: 10, minChars: 9 };
 }
 
 export const Chips = memo(function Chips({ chips, bad }: { chips: readonly Chip[]; bad: (id: string) => boolean }) {

@@ -3,7 +3,7 @@ import { ReactFlow, ReactFlowProvider, useReactFlow, ViewportPortal } from "@xyf
 import "@xyflow/react/dist/style.css";
 import { useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type Ref } from "react";
 import { cx } from "../shared/kit";
-import { isFailing, rate, share } from "../shared/words";
+import { isFailing, rate } from "../shared/words";
 import { Blocks } from "./Blocks";
 import { bodyBox, extent, fitWorld, flagCorner, hasFlag, labelBox, reach, roomFor, titleBox, TOOLS } from "./boxes";
 import { farness, FLAT, HOME, isFlat, limited, revealed, type, viewOf, ZOOM, zoomOf, zoomStep, type Camera } from "./camera";
@@ -15,7 +15,7 @@ import { fails, Lines, Plates, Shadows, type Lit } from "./Ground";
 import type { Look } from "./look";
 import type { Item, Line, Scene } from "./prepare";
 import { sharedCells, STEP, type Route } from "./routing";
-import { Chips, Labels, lineNote, Titles } from "./Tags";
+import { Chips, failureChip, Labels, lineNote, Titles } from "./Tags";
 import type { World } from "./world";
 
 export interface CanvasHandle { fit: () => void; flat: (on: boolean) => void; show: (items: readonly string[]) => void; /** Moves the keyboard to a block. */ focus: (item?: string) => void }
@@ -334,11 +334,11 @@ function Inner({ draw, scene, world, lines, routes, selected, lit, look, quiet, 
     if (turning || !routes.size) return [];
     const wishes: Wish[] = [], way = lit?.way, own = selected?.item && lit && !way && lit.lines.size <= 9;
     for (const l of lines) {
-      const bad = isFailing(l), time = way?.notes.get(l.id), part = bad ? `${share(l.errors!)} fail` : "";
+      const failure = isFailing(l) ? failureChip(l.id, l.errors!) : undefined, time = way?.notes.get(l.id);
       if (l.id === pointed.line || l.id === selected?.line) wishes.push({ id: l.id, text: lineNote(l), weight: 100, must: true });
       else if (time !== undefined) wishes.push({ id: l.id, text: time, weight: way!.line === l.id ? 60 : 50, must: way!.line === l.id });
-      else if (own && lit.lines.has(l.id) && l.source === "traces" && l.rps !== undefined) wishes.push({ id: l.id, text: [rate(l.rps), part].filter(Boolean).join(" · "), weight: bad ? 30 : 20 });
-      else if (bad && !way && (!light || light.lines.has(l.id))) wishes.push({ id: l.id, text: part, weight: 10 + (l.errors ?? 0) });
+      else if (own && lit.lines.has(l.id) && l.source === "traces" && l.rps !== undefined) wishes.push({ id: l.id, text: [rate(l.rps), failure?.text].filter(Boolean).join(" · "), weight: failure ? 30 : 20 });
+      else if (failure && !way && (!light || light.lines.has(l.id))) wishes.push(failure);
     }
     return wishes;
   }, [turning, !!routes.size, lines, lit, light, pointed.line, selected]);
