@@ -334,3 +334,35 @@ func TestApplicationTelemetryRejectsInvalidQueriesEvenBeforeFirstOpen(t *testing
 		check()
 	})
 }
+
+func TestDestroyRetiresTelemetryBeforeStateUpdate(t *testing.T) {
+	for _, idle := range []bool{false, true} {
+		appTest(t, func(t *testing.T, a *testApplication) {
+			v, stop := a.watch(t)
+			defer stop()
+			<-v
+			p := <-a.opens
+			p.hello(t)
+			p.send(t, appSnapshot("own"))
+			<-v
+			p.send(t, appview.Event{Logs: &fleetgrpc.ApplicationLogsReply{Lines: []*fleetgrpc.AppLogLine{{Node: "n", Level: "info", Text: "old", Time: 1}}}})
+			if len(a.query(t).Lines) != 1 {
+				t.Fatal("missing control")
+			}
+			if idle {
+				a.collect(t, false)
+				stop()
+				synctest.Wait()
+				time.Sleep(a.applications.linger + time.Second)
+				synctest.Wait()
+			}
+			// A destroy job removes the workspace and application state
+			// before it publishes the new fleet state to listeners.
+			a.applications.destroy("alpha", "i1")
+			synctest.Wait()
+			if len(a.query(t).Lines) != 0 || len(a.applications.histories) != 0 {
+				t.Errorf("history still available after destroy (idle=%t)", idle)
+			}
+		})
+	}
+}
