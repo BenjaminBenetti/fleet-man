@@ -764,12 +764,15 @@ type AppSources struct {
 	OtherContainers    uint32                 `protobuf:"varint,6,opt,name=other_containers,json=otherContainers,proto3" json:"other_containers,omitempty"` // hidden on a shared engine
 	FinishedContainers uint32                 `protobuf:"varint,7,opt,name=finished_containers,json=finishedContainers,proto3" json:"finished_containers,omitempty"`
 	Clusters           []*AppCluster          `protobuf:"bytes,8,rep,name=clusters,proto3" json:"clusters,omitempty"`
-	Files              []*AppComposeFile      `protobuf:"bytes,9,rep,name=files,proto3" json:"files,omitempty"`                                             // found in the instance workspace
-	Telemetry          string                 `protobuf:"bytes,10,opt,name=telemetry,proto3" json:"telemetry,omitempty"`                                    // receiving, nothing-listening, encrypted, none-seen, off
-	StandIn            string                 `protobuf:"bytes,11,opt,name=stand_in,json=standIn,proto3" json:"stand_in,omitempty"`                         // host:port where fleet is receiving in place of a collector
-	Sampled            bool                   `protobuf:"varint,12,opt,name=sampled,proto3" json:"sampled,omitempty"`                                       // known sampling, counts are what arrived
-	Missed             bool                   `protobuf:"varint,13,opt,name=missed,proto3" json:"missed,omitempty"`                                         // some data was missed during collection
-	TelemetryDetail    string                 `protobuf:"bytes,14,opt,name=telemetry_detail,json=telemetryDetail,proto3" json:"telemetry_detail,omitempty"` // e.g. an unsupported source
+	Files              []*AppComposeFile      `protobuf:"bytes,9,rep,name=files,proto3" json:"files,omitempty"`                                                // found in the instance workspace
+	Telemetry          string                 `protobuf:"bytes,10,opt,name=telemetry,proto3" json:"telemetry,omitempty"`                                       // receiving, nothing-listening, encrypted, none-seen, off
+	StandIn            string                 `protobuf:"bytes,11,opt,name=stand_in,json=standIn,proto3" json:"stand_in,omitempty"`                            // host:port where fleet is receiving in place of a collector
+	Sampled            bool                   `protobuf:"varint,12,opt,name=sampled,proto3" json:"sampled,omitempty"`                                          // known sampling, counts are what arrived
+	Missed             bool                   `protobuf:"varint,13,opt,name=missed,proto3" json:"missed,omitempty"`                                            // some data was missed during collection
+	TelemetryDetail    string                 `protobuf:"bytes,14,opt,name=telemetry_detail,json=telemetryDetail,proto3" json:"telemetry_detail,omitempty"`    // e.g. an unsupported source
+	UnservedTarget     *string                `protobuf:"bytes,15,opt,name=unserved_target,json=unservedTarget,proto3,oneof" json:"unserved_target,omitempty"` // one known destination without a listener, host:port only
+	Waiting            *bool                  `protobuf:"varint,16,opt,name=waiting,proto3,oneof" json:"waiting,omitempty"`                                    // Fleet is listening and has not received any OTLP data yet
+	HasTraces          *bool                  `protobuf:"varint,17,opt,name=has_traces,json=hasTraces,proto3,oneof" json:"has_traces,omitempty"`               // at least one trace has arrived in this in-memory session
 	unknownFields      protoimpl.UnknownFields
 	sizeCache          protoimpl.SizeCache
 }
@@ -900,6 +903,27 @@ func (x *AppSources) GetTelemetryDetail() string {
 		return x.TelemetryDetail
 	}
 	return ""
+}
+
+func (x *AppSources) GetUnservedTarget() string {
+	if x != nil && x.UnservedTarget != nil {
+		return *x.UnservedTarget
+	}
+	return ""
+}
+
+func (x *AppSources) GetWaiting() bool {
+	if x != nil && x.Waiting != nil {
+		return *x.Waiting
+	}
+	return false
+}
+
+func (x *AppSources) GetHasTraces() bool {
+	if x != nil && x.HasTraces != nil {
+		return *x.HasTraces
+	}
+	return false
 }
 
 type AppCluster struct {
@@ -1285,7 +1309,8 @@ type AppSpan struct {
 	Duration      float64                `protobuf:"fixed64,7,opt,name=duration,proto3" json:"duration,omitempty"` // milliseconds
 	Error         string                 `protobuf:"bytes,8,opt,name=error,proto3" json:"error,omitempty"`
 	Attributes    map[string]string      `protobuf:"bytes,9,rep,name=attributes,proto3" json:"attributes,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	Peer          string                 `protobuf:"bytes,10,opt,name=peer,proto3" json:"peer,omitempty"` // target AppNode.id for a client or producer, if known
+	Peer          string                 `protobuf:"bytes,10,opt,name=peer,proto3" json:"peer,omitempty"`           // target AppNode.id for a client or producer, if known
+	Caller        *string                `protobuf:"bytes,11,opt,name=caller,proto3,oneof" json:"caller,omitempty"` // verified calling AppNode.id for a server with no observed parent
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1386,6 +1411,13 @@ func (x *AppSpan) GetAttributes() map[string]string {
 func (x *AppSpan) GetPeer() string {
 	if x != nil {
 		return x.Peer
+	}
+	return ""
+}
+
+func (x *AppSpan) GetCaller() string {
+	if x != nil && x.Caller != nil {
+		return *x.Caller
 	}
 	return ""
 }
@@ -1493,7 +1525,7 @@ type QueryApplicationTelemetryRequest struct {
 	Kind          string                 `protobuf:"bytes,3,opt,name=kind,proto3" json:"kind,omitempty"`    // traces (default) or logs
 	Since         int64                  `protobuf:"varint,4,opt,name=since,proto3" json:"since,omitempty"` // inclusive Unix milliseconds, zero for no lower bound
 	Until         int64                  `protobuf:"varint,5,opt,name=until,proto3" json:"until,omitempty"` // exclusive Unix milliseconds, zero for no upper bound
-	Nodes         []string               `protobuf:"bytes,6,rep,name=nodes,proto3" json:"nodes,omitempty"`  // any of these AppNode ids, including span peers
+	Nodes         []string               `protobuf:"bytes,6,rep,name=nodes,proto3" json:"nodes,omitempty"`  // any of these AppNode ids, including span peers and callers
 	Text          string                 `protobuf:"bytes,7,opt,name=text,proto3" json:"text,omitempty"`    // case-insensitive substring
 	Level         string                 `protobuf:"bytes,8,opt,name=level,proto3" json:"level,omitempty"`  // minimum log level: debug, info, warn, error
 	ErrorsOnly    bool                   `protobuf:"varint,9,opt,name=errors_only,json=errorsOnly,proto3" json:"errors_only,omitempty"`
@@ -1627,13 +1659,18 @@ func (x *QueryApplicationTelemetryRequest) GetCursor() string {
 }
 
 type QueryApplicationTelemetryReply struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Sources       *AppSources            `protobuf:"bytes,1,opt,name=sources,proto3" json:"sources,omitempty"` // included even when no results match
-	Traces        []*AppTrace            `protobuf:"bytes,2,rep,name=traces,proto3" json:"traces,omitempty"`
-	Lines         []*AppLogLine          `protobuf:"bytes,3,rep,name=lines,proto3" json:"lines,omitempty"`
-	NextCursor    string                 `protobuf:"bytes,4,opt,name=next_cursor,json=nextCursor,proto3" json:"next_cursor,omitempty"` // empty at the end
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	Sources    *AppSources            `protobuf:"bytes,1,opt,name=sources,proto3" json:"sources,omitempty"` // included even when no results match
+	Traces     []*AppTrace            `protobuf:"bytes,2,rep,name=traces,proto3" json:"traces,omitempty"`
+	Lines      []*AppLogLine          `protobuf:"bytes,3,rep,name=lines,proto3" json:"lines,omitempty"`
+	NextCursor string                 `protobuf:"bytes,4,opt,name=next_cursor,json=nextCursor,proto3" json:"next_cursor,omitempty"` // empty at the end
+	// Trace lists only. Counts cover the full time and node scope, before
+	// pagination. Only matching_traces applies text and errors_only.
+	TotalTraces    *uint32 `protobuf:"varint,5,opt,name=total_traces,json=totalTraces,proto3,oneof" json:"total_traces,omitempty"`
+	FailedTraces   *uint32 `protobuf:"varint,6,opt,name=failed_traces,json=failedTraces,proto3,oneof" json:"failed_traces,omitempty"`
+	MatchingTraces *uint32 `protobuf:"varint,7,opt,name=matching_traces,json=matchingTraces,proto3,oneof" json:"matching_traces,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *QueryApplicationTelemetryReply) Reset() {
@@ -1692,6 +1729,27 @@ func (x *QueryApplicationTelemetryReply) GetNextCursor() string {
 		return x.NextCursor
 	}
 	return ""
+}
+
+func (x *QueryApplicationTelemetryReply) GetTotalTraces() uint32 {
+	if x != nil && x.TotalTraces != nil {
+		return *x.TotalTraces
+	}
+	return 0
+}
+
+func (x *QueryApplicationTelemetryReply) GetFailedTraces() uint32 {
+	if x != nil && x.FailedTraces != nil {
+		return *x.FailedTraces
+	}
+	return 0
+}
+
+func (x *QueryApplicationTelemetryReply) GetMatchingTraces() uint32 {
+	if x != nil && x.MatchingTraces != nil {
+		return *x.MatchingTraces
+	}
+	return 0
 }
 
 type SetApplicationTelemetryRequest struct {
@@ -2128,7 +2186,7 @@ const file_application_proto_rawDesc = "" +
 	"\x04_rpsB\t\n" +
 	"\a_errorsB\x06\n" +
 	"\x04_p50B\x06\n" +
-	"\x04_p95\"\xd6\x03\n" +
+	"\x04_p95\"\xf6\x04\n" +
 	"\n" +
 	"AppSources\x12\x16\n" +
 	"\x06engine\x18\x01 \x01(\tR\x06engine\x12\x16\n" +
@@ -2145,7 +2203,15 @@ const file_application_proto_rawDesc = "" +
 	"\bstand_in\x18\v \x01(\tR\astandIn\x12\x18\n" +
 	"\asampled\x18\f \x01(\bR\asampled\x12\x16\n" +
 	"\x06missed\x18\r \x01(\bR\x06missed\x12)\n" +
-	"\x10telemetry_detail\x18\x0e \x01(\tR\x0ftelemetryDetail\"\xc4\x01\n" +
+	"\x10telemetry_detail\x18\x0e \x01(\tR\x0ftelemetryDetail\x12,\n" +
+	"\x0funserved_target\x18\x0f \x01(\tH\x00R\x0eunservedTarget\x88\x01\x01\x12\x1d\n" +
+	"\awaiting\x18\x10 \x01(\bH\x01R\awaiting\x88\x01\x01\x12\"\n" +
+	"\n" +
+	"has_traces\x18\x11 \x01(\bH\x02R\thasTraces\x88\x01\x01B\x12\n" +
+	"\x10_unserved_targetB\n" +
+	"\n" +
+	"\b_waitingB\r\n" +
+	"\v_has_traces\"\xc4\x01\n" +
 	"\n" +
 	"AppCluster\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
@@ -2176,7 +2242,7 @@ const file_application_proto_rawDesc = "" +
 	"\x04text\x18\x04 \x01(\tR\x04text\x12\x10\n" +
 	"\x03cut\x18\x05 \x01(\rR\x03cut\x12\x1a\n" +
 	"\bprevious\x18\x06 \x01(\bR\bprevious\x12\x19\n" +
-	"\btrace_id\x18\a \x01(\tR\atraceId\"\xcc\x02\n" +
+	"\btrace_id\x18\a \x01(\tR\atraceId\"\xf4\x02\n" +
 	"\aAppSpan\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x16\n" +
 	"\x06parent\x18\x02 \x01(\tR\x06parent\x12\x12\n" +
@@ -2190,10 +2256,12 @@ const file_application_proto_rawDesc = "" +
 	"attributes\x18\t \x03(\v2\".fleetgrpc.AppSpan.AttributesEntryR\n" +
 	"attributes\x12\x12\n" +
 	"\x04peer\x18\n" +
-	" \x01(\tR\x04peer\x1a=\n" +
+	" \x01(\tR\x04peer\x12\x1b\n" +
+	"\x06caller\x18\v \x01(\tH\x00R\x06caller\x88\x01\x01\x1a=\n" +
 	"\x0fAttributesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xbd\x01\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\t\n" +
+	"\a_caller\"\xbd\x01\n" +
 	"\bAppTrace\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
@@ -2218,13 +2286,19 @@ const file_application_proto_rawDesc = "" +
 	" \x01(\bR\aslowest\x12\x19\n" +
 	"\btrace_id\x18\v \x01(\tR\atraceId\x12\x14\n" +
 	"\x05limit\x18\f \x01(\rR\x05limit\x12\x16\n" +
-	"\x06cursor\x18\r \x01(\tR\x06cursor\"\xcc\x01\n" +
+	"\x06cursor\x18\r \x01(\tR\x06cursor\"\x83\x03\n" +
 	"\x1eQueryApplicationTelemetryReply\x12/\n" +
 	"\asources\x18\x01 \x01(\v2\x15.fleetgrpc.AppSourcesR\asources\x12+\n" +
 	"\x06traces\x18\x02 \x03(\v2\x13.fleetgrpc.AppTraceR\x06traces\x12+\n" +
 	"\x05lines\x18\x03 \x03(\v2\x15.fleetgrpc.AppLogLineR\x05lines\x12\x1f\n" +
 	"\vnext_cursor\x18\x04 \x01(\tR\n" +
-	"nextCursor\"l\n" +
+	"nextCursor\x12&\n" +
+	"\ftotal_traces\x18\x05 \x01(\rH\x00R\vtotalTraces\x88\x01\x01\x12(\n" +
+	"\rfailed_traces\x18\x06 \x01(\rH\x01R\ffailedTraces\x88\x01\x01\x12,\n" +
+	"\x0fmatching_traces\x18\a \x01(\rH\x02R\x0ematchingTraces\x88\x01\x01B\x0f\n" +
+	"\r_total_tracesB\x10\n" +
+	"\x0e_failed_tracesB\x12\n" +
+	"\x10_matching_traces\"l\n" +
 	"\x1eSetApplicationTelemetryRequest\x12\x14\n" +
 	"\x05fleet\x18\x01 \x01(\tR\x05fleet\x12\x1a\n" +
 	"\binstance\x18\x02 \x01(\tR\binstance\x12\x18\n" +
@@ -2316,6 +2390,9 @@ func file_application_proto_init() {
 	}
 	file_application_proto_msgTypes[3].OneofWrappers = []any{}
 	file_application_proto_msgTypes[6].OneofWrappers = []any{}
+	file_application_proto_msgTypes[7].OneofWrappers = []any{}
+	file_application_proto_msgTypes[13].OneofWrappers = []any{}
+	file_application_proto_msgTypes[16].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
