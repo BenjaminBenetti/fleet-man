@@ -132,6 +132,17 @@ describe("a trace on the map", () => {
   it("names what it touched in order", () => {
     expect(touched(checkout).slice(0, 4)).toEqual(["storefront/gateway", "storefront/api", "storefront/redis", "storefront/orders"]);
   });
+  it("visits the caller first even when the SDK reports several hops in the same millisecond", () => {
+    const t = trace([
+      span("1", "2", "api", 0, 5, { kind: "client", peer: "db" }),
+      span("2", "3", "api", 0, 6),
+      span("3", "4", "web", 0, 7, { kind: "client", peer: "api" }),
+      span("4", undefined, "web", 0, 8, { caller: "gateway" }),
+    ]);
+    const path = ["gateway", "web", "api", "db"];
+    expect(touched(t)).toEqual(path);
+    expect(tracePath(t, APP).nodes).toEqual(path);
+  });
   it("finds where a failure began", () => {
     expect(origin(spanTree(locked.spans))).toMatchObject({ node: "payments/payments-api", peer: "payments/ledger-db", name: "UPDATE accounts" });
     expect(origin(spanTree(checkout.spans))).toBeUndefined();

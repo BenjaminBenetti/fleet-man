@@ -243,17 +243,26 @@ function visitCalls(trace: Trace, by: ReadonlyMap<string, Span>, visit: (from: s
 }
 
 function parts(spans: readonly Span[], by: ReadonlyMap<string, Span>) {
-  const nodes = new Set<string>();
-  for (const s of spans) {
-    if (s.caller && (!s.parent || !by.has(s.parent))) nodes.add(s.caller);
-    nodes.add(s.node);
-    if (s.peer) nodes.add(s.peer);
+  const nodes = new Set<string>(), seen = new Set<string>(), path: Span[] = [];
+  // Starts often tie at millisecond resolution. The wire breaks ties by
+  // span ID, so visit any as-yet unseen parents before their children.
+  for (const step of [...spans].sort((a, b) => a.start - b.start)) {
+    for (let s: Span | undefined = step; s && !seen.has(s.id); s = s.parent ? by.get(s.parent) : undefined) {
+      seen.add(s.id);
+      path.push(s);
+    }
+    while (path.length) {
+      const s = path.pop()!;
+      if (s.caller && (!s.parent || !by.has(s.parent))) nodes.add(s.caller);
+      nodes.add(s.node);
+      if (s.peer) nodes.add(s.peer);
+    }
   }
   return [...nodes];
 }
 
 /** The parts a trace went through, in the order it reached them. */
-export const touched = (trace: Trace): string[] => parts([...trace.spans].sort((a, b) => a.start - b.start), new Map(trace.spans.map((s) => [s.id, s])));
+export const touched = (trace: Trace): string[] => parts(trace.spans, new Map(trace.spans.map((s) => [s.id, s])));
 
 /** Requests that came in from outside: the first call of a trace, answered by `node`. */
 export const cameIn = (node: string, traces: readonly Trace[]): number => traces.reduce((n, t) => n + +t.spans.some((s) => !s.parent && !s.caller && s.node === node && s.kind === "server"), 0);
