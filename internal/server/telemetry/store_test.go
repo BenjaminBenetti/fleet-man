@@ -3,6 +3,7 @@ package telemetry
 import (
 	"context"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -468,4 +469,45 @@ func TestConcurrentRead(t *testing.T) {
 		})
 	}
 	wg.Wait()
+}
+
+func TestMessageDeliveries(t *testing.T) {
+	for _, broker := range []string{"", "queue"} {
+		for _, reverse := range []bool{false, true} {
+			s := New(DefaultBytes, now)
+			send := observed("m", "send", "", "orders", broker, 1000, 3, false)
+			send.Span.Kind = "producer"
+			records := []appview.ObservedSpan{send}
+			for i, node := range []string{"worker", "search", "worker", "orders"} {
+				receive := observed("m", fmt.Sprint(i), "send", node, "", int64(1100+i*20), int64(i+10), i == 2)
+				receive.Span.Kind = "consumer"
+				records = append(records, receive)
+			}
+			if reverse {
+				slices.Reverse(records)
+			}
+			for _, r := range records {
+				s.Add(appview.Batch{Spans: []appview.ObservedSpan{r, r}}, now)
+			}
+			// Three remote deliveries, including a failed redelivery. A
+			// known broker also delivers to the sender's own service.
+			type calls struct{ count, failed, p50, p95 float64 }
+			want := map[pair]calls{}
+			from := "orders"
+			if broker != "" {
+				from = broker
+				want[pair{"orders", broker}] = calls{1, 0, 3, 3}
+				want[pair{broker, "orders"}] = calls{1, 0, 13, 13}
+			}
+			want[pair{from, "worker"}] = calls{2, .5, 10, 12}
+			want[pair{from, "search"}] = calls{1, 0, 11, 11}
+			got := map[pair]calls{}
+			for _, e := range s.Summary(now.Add(10 * time.Second)).edges {
+				got[pair{e.From, e.To}] = calls{10 * e.GetRps(), e.GetErrors(), e.GetP50(), e.GetP95()}
+			}
+			if !maps.Equal(got, want) || send.Span.Peer != broker {
+				t.Errorf("broker=%q reverse=%v: got %v, want %v, peer=%q", broker, reverse, got, want, send.Span.Peer)
+			}
+		}
+	}
 }

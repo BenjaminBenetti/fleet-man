@@ -3,6 +3,7 @@
 package telemetry
 
 import (
+	"cmp"
 	"container/heap"
 	"sync"
 	"time"
@@ -249,6 +250,13 @@ func (s *Store) link(parent, child *span) {
 		// Even a same-node parent supersedes a provisional network hop.
 		c.Caller = nil
 		s.stats.clear(child)
+	}
+	if p.Kind == "producer" && c.Kind == "consumer" {
+		// Each delivery has its own duration and outcome. The producer
+		// may fan out, retry or even consume via the same broker. Never
+		// turn the first consumer into a broker for its siblings.
+		s.stats.set(child, cmp.Or(p.Peer, p.Node), c.Node, child.failed)
+		return
 	}
 	if p.Node == c.Node {
 		return
