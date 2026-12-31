@@ -191,6 +191,49 @@ func TestAppSourceReasons(t *testing.T) {
 	}
 }
 
+func TestMCPAppCoverage(t *testing.T) {
+	appTest(t, func(t *testing.T, a *testApplication) {
+		cs := mcpConnect(t, a.service)
+		frames, leave := a.watch(t)
+		<-frames
+		p := <-a.opens
+		p.hello(t)
+		first := appSnapshot("own")
+		first.Frame.Sources.StandIn = "collector:4318"
+		first.Frame.Sources.Waiting = proto.Bool(true)
+		p.send(t, first)
+		<-frames
+		leave()
+		read := func() FleetAppTracesOutput {
+			var result FleetAppTracesOutput
+			appTool(t, cs, "traces", nil, &result)
+			return result
+		}
+		if r := read(); r.FailedTraces != nil || !strings.Contains(r.Telemetry.Detail, "no OTLP") {
+			t.Fatal("missing first-listen notice", r)
+		}
+		p.send(t, appview.Event{Export: &tap.Record{Node: "n", TLS: true}})
+		if r := read(); r.FailedTraces != nil || r.Telemetry.State != "encrypted" {
+			t.Fatal("missing encrypted notice", r)
+		}
+		measured := appSnapshot("own")
+		measured.Frame.Sources.Sampled = true
+		p.send(t, measured)
+		shopSpan(t, p, "n", appSlowID, "0000000000000001", "", "ok", "", time.Now(), 5)
+		p.send(t, appview.Event{Export: &tap.Record{Node: "n", Missed: true}})
+		r := read()
+		if !r.Telemetry.Missed || !r.Telemetry.Sampled || r.FailedTraces == nil || *r.FailedTraces != 0 ||
+			!strings.Contains(r.Telemetry.Detail, "sampled") || !strings.Contains(r.Telemetry.Detail, "missed") {
+			t.Errorf("unqualified zero on an incomplete sample: %+v", r.Telemetry)
+		}
+		p.Close()
+		synctest.Wait()
+		if stale := read(); stale.Telemetry.State != "failed" || !strings.Contains(stale.Telemetry.Detail, "stale") || len(stale.Traces) != 1 {
+			t.Fatal("missing stale data warning after disconnect", stale)
+		}
+	})
+}
+
 func TestMCPAppQueriesDoNotStartDiscovery(t *testing.T) {
 	appTest(t, func(t *testing.T, a *testApplication) {
 		cs := mcpConnect(t, a.service)

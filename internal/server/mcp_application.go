@@ -66,9 +66,9 @@ func registerApplicationTools(srv *mcp.Server, s *service) {
 		return &mcp.Tool{Name: name, Description: help + " " + appDataNotice,
 			Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}
 	}
-	mcp.AddTool(srv, read("fleet_app_summary", "Summarize failures by route, affected service paths, slow successes and error logs."), s.mcpAppSummary)
-	mcp.AddTool(srv, read("fleet_app_map", "List application nodes, their state and connections with observed rates, errors and latency."), s.mcpAppMap)
-	mcp.AddTool(srv, read("fleet_app_traces", "Find requests by service, route, errors or time. Return trace IDs and notable spans."), s.mcpAppTraces)
+	mcp.AddTool(srv, read("fleet_app_summary", "Summarize failures by root operation, service paths, slow successes and error logs. A failed span counts even if a retry succeeded."), s.mcpAppSummary)
+	mcp.AddTool(srv, read("fleet_app_map", "List node IDs, state and connections. Measured calls include rates, error fractions and latency over roughly the last minute."), s.mcpAppMap)
+	mcp.AddTool(srv, read("fleet_app_traces", "Find requests by service, route, errors or time. Return trace IDs and notable spans, newest or slowest first. Counts update live. Cursors skip new requests."), s.mcpAppTraces)
 	mcp.AddTool(srv, read("fleet_app_trace", "Read one request's spans, timings, attributes, correlated logs and nearby peer errors by trace_id."), s.mcpAppTrace)
 	mcp.AddTool(srv, read("fleet_app_logs", "Search collected container and OTLP logs by node or trace_id, newest first."), s.mcpAppLogs)
 }
@@ -115,6 +115,9 @@ func appInfo(src *fleetgrpc.AppSources) mcpAppInfo {
 		t.Detail = "Telemetry is off for this instance. Turn it on in Application. Only earlier records are searchable."
 	case detail == applicationNotStarted:
 		t.State, t.Detail = "not-started", "Open Application or set auto_start_telemetry with fleet_edit to begin collection."
+		if t.HasTraces {
+			t.Detail = "Collection is paused. Only earlier records are searchable. " + t.Detail
+		}
 		if src.Engine == "" {
 			t.Detail = "Collection needs a private container engine. Shared engines and native processes alone are unsupported. " + t.Detail
 		}
@@ -135,8 +138,16 @@ func appInfo(src *fleetgrpc.AppSources) mcpAppInfo {
 		if src.Helper == "" && src.Telemetry == "off" {
 			t.Detail += " Based on last discovery. fleet_app_map refreshes it."
 		}
-	} else if detail != "" && detail != applicationNotStarted && detail != appview.SharedTelemetryDetail {
-		t.Detail = strings.TrimSpace(t.Detail + " " + detail)
+		detail = ""
+	}
+	if t.Sampled {
+		t.note("Telemetry or latency measurements are sampled.")
+	}
+	if t.Missed {
+		t.note("Fleet missed records. Counts may be incomplete.")
+	}
+	if detail != "" && detail != applicationNotStarted && detail != appview.SharedTelemetryDetail {
+		t.note(detail)
 	}
 	if endpoint := src.GetUnservedTarget(); endpoint != "" {
 		t.Detail += " No listener at " + appview.MaskedText(endpoint) + "."

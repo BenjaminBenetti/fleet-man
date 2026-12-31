@@ -81,8 +81,9 @@ data. Fleet masks recognized secrets.
   `same_errors` compares nodes, peers, operations and masked messages.
   `route` narrows request counts. Health and logs still cover the instance.
 - `fleet_app_traces` matches a service anywhere in a trace. Totals cover
-  its time and service scope across pages. Matching counts also include
-  the route or span name filter and `errors_only`. `slowest` changes order.
+  its time and service scope. Matching counts also include the route or
+  span name filter and `errors_only`. Counts update live. Cursors skip new
+  requests. `slowest` changes order.
 - `fleet_app_trace` links spans by parent ID. Offsets are in ms and children
   can overlap. Nearby peer errors are linked by time alone.
 - `fleet_app_logs` combines captured container and OTLP logs. A `trace_id`

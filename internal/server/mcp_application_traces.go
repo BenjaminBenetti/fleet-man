@@ -41,7 +41,7 @@ type mcpAppTraceSample struct {
 	PathCut     int               `json:"path_cut,omitempty" jsonschema:"earlier nodes omitted from the path"`
 	Failure     *mcpAppSpanSample `json:"failure,omitempty"`
 	LongestLeaf *mcpAppSpanSample `json:"longest_leaf,omitempty"`
-	MoreSpans   bool              `json:"more_spans,omitempty" jsonschema:"only part of the trace was sampled; fleet_app_trace reads all pages"`
+	MoreSpans   bool              `json:"more_spans,omitempty" jsonschema:"preview omits later spans available through fleet_app_trace"`
 }
 
 type mcpAppSpanSample struct {
@@ -188,7 +188,7 @@ func (s *service) mcpAppTraces(ctx context.Context, _ *mcp.CallToolRequest, in F
 
 type FleetAppTraceInput struct {
 	FleetInstanceInput
-	TraceID string `json:"trace_id" jsonschema:"32-digit trace ID from fleet_app_traces or fleet_app_logs"`
+	TraceID string `json:"trace_id" jsonschema:"nonzero 32-digit hexadecimal ID from fleet_app_traces or fleet_app_logs"`
 	Limit   int    `json:"limit,omitempty" jsonschema:"maximum spans, 1 to 100 (default 40)"`
 	Cursor  string `json:"cursor,omitempty" jsonschema:"next_cursor from this trace's previous page"`
 }
