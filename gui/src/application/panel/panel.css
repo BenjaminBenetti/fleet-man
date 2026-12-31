@@ -1,7 +1,7 @@
 /* The frame of the panel: its first row, the lines above the map, and what
  * stands there when there is no map. */
 .av-panel { container: av-panel / inline-size; display: flex; flex-direction: column; width: 100%; height: 100%; min-width: 0; min-height: 0; overflow: hidden; background: var(--bg); }
-.av-p-head { display: flex; align-items: center; gap: 8px 12px; flex: none; min-height: 44px; padding: 7px 10px; border-bottom: 1px solid var(--border-soft); }
+.av-p-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; flex: none; min-height: 44px; padding: 7px 10px; border-bottom: 1px solid var(--border-soft); }
 .av-p-body { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .av-p-body > .av-beside { flex: 1; height: auto; }
 
@@ -20,8 +20,11 @@
 .av-p-count.is-bad { color: var(--text); font-weight: 550; }
 button.av-p-count:hover { border-color: var(--border); background: var(--card); color: var(--text); }
 
-.av-p-tools { display: flex; align-items: center; justify-content: flex-end; gap: 4px; flex: 1 1 0; min-width: 0; }
+/* Reserve the buttons and the smallest Find field. A long instance name or
+ * an extra context picker can send the tools to a row of their own. */
+.av-p-tools { display: flex; align-items: center; justify-content: flex-end; gap: 4px; flex: 1 1 0; min-width: min-content; }
 .av-p-tools .av-find { height: 28px; margin-right: 4px; flex: 0 1 170px; min-width: 70px; }
+.av-p-tools .av-find input { width: 0; }
 .av-p-tools .segmented { flex: none; margin-left: 6px; padding: 2px; border-radius: 9px; }
 .av-p-tools .segmented button { height: 24px; padding: 0 9px; font-size: 12px; }
 .av-p-whole { flex: none; padding: 0 8px; color: var(--muted); }
@@ -29,31 +32,32 @@ button.av-p-count:hover { border-color: var(--border); background: var(--card); 
 .av-p-whole.is-on, .av-p-whole.is-on:enabled:hover { background: var(--accent-soft); color: var(--accent-text); }
 
 /* What is wrong keeps its words the longest. */
-@container av-panel (max-width: 1199px) {
+@container av-panel (max-width: 1249px) {
   .av-p-count:not(.is-bad) > span { display: none; }
 }
-@container av-panel (max-width: 899px) {
+@container av-panel (max-width: 949px) {
   .av-p-at { max-width: 180px; }
   .av-p-at :is(.av-p-fleet, i) { display: none; }
   .av-p-count { padding: 0 6px; }
   .av-p-count.is-completed { display: none; }
   .av-p-tools .segmented button > span { display: none; }
-}
-/* While one searches, what was typed has the room. */
-@container av-panel (max-width: 899px) {
+  /* While one searches, what was typed has the room. */
   .is-finding .av-p-count:not(.is-bad), .is-finding .av-p-count > span { display: none; }
 }
 @container av-panel (max-width: 760px) {
   .av-p-whole > span { display: none; }
   .av-p-whole { width: 28px; padding: 0; }
 }
+@container av-panel (max-width: 710px) {
+  .av-p-count > span { display: none; }
+}
 @container av-panel (max-width: 640px) {
-  .av-p-count > span, .av-p-count:is(.is-running, .is-absent, .is-starting) { display: none; }
+  .av-p-count:is(.is-running, .is-absent, .is-starting) { display: none; }
   .av-p-count { gap: 3px; padding: 0 5px; }
 }
 @container av-panel (max-width: 479px) {
-  .av-p-head { flex-wrap: wrap; padding: 7px 8px; }
-  .av-p-at { flex: 0 1 auto; max-width: none; margin-right: auto; }
+  .av-p-head { padding: 7px 8px; }
+  .av-p-at { flex: 1 1 0; max-width: max-content; margin-right: auto; }
   .av-p-tools { flex: 1 1 100%; }
   .av-p-tools .av-find { flex: 1 1 auto; }
   /* The detail covers what these are for. */

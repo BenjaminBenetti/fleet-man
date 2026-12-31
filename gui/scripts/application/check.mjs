@@ -54,6 +54,28 @@ try {
   await sameMap();
   await active("WatchApplication");
   await clean();
+  // A split next to Inspector can leave just enough room for the counts
+  // and too little for Find, especially with a remote context picker.
+  await p.evaluate(() => fixture.frame({
+    nodes: [{ id: "loading", name: "loading", group: "shop", status: "starting", kind: "service", ports: [], published: [], actions: [] }],
+    sources: fixture.sources({ clusters: [{ name: "QA", context: "qa", state: "remote", detail: "" }] }),
+  }));
+  await wait("[data-tip='Remote Kubernetes contexts']");
+  const overlaps = await p.locator(".av-panel").evaluate((panel) => {
+    const header = panel.querySelector(".av-p-head");
+    const original = panel.style.width;
+    const bad = [288, 320, 480, 641, 650, 760, 830, 900, 1200, 1280].filter((width) => {
+      panel.style.width = width + "px";
+      const counts = header.querySelector(".av-p-counts").getBoundingClientRect();
+      const find = header.querySelector(".av-find").getBoundingClientRect();
+      return header.scrollWidth > header.clientWidth + 1 || (counts.bottom > find.top && counts.right > find.left);
+    });
+    panel.style.width = original;
+    return bad;
+  });
+  assert.deepEqual(overlaps, []);
+  await p.evaluate(() => fixture.frame({ removedNodes: ["loading"], sources: fixture.sources() }));
+  await sameMap();
   await click(label("api"));
   await active("ApplicationLogs", "WatchApplication");
   await wait(".av-d-acts");
