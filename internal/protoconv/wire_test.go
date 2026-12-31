@@ -99,6 +99,12 @@ func TestFleetSettingsWirePlacement(t *testing.T) {
 	pinArity[fleet.LayoutPreset](t, 3)
 	pinArity[fleet.CoderParameter](t, 6)
 
+	// An explicit false would conflict with an older fleet snapshot
+	// when SetFleetSettings checks expected_settings with proto.Equal.
+	if FleetSettingsToProto(fleet.FleetSettings{}).AutoStartTelemetry != nil {
+		t.Fatal("the default telemetry setting should be absent")
+	}
+
 	prefer := true
 	ps := FleetSettingsToProto(fleet.FleetSettings{
 		CustomMounts:           []string{"/m1", "/m2"},

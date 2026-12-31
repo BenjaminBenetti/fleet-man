@@ -198,7 +198,6 @@ func FleetSettingsToProto(s fleet.FleetSettings) *fleetgrpc.FleetSettings {
 		DebCacheServer:         s.DebCacheServer,
 		ImageCacheServer:       s.ImageCacheServer,
 		FleetMcp:               s.FleetMCP,
-		AutoStartTelemetry:     boolptr(s.AutoStartTelemetry),
 		LayoutPresets:          LayoutPresetsToProto(s.LayoutPresets),
 		Agents:                 AgentsToProto(s.Agents),
 		Triggers:               TriggersToProto(s.Triggers),
@@ -209,6 +208,9 @@ func FleetSettingsToProto(s fleet.FleetSettings) *fleetgrpc.FleetSettings {
 	}
 	if s.HomeDir != "" {
 		ps.HomeDir = strptr(s.HomeDir)
+	}
+	if s.AutoStartTelemetry {
+		ps.AutoStartTelemetry = boolptr(true)
 	}
 	if s.PreferFleetLaunch != nil {
 		ps.PreferFleetLaunch = boolptr(*s.PreferFleetLaunch)
