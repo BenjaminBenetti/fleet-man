@@ -103,7 +103,7 @@ describe("keeping places", () => {
     const { closed } = firstLayout(base, 320, 620), scene = prepare(SHOP, closed);
     const saved: MapMemory = {
       camera: { ...HOME, x: -50, y: 42, zoom: 0.84, auto: false },
-      collapsed: [...closed], places: tidy(scene, 0.5), lines: "pointed",
+      collapsed: [...closed], places: tidy(scene, 0.5), lines: "pointed", plumbing: true,
     };
     const again = restore(JSON.parse(JSON.stringify(saved)));
     expect(again).toEqual(saved);
@@ -115,7 +115,7 @@ describe("keeping places", () => {
     const read = (value: unknown) => restore(value as MapMemory);
     for (const places of [{}, [], { spots: {}, plots: { one: { x: 1e8, y: 0, cols: 1, rows: 1 } } },
       { spots: { missing: { c: 0, r: 0, g: "constructor" } }, plots: {} }]) expect(read({ places })).toEqual({});
-    expect(read({ camera: { ...HOME, x: 0, y: 0, zoom: 0, auto: false }, collapsed: [1], lines: "none" })).toEqual({});
+    expect(read({ camera: { ...HOME, x: 0, y: 0, zoom: 0, auto: false }, collapsed: [1], lines: "none", plumbing: "true" })).toEqual({});
   });
   test("opaque IDs are safe to store and cannot collide with collapsed groups", () => {
     const names = ["__proto__", "constructor", "toString", "@outside", "@loose", "db:\"a.b\"/2"];

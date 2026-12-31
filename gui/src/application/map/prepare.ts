@@ -58,6 +58,15 @@ function cubesOf(states: readonly State[]): State[] {
   return [...sorted.slice(0, CUBES - +running), ...(running ? (["running"] as const) : [])];
 }
 
+/** Hide collector traffic before folding groups: otherwise a socket to the
+ * collector can change the meaning of a dependency to its neighbour. An
+ * explicit selection, e.g. in the details, still reveals its own connection. */
+export function forMap(app: App, plumbing: boolean, chosen?: string, route?: readonly string[]): App {
+  if (plumbing || !app.edges.some((e) => e.plumbing)) return app;
+  const path = new Set(route);
+  return { ...app, edges: app.edges.filter((e) => !e.plumbing || chosen === e.id || path.has(e.id)) };
+}
+
 export function prepare(app: App, collapsed: ReadonlySet<string> = new Set()): Scene {
   const groups = new Map<string, AppGroup>(), items = new Map<string, Item>(), itemOf = new Map<string, string>(), bad = troubles(app), byId = new Map(app.nodes.map((n) => [n.id, n]));
   for (const g of app.groups) {

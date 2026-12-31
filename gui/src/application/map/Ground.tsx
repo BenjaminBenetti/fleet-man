@@ -19,7 +19,7 @@ export interface Lit {
   way?: { notes: ReadonlyMap<string, string>; line?: string; item?: string };
 }
 /** Whether a line is drawn as failing. On the way of one request only the line where that one failed is. */
-export const fails = (l: Line, lit?: Lit): boolean => (lit?.way && lit.lines.has(l.id) ? lit.way.line === l.id : isFailing(l));
+export const fails = (l: Line, lit?: Lit): boolean => (lit?.way ? lit.way.line === l.id : isFailing(l));
 
 const DEPTH = 0.13;
 export const Plates = memo(function Plates({ world, scene, view }: { world: World; scene: Scene; view: View }) {

@@ -300,7 +300,7 @@ function Inner({ scene, world, lines, routes, selected, lit, look, quiet, still,
     } else if (e.key.toLowerCase() === "l" && stop) {
       // Through the lines of the block one is at.
       // A quiet map may not be drawing these lines until one is chosen.
-      const own = scene.lines.filter((l) => l.source === "declared" && (l.from === stop || l.to === stop));
+      const own = scene.lines.filter((l) => l.from === stop || l.to === stop);
       const i = own.findIndex((l) => l.id === selected?.line);
       if (own.length) { done(); onLine([own[(i + (e.shiftKey ? own.length - 1 : 1) + (i < 0 && e.shiftKey ? 1 : 0)) % own.length]!]); }
     }
@@ -357,7 +357,7 @@ function Inner({ scene, world, lines, routes, selected, lit, look, quiet, still,
           <svg className="av-ground" width="1" height="1">
             <Plates world={world} scene={scene} view={view} />
             <Shadows world={world} view={view} lit={light} />
-            <Lines world={world} lines={lines} routes={routes} view={view} lit={quiet ? undefined : light} onPoint={pointLine} onPick={pickLine} />
+            <Lines world={world} lines={lines} routes={routes} view={view} lit={quiet && !lit?.way ? undefined : light} onPoint={pointLine} onPick={pickLine} />
           </svg>
           {moving && <Dots lines={lines} routes={routes} view={view} lit={lit} away={turning} hold={hold} />}
           <svg className="av-blocks" width="1" height="1"><Blocks world={world} view={view} prefix={prefix} selected={selected?.item} lit={light} onPoint={point} onPick={pick} /></svg>

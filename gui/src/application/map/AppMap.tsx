@@ -6,7 +6,7 @@ import { cx, IconButton, openMenu, Segmented, type MenuItem } from "../shared/ki
 import { causeOf, count, countOf, describe, isFailing, sentence, troubles } from "../shared/words";
 import { Canvas, type CanvasHandle } from "./Canvas";
 import { HOME, isFlat, type Camera } from "./camera";
-import { firstLayout, isBusy, NARROW, shownLines } from "./density";
+import { firstLayout, isBusy, MOST_LINES, NARROW, shownLines } from "./density";
 import type { Angle } from "./geometry";
 import type { Lit } from "./Ground";
 import { Key } from "./Key";
@@ -14,7 +14,7 @@ import { hasGaps, settle, tidy } from "./layout";
 import { List, rowId } from "./List";
 import { lineOf, litBy, lookAt, type Look } from "./look";
 import { restore, type MapMemory } from "./memory";
-import { prepare, type Item, type Line } from "./prepare";
+import { forMap, prepare, type Item, type Line } from "./prepare";
 import { Router } from "./routing";
 import { search } from "./search";
 import { layout, type Places } from "./world";
@@ -44,19 +44,19 @@ export interface AppMapProps {
   visible?: boolean;
   /** It is how things were, not how they are: grey, and nothing moves. */
   stale?: boolean;
+  /** Collection is an instance setting, independent of map preferences. */
+  collecting?: { on: boolean; busy?: boolean; turn: (on: boolean) => void };
   /** Read once, when it appears. */
   memory?: MapMemory;
   onMemory?: (m: MapMemory) => void;
   ref?: Ref<MapHandle>;
 }
 
-/** Above this many lines a map with all of them is a carpet, and slow to draw. */
-const MOST_LINES = 150;
 /** For how long the lines may be worked out at a time, in ms. */
-const SLICE = 24;
+const SLICE = 10;
 
 // A burst of logs in the details must not redraw the map or every list row.
-export const AppMap = memo(function AppMap({ app, view, query = "", selection, onSelect, details = false, path, visible = true, stale = false, memory: saved, onMemory, ref }: AppMapProps) {
+export const AppMap = memo(function AppMap({ app, view, query = "", selection, onSelect, details = false, path, visible = true, stale = false, collecting, memory: saved, onMemory, ref }: AppMapProps) {
   const [before] = useState(() => restore(saved));
   const root = useRef<HTMLDivElement>(null), canvas = useRef<CanvasHandle>(null);
   // Only the first real size and a change to or from narrow re-render: dragging the panel's edge is the canvas's own affair.
@@ -73,11 +73,14 @@ export const AppMap = memo(function AppMap({ app, view, query = "", selection, o
     watch.observe(el);
     return () => watch.disconnect();
   }, [visible]);
+  const [plumbing, setPlumbing] = useState(before.plumbing ?? false);
   const [all, setAll] = useState(before.lines), [key, setKey] = useState(false);
   const [angle, setAngle] = useState<Angle>(before.camera ?? HOME), [pointed, setPointed] = useState<{ item?: string; line?: string }>({});
 
   // ---- where everything stands ----------------------------------------------------
-  const open = useMemo(() => prepare(app), [app]);
+  const edge = selection?.type === "edge" ? selection.id : undefined;
+  const model = useMemo(() => forMap(app, plumbing, edge, path?.edges), [app, plumbing, edge, path?.edges]);
+  const open = useMemo(() => prepare(model), [model]);
   const [closed, setClosed] = useState<ReadonlySet<string> | undefined>(() => before.collapsed && new Set(before.collapsed));
   const kept = useRef<Places | undefined>(before.places), wide = () => panel.current.w / Math.max(100, panel.current.h);
   const showing = visible && view === "map" && !!shape;
@@ -105,16 +108,16 @@ export const AppMap = memo(function AppMap({ app, view, query = "", selection, o
     worker.postMessage({ scene: open, w, h });
     return () => worker.terminate();
   }, [showing, shape, closed]);
-  const scene = useMemo(() => closed?.size ? prepare(app, closed) : open, [app, open, closed]);
+  const scene = useMemo(() => closed?.size ? prepare(model, closed) : open, [model, open, closed]);
   const places = useMemo(() => showing && closed ? settle(scene, kept.current, wide()) : undefined, [scene, showing, closed]);
   const world = useMemo(() => (places ? layout(scene, places) : undefined), [scene, places]);
   /** What to go to once the groups have opened or closed: the keyboard to the
    * first, and all of it in view. */
   const next = useRef<{ focus?: string; show?: string[] }>(undefined);
   const change = useCallback((groups: ReadonlySet<string>, again = false) => {
-    if (again) kept.current = tidy(prepare(app, groups), wide(), kept.current);
+    if (again) kept.current = tidy(prepare(model, groups), wide(), kept.current);
     setClosed(new Set(groups));
-  }, [app]);
+  }, [model]);
   const collapse = useCallback((group: string, focus = true) => {
     const groups = new Set(closed), inside = open.items.filter((i) => i.group === group), opens = groups.delete(group);
     if (!opens) groups.add(group);
@@ -139,9 +142,9 @@ export const AppMap = memo(function AppMap({ app, view, query = "", selection, o
     if (!places || !closed) return;
     kept.current = places;
     const previous = memory.current;
-    if (previous.places === places && previous.lines === all && previous.collapsed?.length === closed.size && previous.collapsed.every((id) => closed.has(id))) return;
-    remember({ places, collapsed: [...closed], lines: all });
-  }, [places, closed, all, remember]);
+    if (previous.places === places && previous.lines === all && previous.plumbing === plumbing && previous.collapsed?.length === closed.size && previous.collapsed.every((id) => closed.has(id))) return;
+    remember({ places, collapsed: [...closed], lines: all, plumbing });
+  }, [places, closed, all, plumbing, remember]);
   const onCamera = useCallback((camera: Camera) => {
     const last = memory.current.camera;
     if (last && last.auto === camera.auto && last.pitch === camera.pitch && last.yaw === camera.yaw
@@ -156,27 +159,28 @@ export const AppMap = memo(function AppMap({ app, view, query = "", selection, o
     if (selection?.type === "edge") return { line: lineOf(scene, selection.id)?.id };
     return undefined;
   }, [selection, path, scene]);
-  // Something selected elsewhere is worth opening its group for, unless its
-  // details cover the map: a sidebar's column of groups stays one.
+  // Reveal all hops when opening a trace. A sidebar with the details over
+  // the map keeps its column of groups. A manual collapse then stays put.
+  const reveal = path?.nodes ?? (selection?.type === "node" ? [selection.id] : []);
   useEffect(() => {
-    if (selection?.type !== "node" || panel.current.w < NARROW) return;
-    const at = scene.itemOf.get(selection.id);
-    const group = scene.items.find((i) => i.id === at && i.members);
-    if (group) collapse(group.group, false);
-  }, [selection]);
+    if (!showing || shape === "narrow" || !closed?.size || !reveal.length) return;
+    const nodes = new Set(reveal), groups = new Set(closed);
+    for (const i of open.items) if (nodes.has(i.id)) groups.delete(i.group);
+    if (groups.size !== closed.size) change(groups);
+  }, [showing, shape, !!closed, selection?.id, JSON.stringify(reveal)]);
   const found = useMemo(() => search(app, query), [query, app]);
   const lit = useMemo((): Lit | undefined => {
-    const by = litBy(scene, selected, path, false);
+    const by = litBy(scene, selected, path, plumbing);
     if (!found?.length || path) return by;
     const items = new Set(found.flatMap((n) => scene.itemOf.get(n.id) ?? []));
     return { items, lines: new Set(scene.lines.filter((l) => items.has(l.from) && items.has(l.to)).map((l) => l.id)) };
-  }, [scene, selected, path, found]);
+  }, [scene, selected, path, found, plumbing]);
   const [asked, setAsked] = useState(0);
   const look = useMemo((): Look | undefined => (details && world ? { key: [selection?.type, selection?.id, selected?.item, selected?.line, !!path, asked].join(" "), ...lookAt(scene, selection, selected, path, lit) } : undefined), [details, !!world, scene, selection, selected, path, lit, asked]);
 
   // ---- lines ---------------------------------------------------------------------------
-  const own = useMemo(() => scene.lines.filter((l) => l.source === "declared"), [scene]), carpet = own.length > MOST_LINES;
-  const busy = useMemo(() => !!world && isBusy(scene, world, false), [scene, world]), quiet = carpet || (all ? all === "pointed" : busy);
+  const own = scene.lines, carpet = own.length > MOST_LINES;
+  const busy = useMemo(() => !!world && isBusy(scene, world, plumbing), [scene, world, plumbing]), quiet = carpet || (all ? all === "pointed" : busy);
   const lines = useMemo(() => shownLines(own, quiet, pointed, lit?.lines), [own, quiet, lit, quiet && pointed]);
   const router = useRef<Router>(undefined), [more, setMore] = useState(0);
   router.current ??= new Router();
@@ -215,9 +219,14 @@ export const AppMap = memo(function AppMap({ app, view, query = "", selection, o
   const listed = useMemo(() => { if (!found) return open; const ids = new Set(found.map((n) => n.id)); return prepare({ ...app, nodes: app.nodes.filter((n) => ids.has(n.id)) }); }, [app, open, found]);
   const gaps = !!places && hasGaps(scene, places);
   const options = (): MenuItem[] => [
-    ...(own.length ? [
+    ...(own.length || app.edges.some((e) => e.plumbing) ? [
       { heading: "Lines" },
       { label: "Show every line", checked: !quiet, disabled: carpet, tip: carpet ? `There are ${own.length}, too many to follow. Collapse groups, or point at a block to see its lines` : undefined, run: () => setAll(quiet ? "all" : "pointed") },
+      ...(app.edges.some((e) => e.plumbing) ? [{ label: "Show connections that carry telemetry", checked: plumbing, run: () => setPlumbing(!plumbing) }] : []),
+    ] : []),
+    ...(collecting ? [
+      { heading: "Telemetry" },
+      { label: "Collect it from this instance", checked: collecting.on, disabled: collecting.busy || stale, tip: "Fleet begins when this panel is first opened, and goes on while it is closed", run: () => collecting.turn(!collecting.on) },
     ] : []),
     { heading: "Groups" },
     ...(scene.groups.length ? [{ label: closed?.size ? "Open every group" : "Collapse every group", run: () => change(closed?.size ? new Set() : new Set(open.groups.map((g) => g.id)), true) }] : []),
@@ -240,7 +249,7 @@ export const AppMap = memo(function AppMap({ app, view, query = "", selection, o
               <IconButton size="sm" tip="What the signs mean" active={key} aria-pressed={key} icon={<CircleHelp size={14} />} onClick={() => setKey(!key)} />
             </div>
             {found ? <p className="av-hint" role="status">{found.length ? `${found.length} found. Enter goes to ${found.length === 1 ? "it" : "the next"}` : `Nothing matches "${query.trim()}". Clear the search to see everything.`}</p>
-              : quiet && all !== "pointed" && !pointed.item && !lit && <p className="av-hint">{count(own.length, "dependency", "dependencies")}. Point at a block to see its lines.</p>}
+              : quiet && all !== "pointed" && !pointed.item && !lit && <p className="av-hint">{count(own.length, "connection")}. Point at a block to see its lines.</p>}
           </div>
           {key && <Key scene={open} onClose={() => setKey(false)} />}
         </>
@@ -256,7 +265,7 @@ function News({ app }: { app: App }) {
   useEffect(() => {
     const now = troubles(app), old = known.current, fresh = app.nodes.filter((n) => now.has(n.id) && old?.get(n.id) !== now.get(n.id));
     known.current = now;
-    if (fresh.length) setText(fresh.map((n) => `${n.name}: ${n.reason ? sentence(n.reason) : causeOf(n, now.get(n.id))}`).join(". "));
+    if (fresh.length) setText(fresh.map((n) => `${n.name}: ${n.reason && now.get(n.id) !== "called" ? sentence(n.reason) : causeOf(n, now.get(n.id))}`).join(". "));
   }, [app]);
   return <p className="av-said" aria-live="polite">{text}</p>;
 }
