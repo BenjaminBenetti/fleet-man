@@ -2,6 +2,7 @@
 import { Cloud, CloudOff, Container, List as ListIcon, Lock, Map as MapIcon, Radio, RefreshCw, ScrollText, TriangleAlert, Unplug, Waypoints } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Beside, Detail, type DetailActions } from "./detail";
+import { logsFor } from "./detail/lib/logs";
 import { mergeLogs, useHistory } from "./history";
 import { AppMap, NARROW, search, type MapHandle, type MapMemory } from "./map";
 import type { AppNode, Selection } from "./model";
@@ -190,8 +191,7 @@ export function Panel({ instances, at: chosen, onInstance, live, actions, visibl
   const history = useHistory(logNodes.length ? { kind: "logs", nodes: logNodes.length <= 256 ? logNodes : undefined } : undefined);
   const logs = useMemo(() => {
     if (logNodes.length <= 256) return mergeLogs(live.logs, history.lines);
-    const wanted = new Set(logNodes);
-    return mergeLogs(live.logs, history.lines.filter((l) => wanted.has(l.node)));
+    return mergeLogs(live.logs, logsFor(history.lines, new Set(logNodes)));
   }, [live.logs, history.lines, logNodes]);
   const body = (
     <Beside open={open} expanded={!!mine.expanded} map={(covered) =>

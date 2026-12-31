@@ -4,7 +4,7 @@ import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMem
 import type { LogLine } from "../model";
 import { useDetail } from "./context";
 import { Button, copyText, cx, IconButton, notify, openMenu, Segmented, Spinner, Toggle, type MenuItem } from "../shared/kit";
-import { filterLogs, rowsOf, searchParts, type Level } from "./lib/logs";
+import { filterLogs, logsFor, rowsOf, searchParts, type Level } from "./lib/logs";
 import type { Scope } from "./lib/scope";
 import { HIDDEN } from "../shared/secrets";
 import { Find } from "../shared/Find";
@@ -56,11 +56,7 @@ export function Logs({ of, traceId, shown = [], available = [], onPick, remember
   const set = (change: Partial<LogSettings>) => onSettings({ ...settings, ...change });
   const query = useDeferredValue(settings.query);
   const scope = JSON.stringify(shown);
-  const inScope = useMemo(() => {
-    if (traceId) return d.logs.filter((l) => l.traceId === traceId);
-    const selected = new Set<string>(JSON.parse(scope));
-    return d.logs.filter((l) => selected.has(l.node));
-  }, [d.logs, scope, traceId]);
+  const inScope = useMemo(() => logsFor(d.logs, traceId ?? new Set<string>(JSON.parse(scope))), [d.logs, scope, traceId]);
   const lines = useMemo(() => filterLogs(inScope, { level: settings.level, query }), [inScope, settings.level, query]);
   const several = !!traceId || shown.length > 1;
   // In backoff the entire log can belong to a terminated run. Label it

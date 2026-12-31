@@ -1,21 +1,17 @@
 import type { LogLine } from "../../model";
 
 export type Level = LogLine["level"];
-export const LEVELS: readonly Level[] = ["debug", "info", "warn", "error"];
+const LEVELS: readonly Level[] = ["debug", "info", "warn", "error"];
 
-export interface LogFilter {
-  /** Lines of these containers only. */
-  nodes?: ReadonlySet<string>;
-  /** Lines of this level and worse. */
-  level: Level;
-  query: string;
-  traceId?: string;
+/** The same scope supplies the counts and the rows, before search and level. */
+export function logsFor(lines: readonly LogLine[], scope: ReadonlySet<string> | string): LogLine[] {
+  return typeof scope === "string" ? lines.filter((l) => l.traceId === scope) : lines.filter((l) => scope.has(l.node));
 }
 
-export function filterLogs(lines: readonly LogLine[], f: LogFilter): LogLine[] {
+export function filterLogs(lines: readonly LogLine[], f: { level: Level; query: string }): LogLine[] {
   const least = LEVELS.indexOf(f.level);
   const query = f.query.trim().toLowerCase();
-  return lines.filter((l) => (!f.nodes || f.nodes.has(l.node)) && (!f.traceId || l.traceId === f.traceId) && LEVELS.indexOf(l.level) >= least && (!query || l.text.toLowerCase().includes(query)));
+  return lines.filter((l) => LEVELS.indexOf(l.level) >= least && (!query || l.text.toLowerCase().includes(query)));
 }
 
 /** Keep the exception beside the error even when the engine split the stack

@@ -11,6 +11,7 @@ import { nameOf } from "../shared/products";
 import { clock, count, isPast, KIND, lasting, ms, sentence, STATE, stateOf, whatIs } from "../shared/words";
 import { DetailProvider, huesOf, namesOf, type Detail as Data, type DetailActions, type DetailData, type Place, type Places, type Tab } from "./context";
 import { EdgeView } from "./EdgeView";
+import { logsFor } from "./lib/logs";
 import { origin, spanTree, touched } from "./lib/spans";
 import { stopMessage } from "./lib/stop";
 import type { Mode } from "./lib/place";
@@ -112,7 +113,7 @@ export function Detail({
   const broughtHere = traceId && brought.current?.id === traceId && !brought.current.moreSpans ? brought.current : undefined;
   const { value: trace } = useKept(key, kept ?? broughtHere, now);
   const failure = useMemo(() => trace?.error ? origin(spanTree(trace.spans)) : undefined, [trace]);
-  const traceLogs = useMemo(() => traceId ? mergeLogs(logs.filter((l) => l.traceId === traceId), retained.lines) : undefined,
+  const traceLogs = useMemo(() => traceId ? mergeLogs(logsFor(logs, traceId), logsFor(retained.lines, traceId)) : undefined,
     [logs, retained.lines, traceId]);
 
   const frame = useRef<HTMLElement>(null);

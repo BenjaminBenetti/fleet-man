@@ -300,11 +300,12 @@ describe("Trace history", () => {
     expect(filtered).toContain("Load more");
   });
 
-  it("loads the complete trace and combines stored and live copies of the same log only once", () => {
+  it("counts only this trace's logs and combines stored and live copies once", () => {
     const line = { node: "api", text: "conflict", level: "error" as const, time: 131, traceId: trace.id };
+    const unrelated = { ...line, traceId: "other" };
     const query = vi.spyOn(history, "useHistory").mockImplementation((q) =>
-      !q ? result : q.kind === "logs" ? { ...result, lines: [line] } : { ...result, traces: [trace] });
-    const html = render({ selection, logs: [line], sources: receiving });
+      !q ? result : q.kind === "logs" ? { ...result, lines: [line, unrelated] } : { ...result, traces: [trace] });
+    const html = render({ selection, logs: [line, unrelated], sources: receiving });
     expect(query).toHaveBeenCalledWith({ traceId: trace.id });
     expect(query).toHaveBeenCalledWith({ kind: "logs", traceId: trace.id });
     expect(html).toContain("UPDATE orders");
