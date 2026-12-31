@@ -124,7 +124,8 @@ func (w *applicationWatch) run() {
 // Once running, a lost exec gets a fresh snapshot from a new helper.
 func (w *applicationWatch) supervise() {
 	var launch applicationLaunch
-	var repaired, triedRoot bool
+	var repairAfter time.Time
+	var triedRoot bool
 	delay := w.hub.retry
 	for w.ctx.Err() == nil {
 		s := w.source(false)
@@ -149,20 +150,22 @@ func (w *applicationWatch) supervise() {
 				launch = applicationLaunch{}
 			}
 			triedRoot = false
-			delay, repaired = w.hub.retry, false
+			delay, repairAfter = w.hub.retry, time.Time{}
 			w.missedTelemetry()
 			w.progress("failed", "The application helper stopped. Reconnecting…")
-		case !repaired:
+		case !time.Now().Before(repairAfter):
 			w.progress("starting", "Installing the application helper…")
-			repaired = true
 			home, err := w.hub.stage(w.ctx, w.inst)
+			// A lost connection can interrupt installation too. Retry
+			// after backoff without copying a binary on every failed exec.
+			repairAfter = time.Now().Add(30 * time.Second)
 			if err == nil {
 				launch.home = home
 				continue
 			}
 			fallthrough
 		default:
-			w.progress("failed", "Fleet could not start the application helper in this instance.")
+			w.progress("failed", "Fleet could not start the application helper. Check the instance connection and free space. Retrying…")
 		}
 		select {
 		case <-w.ctx.Done():

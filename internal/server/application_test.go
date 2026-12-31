@@ -306,6 +306,45 @@ func TestApplicationRefreshesOlderBuildWithSameProtocol(t *testing.T) {
 	}
 }
 
+func TestApplicationRetriesInterruptedInstall(t *testing.T) {
+	appTest(t, func(t *testing.T, a *testApplication) {
+		h := a.applications
+		open := h.open
+		var installed bool
+		attempts := 0
+		h.open = func(ctx context.Context, inst *fleet.Instance, launch applicationLaunch) (io.ReadWriteCloser, error) {
+			if !installed {
+				return nil, io.EOF
+			}
+			return open(ctx, inst, launch)
+		}
+		h.stage = func(context.Context, *fleet.Instance) (bool, error) {
+			attempts++
+			if attempts == 1 {
+				return false, io.ErrUnexpectedEOF
+			}
+			installed = true
+			return true, nil
+		}
+		frames, stop := a.watch(t)
+		defer stop()
+		deadline := time.After(time.Minute)
+		for {
+			select {
+			case p := <-a.opens:
+				p.hello(t)
+				p.send(t, appSnapshot("own"))
+			case f := <-frames:
+				if f.Sources.GetHelper() == "ready" {
+					return
+				}
+			case <-deadline:
+				t.Fatalf("helper unavailable after network recovery, %d installs", attempts)
+			}
+		}
+	})
+}
+
 func TestApplicationReconnectAndMemory(t *testing.T) {
 	appTest(t, func(t *testing.T, a *testApplication) {
 		frames, stop := a.watch(t)
