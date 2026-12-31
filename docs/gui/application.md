@@ -8,6 +8,10 @@ The panel follows the active instance, even in a separate window. Pick an
 instance at the top left to change the active instance. If nothing is active,
 the panel keeps the last one you viewed on that daemon.
 
+Anyone viewing the application can read passwords and other credentials
+that appear in logs, health checks, URLs, SQL statements and trace
+attributes. Check the text before sharing a screenshot or copying output.
+
 ![Application showing three Compose projects, a Kubernetes namespace with a failing indexer, and a process running directly in the instance](application.png)
 
 ## Find a problem
@@ -22,18 +26,100 @@ several pods shows how many are ready.
 the namespace. A process listening directly in the instance appears under
 **This instance**.
 
-The dotted arrows follow `depends_on` in Compose. Click one to see which
-service needs the other. On a crowded map, point at a service to see its
-lines. Use **?** for the key. If Fleet picked the wrong shape or product,
-use **Change type** in the details. Fleet remembers the choice on the
+Use **?** for the key. If Fleet picked the wrong shape or product, use
+**Change type** in the details. Fleet remembers the choice on the
 daemon host for everyone viewing that Compose service or workload. Choose
-**Use what fleet detects** to clear the correction.
+**Use what Fleet detects** to clear the correction.
 
-![Details for an unhealthy API, with the latest 503 response and the services that depend on it](application-service.png)
+![An unhealthy API with a 503 response, incoming and outgoing calls, and latency by service](application-service.png)
 
-Choose **List** to compare status, CPU and memory. Items that need attention
-appear first. A narrow panel starts in List. Its map groups services into a
-single column. Click a group to open it.
+Choose **List** to compare status, incoming calls, failures, CPU and
+memory. Call rates and failure percentages include only measured calls.
+Connections that carry telemetry stay out of the totals. Items that need
+attention appear first. A narrow panel starts in List. Its map groups
+services into a single column. Click a group to open it.
+
+## Read a connection
+
+Follow the arrow from the caller to the service it uses. Click the line, or
+choose the other service under **Called by** or **Calls** in the details.
+
+| What you see | What Fleet knows |
+| --- | --- |
+| Dotted arrow | A Compose file declares a `depends_on` relationship. |
+| Solid line with an open arrowhead | Fleet saw an open connection. It may be idle. The call rate is unknown. |
+| Filled arrow with moving dots | Fleet saw calls in traces. Busier lines carry more dots. |
+| Red dashes and squares | Some of the measured calls failed. |
+
+On a measured connection, check calls per second and the percentage that
+failed over roughly the last minute. **Typical (p50)** is the median time.
+**Slow (p95)** is the time within which 95% of measured calls finished.
+The plot and **Recent calls** show examples still in memory. Click a mark
+or a row to open that call in its trace.
+
+On a crowded map, Fleet gives priority to failing connections. Point at
+a service to see its lines. Open **What the map shows** beside the key
+and choose **Show every line** for up to 200 connections. For larger
+maps, collapse groups to see fewer lines at once. With reduced motion
+enabled, the dots stay hidden. The arrows and numbers still show what
+Fleet measured.
+
+## Follow a request
+
+Open **Traces** at the top for the application or on a service for just
+its requests. Filter by name or trace ID, or switch from **Newest** to
+**Slowest** or **Failed**. The counts cover all retained traces for the
+application or selected service. Filtering shows how many match, and
+**Failed** still counts all failures in that scope. Older daemons that
+omit totals show the number loaded. Use **Load more** for the next page.
+A recent trace can gain steps as each service sends its batch of spans.
+
+Select a trace to see its path on the map. If Fleet can verify who sent
+a request, it shows that caller even when only the receiving service
+recorded the call. The timeline shows when each
+step started and how long it took. The summary adds up each service’s
+time, excluding time in child steps. Steps can overlap, so the totals
+can exceed the time the request took.
+
+Expand repeated calls, choose a step to read its attributes or use
+**Show it** to jump to the failure. The route button hides or restores
+the path. Click the short ID to copy the full trace ID.
+
+![A checkout trace showing a failed database call and its route across services](application-trace.png)
+
+Open **Logs** within the trace to see matching output across services.
+In a regular log, the trace icon or **Open its trace** on a line's menu
+takes you back to the request. A line needs a trace ID to make this link.
+Press `Esc` to leave a step, then again to return to the list or log.
+
+## How Fleet gets telemetry
+
+The first time you open Application for a running instance, Fleet starts
+collecting automatically. The daemon keeps collecting in the background
+after you close the panel. It keeps recent traces and logs in memory,
+dropping the oldest first. Stopping or replacing the instance or
+restarting the daemon clears this history.
+
+Fleet can read unencrypted OpenTelemetry exports on supported Docker
+networks in the instance. Services need to send traces for call numbers
+to appear. Logs alone can arrive before the first trace. If exports are
+encrypted, check your collector. If the panel reports sampling or missed
+data, the numbers describe only what Fleet saw.
+
+When a service sends to a missing collector, Fleet can sometimes listen
+at that address temporarily. The notice names the address and offers
+**Turn off**. Fleet makes way when your collector starts. If the handover
+is interrupted, the panel warns you about exports that may be lost.
+If Fleet cannot listen there, check the destination shown in the notice
+and start your own collector.
+
+In **What the map shows**, **Show connections that carry telemetry** reveals
+the lines to the collector. They are hidden initially. To stop collection
+for this instance, uncheck **Collect it from this instance**. Fleet stops
+recording telemetry for all viewers. You can still open earlier traces
+and their logs. The map keeps showing current connections and declared
+Compose dependencies, with no live call measurements. The choice survives
+an instance restart. Use **Turn on** or check the option again to resume.
 
 ## Follow logs
 
@@ -53,9 +139,10 @@ asks for a fresh map and the latest logs.
 ## Work with a service
 
 - **Start**, **Stop** and **Restart** act on the selected container when
-  available. Stop asks for confirmation and names the Compose services that
-  depend on it. **Shell** opens a terminal in the selected container or
-  instance. A pod without a usable shell has a dimmed Shell button.
+  available. Stop asks for confirmation and warns about callers seen in
+  traces and declared Compose dependencies. **Shell** opens a terminal
+  in the selected container or instance. A pod without a usable shell
+  has a dimmed Shell button.
 - On a local Kubernetes workload, **Restart** starts a rollout. **Stop**
   scales it to zero pods and **Start** restores the previous replica count.
   Fleet offers controls the workload supports and runs them through
@@ -97,7 +184,7 @@ The map options include **Tidy up** to close gaps after services leave.
 | `Enter` or `Shift+Enter` in Find | Next or previous match |
 | Arrow keys, `Home` | Move between blocks or rows, or go to the first one |
 | `Enter`, `Esc` | Open details, go back or close |
-| `L`, `Shift+L` | Move through a block's dependencies |
+| `L`, `Shift+L` | Move through a block's connections |
 | `C` | Collapse or reopen the focused block's group |
 | `Shift` + arrows | Turn the map |
 | `+`, `-`, `0` | Zoom in, zoom out or fit the map |

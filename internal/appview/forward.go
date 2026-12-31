@@ -7,6 +7,8 @@ import (
 	"maps"
 	"net"
 	"net/netip"
+	"os"
+	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,15 +21,18 @@ import (
 // A published host port and a port on a container's bridge have different
 // destinations. Only the helper inside the instance binds the listener.
 func (i *dockerInspect) forwardHost(scope dockerScope) string {
+	if scope.rootless && (scope.nsenter == "" || i.State.PID <= 0 || scope.shared || scope.host) {
+		return ""
+	}
 	if scope.host && !scope.shared || i.HostConfig.NetworkMode == "host" || i.HostConfig.NetworkMode == "none" {
 		return ""
 	}
 	networks := i.NetworkSettings.Networks
 	for _, name := range slices.Sorted(maps.Keys(networks)) {
-		if _, ok := scope.networks[name]; scope.shared && !scope.localPorts && !ok {
+		n := networks[name]
+		if self, ok := scope.networks[name]; scope.shared && !scope.localPorts && (!ok || self.NetworkID != n.NetworkID) {
 			continue
 		}
-		n := networks[name]
 		for _, addr := range []string{n.IPAddress, n.GlobalIPv6Address} {
 			if ip, err := netip.ParseAddr(addr); err == nil && ip.IsGlobalUnicast() {
 				return ip.String()
@@ -51,6 +56,10 @@ func siblingPort(addr string) target {
 }
 
 func forwardDocker(parent context.Context, address func() string, ready func(uint32)) error {
+	return forwardTCP(parent, address, ready, relayTCP)
+}
+
+func forwardTCP(parent context.Context, address func() string, ready func(uint32), relay func(context.Context, net.Conn, string)) error {
 	addr := address()
 	if addr == "" {
 		return errors.New("the container or port changed")
@@ -87,15 +96,68 @@ func forwardDocker(parent context.Context, address func() string, ready func(uin
 			if address() != addr {
 				return
 			}
-			up, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "tcp", addr)
-			if err != nil {
-				return
-			}
-			stop := context.AfterFunc(ctx, func() { local.Close(); up.Close() })
-			defer stop()
-			hostrelay.Splice(local, up)
+			relay(ctx, local, addr)
 		})
 	}
+}
+
+func relayTCP(ctx context.Context, local net.Conn, addr string) {
+	up, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return
+	}
+	stop := context.AfterFunc(ctx, func() { local.Close(); up.Close() })
+	defer stop()
+	hostrelay.Splice(local, up)
+}
+
+// Rootless bridges are not routable from the instance. Pin the verified
+// process directory across exec so PID reuse cannot select a different
+// namespace. Only the dial runs there, never the listener or observer.
+func (c *container) forwardRootless(ctx context.Context, nsenter string, address func() string, ready func(uint32)) error {
+	dir := c.processRoot("/proc")
+	if dir == nil {
+		return errors.New("cannot access the rootless container network")
+	}
+	defer dir.Close()
+	proc, err := dir.Open(".")
+	if err != nil {
+		return errors.New("cannot access the rootless container network")
+	}
+	defer proc.Close()
+	exe, err := os.Open("/proc/self/exe")
+	if err != nil {
+		return errors.New("cannot access the rootless container network")
+	}
+	defer exe.Close()
+	return forwardTCP(ctx, address, ready, func(ctx context.Context, local net.Conn, addr string) {
+		socket, err := local.(*net.TCPConn).File()
+		if err != nil {
+			return
+		}
+		defer socket.Close()
+		cmd := exec.CommandContext(ctx, nsenter, "-U/proc/self/fd/3/ns/user", "-n/proc/self/fd/3/ns/net",
+			"--", "/proc/self/fd/4", "appview", "connect", addr)
+		cmd.Stdin, cmd.ExtraFiles = socket, []*os.File{proc, exe}
+		cmd.Env = []string{"GOMAXPROCS=1"}
+		protectChild(cmd)
+		_ = cmd.Run()
+	})
+}
+
+// ConnectPort joins one accepted TCP socket to a numeric container endpoint.
+func ConnectPort(ctx context.Context, socket *os.File, addr string) error {
+	ap, err := netip.ParseAddrPort(addr)
+	if err != nil || !ap.Addr().IsGlobalUnicast() || ap.Port() == 0 {
+		return errors.New("invalid container address")
+	}
+	local, err := net.FileConn(socket)
+	if err != nil {
+		return err
+	}
+	defer local.Close()
+	relayTCP(ctx, local, addr)
+	return nil
 }
 
 func (o *kubeObject) tcpPorts() []uint32 {

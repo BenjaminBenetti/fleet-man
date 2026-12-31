@@ -7,15 +7,18 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"runtime/debug"
 	"sync"
 	"time"
 
 	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
+	"github.com/BenjaminBenetti/fleet-man/internal/appview/tap"
+	"github.com/BenjaminBenetti/fleet-man/internal/version"
 )
 
 const (
-	Protocol   = 1
-	Lease      = 15 * time.Second
+	Protocol   = 2
+	Lease      = tap.Lease
 	maxLine    = 160 << 10
 	MaxHistory = 4 << 20
 
@@ -26,11 +29,13 @@ const (
 )
 
 type Command struct {
-	Op          string          `json:"op"` // open, ping, contexts, action, logs, forward, cancel
+	Op          string          `json:"op"` // open, ping, ack, contexts, action, logs, forward, cancel
+	Ack         uint64          `json:"ack,omitempty"`
 	ID          uint64          `json:"id,omitempty"`
 	Config      *Config         `json:"config,omitempty"`
 	History     json.RawMessage `json:"history,omitempty"`
 	Contexts    []string        `json:"contexts,omitempty"`
+	Collect     bool            `json:"collect,omitempty"`
 	Target      string          `json:"target,omitempty"`
 	Action      string          `json:"action,omitempty"`
 	ActionToken string          `json:"action_token,omitempty"`
@@ -41,7 +46,10 @@ type Command struct {
 }
 
 type Event struct {
+	Routes  []Route                            `json:"routes,omitzero"`
+	Export  *tap.Record                        `json:"-"`
 	Ready   int                                `json:"ready,omitempty"`
+	Build   string                             `json:"build,omitempty"`
 	Pong    bool                               `json:"pong,omitempty"`
 	Frame   *fleetgrpc.ApplicationFrame        `json:"frame,omitempty"`
 	History json.RawMessage                    `json:"history,omitempty"`
@@ -52,6 +60,19 @@ type Event struct {
 	Error   string                             `json:"error,omitempty"`
 }
 
+// HelperBuild distinguishes releases that speak the same protocol but
+// disagree about which containers belong to an instance. In development
+// the full and pod binaries share the module's VCS version when available.
+func HelperBuild() string {
+	if version.Version != "" {
+		return version.Version
+	}
+	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" {
+		return info.Main.Version
+	}
+	return "(devel)"
+}
+
 // A large history is transferred a piece at a time. Keep even these
 // infrequent messages under the same limit as map frames and log batches.
 type chunk struct {
@@ -60,6 +81,9 @@ type chunk struct {
 }
 
 func Write(w io.Writer, value any) error {
+	if e, ok := value.(Event); ok && e.Export != nil {
+		return tap.Write(w, e.Export)
+	}
 	data, err := json.Marshal(value)
 	if err != nil {
 		return err
@@ -82,18 +106,32 @@ func Write(w io.Writer, value any) error {
 	return nil
 }
 
-type Reader struct{ scanner *bufio.Scanner }
+type Reader struct{ r *bufio.Reader }
 
 func NewReader(r io.Reader) *Reader {
-	s := bufio.NewScanner(r)
-	s.Buffer(nil, maxLine)
-	return &Reader{s}
+	return &Reader{bufio.NewReaderSize(r, maxLine)}
 }
 
 func (r *Reader) Read(value any) error {
+	// The high byte of a capture record's header length is always zero.
+	// Ordinary helper messages remain JSON lines in both directions.
+	if b, _ := r.r.Peek(1); len(b) == 1 && b[0] == 0 {
+		e, ok := value.(*Event)
+		if !ok {
+			return errors.New("unexpected capture record")
+		}
+		var err error
+		e.Export, err = tap.Read(r.r)
+		return err
+	}
 	var data []byte
-	for r.scanner.Scan() {
-		b := r.scanner.Bytes()
+	for {
+		b, err := r.r.ReadSlice('\n')
+		// As with the original line scanner, accept a complete final
+		// JSON value even if the pipe closes without a trailing newline.
+		if err != nil && !(err == io.EOF && len(b) > 0) {
+			return err
+		}
 		if len(data) == 0 && !bytes.HasPrefix(b, []byte(`{"chunk":`)) {
 			return json.Unmarshal(b, value)
 		}
@@ -106,10 +144,6 @@ func (r *Reader) Read(value any) error {
 			return json.Unmarshal(data, value)
 		}
 	}
-	if err := r.scanner.Err(); err != nil {
-		return err
-	}
-	return io.EOF
 }
 
 // RunHelper owns the streams. Closing either end, losing the daemon's
@@ -121,7 +155,12 @@ func RunHelper(ctx context.Context, input io.ReadCloser, output io.WriteCloser) 
 
 func serveHelper(parent context.Context, input io.ReadCloser, output io.WriteCloser, lease time.Duration) error {
 	ctx, cancel := context.WithCancel(parent)
-	commands := make(chan Command, 8)
+	window := tap.NewWindow(ctx, output)
+	// While observe is writing a large export it can be waiting for an
+	// ack behind a burst of requests. Hold each request and its cancel,
+	// with room for configuration and heartbeats. Never block the only
+	// reader of acknowledgements on the writer that needs them.
+	commands := make(chan Command, 2*MaxRequests+8)
 	var wg sync.WaitGroup
 	defer func() { cancel(); wg.Wait() }()
 	wg.Go(func() {
@@ -139,6 +178,10 @@ func serveHelper(parent context.Context, input io.ReadCloser, output io.WriteClo
 			if err := reader.Read(&cmd); err != nil {
 				return
 			}
+			if cmd.Op == "ack" {
+				window.Ack(cmd.Ack)
+				continue
+			}
 			if cmd.Op == "ping" {
 				timer.Reset(lease)
 			}
@@ -146,17 +189,19 @@ func serveHelper(parent context.Context, input io.ReadCloser, output io.WriteClo
 			case commands <- cmd:
 			case <-ctx.Done():
 				return
+			default:
+				return // overloaded peer: reconnect rather than deadlock
 			}
 		}
 	})
 	send := func(e Event) error {
-		if err := Write(output, e); err != nil {
+		if err := Write(window, e); err != nil {
 			cancel()
 			return errors.New("application stream closed")
 		}
 		return nil
 	}
-	if err := send(Event{Ready: Protocol}); err != nil {
+	if err := send(Event{Ready: Protocol, Build: HelperBuild()}); err != nil {
 		return err
 	}
 	select {

@@ -1,10 +1,11 @@
 // Package appview discovers the application running in a fleet instance.
-// Discovery runs beside the applications. Only the map, the small record of
-// what ran here and explicitly requested, masked logs cross the exec stream.
+// Discovery runs beside the applications. The daemon receives map updates,
+// application history, requested logs and scoped exports over the exec stream.
 package appview
 
 import (
 	"context"
+	"sync/atomic"
 	"time"
 
 	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
@@ -13,10 +14,14 @@ import (
 // Config identifies the instance to the engine. Host restricts discovery
 // to the instance's Compose siblings on the daemon host.
 type Config struct {
+	guard       *withdrawalGuard
+	podman      *podmanService
 	ContainerID string
 	Workspace   string
+	Checkout    *Checkout `json:",omitempty"`
 	Host        bool
 	Private     bool   // a Kubernetes instance has an engine of its own
+	Collect     bool   // copy telemetry and follow console output
 	Socket      string // original socket when retrying with elevated privileges
 	// Only the host knows the address of a Compose sibling. The listener
 	// still belongs to the instance and must be closed with its helper.
@@ -44,6 +49,15 @@ type target struct {
 }
 
 type engineUpdate struct {
+	ambiguous                        bool
+	noStats                          bool
+	sidecar                          bool
+	events                           bool
+	receivers                        map[string]bool
+	reserved                         map[networkName]bool
+	api                              *dockerAPI
+	sharedScope                      *dockerScope
+	userns                           bool
 	ID, Engine, User, Socket, Detail string
 	Other, Finished                  uint32
 	SelfProject, SelfService         string
@@ -53,8 +67,13 @@ type engineUpdate struct {
 
 // One visible container before Compose services and their replicas are folded.
 type container struct {
+	stopRequested *atomic.Bool
+
 	ID         string
 	PID        int // engine PID, verified locally before checking listeners
+	Networks   map[string]dockerNetwork
+	Mode       string
+	Exporter   exporterConfig
 	Node       *fleetgrpc.AppNode
 	Target     target
 	Project    string
@@ -76,6 +95,7 @@ type clusterNode struct {
 
 type kubeInput struct {
 	EngineID, SelfID, Workspace string
+	Checkout                    *Checkout
 	Nodes                       []clusterNode
 	UnknownNodes                bool     // no successful Docker listing
 	Contexts                    []string // explicit user selection only

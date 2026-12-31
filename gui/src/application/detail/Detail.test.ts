@@ -1,8 +1,12 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterAll, describe, expect, it, vi } from "vitest";
-import type { App, AppNode } from "../model";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+import * as history from "../history";
+import type { App, AppEdge, AppNode, Sources, Trace } from "../model";
+import { DetailProvider, type Detail as Data } from "./context";
 import { Detail, type DetailProps } from "./Detail";
+import { traceQuery } from "./Traces";
+import { TraceView, type TraceTab } from "./Waterfall";
 
 // The UI store and host read these on import. Rendering the real controls
 // without a browser exercises the display rules, without starting any streams.
@@ -23,7 +27,7 @@ const app: App = {
   edges: [{ id: "dependency", from: api.id, to: db.id, source: "declared" }],
 };
 const noop = () => {};
-function render(overrides: Partial<DetailProps> = {}) {
+function render({ traces, ...overrides }: Partial<DetailProps> & { traces?: readonly Trace[] } = {}) {
   const props: DetailProps = {
     app, logs: [], selection: { type: "node", id: api.id }, onSelect: noop, onClose: noop,
     actions: {
@@ -33,9 +37,13 @@ function render(overrides: Partial<DetailProps> = {}) {
       },
       start: noop, stop: noop, restart: noop, shell: noop, openPort: noop, forget: noop,
     },
-    ...overrides,
+    sources: traces ? receiving : undefined, ...overrides,
   };
-  return renderToStaticMarkup(createElement(Detail, props));
+  const result = traces && vi.spyOn(history, "useHistory").mockImplementation((q) => ({
+    traces: q && q.kind !== "logs" ? traces : [], lines: [], loading: false, fetching: false, retry: noop,
+  }));
+  try { return renderToStaticMarkup(createElement(Detail, props)); }
+  finally { result?.mockRestore(); }
 }
 
 describe("Application details", () => {
@@ -117,5 +125,230 @@ describe("Application details", () => {
     expect(log.indexOf("Previous run")).toBeLessThan(log.indexOf("Log lines"));
     const mixed = render({ selection: undefined, logs: [first, { ...next, previous: false }] });
     expect(mixed.split("Log lines")[0]).not.toContain("Previous run");
+  });
+});
+
+const receiving: Sources = { engine: "own", helper: "ready", telemetry: "receiving" };
+const trace: Trace = {
+  id: "cd".repeat(16), name: "POST /checkout", duration: 23, time: 123, error: true,
+  spans: [
+    { id: "a", node: "api", name: "checkout", start: 0, duration: 23, error: "500", kind: "server", attributes: {} },
+    { id: "b", node: "api", parent: "a", peer: "db", name: "UPDATE orders", start: 1, duration: 21, error: "lock timeout", kind: "client", attributes: {} },
+  ],
+};
+
+describe("Trace details", () => {
+  const selection = { type: "trace" as const, id: trace.id };
+  const logs = [{ node: "api", text: "conflict", level: "error" as const, time: 131, traceId: trace.id }];
+  const all = { selection: undefined, whole: "traces" as const };
+  it("shows the route and failure in the list and the actual failing step in the waterfall", () => {
+    const list = render({ ...all, traces: [trace] });
+    expect(list).toContain("POST /checkout");
+    expect(list).toContain("db: lock timeout");
+    expect(list).toContain("api → db");
+    expect(list).toContain("Slowest");
+    const html = render({ selection, traces: [trace], logs, onHighlight: noop });
+    expect(html).toContain("Failed in api, in its call to db: lock timeout");
+    expect(html).toContain("Show it");
+    expect(html).toContain("Steps of this trace");
+    expect(html).toContain("UPDATE orders");
+    expect(html).toContain("av-d-bar is-passed");
+    expect(html).toContain("av-d-bar is-failed");
+    expect(html).toContain("The map shows the way of this trace");
+    expect(html).toContain('class="av-d-count">1');
+  });
+  it("links only lines that name a trace and avoids an incomplete waterfall", () => {
+    const html = render({ selection: undefined, logs: [...logs, { ...logs[0]!, traceId: undefined }] });
+    expect(html.match(/class="av-d-line-trace"/g)).toHaveLength(1);
+    expect(render({ selection })).toContain("This trace is no longer kept");
+    expect(render({ selection, traces: [{ ...trace, moreSpans: true }] })).not.toContain("Steps of this trace");
+  });
+  it("names a retained external destination after its live edge has expired", () => {
+    const destination = (peer: string) => ({ ...trace, spans: [trace.spans[0]!, { ...trace.spans[1]!, peer }] });
+    const traces = [destination("external/customers.test")];
+    const sources: Sources = { ...receiving, telemetry: "off", hasTraces: true };
+    expect(render({ ...all, traces, sources })).toContain("api → customers.test");
+    expect(render({ selection, traces, sources })).toContain("in its call to customers.test");
+    const address = "user:secret@customers.test/path?token=abc";
+    expect(render({ selection, traces: [destination("external/" + address)], sources })).toContain("in its call to " + address);
+    expect(render({ selection, traces: [destination("removed/old")], sources })).toContain("in its call to Removed");
+  });
+  it("distinguishes receiving without traces, listening, encrypted, missing and off", () => {
+    const empty = (sources: Partial<Sources>) => render({ ...all, sources: { ...receiving, ...sources }, actions: { collectTelemetry: noop } });
+    expect(empty({})).toContain("No traces yet");
+    expect(empty({ telemetry: "none-seen", standIn: "otel:4317" })).toContain("listening at otel:4317");
+    expect(empty({ telemetry: "encrypted" })).toContain("No traces to read");
+    expect(empty({ telemetry: "encrypted" })).not.toContain("unencrypted");
+    expect(empty({ telemetry: "nothing-listening" })).toContain("nothing listens");
+    expect(empty({ telemetry: "nothing-listening", unservedTarget: "missing:4317" })).toContain("missing:4317");
+    expect(empty({ telemetry: "none-seen" })).toContain("None have arrived");
+    for (const engine of ["none", "denied", "shared"] as const) {
+      const html = empty({ engine, telemetry: "none-seen", telemetryDetail: "Capture needs a private engine." });
+      expect(html).toContain("Capture needs a private engine.");
+      expect(html).not.toContain("began listening");
+    }
+    expect(empty({ telemetry: "off" })).toContain("Turn on telemetry");
+    expect(empty({ telemetry: "off" })).not.toContain("Collect telemetry");
+    const off = { ...receiving, telemetry: "off" as const };
+    expect(render({ selection, sources: off })).toContain("Telemetry is off");
+    expect(render({ ...all, sources: off, traces: [trace] })).toContain("POST /checkout");
+  });
+});
+
+describe("Call measurements and connection details", () => {
+  const measured: AppEdge = { ...app.edges[0]!, source: "traces", rps: 1.5, errors: 0.1, p50: 8, p95: 21 };
+  const socket: AppEdge = { ...app.edges[0]!, source: "sockets" };
+  const withEdges = (...edges: AppEdge[]): App => ({ ...app, nodes: [api, { ...db, status: "running" }], edges });
+  const line = { selection: { type: "edge" as const, id: measured.id } };
+  const database = { selection: { type: "node" as const, id: db.id } };
+
+  it("shows measured rates and latency on both services and recent calls on the line", () => {
+    const active = { sources: receiving, app: withEdges(measured), traces: [trace] };
+    const from = render(active), to = render({ ...database, ...active }), edge = render({ ...line, ...active });
+    expect(from).toContain("Calls");
+    expect(to).toContain("Called by");
+    expect(to).toContain("Calls to it");
+    for (const html of [from, to, edge]) {
+      expect(html).toContain("1.5/s");
+      expect(html).toContain("10%");
+    }
+    for (const html of [from, to]) expect(html).toContain('class="av-d-p50">8.0 ms</span><span>21 ms</span>');
+    expect(edge).toContain("<dt>Typical (p50)</dt><dd>8.0 ms</dd>");
+    expect(edge).toContain("<dt>Slow (p95)</dt><dd>21 ms</dd>");
+    expect(edge).toContain("How long each call took");
+    expect(edge).toContain("Recent calls");
+    expect(edge).toContain("lock timeout");
+    expect(edge).toContain("1 failed");
+  });
+
+  it("does not fill in missing measurements or hide a measured zero", () => {
+    const partial = withEdges({ ...measured, errors: undefined, p50: undefined, p95: undefined });
+    expect(render({ ...database, app: partial })).not.toContain("0%");
+    const html = render({ ...line, app: partial });
+    expect(html.match(/not known/g)).toHaveLength(3);
+    expect(html).not.toMatch(/0%|0 ms/);
+    expect(html).toContain("none of their traces is kept");
+    expect(render({ ...line, app: partial, traces: [{ ...trace, spans: [trace.spans[0]!] }] })).toContain("no matching steps");
+    const empty = render({ ...line, app: withEdges({ ...measured, errors: 0, rps: 0 }) });
+    expect(empty).toContain("0%");
+    expect(empty).toContain(">0/s<");
+  });
+
+  it("distinguishes open and past connections without claiming a rate, duration or failure share", () => {
+    const open = withEdges({ ...socket, rps: 0, errors: 0, p95: 0 });
+    expect(render({ ...database, app: open })).toContain("open, call rate unknown");
+    const html = render({ ...line, app: open, sources: { ...receiving, telemetry: "off" }, actions: { collectTelemetry: noop } });
+    expect(html).toContain("Open connection, call rate unknown");
+    expect(html).toContain("Turn on telemetry");
+    expect(html).not.toMatch(/0%|0 ms|>0\/s<|Recent calls/);
+    expect(render({ ...line, app: { ...app, edges: [socket] } })).toContain("Was connected");
+  });
+
+  it("describes a sender's collector separately from application callers", () => {
+    const active: App = {
+      ...app, nodes: [{ ...api, telemetry: true }, { ...db, kind: "collector", name: "otel", status: "running" }],
+      edges: [{ ...socket, plumbing: true }],
+    };
+    const sender = render({ app: active, sources: receiving });
+    expect(sender).toContain("sent to");
+    expect(sender).toContain("otel");
+    expect(sender).not.toContain("open, call rate unknown");
+    expect(render({ ...line, app: active, sources: receiving })).toContain("it carries telemetry");
+  });
+
+  it("keeps showing calls to a stopped service and gives no health claim for external services", () => {
+    expect(render({ ...database, app: { ...app, edges: [measured] } })).toContain("Calls to it");
+    const external = render({ ...database, app: { ...app, nodes: [api, { ...db, kind: "external", status: "running", actions: [] }] } });
+    expect(external).toContain("Outside this instance");
+    expect(external).not.toContain("Running");
+  });
+});
+
+describe("Trace history", () => {
+  const result = { traces: [], lines: [], loading: false, fetching: false, retry: noop };
+  const selection = { type: "trace" as const, id: trace.id };
+  afterEach(() => vi.restoreAllMocks());
+
+  it("asks the daemon for a service's filtered list and sends no query for the overview", () => {
+    const from = { selection: { type: "node" as const, id: "db" } };
+    expect(traceQuery({ ...from, tab: "traces" }, { query: "  orders  ", show: "errors" }))
+      .toEqual({ nodes: ["db"], errorsOnly: true, slowest: false, text: "orders" });
+    expect(traceQuery({ selection: undefined, tab: "traces" }, { query: "", show: "slowest" }))
+      .toEqual({ nodes: undefined, errorsOnly: false, slowest: true, text: undefined });
+    expect(traceQuery({ ...from, tab: "overview" }, { query: "", show: "newest" })).toBeUndefined();
+    expect(traceQuery(undefined, { query: "", show: "newest" }, { ...app.edges[0]!, source: "traces" })).toEqual({ kind: "calls", nodes: ["db"] });
+  });
+
+  it("offers another page, retry and loading without replacing the filter", () => {
+    const list = { selection: undefined, whole: "traces" as const, sources: receiving };
+    const query = vi.spyOn(history, "useHistory").mockImplementation((q) => q ? { ...result, loading: true } : result);
+    const waiting = render(list);
+    expect(waiting).toContain("Loading traces");
+    expect(waiting).toContain("Filter by name or id");
+    expect(waiting).not.toContain("No traces yet");
+    query.mockImplementation((q) => q ? { ...result, error: "Could not query" } : result);
+    const error = render(list);
+    expect(error).toContain("Could not query");
+    expect(error).toContain("Try again");
+    expect(render({ selection })).toContain("Could not load the trace");
+    query.mockImplementation((q) => q ? { ...result, traces: [trace], more: noop } : result);
+    const page = render(list);
+    expect(page).toContain("Load more");
+    expect(page).toContain("1 trace shown");
+    query.mockImplementation((q) => q ? { ...result, traces: [trace], more: noop, counts: { total: 41, failed: 12, matching: 8 } } : result);
+    const filtered = render(list);
+    expect(filtered).toContain("8 of 41 traces");
+    expect(filtered).toContain('class="av-d-count">12');
+    expect(filtered).toContain("Load more");
+  });
+
+  it("counts only this trace's logs and combines stored and live copies once", () => {
+    const line = { node: "api", text: "conflict", level: "error" as const, time: 131, traceId: trace.id };
+    const unrelated = { ...line, traceId: "other" };
+    const query = vi.spyOn(history, "useHistory").mockImplementation((q) =>
+      !q ? result : q.kind === "logs" ? { ...result, lines: [line, unrelated] } : { ...result, traces: [trace] });
+    const html = render({ selection, logs: [line, unrelated], sources: receiving });
+    expect(query).toHaveBeenCalledWith({ traceId: trace.id });
+    expect(query).toHaveBeenCalledWith({ kind: "logs", traceId: trace.id });
+    expect(html).toContain("UPDATE orders");
+    expect(html).toContain('class="av-d-count">1');
+    query.mockImplementation((q) => q ? { ...result, loading: true } : result);
+    expect(render({ selection, sources: receiving })).toContain("Loading trace");
+  });
+});
+
+describe("Trace context", () => {
+  const picked = "b";
+  const request = {
+    ...trace, spans: [trace.spans[0]!, { ...trace.spans[1]!, attributes: { "db.operation": "UPDATE", password: "qa-password", "url.full": "http://user:qa-pass@db/?token=ABC", "db.statement": "SELECT 'qa-password'" } }],
+  };
+  const line = { node: "api", time: 134, level: "error" as const, traceId: trace.id, text: "lock conflict" };
+  const lines = [line, { ...line, text: "other request", traceId: "other" }, { ...line, text: "after commit", time: 301 }];
+  function context(tab: TraceTab, logs: Data["logs"]) {
+    const value: Data = {
+      app, logs, now: 302, actions: {}, busy: {},
+      nodes: new Map(app.nodes.map((n) => [n.id, n])), edges: new Map(),
+      name: (id) => id, hue: () => "gray", go: noop, highlight: noop, places: { logs: new Map(), rows: new Map() },
+    };
+    return renderToStaticMarkup(createElement(DetailProvider, { value },
+      createElement(TraceView, { trace: request, tab, onMap: true, picked, asked: 1, onPick: noop })));
+  }
+  it("shows only this step's logs and offers a copy button for every attribute", () => {
+    const html = context("time", lines);
+    expect(html).toContain("lock conflict");
+    expect(html).not.toMatch(/other request|after commit/);
+    expect(html).toContain("Copy db.operation");
+    expect(html).toContain("lock timeout");
+    expect(html).toContain("qa-password");
+    expect(html).toContain("http://user:qa-pass@db/?token=ABC");
+    expect(html).toContain("SELECT &#x27;qa-password&#x27;");
+    for (const key of ["password", "url.full", "db.statement"]) expect(html).toContain("Copy " + key);
+  });
+  it("groups all logs naming the trace and explains a missing correlation", () => {
+    const html = context("logs", lines);
+    expect(html).toContain("lock conflict");
+    expect(html).toContain("after commit");
+    expect(html).not.toMatch(/other request|av-d-line-trace|av-d-follow/);
+    expect(context("logs", [])).toContain("No line names this trace");
   });
 });

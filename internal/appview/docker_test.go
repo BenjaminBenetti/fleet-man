@@ -18,10 +18,10 @@ import (
 
 func TestDockerFailedCheckDetail(t *testing.T) {
 	for _, tc := range []struct{ output, reason, cause string }{
-		{"\n\x1b[31mGET /healthz returned 503\x1b[0m\ninternal details", "GET /healthz returned 503", "Health check 503"},
-		{"  % Total    % Received\n Dload Upload Total\r 0 0 0 0 --:--:--\rcurl: (22) The requested URL returned error: 404", "curl: (22) The requested URL returned error: 404", "Health check 404"},
-		{"\n+ curl -H private\nHTTP/1.1 502 Bad Gateway", "HTTP/1.1 502 Bad Gateway", "Health check 502"},
-		{"refused after 503 ms token=private", "refused after 503 ms token=" + hidden, "Health check failing"},
+		{"\n\x1b[31mGET /healthz returned 503\x1b[0m\npassword=check", "GET /healthz returned 503\npassword=check", "Health check 503"},
+		{"  % Total    % Received\n Dload Upload Total\r 0 0 0 0 --:--:--\rcurl: (22) The requested URL returned error: 404", "  % Total    % Received\n Dload Upload Total\n 0 0 0 0 --:--:--\ncurl: (22) The requested URL returned error: 404", "Health check 404"},
+		{"\n+ curl -H private\r\nHTTP/1.1 502 Bad Gateway", "+ curl -H private\nHTTP/1.1 502 Bad Gateway", "Health check 502"},
+		{"refused after 503 ms token=private", "refused after 503 ms token=private", "Health check failing"},
 		{"", "", "Health check failing"},
 		{strings.Repeat("界", 4000), strings.Repeat("界", 239) + "…", "Health check failing"},
 	} {
@@ -121,7 +121,7 @@ func TestDockerLooseContainers(t *testing.T) {
 func TestDockerSharedFilter(t *testing.T) {
 	self := dockerInspect{}
 	self.ID = "self"
-	self.Config.Labels = map[string]string{dockerComposeLabel + "project": "dev"}
+	self.Config.Labels = map[string]string{dockerComposeLabel + "project": "dev", dockerComposeLabel + "project.working_dir": "/checkout"}
 	self.Mounts = []dockerMount{{Type: "bind", Source: "/home/projects", Destination: "/workspaces"}}
 	self.NetworkSettings.Networks = map[string]dockerNetwork{"shop_default": {}, "bridge": {}, "host": {}, "none": {}, "fleet-example-net": {}}
 	scope := dockerScope{workspace: "/workspaces/shop"}
@@ -130,11 +130,11 @@ func TestDockerSharedFilter(t *testing.T) {
 		name, project, dir, mount, net string
 		dev, shared, sibling           bool
 	}{
-		{"self", "dev", "", "", "", false, false, false},
-		{"other", "dev", "", "", "shop_default", true, false, false},
-		{"sibling", "dev", "", "", "", false, true, true},
+		{"self", "dev", "/checkout", "", "", false, false, false},
+		{"other", "dev", "/checkout", "", "shop_default", true, false, false},
+		{"sibling", "dev", "/checkout", "", "", false, true, true},
 		{"cache", "shop", "/workspaces/shop/infra", "", "", false, true, false},
-		{"fleet-x-buildkit", "dev", "", "", "", false, false, false},
+		{"fleet-x-buildkit", "dev", "/checkout", "", "", false, false, false},
 		{"fleet-x-imgcache", "", "", "", "shop_default", false, false, false},
 		{"fleet-x-aptcache", "", "", "", "shop_default", false, false, false},
 		{"bind", "", "", "/home/projects/shop", "", false, true, false},
@@ -143,7 +143,8 @@ func TestDockerSharedFilter(t *testing.T) {
 		{"workspace", "", "/workspaces/shop", "", "", false, true, false},
 		{"workspace-prefix", "", "/workspaces/shop-old", "", "", false, false, false},
 		{"escape", "", "/workspaces/shop/../private", "", "", false, false, false},
-		{"network", "", "", "", "shop_default", false, true, false},
+		{"network only", "", "", "", "shop_default", false, false, false},
+		{"other project on network", "another", "/workspaces/another", "", "shop_default", false, false, false},
 		{"fleet", "", "", "", "fleet-example-net", false, false, false},
 		{"default", "", "", "", "bridge", false, false, false},
 		{"none", "", "", "", "none", false, false, false},
@@ -171,8 +172,93 @@ func TestDockerSharedFilter(t *testing.T) {
 	}
 }
 
+func TestDockerSiblingProjectDirectory(t *testing.T) {
+	const project, dir = dockerComposeLabel + "project", dockerComposeLabel + "project.working_dir"
+	self := dockerInspect{}
+	self.ID = "self"
+	self.Config.Labels = map[string]string{project: "shop", dir: "/checkout/.devcontainer"}
+	scope := dockerScope{workspace: "/workspaces/shop"}
+	c := dockerSummary{Labels: map[string]string{project: "shop"}}
+	c.ID = "sibling"
+	for _, host := range []bool{false, true} {
+		scope.host = host
+		scope.setSelf(&self)
+		for _, root := range []string{"/checkout/.devcontainer", "/unrelated/.devcontainer", ""} {
+			c.Labels[dir] = root
+			if scope.includes(c) != (root == self.Config.Labels[dir]) {
+				t.Errorf("host=%t: same Compose name with directory %q", host, root)
+			}
+		}
+		for _, root := range []string{"/", "/checkout/..", ".devcontainer"} {
+			c.Labels[dir] = root
+			other := dockerInspect{}
+			other.ID, other.Config.Labels = "other", c.Labels
+			scope.setSelf(&other)
+			if scope.includes(c) || !scope.missingProjectDir() {
+				t.Errorf("host=%t: %q scoped two instances with the same project name", host, root)
+			}
+		}
+	}
+}
+
+func TestDockerCloneDoesNotOwnSourceSiblings(t *testing.T) {
+	// docker commit carries the original Compose labels into fleet clone.
+	const project, dir = dockerComposeLabel + "project", dockerComposeLabel + "project.working_dir"
+	self := dockerInspect{}
+	self.ID = "clone"
+	self.Config.Labels = map[string]string{
+		devmeta.LocalFolderLabel: "/two/shop", "fleet.clone.image": "fleet-clone",
+		project: "shop", dir: "/one/shop/.devcontainer", dockerComposeLabel + "service": "dev",
+	}
+	self.Mounts = []dockerMount{{Type: "bind", Source: "/two/shop", Destination: "/workspaces/shop"}}
+	db := dockerSummary{Labels: map[string]string{project: "shop", dir: "/one/shop/.devcontainer"}}
+	db.ID = "source-db"
+	for _, host := range []bool{true, false} {
+		s := dockerScope{host: host, workspace: "/workspaces/shop"}
+		s.setSelf(&self)
+		if s.project != "" || s.service != "" || s.includes(db) {
+			t.Errorf("host=%t: inherited the source's Compose project", host)
+		}
+	}
+}
+
+func TestDockerJoinedNetworkRequiresScopedOwner(t *testing.T) {
+	const project, dir = dockerComposeLabel + "project", dockerComposeLabel + "project.working_dir"
+	self := dockerInspect{}
+	self.ID = strings.Repeat("a", 64)
+	self.Config.Labels = map[string]string{project: "shop", dir: "/checkout"}
+	db := dockerSummary{State: "running", Labels: map[string]string{project: "shop", dir: "/checkout"}}
+	db.ID = strings.Repeat("b", 64)
+	db.NetworkSettings.Networks = map[string]dockerNetwork{"app": {NetworkID: "internal"}}
+	api := dockerInspect{}
+	api.NetworkSettings.Networks = map[string]dockerNetwork{"app": {NetworkID: "internal", IPAddress: "172.23.0.4"}}
+	for _, host := range []bool{false, true} {
+		scope := dockerScope{host: host}
+		self.HostConfig.NetworkMode = "container:" + db.ID
+		scope.setSelf(&self)
+		check := func(want string, all ...dockerSummary) {
+			t.Helper()
+			scope.networks = scope.instanceNetworks(all, nil)
+			if got := api.forwardHost(scope); got != want {
+				t.Errorf("host=%t: got %q, want %q", host, got, want)
+			}
+		}
+		check("172.23.0.4", db)
+		check("")
+		db.Labels[dir] = "/other"
+		check("", db)
+		db.Labels[dir] = "/checkout"
+		db.State = "exited"
+		check("", db)
+		db.State = "running"
+		self.HostConfig.NetworkMode = db.ID // a network name, not a joined container
+		scope.setSelf(&self)
+		check("", db)
+	}
+}
+
 func TestDockerClusters(t *testing.T) {
-	for _, label := range []string{dockerComposeLabel + "hook", dockerComposeLabel + "relay", "org.testcontainers", "io.kubernetes.container.name"} {
+	for _, label := range []string{dockerComposeLabel + "hook", dockerComposeLabel + "relay", "org.testcontainers.ryuk", "org.testcontainers.sshd", "org.testcontainers.reaper", "io.kubernetes.container.name"} {
 		if !(dockerSummary{Labels: map[string]string{label: "true"}}).hidden() {
 			t.Errorf("exposed infrastructure label %q", label)
 		}
@@ -191,6 +277,40 @@ func TestDockerClusters(t *testing.T) {
 		if !ok || n.Name != tc.want || n.Running || !slices.Equal(n.IPs, []string{"10.0.0.2"}) {
 			t.Errorf("stopped cluster: %+v", n)
 		}
+	}
+}
+
+func TestDockerTestcontainers(t *testing.T) {
+	// Two clients of one shared engine can reuse Ryuk and its session id.
+	work := dockerSummary{State: "running", Labels: map[string]string{
+		"org.testcontainers": "true", "org.testcontainers.session-id": "common",
+	}}
+	work.ID = "db"
+	self := dockerInspect{}
+	self.ID = "dev"
+	self.Mounts = []dockerMount{{Type: "bind", Source: "/checkout", Destination: "/src"}}
+	s := dockerScope{workspace: "/src"}
+	if work.hidden() || !s.includes(work) {
+		t.Error("private test database missing")
+	}
+	s.setSelf(&self)
+	work.Mounts = []dockerMount{{Type: "bind", Source: "/checkout/schema.sql"}}
+	if work.hidden() || !s.includes(work) {
+		t.Error("test database with a checkout bind missing")
+	}
+	other := work
+	other.ID, other.Mounts = "other-db", nil
+	s.checkWorkspace([]dockerSummary{work, other})
+	if s.includes(other) {
+		t.Error("shared Testcontainers session leaked an unrelated database")
+	}
+	work.Names = []string{"/testcontainers-ryuk-session"}
+	if !work.hidden() {
+		t.Error("exposed the cleanup helper")
+	}
+	work.Names, work.State = nil, "exited"
+	if !work.hidden() {
+		t.Error("kept a finished test database")
 	}
 }
 
@@ -213,8 +333,8 @@ func TestDockerIdentityAndSockets(t *testing.T) {
 		t.Fatal("remote DOCKER_HOST should not fall through to the local socket")
 	}
 	t.Setenv("DOCKER_HOST", "unix:///custom.sock")
-	if got := dockerSocket(); got != "/custom.sock" {
-		t.Fatalf("socket=%q", got)
+	if got, selected, kind := dockerEndpoint(); got != "/custom.sock" || !selected || kind != "" {
+		t.Fatalf("explicit endpoint = %q, selected %v, shell kind %q", got, selected, kind)
 	}
 	t.Setenv("DOCKER_HOST", "")
 	meta := filepath.Join(dir, "contexts", "meta", fmt.Sprintf("%x", sha256.Sum256([]byte("mycontext"))))
@@ -227,8 +347,22 @@ func TestDockerIdentityAndSockets(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(meta, "meta.json"), []byte(`{"Endpoints":{"docker":{"Host":"unix:///my/context.sock"}}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if got := dockerSocket(); got != "/my/context.sock" {
-		t.Fatalf("context socket=%q", got)
+	if got, selected, kind := dockerEndpoint(); got != "/my/context.sock" || !selected || kind != "" {
+		t.Fatalf("context endpoint = %q, selected %v, shell kind %q", got, selected, kind)
+	}
+}
+
+func TestDockerShellSocketKinds(t *testing.T) {
+	locations := localSockets("/home/test", "/tmp/private run dir")
+	// A system Podman unit can leave /run/podman inaccessible even
+	// when it is off. It must not take precedence over either rootless service.
+	want := []localSocket{
+		{"/var/run/docker.sock", ""}, {"/var/run/docker-host.sock", "host"},
+		{"/tmp/private run dir/docker.sock", "runtime"}, {"/tmp/private run dir/podman/podman.sock", "runtime-podman"},
+		{"/home/test/.docker/run/docker.sock", "home"}, {"/run/podman/podman.sock", "podman"},
+	}
+	if !slices.Equal(locations, want) {
+		t.Fatalf("unexpected local endpoints or shell kinds: %v", locations)
 	}
 }
 

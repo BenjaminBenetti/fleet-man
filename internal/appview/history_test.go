@@ -578,13 +578,14 @@ func TestComposeSinceWhenMissing(t *testing.T) {
 
 func TestComposeGroupLocation(t *testing.T) {
 	root, now := t.TempDir(), time.Now()
-	dir := filepath.Join(root, "shop")
+	dir := filepath.Join(root, "token=shop")
 	if err := os.Mkdir(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
+	outside := t.TempDir()
 	for _, tc := range []struct{ dir, where string }{
-		{dir, "shop/compose.yaml"},
-		{t.TempDir(), "compose.yaml"},
+		{dir, "token=shop/compose.yaml"},
+		{outside, filepath.ToSlash(filepath.Join(outside, "compose.yaml"))},
 	} {
 		var h History
 		cfg := Config{Workspace: root}
@@ -597,5 +598,8 @@ func TestComposeGroupLocation(t *testing.T) {
 			}
 			e.Containers = nil
 		}
+	}
+	if files := findCompose(t.Context(), root, true); len(files) != 1 || files[0].Path != filepath.Join("token=shop", "compose.yaml") {
+		t.Fatalf("workspace files: %v", files)
 	}
 }

@@ -261,11 +261,9 @@ func sessionCommand(config *configutil.Config, session string, cols, rows int, n
 // without tmux. Used by the "open in new terminal" action where a fresh,
 // non-persistent session is desired.
 func freshShellCommand(config *configutil.Config) []string {
-	setup := dotfilesSetup(config)
-	if setup == "" {
-		return []string{"bash"}
-	}
-	return []string{"sh", "-c", setup + "exec bash"}
+	// Minimal images may have only sh. Choose inside the instance and
+	// exec either shell so a GUI terminal keeps the announced process ID.
+	return []string{"sh", "-c", dotfilesSetup(config) + "command -v bash >/dev/null 2>&1 || exec sh; exec bash"}
 }
 
 // kubeRejoinExit is the exit code `fleet kube-exec` (and `fleet shell` over a

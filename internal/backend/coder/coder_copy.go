@@ -78,10 +78,8 @@ func remoteStageName() string {
 //
 // Requirements & limitations: `scp` must be on the host PATH and be an
 // OpenSSH-compatible build (the `-o ProxyCommand` syntax is OpenSSH-specific;
-// e.g. Dropbear's scp would reject it). The scp deadline is the standalone
-// CopyTimeout rather than a caller context — Backend.CopyFile takes no context,
-// so a client that aborts an in-flight `fleet copy` cannot cancel the scp before
-// that timeout; the bound keeps an abandoned copy from leaking indefinitely.
+// e.g. Dropbear's scp would reject it). CopyTimeout bounds every transfer.
+// An Application observer can also cancel its own installation on shutdown.
 //
 // remotePath should be ABSOLUTE. Every caller in the staging path passes one
 // (the binary stages to /tmp, the automation event file to /tmp). A relative
@@ -102,17 +100,38 @@ func (coderBackend *CoderBackend) CopyFile(workspaceDir string, src io.Reader, r
 	}
 	defer cleanup()
 
-	name := coderWorkspaceName(workspaceDir)
-	target := coderBackend.resolveSSHTarget(name)
+	// A nested agent can connect or disconnect while scp is in flight.
+	// Never prepare, install or remove a file on a different agent.
+	target := coderBackend.workspaceTarget(workspaceDir)
+	run := func(script string) ([]byte, error) {
+		return coderBackend.execOnAgent(workspaceDir, target, []string{"sh", "-c", script}).CombinedOutputWithTimeout(coderPrepTimeout)
+	}
 	remoteTmp := remoteStageName()
+	removePartial := func() {
+		b, timeout := coderBackend, coderPrepTimeout
+		if b.observer != nil {
+			// Cancellation can leave most of a binary in /tmp. Give this
+			// cleanup its own short deadline and keep autostart disabled.
+			b = &CoderBackend{observer: context.WithoutCancel(b.observer)}
+			timeout = 3 * time.Second
+		}
+		cmd := b.execOnAgent(workspaceDir, target, []string{"sh", "-c", "rm -f " + backend.ShellQuote(remoteTmp)})
+		_, _ = cmd.CombinedOutputWithTimeout(timeout)
+	}
 
 	// scp cannot create the destination directory; make sure it exists first.
 	mkdir := fmt.Sprintf(`mkdir -p "$(dirname %s)"`, backend.ShellQuote(remotePath))
-	if out, err := coderBackend.ExecCommand(workspaceDir, []string{"sh", "-c", mkdir}).CombinedOutputWithTimeout(coderPrepTimeout); err != nil {
+	if out, err := run(mkdir); err != nil {
 		return fmt.Errorf("copy into %q: prepare dir: %w (%s)", remotePath, err, strings.TrimSpace(string(out)))
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), backend.CopyTimeout)
+	parent := context.Background()
+	proxy := "ProxyCommand=coder ssh --stdio %h"
+	if coderBackend.observer != nil {
+		parent = coderBackend.observer
+		proxy = "ProxyCommand=coder ssh --disable-autostart --stdio %h"
+	}
+	ctx, cancel := context.WithTimeout(parent, backend.CopyTimeout)
 	defer cancel()
 	// The remote operand (target:remoteTmp) is intentionally NOT shell-quoted,
 	// unlike the mkdir/install/cleanup execs around it. The two scp transports
@@ -128,7 +147,7 @@ func (coderBackend *CoderBackend) CopyFile(workspaceDir string, src io.Reader, r
 		"-o", "StrictHostKeyChecking=no",
 		"-o", "UserKnownHostsFile=/dev/null",
 		"-o", "LogLevel=ERROR",
-		"-o", "ProxyCommand=coder ssh --stdio %h",
+		"-o", proxy,
 		localPath, target+":"+remoteTmp,
 	)
 	// Make the ctx deadline real. On timeout, CommandContext kills only scp; its
@@ -141,7 +160,7 @@ func (coderBackend *CoderBackend) CopyFile(workspaceDir string, src io.Reader, r
 	scp.WaitDelay = coderScpWaitDelay
 	if out, err := scp.CombinedOutput(); err != nil {
 		// scp may have written a partial remote temp before failing.
-		coderBackend.removeRemote(workspaceDir, remoteTmp)
+		removePartial()
 		return fmt.Errorf("copy into %q: scp: %w (%s)", remotePath, err, strings.TrimSpace(string(out)))
 	}
 
@@ -149,19 +168,12 @@ func (coderBackend *CoderBackend) CopyFile(workspaceDir string, src io.Reader, r
 	// command reads stdin, so they are immune to the coder stdin-EOF hang.
 	install := fmt.Sprintf(`set -e; chmod %o %[2]s; mv -f %[2]s %[3]s`,
 		mode, backend.ShellQuote(remoteTmp), backend.ShellQuote(remotePath))
-	if out, err := coderBackend.ExecCommand(workspaceDir, []string{"sh", "-c", install}).CombinedOutputWithTimeout(coderPrepTimeout); err != nil {
+	if out, err := run(install); err != nil {
 		// The rename did not complete; don't leave the staged temp behind.
-		coderBackend.removeRemote(workspaceDir, remoteTmp)
+		removePartial()
 		return fmt.Errorf("copy into %q: install: %w (%s)", remotePath, err, strings.TrimSpace(string(out)))
 	}
 	return nil
-}
-
-// removeRemote best-effort deletes a leftover staging file inside the workspace
-// after a failed transfer, so repeated failures don't accumulate orphans.
-func (coderBackend *CoderBackend) removeRemote(workspaceDir, path string) {
-	rm := fmt.Sprintf(`rm -f %s`, backend.ShellQuote(path))
-	_, _ = coderBackend.ExecCommand(workspaceDir, []string{"sh", "-c", rm}).CombinedOutputWithTimeout(coderPrepTimeout)
 }
 
 // localFileForCopy yields a host filesystem path for src that scp can read. When

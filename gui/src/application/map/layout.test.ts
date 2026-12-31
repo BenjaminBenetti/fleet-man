@@ -19,25 +19,38 @@ const world = (app: App, wide = 1.3, closed?: ReadonlySet<string>) => { const s 
 const where = (w: World) => Object.fromEntries(w.nodes.map((n) => [n.item.id, `${n.x} ${n.y}`]));
 
 describe.each(SAMPLES)("a map of %s", (_name, app) => {
+  // The expensive arrangement is independent of the camera angle.
+  const scene = prepare(app);
+  let places: ReturnType<typeof tidy> | undefined;
+  const initial = () => places ??= tidy(scene);
+  const original = () => layout(scene, initial());
   test.each([0.5, 1.3, 1.9])("stands without overlaps in a panel %s times as wide as high", (wide) => {
-    const w = world(app, wide), scene = prepare(app);
+    const w = wide === 1.3 ? original() : world(app, wide);
     expect(w.nodes).toHaveLength(scene.items.length);
     for (const n of w.nodes) expect(Number.isFinite(n.x) && Number.isFinite(n.y)).toBe(true);
     expect(new Set(w.nodes.map((n) => `${n.x} ${n.y}`)).size).toBe(w.nodes.length);
     for (const a of w.plates) for (const b of w.plates) if (a !== b) expect(a.x + a.w + GAP.x <= b.x + 0.01 || b.x + b.w + GAP.x <= a.x + 0.01 || a.y + a.h + GAP.y <= b.y + 0.01 || b.y + b.h + GAP.y <= a.y + 0.01, `${a.id} and ${b.id}`).toBe(true);
   });
-  test("is the same every time", () => expect(where(world(app))).toEqual(where(world(structuredClone(app)))));
+  test("is the same every time", () => expect(where(original())).toEqual(where(world(structuredClone(app)))));
   test("fits a panel from every angle, or has nothing to fit", () => {
+    const w = original(), width = 830, height = 620, padding = 14;
     for (const a of [HOME, FLAT, { yaw: 35, pitch: 40 }]) {
-      const v = fitted(extent(world(app), viewOf(a)), 830, 620);
-      if (app.nodes.length) expect(v!.zoom).toBeGreaterThan(0.2);
-      else expect(v).toBeUndefined();
+      const box = extent(w, viewOf(a)), v = fitted(box, width, height, padding);
+      if (!app.nodes.length) {
+        expect(v).toBeUndefined();
+        continue;
+      }
+      const { x, y, zoom } = v!;
+      expect(zoom).toBeGreaterThan(0.2);
+      const left = x + box.x * zoom, top = y + box.y * zoom;
+      const right = width - left - box.width * zoom, bottom = height - top - box.height * zoom;
+      expect(Math.min(left, top, right, bottom)).toBeGreaterThanOrEqual(padding - 1e-6);
     }
   });
   test("collapses and opens again to the same places", () => {
-    const open = prepare(app), places = tidy(open), closed = prepare(app, new Set(app.groups.map((g) => g.id)));
-    const again = settle(open, settle(closed, places));
-    expect(where(layout(open, again))).toEqual(where(layout(open, places)));
+    const closed = prepare(app, new Set(app.groups.map((g) => g.id)));
+    const again = settle(scene, settle(closed, structuredClone(initial())));
+    expect(where(layout(scene, again))).toEqual(where(original()));
   });
 });
 
@@ -103,7 +116,7 @@ describe("keeping places", () => {
     const { closed } = firstLayout(base, 320, 620), scene = prepare(SHOP, closed);
     const saved: MapMemory = {
       camera: { ...HOME, x: -50, y: 42, zoom: 0.84, auto: false },
-      collapsed: [...closed], places: tidy(scene, 0.5), lines: "pointed",
+      collapsed: [...closed], places: tidy(scene, 0.5), lines: "pointed", plumbing: true,
     };
     const again = restore(JSON.parse(JSON.stringify(saved)));
     expect(again).toEqual(saved);
@@ -115,7 +128,7 @@ describe("keeping places", () => {
     const read = (value: unknown) => restore(value as MapMemory);
     for (const places of [{}, [], { spots: {}, plots: { one: { x: 1e8, y: 0, cols: 1, rows: 1 } } },
       { spots: { missing: { c: 0, r: 0, g: "constructor" } }, plots: {} }]) expect(read({ places })).toEqual({});
-    expect(read({ camera: { ...HOME, x: 0, y: 0, zoom: 0, auto: false }, collapsed: [1], lines: "none" })).toEqual({});
+    expect(read({ camera: { ...HOME, x: 0, y: 0, zoom: 0, auto: false }, collapsed: [1], lines: "none", plumbing: "true" })).toEqual({});
   });
   test("opaque IDs are safe to store and cannot collide with collapsed groups", () => {
     const names = ["__proto__", "constructor", "toString", "@outside", "@loose", "db:\"a.b\"/2"];
@@ -147,6 +160,31 @@ describe("keeping places", () => {
     expect(where(layout(base, settle(base, places)))).toEqual(where(layout(base, first)));
     expect(hasGaps(gone, places)).toBe(true);
     expect(hasGaps(gone, tidy(gone))).toBe(false);
+  });
+  const jobs = (group: string, first: number, count = 1) => prepare({
+    ...SHOP, groups: [...SHOP.groups, { id: group, name: group, kind: "compose" }],
+    nodes: [...SHOP.nodes, ...Array.from({ length: count }, (_, k): AppNode => ({
+      id: "job-" + (first + k), name: "task", group, kind: "worker", status: "running",
+    }))],
+  });
+  test("replacing all jobs with a smaller set leaves usable saved places", () => {
+    let p = settle(jobs("batch", 0, 8), first);
+    p = settle(jobs("batch", 8), p);
+    expect(restore({ places: p }).places).toBe(p);
+    for (let i = 9; i < 100; i++) p = settle(jobs("batch", i), p);
+    expect(Object.keys(p.spots)).toHaveLength(Object.keys(first.spots).length + 1);
+    stay(layout(base, first), layout(jobs("batch", 99), p));
+  });
+  test("limits memory for departed projects while retaining places for returning ones", () => {
+    let p = first;
+    for (let i = 0; i < 40; i++) p = settle(jobs("batch-" + i, i), p);
+    const last = p.plots["batch-38"];
+    expect(last).toBeDefined();
+    expect(Object.keys(p.plots).length).toBeLessThan(40);
+    expect(Object.keys(p.spots).length).toBeLessThan(Object.keys(first.spots).length + 40);
+    expect(restore({ places: p }).places).toBe(p);
+    expect(settle(jobs("batch-38", 38), p).plots["batch-38"]).toEqual(last);
+    stay(layout(base, first), layout(jobs("batch-39", 39), p));
   });
   test("a new one moves nothing in its group", () => {
     const more = prepare(plus({ id: "storefront/cart", name: "cart", group: "storefront", kind: "service", status: "running" })), w = layout(more, settle(more, first)), old = layout(base, first);
@@ -233,4 +271,16 @@ test("a search finds names, kinds, products and images, the best first", () => {
   expect(names("zzz")).toEqual([]);
   expect(names("api")![0]).toBe("api");
   expect(names("postgres")).toEqual(expect.arrayContaining(["postgres", "ledger-db"]));
+});
+
+test("a turn keeps every ground path attached to the block at each end", () => {
+  const w = world(plain());
+  for (const from of [viewOf(HOME), viewOf(FLAT)]) for (const to of [viewOf({ yaw: 25, pitch: 40 }), viewOf(FLAT)]) {
+    const [a, b, c, d] = to.groundFrom(from);
+    for (const n of w.nodes) {
+      const p = from.at(n.x, n.y), q = to.at(n.x, n.y);
+      expect(a * p.x + c * p.y).toBeCloseTo(q.x, 8);
+      expect(b * p.x + d * p.y).toBeCloseTo(q.y, 8);
+    }
+  }
 });

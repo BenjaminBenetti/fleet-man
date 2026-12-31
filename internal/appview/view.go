@@ -7,8 +7,10 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
+	"github.com/charmbracelet/x/ansi"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -227,11 +229,26 @@ func (v *View) offerCorrections(targets map[string]target) {
 	}
 }
 
+// Keep application text intact apart from terminal escapes, invalid UTF-8
+// and controls that could change how the rest of the output is displayed.
+func plainText(text string) string {
+	text = strings.ToValidUTF8(text, "\ufffd")
+	if strings.ContainsRune(text, '\x1b') {
+		text = ansi.Strip(text)
+	}
+	return strings.Map(func(r rune) rune {
+		if r != '\t' && r != '\n' && (unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r)) {
+			return -1
+		}
+		return r
+	}, text)
+}
+
 func display(s string) string {
 	if len(s) > 8192 {
 		s = s[:8192]
 	}
-	s = maskText(s)
+	s = plainText(s)
 	if len(s) > 1024 {
 		s = strings.ToValidUTF8(s[:1024], "") + "…"
 	}

@@ -18,6 +18,13 @@ Every linux release binary is static (`CGO_ENABLED=0`). `fleet-pod` is the
 natively per arch, so a foreign arch needs QEMU binfmt; without it, pass
 `POD_ARCHES=amd64` (or your host arch).
 
+For Application panel telemetry, build the Linux helper with
+`CGO_ENABLED=0 go build -o ./bin/fleet ./cmd/fleet`. The capture and receiver
+containers run this same binary in an empty filesystem. A dynamically linked
+build can run discovery inside the instance and still fail to start in those
+containers because there is no dynamic loader or libc. Passive capture also
+requires Docker to allow `NET_RAW`.
+
 ### Linux helpers on macOS or a different CPU architecture
 
 For non-Kubernetes instances, Fleet probes the instance with `uname` and stages
@@ -271,6 +278,8 @@ docker run --rm --privileged --name "fleet-itest-$RANDOM" \
   comma-separated list of test basenames to skip.
 - `FLEET_ITEST_RETRIES=N` runs a failed test up to N more times; one that
   passes only on a retry passes, and the summary names it flaky. CI sets 1.
+- `749_application_rootless` runs rootless Docker and Podman. An Ubuntu host
+  blocks them until `sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0`.
 - Shard a full run by starting several containers at once, each with its own
   range and `--name`.
 - The image tag is `qa:latest`. After changing `qa/env/`, build and use your own:

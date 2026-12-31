@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -47,7 +48,7 @@ func testDockerWatch(t *testing.T, cfg Config) func() engineUpdate {
 	updates := make(chan engineUpdate, 8)
 	go func() {
 		defer close(done)
-		watchDocker(ctx, cfg, func(u engineUpdate) {
+		watchDocker(ctx, cfg, 20*time.Millisecond, func(u engineUpdate) {
 			select {
 			case updates <- u:
 			case <-ctx.Done():
@@ -74,6 +75,71 @@ func testDockerWatch(t *testing.T, cfg Config) func() engineUpdate {
 	}
 }
 
+func TestComposeStartChecksProjectAtClick(t *testing.T) {
+	dir := t.TempDir()
+	file := writeCompose(t, dir, "services: {db: {image: postgres}}")
+	me := strings.Repeat("a", 64)
+	var conflict atomic.Bool
+	socket := testDockerSocket(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/_ping":
+			fmt.Fprint(w, "OK")
+		case "/info":
+			fmt.Fprint(w, `{"ID":"engine"}`)
+		case "/containers/" + me + "/json":
+			fmt.Fprintf(w, `{"Id":%q,"Config":{"Labels":{"com.docker.compose.project":"dev","com.docker.compose.project.working_dir":"/dev"}}}`, me)
+		case "/events":
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+		case "/containers/json":
+			fmt.Fprintf(w, `[{"Id":%q,"Labels":{"com.docker.compose.project":"dev"}}`, me)
+			if conflict.Load() {
+				fmt.Fprintf(w, `,{"Id":%q,"Labels":{"com.docker.compose.project":"taken","com.docker.compose.project.working_dir":"/another"}}`, strings.Repeat("b", 64))
+			}
+			fmt.Fprint(w, "]")
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	// The effective name can come from .env. Only explicit actions
+	// should run config. The map predates a second project's arrival.
+	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte(`#!/bin/sh
+case " $* " in
+  *" config "*) echo '{"name":"taken"}' ;;
+  *" up "*) echo "$@" >> launched ;;
+  *) exit 1 ;;
+esac
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	t.Setenv("DOCKER_HOST", "unix://"+socket)
+	t.Setenv("DOCKER_CONTEXT", "")
+	e := testDockerWatch(t, Config{ContainerID: me, Workspace: dir})()
+	if e.Engine != "shared" {
+		t.Fatal("missing shared engine")
+	}
+	start := func(project, service, action string) error {
+		return e.composeStart(dir, dir, project, []string{file}, service).Action(t.Context(), action)
+	}
+	conflict.Store(true)
+	if start("", "", "start-file") == nil || start("taken", "db", "start") == nil || start("dev", "db", "start") == nil {
+		t.Error("allowed up to replace another project's containers")
+	}
+	log := filepath.Join(dir, "launched")
+	if _, err := os.Stat(log); !os.IsNotExist(err) {
+		t.Fatal("ran compose up despite conflicting ownership")
+	}
+	conflict.Store(false)
+	if err := start("", "", "start-file"); err != nil {
+		t.Fatal(err)
+	}
+	args, err := os.ReadFile(log)
+	if err != nil || !strings.Contains(string(args), "unix://"+socket) || !strings.Contains(string(args), "--project-name taken") {
+		t.Error("up did not use the selected engine and checked project")
+	}
+}
+
 func TestDockerWatch(t *testing.T) {
 	me, db, foreign := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)
 	var stage, subscriptions, posts, tops atomic.Int32
@@ -88,7 +154,7 @@ func TestDockerWatch(t *testing.T) {
 		case "/v1.44/info":
 			fmt.Fprint(w, `{"ID":"test-engine"}`)
 		case "/v1.44/containers/" + me + "/json":
-			fmt.Fprintf(w, `{"Id":%q,"Config":{"Labels":{"com.docker.compose.project":"dev","com.docker.compose.service":"app"}}}`, me)
+			fmt.Fprintf(w, `{"Id":%q,"Config":{"Labels":{"com.docker.compose.project":"dev","com.docker.compose.service":"app","com.docker.compose.project.working_dir":"/workspace"}}}`, me)
 		case "/v1.44/events":
 			var f map[string][]string
 			if json.Unmarshal([]byte(q.Get("filters")), &f) != nil || !slices.Equal(f["type"], []string{"container", "network"}) || !slices.Contains(f["event"], "health_status") || !slices.Contains(f["event"], "die") || slices.Contains(f["event"], "exec_create") {
@@ -114,7 +180,7 @@ func TestDockerWatch(t *testing.T) {
 			}
 			fmt.Fprintf(w, `[{"Id":%q},{"Id":%q},{"Id":"../invalid"}`, me, foreign)
 			if phase != 4 {
-				fmt.Fprintf(w, `,{"Id":%q,"Labels":{"com.docker.compose.project":"dev"}}`, db)
+				fmt.Fprintf(w, `,{"Id":%q,"Labels":{"com.docker.compose.project":"dev","com.docker.compose.project.working_dir":"/workspace"}}`, db)
 			}
 			fmt.Fprint(w, "]")
 		case "/v1.44/containers/" + db + "/json":
@@ -128,7 +194,7 @@ func TestDockerWatch(t *testing.T) {
 					"com.docker.compose.project":"dev","com.docker.compose.service":"db","com.docker.compose.container-number":"1",
 					"com.docker.compose.project.working_dir":"/workspace","com.docker.compose.project.config_files":"compose.yaml,/workspace/override.yml","com.docker.compose.depends_on":"cache:service_started:false"
 				}},
-				"State":{"Status":%q,"ExitCode":%d,"Error":"do-not-show","StartedAt":"2026-12-31T00:00:0%dZ","FinishedAt":"2026-12-31T00:00:05Z"}
+				"State":{"Status":%q,"ExitCode":%d,"Error":"password=qa-state-marker","StartedAt":"2026-12-31T00:00:0%dZ","FinishedAt":"2026-12-31T00:00:05Z"}
 			}`, db, phase == 1, state, exit, phase/2)
 		case "/v1.44/containers/" + db + "/top":
 			tops.Add(1)
@@ -137,7 +203,7 @@ func TestDockerWatch(t *testing.T) {
 			if q.Get("timestamps") != "true" || q.Get("tail") != "25" || q.Get("stdout") != "true" || q.Get("stderr") != "true" || q.Get("follow") != "false" {
 				t.Errorf("logs query=%v", q)
 			}
-			line := "2026-12-30T23:59:59Z older\n2026-12-31T00:00:03Z warning password=do-not-show\n"
+			line := "2026-12-30T23:59:59Z older\n2026-12-31T00:00:03Z warning password=qa-log-marker\n"
 			if phase != 1 {
 				header := []byte{1, 0, 0, 0, 0, 0, 0, 0}
 				binary.BigEndian.PutUint32(header[4:], uint32(len(line)))
@@ -171,7 +237,10 @@ func TestDockerWatch(t *testing.T) {
 			t.Fatalf("want %s, got %+v", want, c)
 		}
 		if strings.Contains(c.Node.String(), "do-not-show") {
-			t.Error("raw inspect information escaped")
+			t.Error("environment or argv on the map")
+		}
+		if c.Node.Status == "failing" && !strings.Contains(c.Node.Reason, "password=qa-state-marker") {
+			t.Errorf("missing container error in %q", c.Node.Reason)
 		}
 		return c
 	}
@@ -179,7 +248,7 @@ func TestDockerWatch(t *testing.T) {
 		t.Helper()
 		var lines []*fleetgrpc.AppLogLine
 		err := c.Target.Logs(t.Context(), 25, false, func(l *fleetgrpc.AppLogLine) { lines = append(lines, l) })
-		if err != nil || len(lines) != 2 || !lines[0].Previous || lines[1].Previous || !strings.Contains(lines[1].Text, "password") || strings.Contains(lines[1].Text, "do-not-show") {
+		if err != nil || len(lines) != 2 || !lines[0].Previous || lines[1].Previous || lines[1].Text != "warning password=qa-log-marker" {
 			t.Fatalf("logs %v: %v", lines, err)
 		}
 	}
@@ -263,6 +332,9 @@ func TestDockerDenied(t *testing.T) {
 	if u.Engine != "denied" || u.Socket != "" || u.User == "" {
 		t.Fatalf("HTTP denial must not request a privileged socket retry: %+v", u)
 	}
+	if !strings.Contains(u.Detail, "policy") || strings.Contains(u.Detail, "secret") {
+		t.Error("HTTP denial should point to the engine policy without displaying the response")
+	}
 }
 
 func TestDockerNonComposeHost(t *testing.T) {
@@ -283,6 +355,44 @@ func TestDockerNonComposeHost(t *testing.T) {
 	}
 }
 
+// A project name can be reused. Two missing working_dir labels are not
+// evidence that a container belongs to the workspace.
+func TestDockerSiblingsWithoutDirectory(t *testing.T) {
+	for _, host := range []bool{true, false} {
+		t.Run(fmt.Sprint("host=", host), func(t *testing.T) {
+			me, other := strings.Repeat("a", 64), strings.Repeat("b", 64)
+			const labels = `"Labels":{"com.docker.compose.project":"shop"}`
+			path := testDockerSocket(t, func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/_ping":
+				case "/containers/" + me + "/json":
+					fmt.Fprintf(w, `{"Id":%q,"Config":{%s}}`, me, labels)
+				case "/info":
+					fmt.Fprint(w, `{"ID":"engine"}`)
+				case "/events":
+					if host {
+						t.Error("subscribed to host events by project name alone")
+					}
+					w.(http.Flusher).Flush()
+					<-r.Context().Done()
+				case "/containers/json":
+					if host {
+						t.Error("listed host containers by project name alone")
+					}
+					fmt.Fprintf(w, `[{"Id":%q,%s},{"Id":%q,%s}]`, me, labels, other, labels)
+				default:
+					t.Errorf("accessed an unrelated container: %s", r.URL.Path)
+					http.NotFound(w, r)
+				}
+			})
+			u := testDockerWatch(t, Config{Host: host, Socket: path, ContainerID: me})()
+			if len(u.Containers) != 0 || !strings.Contains(u.Detail, "directory") || !u.ambiguous {
+				t.Errorf("missing scope warning or visible services: %q, %d", u.Detail, len(u.Containers))
+			}
+		})
+	}
+}
+
 func TestDockerSiblingsRecoverAfterHostOutage(t *testing.T) {
 	me, db := strings.Repeat("a", 64), strings.Repeat("b", 64)
 	var pings atomic.Int32
@@ -293,14 +403,14 @@ func TestDockerSiblingsRecoverAfterHostOutage(t *testing.T) {
 				w.WriteHeader(http.StatusServiceUnavailable)
 			}
 		case "/containers/" + me + "/json":
-			fmt.Fprintf(w, `{"Id":%q,"Config":{"Labels":{"com.docker.compose.project":"dev"}}}`, me)
+			fmt.Fprintf(w, `{"Id":%q,"Config":{"Labels":{"com.docker.compose.project":"dev","com.docker.compose.project.working_dir":"/workspace"}}}`, me)
 		case "/info":
 			fmt.Fprint(w, `{"ID":"engine"}`)
 		case "/events":
 			w.(http.Flusher).Flush()
 			<-r.Context().Done()
 		case "/containers/json":
-			fmt.Fprintf(w, `[{"Id":%q,"Labels":{"com.docker.compose.project":"dev"}}]`, db)
+			fmt.Fprintf(w, `[{"Id":%q,"Labels":{"com.docker.compose.project":"dev","com.docker.compose.project.working_dir":"/workspace"}}]`, db)
 		case "/containers/" + db + "/json":
 			fmt.Fprintf(w, `{"Id":%q,"State":{"Status":"running"}}`, db)
 		default:
@@ -326,11 +436,17 @@ func TestDockerEngines(t *testing.T) {
 		want          int
 	}{
 		{"inner", false, false, "own", 2},
+		{"vm", false, false, "own", 2},
 		{"pod", false, true, "own", 2},
 		{"siblings", true, false, "shared", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			me, db, other := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)
+			if tc.name == "vm" {
+				// Coder can run directly on a VM, with no hostname
+				// mount to identify a containing Docker container.
+				me = ""
+			}
 			socket := testDockerSocket(t, func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/_ping":
@@ -345,7 +461,7 @@ func TestDockerEngines(t *testing.T) {
 						w.WriteHeader(http.StatusNotFound)
 						return
 					}
-					fmt.Fprintf(w, `{"Id":%q,"Config":{"Labels":{"com.docker.compose.project":"dev"}}}`, me)
+					fmt.Fprintf(w, `{"Id":%q,"Config":{"Labels":{"com.docker.compose.project":"dev","com.docker.compose.project.working_dir":"/workspace"}}}`, me)
 				case "/events", "/containers/json":
 					if tc.host && !strings.Contains(r.URL.Query().Get("filters"), "com.docker.compose.project=dev") {
 						t.Error("missing host project filter")
@@ -355,7 +471,7 @@ func TestDockerEngines(t *testing.T) {
 						<-r.Context().Done()
 						return
 					}
-					fmt.Fprintf(w, `[{"Id":%q,"Labels":{"com.docker.compose.project":"dev"}},{"Id":%q}]`, db, other)
+					fmt.Fprintf(w, `[{"Id":%q,"Labels":{"com.docker.compose.project":"dev","com.docker.compose.project.working_dir":"/workspace"}},{"Id":%q}]`, db, other)
 				case "/containers/" + db + "/json", "/containers/" + other + "/json":
 					id := strings.Split(r.URL.Path, "/")[2]
 					if tc.host && id != db {
@@ -380,9 +496,11 @@ func TestDockerLostScope(t *testing.T) {
 	events := make(chan struct{}, 1)
 	socket := testDockerSocket(t, func(w http.ResponseWriter, r *http.Request) {
 		const network = `"NetworkSettings":{"Networks":{"project":{}}}`
+		owner := `"Labels":{"com.docker.compose.project.working_dir":"/workspaces/shop"}`
 		networks := network
 		if detached.Load() {
 			networks = `"NetworkSettings":{"Networks":{}}`
+			owner = `"Labels":{"com.docker.compose.project.working_dir":"/workspaces/elsewhere"}`
 		}
 		switch r.URL.Path {
 		case "/_ping":
@@ -402,16 +520,19 @@ func TestDockerLostScope(t *testing.T) {
 			}
 			<-r.Context().Done()
 		case "/containers/json":
-			fmt.Fprintf(w, `[{"Id":%q,%s},{"Id":%q,%s}]`, me, networks, peer, network)
+			fmt.Fprintf(w, `[{"Id":%q,%s},{"Id":%q,%s,%s}]`, me, networks, peer, network, owner)
 		case "/containers/" + me + "/json":
 			fmt.Fprintf(w, `{"Id":%q,%s}`, me, networks)
 		case "/containers/" + peer + "/json":
-			fmt.Fprintf(w, `{"Id":%q,%s,"State":{"Status":"running"}}`, peer, network)
+			if detached.Load() {
+				touched.Store(true)
+			}
+			fmt.Fprintf(w, `{"Id":%q,%s,"Config":{%s},"State":{"Status":"running"}}`, peer, network, owner)
 		default:
 			touched.Store(true)
 		}
 	})
-	next := testDockerWatch(t, Config{Socket: socket, ContainerID: me})
+	next := testDockerWatch(t, Config{Socket: socket, ContainerID: me, Workspace: "/workspaces/shop"})
 	first := next()
 	if len(first.Containers) != 1 {
 		t.Fatalf("missing network peer: %+v", first)
@@ -420,7 +541,7 @@ func TestDockerLostScope(t *testing.T) {
 	detached.Store(true)
 	// The action can arrive before the disconnect event.
 	if handle.Action(t.Context(), "stop") == nil || handle.Logs(t.Context(), 1, true, func(*fleetgrpc.AppLogLine) {}) == nil || touched.Load() {
-		t.Error("used a handle after the instance left the network")
+		t.Error("inspected or used a target after ownership was lost")
 	}
 	if !observed.Load() {
 		t.Error("network changes are not watched")
@@ -540,5 +661,242 @@ func TestWorkspaceMount(t *testing.T) {
 		if got := WorkspaceMount(t.Context(), me, dir); got != "" {
 			t.Errorf("accepted %q as %q", dir, got)
 		}
+	}
+}
+
+func TestPodmanStopWithoutKillEvent(t *testing.T) {
+	// Podman can report just "die", even after a successful POST /stop.
+	// A program handling SIGTERM can return any non-zero exit code.
+	i := dockerInspect{Path: "postgres"}
+	i.ID = strings.Repeat("b", 64)
+	i.State.Status, i.State.StartedAt = "running", time.Unix(100, 0).UTC()
+	var refuse atomic.Bool
+	socket := testDockerSocket(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/containers/" + i.ID + "/json":
+			fmt.Fprintf(w, `{"Id":%q,"State":{"Status":"running","StartedAt":"1970-01-01T00:01:40Z"}}`, i.ID)
+		case "/containers/" + i.ID + "/stop":
+			if refuse.Load() {
+				w.WriteHeader(http.StatusForbidden)
+			} else {
+				w.WriteHeader(http.StatusNoContent)
+			}
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	d := newDockerAPI(socket)
+	defer d.client.CloseIdleConnections()
+	describe := func(prev container) container {
+		return d.describe(t.Context(), &i, dockerScope{}, prev, exitedOnOwn)
+	}
+	for _, failed := range []bool{false, true} {
+		refuse.Store(failed)
+		i.State = dockerState{Status: "running", StartedAt: time.Unix(100, 0).UTC()}
+		running := describe(container{})
+		if err := running.Target.Action(t.Context(), "stop"); (err != nil) != failed {
+			t.Fatal(err)
+		}
+		i.State.Status, i.State.ExitCode = "exited", 2
+		stopped := describe(describe(running))
+		want := "stopped"
+		if failed {
+			want = "failing"
+		}
+		if stopped.Node.Status != want {
+			t.Errorf("after stop (failed=%t), got %s, want %s", failed, stopped.Node.Status, want)
+		}
+		i.State.StartedAt = time.Unix(101, 0).UTC()
+		if describe(stopped).Node.Status != "failing" {
+			t.Error("stop hid a subsequent crash")
+		}
+	}
+}
+
+func TestDockerUnverifiedPeer(t *testing.T) {
+	// A socket relay outside the PID namespace may hide our own
+	// container. A 404 alone must never make its engine private.
+	var listed atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/_ping" {
+			return
+		}
+		if r.URL.Path == "/info" || r.URL.Path == "/containers/json" {
+			listed.Store(true)
+			fmt.Fprint(w, "{}")
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer server.Close()
+	d := newDockerAPI("/outside")
+	d.client.Transport = &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "tcp", server.Listener.Addr().String())
+	}}
+	defer d.client.CloseIdleConnections()
+	scope := dockerScope{self: strings.Repeat("f", 64)}
+	if err := d.watch(t.Context(), Config{}, &scope, func(engineUpdate) {}); err == nil || listed.Load() {
+		t.Fatal("trusted a socket with no local peer and no instance")
+	}
+}
+
+func TestDockerDuplicateWorkspace(t *testing.T) {
+	me, foreignDev, owned, unknown := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64), strings.Repeat("d", 64)
+	var inspected atomic.Bool
+	path := testDockerSocket(t, func(w http.ResponseWriter, r *http.Request) {
+		const project = `"com.docker.compose.project.working_dir":"/workspaces/shop"`
+		const myMount = `"Mounts":[{"Type":"bind","Source":"/one/shop","Destination":"/workspaces/shop"}]`
+		switch r.URL.Path {
+		case "/_ping":
+		case "/info":
+			fmt.Fprint(w, `{"ID":"shared"}`)
+		case "/events":
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+		case "/containers/" + me + "/json":
+			fmt.Fprintf(w, `{"Id":%q,%s}`, me, myMount)
+		case "/containers/json":
+			fmt.Fprintf(w, `[{"Id":%q,%s},
+			{"Id":%q,"Labels":{"devcontainer.local_folder":"/two/shop"},"Mounts":[{"Type":"bind","Source":"/two/shop","Destination":"/workspaces/shop"}]},
+			{"Id":%q,"Labels":{%s},%s},{"Id":%q,"Labels":{%s}}]`, me, myMount, foreignDev, owned, project, myMount, unknown, project)
+		case "/containers/" + owned + "/json":
+			fmt.Fprintf(w, `{"Id":%q,"Path":"postgres","Config":{"Labels":{%s}},%s,"State":{"Status":"running"}}`, owned, project, myMount)
+		default:
+			inspected.Store(true)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	u := testDockerWatch(t, Config{ContainerID: me, Socket: path, Workspace: "/workspaces/shop"})()
+	if inspected.Load() || len(u.Containers) != 1 || u.Containers[0].ID != owned || u.Other != 2 || u.Detail == "" {
+		t.Error("path shared by two checkouts is not proof of ownership", u.Other, u.Detail)
+	}
+	// A hidden project isn't down. Never suggest recreating its services.
+	cfg := Config{Workspace: t.TempDir()}
+	file := writeCompose(t, cfg.Workspace, shop)
+	now := time.Now()
+	var h History
+	h.dockerPart(cfg, engineUpdate{Engine: "shared", ID: u.ID, Containers: []container{serviceContainer(file, "app", now)}}, true, now)
+	if p := h.dockerPart(cfg, u, true, now); len(p.Nodes) != 1 || len(h.Projects) != 1 {
+		t.Errorf("ambiguous history exposed as stopped or lost: %d nodes, %d saved", len(p.Nodes), len(h.Projects))
+	}
+}
+
+func TestDockerReconnectDuringSharedProjectTeardown(t *testing.T) {
+	me, peer, db := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)
+	var lists, inspections atomic.Int32
+	socket := testDockerSocket(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/_ping":
+		case "/info":
+			fmt.Fprint(w, `{"ID":"shared"}`)
+		case "/events":
+			http.NotFound(w, r) // force listing again on a fresh connection
+		case "/containers/" + me + "/json":
+			fmt.Fprintf(w, `{"Id":%q,"Mounts":[{"Type":"bind","Source":"/one","Destination":"/src"}]}`, me)
+		case "/containers/json":
+			fmt.Fprintf(w, `[{"Id":%q},{"Id":%q,"Labels":{
+				"com.docker.compose.project":"other","com.docker.compose.service":"db",
+				"com.docker.compose.project.working_dir":"/src","com.docker.compose.project.config_files":"/src/compose.yaml"}}`, me, db)
+			if lists.Add(1) == 1 {
+				fmt.Fprintf(w, `,{"Id":%q,"Labels":{"devcontainer.local_folder":"/two"},"Mounts":[{"Type":"bind","Source":"/two","Destination":"/src"}]}`, peer)
+			}
+			fmt.Fprint(w, "]")
+		default:
+			inspections.Add(1)
+			http.NotFound(w, r)
+		}
+	})
+	next := testDockerWatch(t, Config{ContainerID: me, Socket: socket, Workspace: "/src"})
+	for _, wantOther := range []uint32{2, 1} {
+		u := next()
+		if u.Other != wantOther || !u.ambiguous || inspections.Load() != 0 {
+			t.Fatalf("adopted a disputed project on reconnect: %d hidden, %d inspected", u.Other, inspections.Load())
+		}
+	}
+}
+
+func TestDockerWithoutCgroups(t *testing.T) {
+	id := strings.Repeat("b", 64)
+	var queried atomic.Bool
+	socket := testDockerSocket(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/_ping":
+		case "/info":
+			io.WriteString(w, `{"CgroupDriver":"none","SecurityOptions":["name=rootless"]}`)
+		case "/events":
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+		case "/containers/json":
+			fmt.Fprintf(w, `[{"Id":%q}]`, id)
+		case "/containers/" + id + "/json":
+			fmt.Fprintf(w, `{"Id":%q,"Path":"postgres","State":{"Status":"running"}}`, id)
+		case "/containers/" + id + "/stats":
+			queried.Store(true)
+			io.WriteString(w, `{"memory_stats":{"usage":123456789}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	u := testDockerWatch(t, Config{Private: true, Socket: socket})()
+	if len(u.Containers) != 1 {
+		t.Fatal("missing service")
+	}
+	c := u.Containers[0]
+	v := dockerView{api: u.api, update: u, entries: map[string]*dockerEntry{id: {container: c}}}
+	v.sample(t.Context())
+	if queried.Load() || v.update.Containers[0].Node.Memory != nil || !strings.Contains(u.Detail, "CPU") {
+		t.Error("showed instance totals as per-container stats or did not explain their absence")
+	}
+}
+
+// Connecting only the workspace changes reachability for every service.
+// The event names the workspace and leaves their cached inspections clean.
+func TestDockerSharedNetworkChange(t *testing.T) {
+	me, db := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	for _, host := range []bool{false, true} {
+		t.Run(fmt.Sprintf("host=%t", host), func(t *testing.T) {
+			var connected atomic.Bool
+			var detached atomic.Bool
+			var replaced atomic.Bool
+			const labels = `"Labels":{"com.docker.compose.project":"shop","com.docker.compose.project.working_dir":"/workspace"}`
+			path := testDockerSocket(t, func(w http.ResponseWriter, r *http.Request) {
+				net := `"NetworkSettings":{"Networks":{"app":{"NetworkID":"shop","IPAddress":"172.23.0.4"}}}`
+				if detached.Load() {
+					net = `"NetworkSettings":{"Networks":{}}`
+				} else if replaced.Load() {
+					net = strings.Replace(net, "shop", "replacement", 1)
+				}
+				switch r.URL.Path {
+				case "/containers/json":
+					networks := "{}"
+					if connected.Load() {
+						networks = `{"app":{"NetworkID":"shop","IPAddress":"172.23.0.2"}}`
+					}
+					fmt.Fprintf(w, `[{"Id":%q,%s,"NetworkSettings":{"Networks":%s}},{"Id":%q,%s,%s}]`, me, labels, networks, db, labels, net)
+				case "/containers/" + db + "/json":
+					fmt.Fprintf(w, `{"Id":%q,"Path":"postgres",%s,"Config":{%s,"ExposedPorts":{"5432/tcp":{}}},"State":{"Status":"running"}}`, db, net, labels)
+				default:
+					t.Errorf("unexpected request %s", r.URL)
+				}
+			})
+			v := dockerView{api: newDockerAPI(path), scope: dockerScope{host: host, shared: true, project: "shop", projectDir: "/workspace", self: me}}
+			defer v.api.client.CloseIdleConnections()
+			for _, state := range []string{"apart", "together", "detached", "replaced", "together", "apart"} {
+				connected.Store(state != "apart")
+				detached.Store(state == "detached")
+				replaced.Store(state == "replaced")
+				if err := v.refresh(t.Context(), map[string]bool{me: true}); err != nil || len(v.update.Containers) != 1 {
+					t.Fatalf("missing service: %v", err)
+				}
+				n := v.update.Containers[0].Node
+				on := state == "together"
+				if slices.Contains(n.Forwardable, 5432) != on || slices.Contains(n.Actions, "forward") != on {
+					t.Errorf("%s: offered %v", state, n.Forwardable)
+				}
+				if strings.Contains(v.update.Detail, "network") == on || !host && !strings.Contains(v.update.Detail, "shell") {
+					t.Errorf("%s: wrong explanation of unavailable actions: %q", state, v.update.Detail)
+				}
+			}
+		})
 	}
 }

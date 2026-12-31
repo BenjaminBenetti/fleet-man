@@ -19,86 +19,88 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	FleetService_Hello_FullMethodName                   = "/fleetgrpc.FleetService/Hello"
-	FleetService_Shutdown_FullMethodName                = "/fleetgrpc.FleetService/Shutdown"
-	FleetService_FleetTUIConnected_FullMethodName       = "/fleetgrpc.FleetService/FleetTUIConnected"
-	FleetService_GetState_FullMethodName                = "/fleetgrpc.FleetService/GetState"
-	FleetService_Watch_FullMethodName                   = "/fleetgrpc.FleetService/Watch"
-	FleetService_CreateInstance_FullMethodName          = "/fleetgrpc.FleetService/CreateInstance"
-	FleetService_DestroyInstance_FullMethodName         = "/fleetgrpc.FleetService/DestroyInstance"
-	FleetService_StartInstance_FullMethodName           = "/fleetgrpc.FleetService/StartInstance"
-	FleetService_StopInstance_FullMethodName            = "/fleetgrpc.FleetService/StopInstance"
-	FleetService_CloneInstance_FullMethodName           = "/fleetgrpc.FleetService/CloneInstance"
-	FleetService_RebuildInstance_FullMethodName         = "/fleetgrpc.FleetService/RebuildInstance"
-	FleetService_CreateFleet_FullMethodName             = "/fleetgrpc.FleetService/CreateFleet"
-	FleetService_DestroyFleet_FullMethodName            = "/fleetgrpc.FleetService/DestroyFleet"
-	FleetService_SetFleetSettings_FullMethodName        = "/fleetgrpc.FleetService/SetFleetSettings"
-	FleetService_ListAccelerators_FullMethodName        = "/fleetgrpc.FleetService/ListAccelerators"
-	FleetService_DeleteBuildkitCache_FullMethodName     = "/fleetgrpc.FleetService/DeleteBuildkitCache"
-	FleetService_DeleteDebCache_FullMethodName          = "/fleetgrpc.FleetService/DeleteDebCache"
-	FleetService_DeleteImageCache_FullMethodName        = "/fleetgrpc.FleetService/DeleteImageCache"
-	FleetService_GetCacheUsage_FullMethodName           = "/fleetgrpc.FleetService/GetCacheUsage"
-	FleetService_SetInstanceMetadata_FullMethodName     = "/fleetgrpc.FleetService/SetInstanceMetadata"
-	FleetService_SetGroupLayout_FullMethodName          = "/fleetgrpc.FleetService/SetGroupLayout"
-	FleetService_DeleteGroupLayout_FullMethodName       = "/fleetgrpc.FleetService/DeleteGroupLayout"
-	FleetService_SetLastSeenVersion_FullMethodName      = "/fleetgrpc.FleetService/SetLastSeenVersion"
-	FleetService_GetConfig_FullMethodName               = "/fleetgrpc.FleetService/GetConfig"
-	FleetService_SetConfig_FullMethodName               = "/fleetgrpc.FleetService/SetConfig"
-	FleetService_GetArmada_FullMethodName               = "/fleetgrpc.FleetService/GetArmada"
-	FleetService_SetArmada_FullMethodName               = "/fleetgrpc.FleetService/SetArmada"
-	FleetService_ResolveArmadaRemote_FullMethodName     = "/fleetgrpc.FleetService/ResolveArmadaRemote"
-	FleetService_TrustSSHHostKey_FullMethodName         = "/fleetgrpc.FleetService/TrustSSHHostKey"
-	FleetService_SaveEditorEndpoint_FullMethodName      = "/fleetgrpc.FleetService/SaveEditorEndpoint"
-	FleetService_ResolveEditorEndpoint_FullMethodName   = "/fleetgrpc.FleetService/ResolveEditorEndpoint"
-	FleetService_GitHostKeys_FullMethodName             = "/fleetgrpc.FleetService/GitHostKeys"
-	FleetService_Exec_FullMethodName                    = "/fleetgrpc.FleetService/Exec"
-	FleetService_ResolveExecCommand_FullMethodName      = "/fleetgrpc.FleetService/ResolveExecCommand"
-	FleetService_ResolveLogsCommand_FullMethodName      = "/fleetgrpc.FleetService/ResolveLogsCommand"
-	FleetService_ResolveEditorLaunch_FullMethodName     = "/fleetgrpc.FleetService/ResolveEditorLaunch"
-	FleetService_Logs_FullMethodName                    = "/fleetgrpc.FleetService/Logs"
-	FleetService_WatchApplication_FullMethodName        = "/fleetgrpc.FleetService/WatchApplication"
-	FleetService_ApplicationLogs_FullMethodName         = "/fleetgrpc.FleetService/ApplicationLogs"
-	FleetService_ApplicationAction_FullMethodName       = "/fleetgrpc.FleetService/ApplicationAction"
-	FleetService_ApplicationForward_FullMethodName      = "/fleetgrpc.FleetService/ApplicationForward"
-	FleetService_IssueKubeExecCredential_FullMethodName = "/fleetgrpc.FleetService/IssueKubeExecCredential"
-	FleetService_PodExec_FullMethodName                 = "/fleetgrpc.FleetService/PodExec"
-	FleetService_TriggerLogs_FullMethodName             = "/fleetgrpc.FleetService/TriggerLogs"
-	FleetService_StartWorkflow_FullMethodName           = "/fleetgrpc.FleetService/StartWorkflow"
-	FleetService_GetWorkflowRun_FullMethodName          = "/fleetgrpc.FleetService/GetWorkflowRun"
-	FleetService_ListWorkflowRuns_FullMethodName        = "/fleetgrpc.FleetService/ListWorkflowRuns"
-	FleetService_ResolveWorkflowQuestion_FullMethodName = "/fleetgrpc.FleetService/ResolveWorkflowQuestion"
-	FleetService_StopWorkflowRun_FullMethodName         = "/fleetgrpc.FleetService/StopWorkflowRun"
-	FleetService_GetAutomationStatus_FullMethodName     = "/fleetgrpc.FleetService/GetAutomationStatus"
-	FleetService_Forward_FullMethodName                 = "/fleetgrpc.FleetService/Forward"
-	FleetService_Mic_FullMethodName                     = "/fleetgrpc.FleetService/Mic"
-	FleetService_ListMicSources_FullMethodName          = "/fleetgrpc.FleetService/ListMicSources"
-	FleetService_Output_FullMethodName                  = "/fleetgrpc.FleetService/Output"
-	FleetService_ListOutputTargets_FullMethodName       = "/fleetgrpc.FleetService/ListOutputTargets"
-	FleetService_SSHAgent_FullMethodName                = "/fleetgrpc.FleetService/SSHAgent"
-	FleetService_CopyFile_FullMethodName                = "/fleetgrpc.FleetService/CopyFile"
-	FleetService_CopyInto_FullMethodName                = "/fleetgrpc.FleetService/CopyInto"
-	FleetService_ListDeployTargets_FullMethodName       = "/fleetgrpc.FleetService/ListDeployTargets"
-	FleetService_ListKubeContexts_FullMethodName        = "/fleetgrpc.FleetService/ListKubeContexts"
-	FleetService_ListKubeClusters_FullMethodName        = "/fleetgrpc.FleetService/ListKubeClusters"
-	FleetService_AddKubeCluster_FullMethodName          = "/fleetgrpc.FleetService/AddKubeCluster"
-	FleetService_UpdateKubeCluster_FullMethodName       = "/fleetgrpc.FleetService/UpdateKubeCluster"
-	FleetService_RemoveKubeCluster_FullMethodName       = "/fleetgrpc.FleetService/RemoveKubeCluster"
-	FleetService_TestKubeCluster_FullMethodName         = "/fleetgrpc.FleetService/TestKubeCluster"
-	FleetService_PruneKubeCluster_FullMethodName        = "/fleetgrpc.FleetService/PruneKubeCluster"
-	FleetService_LoginKubeCluster_FullMethodName        = "/fleetgrpc.FleetService/LoginKubeCluster"
-	FleetService_CreateKubeNamespace_FullMethodName     = "/fleetgrpc.FleetService/CreateKubeNamespace"
-	FleetService_GetShareSync_FullMethodName            = "/fleetgrpc.FleetService/GetShareSync"
-	FleetService_WaitShareSync_FullMethodName           = "/fleetgrpc.FleetService/WaitShareSync"
-	FleetService_ListShareConflicts_FullMethodName      = "/fleetgrpc.FleetService/ListShareConflicts"
-	FleetService_InspectRepo_FullMethodName             = "/fleetgrpc.FleetService/InspectRepo"
-	FleetService_GetCoderTemplateParams_FullMethodName  = "/fleetgrpc.FleetService/GetCoderTemplateParams"
-	FleetService_GetBrowserConfig_FullMethodName        = "/fleetgrpc.FleetService/GetBrowserConfig"
-	FleetService_PrepareBrowser_FullMethodName          = "/fleetgrpc.FleetService/PrepareBrowser"
-	FleetService_PrepareCodeServer_FullMethodName       = "/fleetgrpc.FleetService/PrepareCodeServer"
-	FleetService_ListDesktopEnvironments_FullMethodName = "/fleetgrpc.FleetService/ListDesktopEnvironments"
-	FleetService_CreateDesktop_FullMethodName           = "/fleetgrpc.FleetService/CreateDesktop"
-	FleetService_RenameDesktop_FullMethodName           = "/fleetgrpc.FleetService/RenameDesktop"
-	FleetService_StopDesktop_FullMethodName             = "/fleetgrpc.FleetService/StopDesktop"
+	FleetService_Hello_FullMethodName                     = "/fleetgrpc.FleetService/Hello"
+	FleetService_Shutdown_FullMethodName                  = "/fleetgrpc.FleetService/Shutdown"
+	FleetService_FleetTUIConnected_FullMethodName         = "/fleetgrpc.FleetService/FleetTUIConnected"
+	FleetService_GetState_FullMethodName                  = "/fleetgrpc.FleetService/GetState"
+	FleetService_Watch_FullMethodName                     = "/fleetgrpc.FleetService/Watch"
+	FleetService_CreateInstance_FullMethodName            = "/fleetgrpc.FleetService/CreateInstance"
+	FleetService_DestroyInstance_FullMethodName           = "/fleetgrpc.FleetService/DestroyInstance"
+	FleetService_StartInstance_FullMethodName             = "/fleetgrpc.FleetService/StartInstance"
+	FleetService_StopInstance_FullMethodName              = "/fleetgrpc.FleetService/StopInstance"
+	FleetService_CloneInstance_FullMethodName             = "/fleetgrpc.FleetService/CloneInstance"
+	FleetService_RebuildInstance_FullMethodName           = "/fleetgrpc.FleetService/RebuildInstance"
+	FleetService_CreateFleet_FullMethodName               = "/fleetgrpc.FleetService/CreateFleet"
+	FleetService_DestroyFleet_FullMethodName              = "/fleetgrpc.FleetService/DestroyFleet"
+	FleetService_SetFleetSettings_FullMethodName          = "/fleetgrpc.FleetService/SetFleetSettings"
+	FleetService_ListAccelerators_FullMethodName          = "/fleetgrpc.FleetService/ListAccelerators"
+	FleetService_DeleteBuildkitCache_FullMethodName       = "/fleetgrpc.FleetService/DeleteBuildkitCache"
+	FleetService_DeleteDebCache_FullMethodName            = "/fleetgrpc.FleetService/DeleteDebCache"
+	FleetService_DeleteImageCache_FullMethodName          = "/fleetgrpc.FleetService/DeleteImageCache"
+	FleetService_GetCacheUsage_FullMethodName             = "/fleetgrpc.FleetService/GetCacheUsage"
+	FleetService_SetInstanceMetadata_FullMethodName       = "/fleetgrpc.FleetService/SetInstanceMetadata"
+	FleetService_SetGroupLayout_FullMethodName            = "/fleetgrpc.FleetService/SetGroupLayout"
+	FleetService_DeleteGroupLayout_FullMethodName         = "/fleetgrpc.FleetService/DeleteGroupLayout"
+	FleetService_SetLastSeenVersion_FullMethodName        = "/fleetgrpc.FleetService/SetLastSeenVersion"
+	FleetService_GetConfig_FullMethodName                 = "/fleetgrpc.FleetService/GetConfig"
+	FleetService_SetConfig_FullMethodName                 = "/fleetgrpc.FleetService/SetConfig"
+	FleetService_GetArmada_FullMethodName                 = "/fleetgrpc.FleetService/GetArmada"
+	FleetService_SetArmada_FullMethodName                 = "/fleetgrpc.FleetService/SetArmada"
+	FleetService_ResolveArmadaRemote_FullMethodName       = "/fleetgrpc.FleetService/ResolveArmadaRemote"
+	FleetService_TrustSSHHostKey_FullMethodName           = "/fleetgrpc.FleetService/TrustSSHHostKey"
+	FleetService_SaveEditorEndpoint_FullMethodName        = "/fleetgrpc.FleetService/SaveEditorEndpoint"
+	FleetService_ResolveEditorEndpoint_FullMethodName     = "/fleetgrpc.FleetService/ResolveEditorEndpoint"
+	FleetService_GitHostKeys_FullMethodName               = "/fleetgrpc.FleetService/GitHostKeys"
+	FleetService_Exec_FullMethodName                      = "/fleetgrpc.FleetService/Exec"
+	FleetService_ResolveExecCommand_FullMethodName        = "/fleetgrpc.FleetService/ResolveExecCommand"
+	FleetService_ResolveLogsCommand_FullMethodName        = "/fleetgrpc.FleetService/ResolveLogsCommand"
+	FleetService_ResolveEditorLaunch_FullMethodName       = "/fleetgrpc.FleetService/ResolveEditorLaunch"
+	FleetService_Logs_FullMethodName                      = "/fleetgrpc.FleetService/Logs"
+	FleetService_WatchApplication_FullMethodName          = "/fleetgrpc.FleetService/WatchApplication"
+	FleetService_ApplicationLogs_FullMethodName           = "/fleetgrpc.FleetService/ApplicationLogs"
+	FleetService_ApplicationAction_FullMethodName         = "/fleetgrpc.FleetService/ApplicationAction"
+	FleetService_ApplicationForward_FullMethodName        = "/fleetgrpc.FleetService/ApplicationForward"
+	FleetService_QueryApplicationTelemetry_FullMethodName = "/fleetgrpc.FleetService/QueryApplicationTelemetry"
+	FleetService_SetApplicationTelemetry_FullMethodName   = "/fleetgrpc.FleetService/SetApplicationTelemetry"
+	FleetService_IssueKubeExecCredential_FullMethodName   = "/fleetgrpc.FleetService/IssueKubeExecCredential"
+	FleetService_PodExec_FullMethodName                   = "/fleetgrpc.FleetService/PodExec"
+	FleetService_TriggerLogs_FullMethodName               = "/fleetgrpc.FleetService/TriggerLogs"
+	FleetService_StartWorkflow_FullMethodName             = "/fleetgrpc.FleetService/StartWorkflow"
+	FleetService_GetWorkflowRun_FullMethodName            = "/fleetgrpc.FleetService/GetWorkflowRun"
+	FleetService_ListWorkflowRuns_FullMethodName          = "/fleetgrpc.FleetService/ListWorkflowRuns"
+	FleetService_ResolveWorkflowQuestion_FullMethodName   = "/fleetgrpc.FleetService/ResolveWorkflowQuestion"
+	FleetService_StopWorkflowRun_FullMethodName           = "/fleetgrpc.FleetService/StopWorkflowRun"
+	FleetService_GetAutomationStatus_FullMethodName       = "/fleetgrpc.FleetService/GetAutomationStatus"
+	FleetService_Forward_FullMethodName                   = "/fleetgrpc.FleetService/Forward"
+	FleetService_Mic_FullMethodName                       = "/fleetgrpc.FleetService/Mic"
+	FleetService_ListMicSources_FullMethodName            = "/fleetgrpc.FleetService/ListMicSources"
+	FleetService_Output_FullMethodName                    = "/fleetgrpc.FleetService/Output"
+	FleetService_ListOutputTargets_FullMethodName         = "/fleetgrpc.FleetService/ListOutputTargets"
+	FleetService_SSHAgent_FullMethodName                  = "/fleetgrpc.FleetService/SSHAgent"
+	FleetService_CopyFile_FullMethodName                  = "/fleetgrpc.FleetService/CopyFile"
+	FleetService_CopyInto_FullMethodName                  = "/fleetgrpc.FleetService/CopyInto"
+	FleetService_ListDeployTargets_FullMethodName         = "/fleetgrpc.FleetService/ListDeployTargets"
+	FleetService_ListKubeContexts_FullMethodName          = "/fleetgrpc.FleetService/ListKubeContexts"
+	FleetService_ListKubeClusters_FullMethodName          = "/fleetgrpc.FleetService/ListKubeClusters"
+	FleetService_AddKubeCluster_FullMethodName            = "/fleetgrpc.FleetService/AddKubeCluster"
+	FleetService_UpdateKubeCluster_FullMethodName         = "/fleetgrpc.FleetService/UpdateKubeCluster"
+	FleetService_RemoveKubeCluster_FullMethodName         = "/fleetgrpc.FleetService/RemoveKubeCluster"
+	FleetService_TestKubeCluster_FullMethodName           = "/fleetgrpc.FleetService/TestKubeCluster"
+	FleetService_PruneKubeCluster_FullMethodName          = "/fleetgrpc.FleetService/PruneKubeCluster"
+	FleetService_LoginKubeCluster_FullMethodName          = "/fleetgrpc.FleetService/LoginKubeCluster"
+	FleetService_CreateKubeNamespace_FullMethodName       = "/fleetgrpc.FleetService/CreateKubeNamespace"
+	FleetService_GetShareSync_FullMethodName              = "/fleetgrpc.FleetService/GetShareSync"
+	FleetService_WaitShareSync_FullMethodName             = "/fleetgrpc.FleetService/WaitShareSync"
+	FleetService_ListShareConflicts_FullMethodName        = "/fleetgrpc.FleetService/ListShareConflicts"
+	FleetService_InspectRepo_FullMethodName               = "/fleetgrpc.FleetService/InspectRepo"
+	FleetService_GetCoderTemplateParams_FullMethodName    = "/fleetgrpc.FleetService/GetCoderTemplateParams"
+	FleetService_GetBrowserConfig_FullMethodName          = "/fleetgrpc.FleetService/GetBrowserConfig"
+	FleetService_PrepareBrowser_FullMethodName            = "/fleetgrpc.FleetService/PrepareBrowser"
+	FleetService_PrepareCodeServer_FullMethodName         = "/fleetgrpc.FleetService/PrepareCodeServer"
+	FleetService_ListDesktopEnvironments_FullMethodName   = "/fleetgrpc.FleetService/ListDesktopEnvironments"
+	FleetService_CreateDesktop_FullMethodName             = "/fleetgrpc.FleetService/CreateDesktop"
+	FleetService_RenameDesktop_FullMethodName             = "/fleetgrpc.FleetService/RenameDesktop"
+	FleetService_StopDesktop_FullMethodName               = "/fleetgrpc.FleetService/StopDesktop"
 )
 
 // FleetServiceClient is the client API for FleetService service.
@@ -191,6 +193,8 @@ type FleetServiceClient interface {
 	ApplicationAction(ctx context.Context, in *ApplicationActionRequest, opts ...grpc.CallOption) (*ApplicationActionReply, error)
 	// One ready reply. Keep the stream open for the lifetime of the forward.
 	ApplicationForward(ctx context.Context, in *ApplicationForwardRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ApplicationForwardReply], error)
+	QueryApplicationTelemetry(ctx context.Context, in *QueryApplicationTelemetryRequest, opts ...grpc.CallOption) (*QueryApplicationTelemetryReply, error)
+	SetApplicationTelemetry(ctx context.Context, in *SetApplicationTelemetryRequest, opts ...grpc.CallOption) (*SetApplicationTelemetryReply, error)
 	// IssueKubeExecCredential hands the daemon-host `fleet kube-exec` shim the
 	// transport fleetd reaches a Kubernetes connection's API server with
 	// (kube_exec.proto), so its direct-mode attaches run no credential plugin
@@ -832,6 +836,26 @@ func (c *fleetServiceClient) ApplicationForward(ctx context.Context, in *Applica
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type FleetService_ApplicationForwardClient = grpc.ServerStreamingClient[ApplicationForwardReply]
 
+func (c *fleetServiceClient) QueryApplicationTelemetry(ctx context.Context, in *QueryApplicationTelemetryRequest, opts ...grpc.CallOption) (*QueryApplicationTelemetryReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(QueryApplicationTelemetryReply)
+	err := c.cc.Invoke(ctx, FleetService_QueryApplicationTelemetry_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *fleetServiceClient) SetApplicationTelemetry(ctx context.Context, in *SetApplicationTelemetryRequest, opts ...grpc.CallOption) (*SetApplicationTelemetryReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetApplicationTelemetryReply)
+	err := c.cc.Invoke(ctx, FleetService_SetApplicationTelemetry_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *fleetServiceClient) IssueKubeExecCredential(ctx context.Context, in *IssueKubeExecCredentialRequest, opts ...grpc.CallOption) (*IssueKubeExecCredentialReply, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(IssueKubeExecCredentialReply)
@@ -1384,6 +1408,8 @@ type FleetServiceServer interface {
 	ApplicationAction(context.Context, *ApplicationActionRequest) (*ApplicationActionReply, error)
 	// One ready reply. Keep the stream open for the lifetime of the forward.
 	ApplicationForward(*ApplicationForwardRequest, grpc.ServerStreamingServer[ApplicationForwardReply]) error
+	QueryApplicationTelemetry(context.Context, *QueryApplicationTelemetryRequest) (*QueryApplicationTelemetryReply, error)
+	SetApplicationTelemetry(context.Context, *SetApplicationTelemetryRequest) (*SetApplicationTelemetryReply, error)
 	// IssueKubeExecCredential hands the daemon-host `fleet kube-exec` shim the
 	// transport fleetd reaches a Kubernetes connection's API server with
 	// (kube_exec.proto), so its direct-mode attaches run no credential plugin
@@ -1632,6 +1658,12 @@ func (UnimplementedFleetServiceServer) ApplicationAction(context.Context, *Appli
 }
 func (UnimplementedFleetServiceServer) ApplicationForward(*ApplicationForwardRequest, grpc.ServerStreamingServer[ApplicationForwardReply]) error {
 	return status.Errorf(codes.Unimplemented, "method ApplicationForward not implemented")
+}
+func (UnimplementedFleetServiceServer) QueryApplicationTelemetry(context.Context, *QueryApplicationTelemetryRequest) (*QueryApplicationTelemetryReply, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method QueryApplicationTelemetry not implemented")
+}
+func (UnimplementedFleetServiceServer) SetApplicationTelemetry(context.Context, *SetApplicationTelemetryRequest) (*SetApplicationTelemetryReply, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method SetApplicationTelemetry not implemented")
 }
 func (UnimplementedFleetServiceServer) IssueKubeExecCredential(context.Context, *IssueKubeExecCredentialRequest) (*IssueKubeExecCredentialReply, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method IssueKubeExecCredential not implemented")
@@ -2410,6 +2442,42 @@ func _FleetService_ApplicationForward_Handler(srv interface{}, stream grpc.Serve
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type FleetService_ApplicationForwardServer = grpc.ServerStreamingServer[ApplicationForwardReply]
 
+func _FleetService_QueryApplicationTelemetry_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(QueryApplicationTelemetryRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FleetServiceServer).QueryApplicationTelemetry(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FleetService_QueryApplicationTelemetry_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FleetServiceServer).QueryApplicationTelemetry(ctx, req.(*QueryApplicationTelemetryRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FleetService_SetApplicationTelemetry_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetApplicationTelemetryRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FleetServiceServer).SetApplicationTelemetry(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FleetService_SetApplicationTelemetry_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FleetServiceServer).SetApplicationTelemetry(ctx, req.(*SetApplicationTelemetryRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _FleetService_IssueKubeExecCredential_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(IssueKubeExecCredentialRequest)
 	if err := dec(in); err != nil {
@@ -3122,6 +3190,14 @@ var FleetService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ApplicationAction",
 			Handler:    _FleetService_ApplicationAction_Handler,
+		},
+		{
+			MethodName: "QueryApplicationTelemetry",
+			Handler:    _FleetService_QueryApplicationTelemetry_Handler,
+		},
+		{
+			MethodName: "SetApplicationTelemetry",
+			Handler:    _FleetService_SetApplicationTelemetry_Handler,
 		},
 		{
 			MethodName: "IssueKubeExecCredential",

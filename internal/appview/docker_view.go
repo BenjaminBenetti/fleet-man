@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
@@ -52,6 +53,7 @@ type dockerInspect struct {
 	HostConfig struct {
 		AutoRemove, PublishAllPorts bool
 		NetworkMode                 string
+		ExtraHosts, DNS, DNSSearch  []string
 		Memory                      int64
 		PortBindings                map[string][]dockerBinding
 		RestartPolicy               struct{ Name string }
@@ -80,23 +82,27 @@ func (s dockerState) failedCheck() (cause, reason string) {
 		if check.ExitCode == 0 {
 			continue
 		}
-		// Docker retains up to 4 KiB per check. Mask before selecting a
-		// line, so a multi-line credential cannot become the explanation.
 		out := check.Output[:min(len(check.Output), 8192)]
-		for raw := range strings.SplitSeq(maskText(strings.ReplaceAll(out, "\r", "\n")), "\n") {
+		out = strings.ReplaceAll(out, "\r\n", "\n")
+		out = strings.Trim(plainText(strings.ReplaceAll(out, "\r", "\n")), "\n")
+		// Ignore curl progress and shell tracing only when picking the
+		// short map label. The detail view shows the probe's own output.
+		for raw := range strings.SplitSeq(out, "\n") {
 			line := strings.TrimSpace(raw)
 			if line == "" || strings.HasPrefix(line, "+ ") || strings.HasPrefix(line, "% Total") ||
 				strings.HasPrefix(line, "Dload ") || strings.Contains(line, "--:--:--") {
 				continue
 			}
-			if r := []rune(line); len(r) > 240 {
-				line = string(r[:239]) + "…"
-			}
-			reason += ": " + line
 			if match := healthHTTPStatus.FindStringSubmatch(line); match != nil {
 				cause = "Health check " + match[1]
 			}
 			break
+		}
+		if out != "" {
+			if r := []rune(out); len(r) > 240 {
+				out = string(r[:239]) + "…"
+			}
+			reason += ": " + out
 		}
 		break
 	}
@@ -213,6 +219,9 @@ func (i *dockerInspect) apply(n *fleetgrpc.AppNode, exit dockerExit, prev contai
 			n.Reason = withRestarts(n.Reason, i.RestartCount)
 		}
 	}
+	if n.Status == "failing" || n.Status == "stopped" {
+		n.Reason = withMessage(n.Reason, s.Error)
+	}
 	if !since.IsZero() {
 		ms := since.UnixMilli()
 		n.Since = &ms
@@ -320,12 +329,22 @@ func (d *dockerAPI) describe(ctx context.Context, i *dockerInspect, scope docker
 	id := d.identify(ctx, i, prev)
 	restarts := i.RestartCount
 	n := &fleetgrpc.AppNode{
-		Name: maskText(strings.TrimPrefix(i.Name, "/")), Image: maskText(i.Config.Image),
+		Name: plainText(strings.TrimPrefix(i.Name, "/")), Image: plainText(i.Config.Image),
 		Kind: id.Kind, Product: id.Product, Runtime: id.Runtime, Restarts: &restarts,
+	}
+	// Podman's compatibility API can send "die" without "kill" or
+	// "stop". Keep the panel's intent for exactly this run, including
+	// across a relist. A crash after a restart belongs to a new run.
+	stop := prev.stopRequested
+	if stop == nil || i.ID != prev.ID || !i.State.StartedAt.Equal(prev.Started) {
+		stop = new(atomic.Bool)
+	}
+	if stop.Load() && i.State.Status == "exited" {
+		exit = dockerStopped
 	}
 	i.apply(n, exit, prev)
 	i.ports(n, scope)
-	t := d.target(scope, i.ID, i.Config.Tty, i.State.Status, i.State.StartedAt)
+	t := d.target(scope, i, stop)
 	if len(n.Forwardable) > 0 {
 		n.Actions = append(n.Actions, "forward")
 		n.ActionToken = actionToken(i.ID, i.State.StartedAt.String(), i.forwardHost(scope))
@@ -347,38 +366,41 @@ func (d *dockerAPI) describe(ctx context.Context, i *dockerInspect, scope docker
 		n.Actions = append(n.Actions, "stop", "restart")
 		if scope.shell && i.State.Status == "running" {
 			n.Actions = append(n.Actions, "shell")
-			n.Shell = &fleetgrpc.AppShell{DockerId: i.ID}
+			if d.libpod != nil && !scope.shared {
+				n.Shell = &fleetgrpc.AppShell{PodmanId: i.ID}
+			} else {
+				n.Shell = &fleetgrpc.AppShell{DockerId: i.ID, DockerSocket: scope.shellSocket}
+			}
 		}
 	}
 	l := i.Config.Labels
 	c := container{
-		ID: i.ID, Node: n, Target: t,
+		stopRequested: stop,
+		ID:            i.ID, Node: n, Target: t,
 		Project: l[dockerComposeLabel+"project"], Service: l[dockerComposeLabel+"service"],
 		Dir: l[dockerComposeLabel+"project.working_dir"], Number: l[dockerComposeLabel+"container-number"],
 		OneOff: strings.EqualFold(l[dockerComposeLabel+"oneoff"], "true"), Depends: l[dockerComposeLabel+"depends_on"],
 		AutoRemove: i.HostConfig.AutoRemove, Started: i.State.StartedAt,
+	}
+	private := !scope.host && !scope.shared
+	if private {
+		c.Networks = i.NetworkSettings.Networks
+		c.Mode = i.HostConfig.NetworkMode
+		c.Exporter = exporterSettings(i)
 	}
 	// A final running inspection can race PID teardown. Keep the last
 	// evidence for this run until a listener proves otherwise.
 	if n.Kind == "service" && n.Product == "" && len(n.Ports) == 0 && prev.Node.GetKind() == "worker" && c.Started.Equal(prev.Started) {
 		n.Kind = "worker"
 	}
-	if i.State.Status == "running" && !scope.host && i.HostConfig.NetworkMode != "host" &&
-		!strings.HasPrefix(i.HostConfig.NetworkMode, "container:") && len(i.HostConfig.PortBindings) == 0 {
+	// Even a verified PID's listener table covers its entire network
+	// namespace, which another project can join on a shared engine.
+	if i.State.Status == "running" && private && i.HostConfig.NetworkMode != "host" &&
+		!strings.HasPrefix(i.HostConfig.NetworkMode, "container:") {
 		c.PID = i.State.PID
 		c.checkWorker("/proc", time.Now())
 	}
-	for _, path := range strings.Split(l[dockerComposeLabel+"project.config_files"], ",") {
-		if path == "" || path == "-" {
-			continue
-		}
-		if !filepath.IsAbs(path) {
-			path = filepath.Join(c.Dir, path)
-		}
-		if filepath.IsAbs(path) {
-			c.Files = append(c.Files, scope.workspacePath(filepath.Clean(path)))
-		}
-	}
+	c.Files = scope.composeFiles(c.Dir, l[dockerComposeLabel+"project.config_files"])
 	c.Dir = scope.workspacePath(c.Dir)
 	return c
 }
@@ -393,30 +415,53 @@ func (c *container) checkWorker(proc string, now time.Time) {
 		c.Started.IsZero() || now.Sub(c.Started) < dockerSamplePeriod {
 		return
 	}
-	// A socket-mounted engine can report an unrelated PID in this instance.
-	// Pin the process directory and require its full container id.
-	dir, err := os.OpenRoot(filepath.Join(proc, strconv.Itoa(c.PID)))
-	if err != nil {
+	dir := c.processRoot(proc)
+	if dir == nil {
 		return
 	}
 	defer dir.Close()
-	data, err := dir.ReadFile("cgroup")
-	if err != nil || len(c.ID) != 64 {
-		return
-	}
-	for line := range strings.SplitSeq(string(data), "\n") {
-		if strings.HasSuffix(line, "/"+c.ID) || strings.HasSuffix(line, "/docker-"+c.ID+".scope") {
-			// If the process disappears during sampling, keep the last
-			// observation of this run until Docker reports the exit.
-			if listening, known := containerListening(dir); known {
-				n.Kind = "service"
-				if !listening {
-					n.Kind = "worker"
-				}
-			}
-			return
+	// If the process disappears during sampling, keep the last
+	// observation of this run until Docker reports the exit.
+	if listening, known := containerListening(dir); known {
+		n.Kind = "service"
+		if !listening {
+			n.Kind = "worker"
 		}
 	}
+}
+
+// A socket-mounted engine can report an unrelated PID in this instance.
+// Pin the process directory and require its full container id.
+func (c *container) processRoot(proc string) *os.Root {
+	if c.PID <= 0 || len(c.ID) != 64 {
+		return nil
+	}
+	dir, err := os.OpenRoot(filepath.Join(proc, strconv.Itoa(c.PID)))
+	if err != nil {
+		return nil
+	}
+	data, err := dir.ReadFile("cgroup")
+	if err == nil {
+		for line := range strings.SplitSeq(string(data), "\n") {
+			if strings.HasSuffix(line, "/"+c.ID) || strings.HasSuffix(line, "/docker-"+c.ID+".scope") ||
+				strings.HasSuffix(line, "/libpod-"+c.ID+".scope") {
+				return dir
+			}
+		}
+		// Rootless Docker and Podman without a cgroup manager leave all
+		// children in the root cgroup. Verify the full ID on the same
+		// pinned process before opening its network tables.
+		if strings.TrimSpace(string(data)) == "0::/" {
+			if mounts, err := dir.Open("mountinfo"); err == nil {
+				defer mounts.Close()
+				if dockerMountID(mounts) == c.ID {
+					return dir
+				}
+			}
+		}
+	}
+	dir.Close()
+	return nil
 }
 
 func containerListening(dir *os.Root) (listening, known bool) {

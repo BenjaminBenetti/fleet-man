@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { APP } from "../../../test/application/shop";
 import type { App, AppNode } from "../model";
-import { breakdown, causeOf, count, countOf, gist, isFailing, isPast, lasting, list, ms, noteOf, rate, share, short, tick, troubles, whatIs, worst } from "./words";
+import { breakdown, causeOf, count, countOf, describe as description, gist, isFailing, isPast, lasting, list, ms, noteOf, rate, share, short, tick, troubles, whatIs, worst } from "./words";
 
 const node = (id: string) => APP.nodes.find((n) => n.id === id)!;
 
@@ -43,6 +43,11 @@ describe("what wants a look", () => {
   const app = (change: Partial<App>): App => ({ ...APP, ...change }), stopped = (id: string, more: Partial<AppNode> = {}) => APP.nodes.map((n): AppNode => (n.id === id ? { ...n, status: "stopped", ...more } : n));
   it("is what fails, before what is unhealthy", () => expect([...troubles(APP)]).toEqual([["search/indexer", "failing"], ["storefront/api", "unhealthy"]]));
   it("is also one that is stopped but still called", () => expect([...troubles(app({ nodes: stopped("storefront/orders") }))].at(-1)).toEqual(["storefront/orders", "called"]));
+  it("does not count telemetry exports or self calls as a live caller", () => {
+    const to = "storefront/orders";
+    const edge = { id: "export", source: "traces" as const, from: "storefront/api", to, rps: 12 };
+    expect(troubles(app({ nodes: stopped(to), edges: [{ ...edge, plumbing: true }, { ...edge, id: "own", from: to }] })).has(to)).toBe(false);
+  });
   it("and one that ended with an error", () => {
     expect([...troubles(app({ nodes: stopped("platform/minio", { exitCode: 137 }) }))].at(-1)).toEqual(["platform/minio", "ended"]);
     expect(troubles(app({ nodes: stopped("platform/minio", { exitCode: 0 }) })).size).toBe(2);
@@ -53,19 +58,29 @@ describe("causes", () => {
   const cause = (reason: string | undefined, more: Partial<AppNode> = {}) => causeOf({ id: "x", name: "x", kind: "service", status: "failing", reason, ...more }, "failing");
   it.each([
     [node("search/indexer").reason, "Out of memory"], [node("storefront/api").reason, "Health check 503"], ["crash loop: exit code 1, 8 restarts", "Exit code 1"], ["readiness probe failing: timeout after 1 s", "Probe timed out"],
-    ['readiness probe failing: Get "http://10.244.1.17:8080/readyz": context deadline exceeded', "Probe timed out"], ["image pull failed: manifest unknown", "Image not found"], ["no space left", "No space left"], ["something nobody has thought of before happened", "Failing"], [undefined, "Failing"],
+    ['readiness probe failing: Get "http://10.244.1.17:8080/readyz": context deadline exceeded', "Probe timed out"], ["image pull failed: manifest unknown", "Image not found"], ["no space left", "no space left"], ["password=AbC", "password=AbC"], ["something nobody has thought of before happened", "Failing"], [undefined, "Failing"],
   ])("%s is %s", (reason, words) => { expect(cause(reason)).toBe(words); expect(words.split(" ").length).toBeLessThanOrEqual(3); });
   it("takes the daemon's word first", () => expect(cause("x", { cause: "Disk full" })).toBe("Disk full"));
 });
 
 describe("notes and lines", () => {
+  it("keeps the warning about incoming calls beside an earlier stop reason", () => {
+    const n = { ...node("storefront/email-worker"), cause: "Exit 0", reason: "Exited with code 0" };
+    expect(noteOf(n, "called")).toEqual({ text: "Stopped, still called", full: `Stopped, still called. ${n.reason}` });
+  });
+  it("distinguishes socket evidence from observed calls in the accessible name", () => {
+    const n = node("storefront/web");
+    const label = description(n, { ...APP, edges: [{ id: "c", from: n.id, to: "storefront/api", source: "sockets" }] });
+    expect(label).toContain("Connection seen with api, call rate unknown");
+    expect(label).not.toContain("Calls api");
+  });
   it("shows a published port on the map even when internal ports come first", () => {
     const web = { ...node("storefront/web"), ports: [80, 8080], published: [8080] };
     expect(noteOf(web)).toEqual({ text: "Node.js · :8080", port: ":8080" });
     expect(whatIs({ ...node("platform/otel-collector"), product: "otel-collector" })).toBe("OpenTelemetry 0.121 collector");
   });
   it("says what is wrong before what it is", () => {
-    expect(noteOf(node("storefront/api"), "unhealthy")).toEqual({ text: "Health check 503", full: "Health check failing: GET /healthz returned 503" });
+    expect(noteOf(node("storefront/api"), "unhealthy")).toEqual({ text: "Health check 503", full: node("storefront/api").reason });
     expect(noteOf(node("storefront/web"))).toEqual({ text: "Node.js · :3000", port: ":3000" });
     expect(noteOf(node("storefront/email-worker")).text).toBe("Stopped");
   });

@@ -239,6 +239,11 @@ export interface AppEdge {
   from: string;
   to: string;
   source: string;
+  rps?: number;
+  errors?: number;
+  p50?: number;
+  p95?: number;
+  plumbing: boolean;
 }
 
 export interface AppGroup {
@@ -256,6 +261,7 @@ export interface AppLogLine {
   text: string;
   cut: number;
   previous: boolean;
+  traceId: string;
 }
 
 export interface AppNode {
@@ -282,6 +288,7 @@ export interface AppNode {
   forwardable: number[];
   corrected: boolean;
   actionToken: string;
+  telemetry?: boolean;
 }
 
 export interface AppReplicas {
@@ -295,6 +302,8 @@ export interface AppShell {
   namespace: string;
   pod: string;
   container: string;
+  podmanId: string;
+  dockerSocket: string;
 }
 
 export interface AppSources {
@@ -307,6 +316,38 @@ export interface AppSources {
   finishedContainers: number;
   clusters: AppCluster[];
   files: AppComposeFile[];
+  telemetry: string;
+  standIn: string;
+  sampled: boolean;
+  missed: boolean;
+  telemetryDetail: string;
+  unservedTarget?: string;
+  waiting?: boolean;
+  hasTraces?: boolean;
+}
+
+export interface AppSpan {
+  id: string;
+  parent: string;
+  node: string;
+  name: string;
+  kind: string;
+  start: number;
+  duration: number;
+  error: string;
+  attributes: Record<string, string>;
+  peer: string;
+  caller?: string;
+}
+
+export interface AppTrace {
+  id: string;
+  name: string;
+  time: string;
+  duration: number;
+  error: boolean;
+  spans: AppSpan[];
+  moreSpans: boolean;
 }
 
 export interface ApplicationActionReply {
@@ -1618,6 +1659,32 @@ export interface PruneKubeClusterRequest {
   fleet: string;
 }
 
+export interface QueryApplicationTelemetryReply {
+  sources?: AppSources;
+  traces: AppTrace[];
+  lines: AppLogLine[];
+  nextCursor: string;
+  totalTraces?: number;
+  failedTraces?: number;
+  matchingTraces?: number;
+}
+
+export interface QueryApplicationTelemetryRequest {
+  fleet: string;
+  instance: string;
+  kind: string;
+  since: string;
+  until: string;
+  nodes: string[];
+  text: string;
+  level: string;
+  errorsOnly: boolean;
+  slowest: boolean;
+  traceId: string;
+  limit: number;
+  cursor: string;
+}
+
 export interface RebuildInstanceRequest {
   fleet: string;
   instance: string;
@@ -1798,6 +1865,15 @@ export interface SaveEditorEndpointReply {
 
 export interface SaveEditorEndpointRequest {
   endpoint?: EditorEndpoint;
+}
+
+export interface SetApplicationTelemetryReply {
+}
+
+export interface SetApplicationTelemetryRequest {
+  fleet: string;
+  instance: string;
+  enabled: boolean;
 }
 
 export interface SetArmadaReply {
@@ -2163,6 +2239,8 @@ export interface UnaryMethods {
   ResolveLogsCommand: { req: ResolveLogsCommandRequest; res: ResolveLogsCommandReply };
   ResolveEditorLaunch: { req: ResolveEditorLaunchRequest; res: ResolveEditorLaunchReply };
   ApplicationAction: { req: ApplicationActionRequest; res: ApplicationActionReply };
+  QueryApplicationTelemetry: { req: QueryApplicationTelemetryRequest; res: QueryApplicationTelemetryReply };
+  SetApplicationTelemetry: { req: SetApplicationTelemetryRequest; res: SetApplicationTelemetryReply };
   IssueKubeExecCredential: { req: IssueKubeExecCredentialRequest; res: IssueKubeExecCredentialReply };
   TriggerLogs: { req: TriggerLogsRequest; res: TriggerLogsReply };
   StartWorkflow: { req: StartWorkflowRequest; res: StartWorkflowReply };

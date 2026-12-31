@@ -37,6 +37,15 @@ var buildExecCommand = func(b backend.Backend, inst *fleet.Instance, argv []stri
 	return b.ExecCommandQuiet(inst.WorkspaceDir, argv).Cmd
 }
 
+// execCommandForTTY is shared by local terminal resolution and streamed
+// commands. Some SSH clients require an explicit remote PTY request.
+func execCommandForTTY(b backend.Backend, inst *fleet.Instance, argv []string, tty bool) *exec.Cmd {
+	if t, ok := b.(backend.TerminalExecer); tty && ok {
+		return t.TerminalExecCommand(inst.WorkspaceDir, argv).Cmd
+	}
+	return buildExecCommand(b, inst, argv)
+}
+
 // openExecStream starts the command start asks for inside inst. Package var so
 // tests can stand in any ExecStream.
 var openExecStream = func(ctx context.Context, inst *fleet.Instance, start *fleetgrpc.ExecStart) (backend.ExecStream, error) {
@@ -69,7 +78,7 @@ func startExecStream(ctx context.Context, b backend.Backend, inst *fleet.Instanc
 	if p, ok := b.(backend.PipeExecer); ok && !start.GetTty() {
 		cmd = p.PipeExecCommand(inst.WorkspaceDir, start.GetArgv()).Cmd
 	} else {
-		cmd = buildExecCommand(b, inst, start.GetArgv())
+		cmd = execCommandForTTY(b, inst, start.GetArgv(), start.GetTty())
 	}
 	applyExecEnv(cmd, start.GetEnv())
 	return startCmdExecStream(cmd, start.GetTty())

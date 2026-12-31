@@ -13,6 +13,8 @@ import (
 	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
 	"github.com/BenjaminBenetti/fleet-man/internal/appview"
 	"github.com/BenjaminBenetti/fleet-man/internal/fleetclient"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -32,6 +34,16 @@ func TestApplicationView(t *testing.T) {
 	}
 	defer cc.Close()
 	client := cc.Service()
+	// Agents can query before a viewer opens. Validate filters even
+	// without a history, and leave first open to WatchApplication.
+	q := &fleetgrpc.QueryApplicationTelemetryRequest{Fleet: fleet, Instance: instance, Kind: "logs", Level: "typo"}
+	if _, err := client.QueryApplicationTelemetry(ctx, q); status.Code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "level") {
+		t.Fatalf("invalid log level before first open: %v", err)
+	}
+	q.Level = "info"
+	if r, err := client.QueryApplicationTelemetry(ctx, q); err != nil || r.GetSources().GetHelper() != "" || r.GetSources().GetTelemetryDetail() == "" {
+		t.Fatalf("expected an unopened application: %v, %v", r, err)
+	}
 	stream, err := client.WatchApplication(ctx, &fleetgrpc.WatchApplicationRequest{Fleet: fleet, Instance: instance})
 	if err != nil {
 		t.Fatal(err)
@@ -50,8 +62,8 @@ func TestApplicationView(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%s: %v, sources %v, nodes %v", step, err, v.Sources, v.Nodes)
 			}
-			if (first && !f.Snapshot) || proto.Size(f) >= 256<<10 || strings.Contains(f.String(), "qa-env-marker") || strings.Contains(f.String(), "qa-log-marker") {
-				t.Fatal("malformed map frame or private value on the wire")
+			if (first && !f.Snapshot) || proto.Size(f) >= 256<<10 || strings.Contains(f.String(), "qa-env-marker") || strings.Contains(f.String(), "qa-argv-marker") {
+				t.Fatal("malformed map frame, environment, argv or another instance's container on the wire")
 			}
 			first = false
 			v.Apply(f)
@@ -109,7 +121,10 @@ func TestApplicationView(t *testing.T) {
 		t.Fatalf("expected %q engine: %v", wantEngine, v.Sources)
 	}
 	action("start-file", "compose.yaml")
-	wait("up", running)
+	wait("up with a failed health check", func() bool { return running() && node("web").GetStatus() == "unhealthy" })
+	if web := node("web"); web.Cause != "Health check 503" || !strings.Contains(web.Reason, "GET /healthz returned 503 password=qa-health-marker") {
+		t.Fatalf("health check output changed: %v", web)
+	}
 	check("running", 0)
 	if !strings.Contains(node("debug").Reason, "tools") || node("worker").Shell.GetDockerId() == "" {
 		t.Fatal("missing profile or shell handle")
@@ -132,18 +147,18 @@ func TestApplicationView(t *testing.T) {
 	}
 	readStart := func() {
 		t.Helper()
-		var started, masked bool
-		for !started || !masked {
+		var started, password bool
+		for !started || !password {
 			batch, err := logs.Recv()
 			if err != nil {
 				t.Fatal(err)
 			}
 			for _, line := range batch.Lines {
-				if line.Node != worker || line.Time == 0 || strings.Contains(line.Text, "qa-log-marker") {
-					t.Fatal("invalid or unmasked log line")
+				if line.Node != worker || line.Time == 0 || strings.Contains(line.Text, "qa-env-marker") || strings.Contains(line.Text, "qa-argv-marker") {
+					t.Fatal("invalid log line or container metadata in the log")
 				}
 				started = started || line.Text == "started"
-				masked = masked || strings.HasPrefix(line.Text, "password=")
+				password = password || line.Text == "password=qa-log-marker"
 			}
 		}
 	}
@@ -175,4 +190,18 @@ func TestApplicationView(t *testing.T) {
 	wait("second down", down)
 	action("forget", group)
 	wait("forgotten", func() bool { return v.Groups[group] == nil && node("worker") == nil })
+	// The companion script expects the helper to exit after the last
+	// viewer. Explicitly turn off the background collector first.
+	if _, err := client.SetApplicationTelemetry(ctx, &fleetgrpc.SetApplicationTelemetryRequest{Fleet: fleet, Instance: instance}); err != nil {
+		t.Fatal(err)
+	}
+	r, err := client.QueryApplicationTelemetry(ctx, q)
+	if err != nil || r.GetSources().GetTelemetry() != "off" || strings.Contains(r.String(), "qa-env-marker") || strings.Contains(r.String(), "qa-argv-marker") {
+		t.Fatal("unexpected telemetry status or container metadata after switching off", err)
+	}
+	for _, line := range r.Lines {
+		if line.Node == worker && strings.HasPrefix(line.Text, "password=") && line.Text != "password=qa-log-marker" {
+			t.Fatalf("retained log changed: %q", line.Text)
+		}
+	}
 }

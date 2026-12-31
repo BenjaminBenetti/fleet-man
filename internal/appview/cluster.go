@@ -17,6 +17,7 @@ func clusterTarget(name string) string { return "\x00cluster/" + name }
 
 type clusterStart struct {
 	name, driver, engineID, selfID, workspace string
+	checkout                                  *Checkout
 	ids                                       []string
 }
 
@@ -65,7 +66,7 @@ func (in kubeInput) offerStart(p part, e kubeEndpoint, c *fleetgrpc.AppCluster) 
 	if !e.hasNode || e.remote || c.State != "off" || in.UnknownNodes {
 		return
 	}
-	s := clusterStart{name: e.name, engineID: in.EngineID, selfID: in.SelfID, workspace: in.Workspace}
+	s := clusterStart{name: e.name, engineID: in.EngineID, selfID: in.SelfID, workspace: in.Workspace, checkout: in.Checkout}
 	for _, node := range in.Nodes {
 		if node.Name != e.name {
 			continue
@@ -91,7 +92,7 @@ func (s clusterStart) current(ctx context.Context, d *dockerAPI) bool {
 	if d.ping(ctx) != nil || d.get(ctx, "/info", &info) != nil || info.ID != s.engineID {
 		return false
 	}
-	scope := dockerScope{workspace: s.workspace}
+	scope := dockerScope{workspace: s.workspace, recorded: s.checkout}
 	if s.selfID != "" {
 		var me dockerInspect
 		if d.get(ctx, "/containers/"+s.selfID+"/json", &me) != nil || !dockerID.MatchString(me.ID) || !strings.HasPrefix(me.ID, s.selfID) {
@@ -103,6 +104,7 @@ func (s clusterStart) current(ctx context.Context, d *dockerAPI) bool {
 	if d.get(ctx, "/containers/json?all=1", &all) != nil {
 		return false
 	}
+	scope.checkWorkspace(all)
 	var ids []string
 	for _, c := range all {
 		n, ok := c.cluster()

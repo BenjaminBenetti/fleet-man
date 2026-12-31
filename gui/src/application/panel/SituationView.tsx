@@ -5,6 +5,7 @@ import { Button, copyText, IconButton, notify, Spinner } from "../shared/kit";
 import { short } from "../shared/words";
 import type { ComposeFile } from "../model";
 import type { Situation } from "./situation";
+import { clusterTitle } from "./notices";
 
 export interface SituationActions {
   startInstance?(): void;
@@ -50,14 +51,16 @@ export function SituationView({ of: s, actions: a = {}, busy }: { of: Situation;
     case "disconnected":
       return <Notice icon={<CloudOff size={20} />} title="The connection to Fleet is lost" actions={again("Try now")}>Fleet keeps trying to reconnect.</Notice>;
     case "no-engine":
-      return <Notice icon={<Container size={20} />} title="No Docker and no cluster here" actions={again()}>Fleet found no Docker, local cluster or listening application in {s.instance}. To use Docker in the instance, add the docker-in-docker feature to devcontainer.json and rebuild.</Notice>;
+      if (s.detail) return <Notice icon={<Container size={20} />} title="Container access unavailable" actions={again()}>{s.detail}</Notice>;
+      return <Notice icon={<Container size={20} />} title="No applications found" actions={again()}>Start an app that listens on a TCP port in {s.instance}, or check that Docker, Podman or kubectl works there.</Notice>;
     case "nothing-running": {
-      const { docker, cluster } = s.ready ?? { docker: true }, ready = [docker && "Docker is ready.", cluster && `The cluster ${cluster} answers.`].filter(Boolean).join(" "), one = s.files.length === 1;
-      if (s.files.length) return <Notice icon={<Container size={20} />} title="Nothing is running" actions={again()} extra={<Files files={s.files} actions={a} busy={busy} />}>{ready} {s.before ? `What ran here came from ${one ? "this Compose file" : "these Compose files"}. Start it again, or wait for something else to start.` : `${one ? "This Compose file was" : "These Compose files were"} found in the workspace.`}</Notice>;
-      return <Notice icon={<Container size={20} />} title="Nothing is running" actions={again()}>{ready} Containers and pods appear here as soon as they start.</Notice>;
+      const { docker, cluster } = s.ready ?? { docker: true }, ready = [docker && "The container engine is available.", cluster && `The cluster ${cluster} answers.`].filter(Boolean).join(" "), one = s.files.length === 1;
+      if (s.files.length) return <Notice icon={<Container size={20} />} title="No applications found" actions={again()} extra={<Files files={s.files} actions={a} busy={busy} />}>{ready} {s.before ? `What ran here came from ${one ? "this Compose file" : "these Compose files"}. Start it again, or wait for something else to start.` : `${one ? "This Compose file was" : "These Compose files were"} found in the workspace.`}</Notice>;
+      return <Notice icon={<Container size={20} />} title="No applications found" actions={again()}>{ready} Start a service in this instance to see it here.</Notice>;
     }
     case "denied":
-      return <Notice icon={<Lock size={20} />} title="No permission to use Docker" actions={again()} extra={<Command text="id" />}>Docker denied {s.user} access to {s.socket}. Check the groups of the instance user and the permissions on the socket.</Notice>;
+      if (!s.socket) return <Notice icon={<Lock size={20} />} title="Container access denied" actions={again()}>{s.detail || "Check the container engine’s access policy for this user."}</Notice>;
+      return <Notice icon={<Lock size={20} />} title="Container access denied" actions={again()} extra={<Command text="id" />}>{s.user} cannot open {s.socket}. Check the user’s groups and the permissions on the socket.</Notice>;
     case "cluster-starting":
       return <Notice busy icon={null} title={`Starting ${s.cluster}`}>{s.progress}</Notice>;
     case "cluster-off": {
@@ -66,15 +69,18 @@ export function SituationView({ of: s, actions: a = {}, busy }: { of: Situation;
           Start {s.cluster}
         </Button>
       );
+      const detail = s.detail && s.detail !== "Cluster stopped" ? s.detail : undefined;
+      const advice = start ? "Starting it can take a minute and a few GB of memory."
+        : s.detail === "Cluster stopped" ? "Start it, or choose another context."
+        : "Check the context and your access with kubectl in this instance.";
       return (
-        <Notice icon={<CloudOff size={20} />} title={`The cluster ${s.cluster} is off`} actions={<>{start}{again()}</>}
-          extra={s.detail && s.detail !== "Cluster stopped" && <pre className="av-output selectable">{s.detail}</pre>}>
-          kubectl is set up for it, but it does not answer. {start ? "Starting it can take a minute and a few GB of memory." : "Start it, or choose another context."}
+        <Notice icon={<CloudOff size={20} />} title={clusterTitle(s.cluster, s.detail, s.canStart)} actions={<>{start}{again()}</>}>
+          {detail || advice}
         </Notice>
       );
     }
     case "helper-starting":
-      return <Notice busy icon={undefined} title="Getting ready">{s.step ? `${s.step} ` : ""}Fleet uses a small helper to see what runs in the instance. This takes a few seconds the first time.</Notice>;
+      return <Notice busy icon={undefined} title="Getting ready">{s.step || "Fleet is starting a helper to see what runs in this instance."}</Notice>;
     case "helper-failed":
       return <Notice icon={<TriangleAlert size={20} />} title="The helper did not start" actions={<>{again("Try again")}{a.showLogs && <Button variant="ghost" onClick={a.showLogs}>Show the log</Button>}</>} extra={<pre className="av-output selectable">{s.error}</pre>}>Without it Fleet cannot see what runs in the instance. Your application is not affected.</Notice>;
   }

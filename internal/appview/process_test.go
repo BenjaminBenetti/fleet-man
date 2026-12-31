@@ -47,7 +47,7 @@ func TestListeningProcesses(t *testing.T) {
 	tcp.WriteString(row("00000000:0BB8", "0A", 400))
 	tcp.WriteString(row("0200000A:1F90", "0A", 401))
 	tcp.WriteString(row("0100007F:0080", "01", 402))
-	for i := 403; i <= 409; i++ {
+	for i := 403; i <= 410; i++ {
 		tcp.WriteString(row(fmt.Sprintf("0100007F:%04X", i), "0A", i))
 	}
 	put("net/tcp", tcp.String(), false)
@@ -63,6 +63,7 @@ func TestListeningProcesses(t *testing.T) {
 	process("17", "mnt:[1]", "/usr/bin/redis-server", 441)
 	process("18", "mnt:[1]", "/tmp/go-build234/b001/exe/orders (deleted)", 408)
 	process("19", "mnt:[1]", "/usr/bin/sshd", 409)
+	process("21", "mnt:[1]", "/usr/local/bin/coder", 410)
 	view := listeningProcesses(t.Context(), root, listeners(root))
 	if len(view.Groups) != 1 || view.Groups[0].Kind != "instance" || len(view.Nodes) != 3 {
 		t.Fatalf("unexpected groups %v or nodes %v", view.Groups, view.Nodes)
@@ -98,5 +99,36 @@ func TestListeningProcesses(t *testing.T) {
 	empty := listeningProcesses(t.Context(), root, listeners(root))
 	if len(empty.Nodes) != 0 || len(empty.Groups) != 0 {
 		t.Errorf("stale process: %+v", empty)
+	}
+
+	// Real agents and editors can listen themselves or use the system
+	// Node binary. Their user applications still belong on the map.
+	sockets := map[string]listener{}
+	for i, p := range []struct{ exe, script string }{
+		{"/usr/bin/tmux", ""}, {"/usr/bin/ssh-agent", ""}, {"/usr/bin/gpg-agent", ""},
+		{"/usr/bin/Xtigervnc", ""}, {"/usr/bin/kdeconnectd", ""}, {"/usr/bin/Xwayland", ""},
+		{"/usr/bin/rootlessport", ""}, {"/usr/bin/pasta", ""},
+		{"/tmp/coder-agent", ""}, {"/opt/fleet/fleet-pod", ""},
+		{"/bin/codex", ""}, {"/bin/claude", ""}, {"/home/a/.local/share/claude/versions/2.1.0", ""},
+		{"/usr/bin/node", "/home/a/.vscode-server/bin/123/out/server-main.js"},
+		{"/vscode/vscode-server/bin/linux-x64-abc/node", ""},
+		{"/vscode/vscode-server-insiders/bin/linux-x64-abc/node", ""},
+		{"/usr/bin/node", "--no-warnings\x00--dns-result-order=ipv4first\x00/home/a/.vscode-server/bin/123/out/server-main.js"},
+		{"/usr/bin/node", "--enable-source-maps\x00/usr/lib/node_modules/@github/copilot/index.js"},
+		{"/usr/bin/node", "--require\x00/preload.js\x00/usr/lib/node_modules/@github/copilot/index.js"},
+		{"/usr/bin/node", "/usr/lib/node_modules/@google/gemini-cli/dist/index.js"},
+		{"/usr/bin/node", "/usr/lib/node_modules/@github/copilot/index.js"},
+		{"/usr/bin/node", "/home/a/.fleet/code-server/1.0/out/node/entry.js"},
+		{"/home/a/.vscode-server-example/app", ""},
+		{"/usr/bin/node", "--no-warnings\x00-r\x00/home/a/.vscode-server/preload.js\x00/workspace/app.js"},
+	} {
+		pid := strconv.Itoa(100 + i)
+		process(pid, "mnt:[1]", p.exe, 600+i)
+		put(pid+"/cmdline", p.exe+"\x00"+p.script+"\x00--secret\x00/.vscode-server/private", false)
+		sockets[fmt.Sprintf("socket:[%d]", 600+i)] = listener{port: uint32(8000 + i)}
+	}
+	apps := listeningProcesses(t.Context(), root, sockets)
+	if len(apps.Nodes) != 2 || apps.Nodes[0].Name != "app" || apps.Nodes[1].Name != "node" {
+		t.Errorf("expected only the user's app and node, got %v", apps.Nodes)
 	}
 }

@@ -57,6 +57,17 @@ func (h *History) forget(group string) bool {
 	return len(h.Projects) != before
 }
 
+func (c container) composed() bool {
+	return !c.OneOff && composeName.MatchString(c.Project) && composeName.MatchString(c.Service)
+}
+
+func (c container) nodeID() string {
+	if c.composed() {
+		return "compose/" + c.Project + "/" + c.Service
+	}
+	return "container/" + c.ID
+}
+
 // dockerPart overlays the live containers on the current declarations. When
 // no container is left, only declarations we can still find may survive.
 func (h *History) dockerPart(cfg Config, e engineUpdate, canStart bool, now time.Time) part {
@@ -77,9 +88,9 @@ func (h *History) dockerPart(cfg Config, e engineUpdate, canStart bool, now time
 	}
 	projects := make(map[string][]container)
 	for _, c := range e.Containers {
-		if c.OneOff || !composeName.MatchString(c.Project) || !composeName.MatchString(c.Service) {
+		if !c.composed() {
 			c.Node = proto.CloneOf(c.Node)
-			c.Node.Id, c.Node.Group = "container/"+c.ID, "containers"
+			c.Node.Id, c.Node.Group = c.nodeID(), "containers"
 			c.Target.Key = logKey(c)
 			out.Nodes = append(out.Nodes, c.Node)
 			out.Targets[c.Node.Id] = c.Target
@@ -119,7 +130,7 @@ func (h *History) dockerPart(cfg Config, e engineUpdate, canStart bool, now time
 					}
 				}
 				if len(p.Files) != 0 {
-					if !filepath.IsAbs(p.Dir) || maskText(p.Dir) != p.Dir || root != "" && !dockerUnder(p.Dir, root) {
+					if !filepath.IsAbs(p.Dir) || plainText(p.Dir) != p.Dir || root != "" && !dockerUnder(p.Dir, root) {
 						p.Dir = filepath.Dir(p.Files[0])
 					}
 					break
@@ -133,7 +144,7 @@ func (h *History) dockerPart(cfg Config, e engineUpdate, canStart bool, now time
 			}
 			p.inherit(prev)
 		}
-		p.addTo(&out, containers, e, root, cfg.Workspace, canStart, now)
+		p.addTo(&out, containers, e, root, cfg.Workspace, canStart && !e.ambiguous, now)
 		if len(p.Files) == 0 || len(p.Services) == 0 {
 			continue
 		}
@@ -152,6 +163,11 @@ func (h *History) dockerPart(cfg Config, e engineUpdate, canStart bool, now time
 		return cmp.Or(cmp.Compare(b.LastRun, a.LastRun), strings.Compare(a.Name, b.Name))
 	})
 	h.Projects = h.Projects[:min(len(h.Projects), maxProjects)]
+	if e.ambiguous {
+		// A missing container may still be running in this checkout.
+		// Keep its history until we can tell the two apart again.
+		return out
+	}
 	seen := make(map[string]bool)
 	for _, p := range h.Projects {
 		if projects[p.Name] == nil && !seen[p.Name] {
@@ -194,12 +210,12 @@ func (p *project) location(workspace string) string {
 	if len(p.Files) == 0 {
 		return ""
 	}
-	// The first file is the base, the rest are overrides. Don't expose
-	// host paths for projects outside the checkout.
+	// The first file is the base, the rest are overrides. A basename
+	// alone can't distinguish projects outside the workspace.
 	if rel, err := filepath.Rel(workspace, p.Files[0]); err == nil && filepath.IsLocal(rel) && workspace != "/" {
 		return filepath.ToSlash(rel)
 	}
-	return filepath.Base(p.Files[0])
+	return filepath.ToSlash(p.Files[0])
 }
 
 func (p *project) addTo(out *part, containers []container, e engineUpdate, root, workspace string, canStart bool, now time.Time) {
@@ -300,7 +316,7 @@ func (p *project) addTo(out *part, containers []container, e engineUpdate, root,
 			// Replaying it from within the instance could recreate the instance.
 			if canStart && len(p.Files) != 0 && p.Name != e.SelfProject {
 				n.Actions = []string{"start"}
-				out.Targets[id] = composeStart(root, p.Dir, p.Name, p.Files, name)
+				out.Targets[id] = e.composeStart(root, p.Dir, p.Name, p.Files, name)
 			}
 		}
 		if jobs[name] {

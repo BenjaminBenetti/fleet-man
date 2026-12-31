@@ -100,6 +100,7 @@ func Serve(ctx context.Context) error {
 	// a job of ours (interrupted_jobs.go), except the Kubernetes rebuilds the
 	// reconciler undoes (kube_reconcile.go), which stay REBUILDING for it.
 	svc.failInterruptedJobs()
+	svc.applications.resume(hubCtx)
 	// SSH-agent relay: every agent connection made on this host — the daemon's
 	// own git clones (through SSH_AUTH_SOCK, redirected to it) and processes in
 	// devcontainer instances (through a socket in each control directory) — is

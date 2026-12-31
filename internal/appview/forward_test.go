@@ -7,7 +7,10 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
+	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -160,5 +163,31 @@ func TestSiblingPortRejectsNonContainerAddresses(t *testing.T) {
 		if siblingPort(addr).Forward != nil {
 			t.Errorf("accepted %q", addr)
 		}
+	}
+}
+
+func TestRootlessForwardRequiresVerifiedProcess(t *testing.T) {
+	socket := testDockerSocket(t, func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprintf(w, `{"Id":%q, "State":{"Status":"running","Pid":%d},"Config":{"ExposedPorts":{"8080/tcp":{}}},"NetworkSettings":{"Networks":{"app":{"IPAddress":"10.88.0.5"}}}}`, strings.Repeat("f", 64), os.Getpid())
+	})
+	d := newDockerAPI(socket)
+	defer d.client.CloseIdleConnections()
+	var i dockerInspect
+	if err := d.get(t.Context(), "/containers/inspect/json", &i); err != nil {
+		t.Fatal(err)
+	}
+	scope := dockerScope{rootless: true}
+	if i.forwardHost(scope) != "" {
+		t.Fatal("offered an unreachable bridge port without nsenter")
+	}
+	scope.nsenter = "/unused"
+	c := d.describe(t.Context(), &i, scope, container{}, exitUnobserved)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	if c.Target.Forward == nil {
+		t.Fatal("missing handler")
+	}
+	if err := c.Target.Forward(ctx, 8080, func(uint32) { t.Error("opened a listener for an unrelated PID"); cancel() }); err == nil {
+		t.Error("accepted a recycled PID")
 	}
 }

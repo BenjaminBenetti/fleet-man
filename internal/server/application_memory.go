@@ -54,8 +54,12 @@ func (s *applicationSource) save(history json.RawMessage) {
 }
 
 func (h *applicationHub) destroy(fleetName, instance string) {
+	h.preferenceMu.Lock()
+	defer h.preferenceMu.Unlock()
 	h.mu.Lock()
-	if w := h.watches[applicationKey{fleetName, instance}]; w != nil {
+	key := applicationKey{fleetName, instance}
+	delete(h.histories, key)
+	if w := h.watches[key]; w != nil {
 		w.stopLocked()
 	}
 	h.mu.Unlock()
@@ -67,6 +71,7 @@ func (h *applicationHub) destroy(fleetName, instance string) {
 	dir := state.ApplicationDir(fleetName, instance)
 	_ = os.Remove(filepath.Join(dir, "instance.json"))
 	_ = os.Remove(filepath.Join(dir, "siblings.json"))
+	_ = os.Remove(filepath.Join(dir, "collection.json"))
 	_ = os.Remove(filepath.Join(dir, "corrections.json"))
 	_ = os.Remove(dir)
 }

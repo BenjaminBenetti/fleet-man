@@ -29,10 +29,7 @@ func desktopCommand(inst *fleet.Instance, b backend.Backend, argv []string) *bac
 		}
 		argv = []string{"sh", "-c", strings.Join(words, " ")}
 	}
-	if p, ok := b.(backend.PipeExecer); ok {
-		return p.PipeExecCommand(inst.WorkspaceDir, argv)
-	}
-	return b.ExecCommandQuiet(inst.WorkspaceDir, argv)
+	return backend.PipeCommand(b, inst.WorkspaceDir, argv)
 }
 
 func probeDesktop(ctx context.Context, inst *fleet.Instance, b backend.Backend) (desktop.Probe, error) {

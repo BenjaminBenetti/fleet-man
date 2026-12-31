@@ -13,8 +13,8 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// Decode only the fields the map uses. Environment, annotations and messages
-// (including commands from failed probes) must never reach the map or log.
+// Decode only the fields the map uses. Commands and args are local
+// recognition inputs. Container environment and annotations aren't read.
 type kubeContainer struct {
 	Name, Image   string
 	Command, Args []string
@@ -48,11 +48,11 @@ type kubeLabels struct {
 
 type kubeState struct {
 	Running    *struct{}
-	Waiting    *struct{ Reason string }
+	Waiting    *struct{ Reason, Message string }
 	Terminated *struct {
-		ExitCode   int32
-		Reason     string
-		FinishedAt time.Time
+		ExitCode        int32
+		Reason, Message string
+		FinishedAt      time.Time
 	}
 }
 
@@ -88,13 +88,13 @@ type kubeObject struct {
 		}
 	}
 	Status struct {
-		Phase, Reason                            string
+		Phase, Reason, Message                   string
 		ContainerStatuses, InitContainerStatuses []kubeContainerStatus
 		DesiredNumberScheduled                   uint32
 		LastSuccessfulTime                       time.Time
 		Conditions                               []struct {
-			Type, Status, Reason string
-			LastTransitionTime   time.Time
+			Type, Status, Reason, Message string
+			LastTransitionTime            time.Time
 		}
 	}
 }
@@ -107,8 +107,7 @@ func (o *kubeObject) visible() bool {
 		return false
 	}
 	return o.Metadata.DeletionTimestamp.IsZero() && kubeName.MatchString(o.Metadata.Namespace) &&
-		kubeName.MatchString(o.Metadata.Name) && kubeName.MatchString(o.Metadata.UID) &&
-		maskText(o.Metadata.Name) == o.Metadata.Name && maskText(o.Metadata.Namespace) == o.Metadata.Namespace
+		kubeName.MatchString(o.Metadata.Name) && kubeName.MatchString(o.Metadata.UID)
 }
 
 // Kubernetes timestamps have second precision. Break ties for replicas
@@ -183,7 +182,7 @@ func (c kubeClient) mapWorkloads(e kubeEndpoint, uid string, objects map[string]
 		group := "kube/" + uid + "/" + ns
 		if !groups[group] {
 			groups[group] = true
-			p.Groups = append(p.Groups, &fleetgrpc.AppGroup{Id: group, Name: ns, Kind: "kubernetes", Where: maskText(e.name)})
+			p.Groups = append(p.Groups, &fleetgrpc.AppGroup{Id: group, Name: ns, Kind: "kubernetes", Where: e.name})
 		}
 		n := &fleetgrpc.AppNode{Id: group + "/" + w.Kind + "/" + w.Metadata.Name, Group: group, Name: w.Metadata.Name}
 		p.Nodes = append(p.Nodes, n)
@@ -194,16 +193,16 @@ func (c kubeClient) mapWorkloads(e kubeEndpoint, uid string, objects map[string]
 				p.Targets[n.Id] = target{workload: &t}
 			}
 		}
-		if pod == nil || !kubeName.MatchString(container.Name) || maskText(container.Name) != container.Name {
+		if pod == nil || !kubeName.MatchString(container.Name) {
 			continue
 		}
-		if container.State.Running != nil || container.State.Terminated != nil || container.LastState.Terminated != nil {
+		if (!e.remote || e.remoteLogs) && (container.State.Running != nil || container.State.Terminated != nil || container.LastState.Terminated != nil) {
 			n.Actions = append(n.Actions, "logs")
 			t := c.logTarget(pod, container)
 			t.workload = p.Targets[n.Id].workload
 			p.Targets[n.Id] = t
 		}
-		if container.State.Running != nil {
+		if container.State.Running != nil && (!e.remote || e.remoteShell) {
 			n.Actions = append(n.Actions, "shell")
 			n.Shell = &fleetgrpc.AppShell{Context: e.context, Namespace: ns, Pod: pod.Metadata.Name, Container: container.Name}
 			if local {
@@ -314,10 +313,12 @@ func (w *kubeWorkload) fill(n *fleetgrpc.AppNode, stats map[string]kubeUsage) (*
 		n.Status = "starting"
 	}
 	if r := n.Replicas; r != nil && r.Ready < r.Want && (n.Status == "running" || n.Status == "starting") {
-		n.Status, n.Reason = "starting", fmt.Sprintf("%d of %d pods ready", r.Ready, r.Want)
+		n.Status = "starting"
+		n.Reason = withMessage(fmt.Sprintf("%d of %d pods ready", r.Ready, r.Want), n.Reason)
 		for _, cond := range w.Status.Conditions {
 			if cond.Reason == "ProgressDeadlineExceeded" && cond.Status == "False" {
 				n.Status, n.Cause = "unhealthy", "Rollout stalled"
+				n.Reason = withMessage(n.Reason, cond.Message)
 				if !cond.LastTransitionTime.IsZero() {
 					n.Since = proto.Int64(cond.LastTransitionTime.UnixMilli())
 				}
@@ -341,6 +342,7 @@ func (w *kubeWorkload) jobStatus(n *fleetgrpc.AppNode) {
 					if n.Status != "failing" {
 						n.Status, n.Reason = "failing", "Job failed"
 					}
+					n.Reason = withMessage(n.Reason, cond.Message)
 				}
 			}
 		}
@@ -391,19 +393,11 @@ func (o *kubeObject) memoryLimit(name string) string {
 	return ""
 }
 
-// Kubernetes reasons are short identifiers. Never substitute an arbitrary
-// status message, which can contain a probe command or credentials.
-func kubeReason(reason string) string {
-	if kubeName.MatchString(reason) {
-		return display(reason)
-	}
-	return ""
-}
-
 func (o *kubeObject) health(main string) kubeHealth {
 	st := o.Status
 	h := kubeHealth{status: "starting", at: o.Metadata.CreationTimestamp}
 	ready := len(st.ContainerStatuses) > 0
+	var readiness string
 	for _, s := range st.ContainerStatuses {
 		ready = ready && s.Ready
 		if s.Name == main {
@@ -413,12 +407,13 @@ func (o *kubeObject) health(main string) kubeHealth {
 	for _, cond := range st.Conditions {
 		if cond.Type == "Ready" {
 			ready = cond.Status == "True"
+			readiness = cond.Message
 			if h.status != "failing" && !cond.LastTransitionTime.IsZero() {
 				h.at = cond.LastTransitionTime
 			}
 		}
 		if cond.Type == "PodScheduled" && cond.Reason == "Unschedulable" {
-			h.status, h.reason, h.cause = "failing", "Unschedulable: no suitable node", "Cannot schedule"
+			h.status, h.reason, h.cause = "failing", withMessage("Unschedulable: no suitable node", cond.Message), "Cannot schedule"
 			if !cond.LastTransitionTime.IsZero() {
 				h.at = cond.LastTransitionTime
 			}
@@ -432,11 +427,13 @@ func (o *kubeObject) health(main string) kubeHealth {
 		}
 	case st.Phase == "Failed":
 		h.status, h.reason = "failing", "Pod failed"
-		if reason := kubeReason(st.Reason); reason != "" {
+		if reason := display(st.Reason); reason != "" {
 			h.reason += ": " + reason
 		}
 	case ready:
 		h.status = "running"
+	case h.status == "starting":
+		h.reason = display(readiness)
 	}
 
 	// Prefer a failing primary container. Keep its reason, exit time
@@ -456,12 +453,15 @@ func (o *kubeObject) health(main string) kubeHealth {
 				f.reason, f.cause = "The container keeps restarting", "Crash loop"
 				t = s.LastState.Terminated
 			case "ContainerCreating", "PodInitializing", "":
+				if s.Name == main && h.status == "starting" {
+					h.reason = withMessage(h.reason, state.Waiting.Message)
+				}
 				continue
 			case "ImagePullBackOff", "ErrImagePull", "InvalidImageName":
 				f.reason, f.cause = state.Waiting.Reason+": Kubernetes could not pull the image", "Image pull failed"
 			default:
 				f.reason, f.cause = "Kubernetes could not start the container", "Cannot start"
-				if reason := kubeReason(state.Waiting.Reason); reason != "" {
+				if reason := display(state.Waiting.Reason); reason != "" {
 					f.reason += ": " + reason
 				}
 			}
@@ -475,7 +475,7 @@ func (o *kubeObject) health(main string) kubeHealth {
 		}
 		if t != nil {
 			f.at, f.exit = t.FinishedAt, &t.ExitCode
-			reason := kubeReason(t.Reason)
+			reason := display(t.Reason)
 			switch {
 			case reason == "OOMKilled":
 				f.reason, f.cause = exitReason(oomReason(o.memoryLimit(s.Name)), t.ExitCode), "Out of memory"
@@ -489,11 +489,20 @@ func (o *kubeObject) health(main string) kubeHealth {
 			}
 		}
 		f.reason = withRestarts(f.reason, s.RestartCount)
+		if t != nil {
+			f.reason = withMessage(f.reason, t.Message)
+		}
+		if state.Waiting != nil {
+			f.reason = withMessage(f.reason, state.Waiting.Message)
+		}
 		failure = f
 	}
 	if failure.status != "" {
 		failure.restarts = h.restarts
-		return failure
+		h = failure
+	}
+	if st.Phase == "Failed" {
+		h.reason = withMessage(h.reason, st.Message)
 	}
 	return h
 }

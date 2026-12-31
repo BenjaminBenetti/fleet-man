@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -136,7 +137,7 @@ func (p *appTestPipe) next(t *testing.T, op string) appview.Command {
 func (p *appTestPipe) hello(t *testing.T) appview.Command {
 	t.Helper()
 	// An older or user-installed helper may advertise its own directory.
-	if err := appview.Write(p, map[string]any{"ready": appview.Protocol, "workspace": "/workspace"}); err != nil {
+	if err := appview.Write(p, map[string]any{"ready": appview.Protocol, "build": appview.HelperBuild(), "workspace": "/workspace"}); err != nil {
 		t.Fatal(err)
 	}
 	c := p.next(t, "open")
@@ -163,7 +164,7 @@ func TestApplicationRejectsNullEntries(t *testing.T) {
 		`{"frame":{"sources":{"helper":"ready","clusters":[null]}}}`,
 		`{"id":1,"logs":{"lines":[null]}}`,
 	} {
-		w := &applicationWatch{ctx: t.Context(), hub: newApplicationHub()}
+		w := &applicationWatch{ctx: t.Context(), hub: newApplicationHub(), applicationHistory: &applicationHistory{}}
 		s := w.source(false)
 		if err := s.accept(appSnapshot("own")); err != nil {
 			t.Fatal(err)
@@ -225,8 +226,19 @@ func TestApplicationSharedHelper(t *testing.T) {
 		synctest.Wait()
 		time.Sleep(a.applications.linger)
 		synctest.Wait()
+		p.next(t, "ping")
+		p.send(t, appview.Event{Pong: true})
+		if len(a.applications.watches) != 1 || len(a.opens) != 0 {
+			t.Fatal("closing the last viewer interrupted collection")
+		}
+		a.collect(t, false)
+		if c := p.next(t, "contexts"); c.Collect {
+			t.Fatal("off did not reach the helper")
+		}
+		time.Sleep(a.applications.linger)
+		synctest.Wait()
 		if _, ok := <-p.commands; ok || len(a.applications.watches) != 0 {
-			t.Fatal("helper outlived linger")
+			t.Fatal("disabled helper outlived linger")
 		}
 	})
 }
@@ -270,6 +282,77 @@ func TestApplicationSlowViewer(t *testing.T) {
 	})
 }
 
+func TestApplicationRefreshesOlderBuildWithSameProtocol(t *testing.T) {
+	for _, build := range []string{"", "old-release"} {
+		appTest(t, func(t *testing.T, a *testApplication) {
+			frames, stop := a.watch(t)
+			defer stop()
+			<-frames
+			stale := <-a.opens
+			if err := appview.Write(stale, map[string]any{"ready": appview.Protocol, "build": build}); err != nil {
+				t.Fatal(err)
+			}
+			synctest.Wait()
+			if len(a.stage) != 1 || len(stale.commands) != 0 {
+				t.Fatalf("opened an old helper after a daemon upgrade (build %q)", build)
+			}
+			<-frames
+			current := <-a.opens
+			current.hello(t)
+			current.send(t, appSnapshot("own"))
+			if f := <-frames; f.Sources.GetHelper() != "ready" {
+				t.Fatal("viewer did not recover after the upgrade")
+			}
+		})
+	}
+}
+
+func TestApplicationRetriesInterruptedInstall(t *testing.T) {
+	appTest(t, func(t *testing.T, a *testApplication) {
+		h := a.applications
+		open := h.open
+		var installed bool
+		attempts := 0
+		h.open = func(ctx context.Context, inst *fleet.Instance, launch applicationLaunch) (io.ReadWriteCloser, error) {
+			if !installed {
+				return nil, io.EOF
+			}
+			return open(ctx, inst, launch)
+		}
+		h.stage = func(context.Context, *fleet.Instance) (bool, error) {
+			attempts++
+			if attempts == 1 {
+				return false, io.ErrUnexpectedEOF
+			}
+			installed = true
+			return true, nil
+		}
+		frames, stop := a.watch(t)
+		defer stop()
+		deadline := time.After(time.Minute)
+		var advice string
+		for {
+			select {
+			case p := <-a.opens:
+				p.hello(t)
+				p.send(t, appSnapshot("own"))
+			case f := <-frames:
+				if f.Sources.GetHelper() == "failed" {
+					advice = f.Sources.GetDetail()
+				}
+				if f.Sources.GetHelper() == "ready" {
+					if !strings.Contains(advice, "running") || !strings.Contains(advice, "free space") {
+						t.Errorf("missing advice for a stopped instance or failed install: %q", advice)
+					}
+					return
+				}
+			case <-deadline:
+				t.Fatalf("helper unavailable after network recovery, %d installs", attempts)
+			}
+		}
+	})
+}
+
 func TestApplicationReconnectAndMemory(t *testing.T) {
 	appTest(t, func(t *testing.T, a *testApplication) {
 		frames, stop := a.watch(t)
@@ -303,6 +386,9 @@ func TestApplicationReconnectAndMemory(t *testing.T) {
 		a.applications.close()
 		synctest.Wait()
 		dir := state.ApplicationDir("alpha", "i1")
+		if info, err := os.Stat(dir); err != nil || info.Mode().Perm() != 0700 {
+			t.Fatalf("application directory: %v, %v", info, err)
+		}
 		info, err := os.Stat(filepath.Join(dir, "instance.json"))
 		if err != nil || info.Mode().Perm() != 0600 {
 			t.Fatalf("memory: %v, %v", info, err)
@@ -465,6 +551,20 @@ func TestApplicationActionsAndSlowLogs(t *testing.T) {
 	})
 }
 
+func TestApplicationHiddenSiblings(t *testing.T) {
+	const detail = "Fleet cannot verify the Compose project directory."
+	w := applicationWatch{
+		applicationHistory: &applicationHistory{},
+		main:               appview.NewView(&fleetgrpc.AppSources{Engine: "none", Helper: "ready"}),
+		helper:             &applicationSource{},
+		siblings:           appview.NewView(&fleetgrpc.AppSources{Engine: "shared", Detail: detail}),
+	}
+	w.publishLocked()
+	if s := w.view.Sources; s.Detail != detail || s.Engine != "none" {
+		t.Fatalf("missing explanation for hidden siblings: %v", s)
+	}
+}
+
 func TestApplicationSiblings(t *testing.T) {
 	appTest(t, func(t *testing.T, a *testApplication) {
 		commands := make(chan appview.Command, 3)
@@ -473,6 +573,7 @@ func TestApplicationSiblings(t *testing.T) {
 				t.Errorf("wrong sibling selector: %+v", cfg)
 			}
 			e := appSnapshot("shared")
+			e.Frame.Sources.Detail = "The instance does not share a network with these services."
 			e.Frame.Edges = []*fleetgrpc.AppEdge{{Id: "e", From: "n", To: "n"}}
 			if err := send(e); err != nil {
 				return err
@@ -529,6 +630,12 @@ func TestApplicationSiblings(t *testing.T) {
 		if cmd := <-commands; cmd.Op != "cancel" || cmd.ID != follow.ID {
 			t.Fatalf("did not stop following: %+v", cmd)
 		}
+		p.send(t, appSnapshot("none"))
+		next.Apply(<-frames)
+		if next.Sources.Engine != "shared" || !strings.Contains(next.Sources.Detail, "host") || !strings.Contains(next.Sources.Detail, "network") ||
+			!strings.Contains(next.Sources.TelemetryDetail, "shared") || next.Nodes["host/n"] == nil {
+			t.Fatalf("host-only sibling access missing: %v", next.Sources)
+		}
 		p.send(t, appSnapshot("shared"))
 		next.Apply(<-frames)
 		if len(next.Nodes) != 1 || next.Nodes["n"] == nil || len(next.Edges) != 0 {
@@ -557,6 +664,89 @@ printf '%s\n' "$@"
 	args, err := io.ReadAll(pipe)
 	if err != nil || !strings.Contains(string(args), "--container-id\nrecorded\n") {
 		t.Fatalf("exec not bound to instance: %q, %v", args, err)
+	}
+}
+
+func TestApplicationUsesNewerUserInstall(t *testing.T) {
+	dir := t.TempDir()
+	system, user := filepath.Join(dir, "system"), filepath.Join(dir, ".fleet/bin/fleet")
+	if err := os.MkdirAll(filepath.Dir(user), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{system, user} {
+		if err := os.WriteFile(path, []byte("#!/bin/sh\necho \"$0\" \"$@\"\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	older := time.Unix(1, 0)
+	if err := os.Chtimes(system, older, older); err != nil {
+		t.Fatal(err)
+	}
+	check := func(launch applicationLaunch, want string) {
+		t.Helper()
+		argv := launch.userArgv()
+		for i := range argv {
+			argv[i] = strings.ReplaceAll(argv[i], "/usr/bin/fleet", system)
+		}
+		cmd := exec.Command(argv[0], argv[1:]...)
+		cmd.Env = []string{"HOME=" + dir}
+		if out, err := cmd.Output(); err != nil || strings.TrimSpace(string(out)) != want+" appview" {
+			t.Errorf("wrong application helper for %+v", launch)
+		}
+	}
+	check(applicationLaunch{}, user)
+	check(applicationLaunch{staged: true}, system)
+	check(applicationLaunch{staged: true, home: true}, user)
+	if err := os.Chmod(user, 0600); err != nil {
+		t.Fatal(err)
+	}
+	check(applicationLaunch{}, system)
+}
+
+func TestApplicationCoderDoesNotStartStoppedWorkspace(t *testing.T) {
+	dir := t.TempDir()
+	for name, script := range map[string]string{
+		"coder": `[ "$1" = ssh ] && [ "$2" = --disable-autostart ] && [ "$3" = workspace.main ]`,
+		"scp":   `case "$*" in *"ProxyCommand=coder ssh --disable-autostart --stdio %h"*) exit 0;; *) exit 1;; esac`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+script+"\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", dir)
+	t.Setenv("SSH_AUTH_SOCK", "")
+	inst := &fleet.Instance{Backend: fleet.BackendCoder, WorkspaceDir: dir, ContainerID: "workspace.main"}
+	b := applicationBackend(t.Context(), inst)
+	if err := b.ExecCommandQuiet(dir, []string{"fleet", "appview"}).Run(); err != nil {
+		t.Error("reconnecting the observer could start a stopped workspace")
+	}
+	if err := b.ExecCommand(dir, []string{"uname", "-m"}).Run(); err != nil {
+		t.Error("probing the installation could start a stopped workspace")
+	}
+	if err := b.CopyFile(dir, strings.NewReader("helper"), "/tmp/fleet", 0700); err != nil {
+		t.Errorf("the helper transfer could start a stopped workspace: %v", err)
+	}
+}
+
+func TestApplicationSSHUsesPipes(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "ssh-config"), []byte("Host test\n  RequestTTY force\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "ssh"), []byte("#!/bin/sh\nprintf '%s\\n' \"$@\"\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	inst := &fleet.Instance{Backend: fleet.BackendCodespaces, WorkspaceDir: filepath.Join(dir, "project"), ContainerID: "test"}
+	pipe, err := openApplication(t.Context(), inst, applicationLaunch{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pipe.Close()
+	out, err := io.ReadAll(pipe)
+	args := strings.Split(string(out), "\n")
+	if err != nil || !slices.Contains(args, "-T") || slices.Contains(args, "-t") {
+		t.Fatal("SSH may allocate a terminal for the helper's binary stream")
 	}
 }
 

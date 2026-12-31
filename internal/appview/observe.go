@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
+	"github.com/BenjaminBenetti/fleet-man/internal/appview/tap"
 )
 
 func workspaceDir() string {
@@ -38,7 +39,7 @@ func watchWorkspace(ctx context.Context, cfg Config, publish func(workspace)) {
 	defer tick.Stop()
 	for {
 		probe, cancel := context.WithTimeout(ctx, 3*time.Second)
-		ok := cfg.Socket == "" && runCompose(probe, cfg.Workspace, "compose", "version") == nil
+		ok := cfg.Socket == "" && composeCommand(probe, cfg.Workspace, "", "version").Run() == nil
 		cancel()
 		publish(workspace{findCompose(ctx, cfg.Workspace, ok), ok})
 		select {
@@ -59,6 +60,10 @@ func publisher[T any](ctx context.Context, ch chan<- T) func(T) {
 }
 
 func observe(parent context.Context, cfg Config, saved []byte, contexts []string, commands <-chan Command, send func(Event) error) error {
+	if !cfg.Host && cfg.Socket == "" {
+		cfg.podman = &podmanService{}
+		defer cfg.podman.close()
+	}
 	ctx, cancel := context.WithCancel(parent)
 	var wg sync.WaitGroup
 	defer func() { cancel(); wg.Wait() }()
@@ -71,7 +76,13 @@ func observe(parent context.Context, cfg Config, saved []byte, contexts []string
 	clusters := make(chan part)
 	files := make(chan workspace)
 	kubeChanges := make(chan kubeInput, 1)
-	wg.Go(func() { watchDocker(ctx, cfg, publisher(ctx, engine)) })
+	capture := newCaptureWatch(ctx, &wg)
+	if !cfg.Host {
+		cfg.guard = &capture.guard
+	}
+	var routes []Route
+	cfg.ContainerID = dockerSelfID(cfg)
+	wg.Go(func() { watchDocker(ctx, cfg, 3*time.Second, publisher(ctx, engine)) })
 	if !cfg.Host {
 		// Never discover or invoke credential plugins as a different user.
 		if cfg.Socket == "" {
@@ -98,6 +109,32 @@ func observe(parent context.Context, cfg Config, saved []byte, contexts []string
 				return nil
 			}
 			docker = update
+			if !cfg.Host {
+				capture.update(cfg.Collect, docker)
+			}
+		case progress := <-capture.progress:
+			capture.changed(progress, docker)
+		case sample := <-capture.samples:
+			capture.sampled(sample)
+		case line := <-capture.console.lines:
+			if err := send(capture.console.batch(line)); err != nil {
+				return err
+			}
+			continue
+		case record := <-capture.queue.Records:
+			capture.queue.Done(record)
+			if cfg.Collect {
+				if !capture.valid(record) {
+					// The sender disappeared or its address changed while
+					// this record was queued. Report the gap, never guess.
+					record = tap.Record{Missed: true}
+				}
+				record.Missed = record.Missed || capture.queue.Lost()
+				if err := send(Event{Export: &record}); err != nil {
+					return err
+				}
+			}
+			continue
 		case ws = <-files:
 		case native = <-processes:
 		case kube = <-clusters:
@@ -111,6 +148,10 @@ func observe(parent context.Context, cfg Config, saved []byte, contexts []string
 				continue
 			case "contexts":
 				contexts = cmd.Contexts
+				if !cfg.Host && cfg.Collect != cmd.Collect {
+					cfg.Collect = cmd.Collect
+					capture.update(cfg.Collect, docker)
+				}
 			case "cancel":
 				req := requests.active[cmd.ID]
 				requests.stop(cmd.ID)
@@ -151,7 +192,7 @@ func observe(parent context.Context, cfg Config, saved []byte, contexts []string
 		if !cfg.Host && cfg.Socket == "" {
 			in := kubeInput{Nodes: docker.Clusters, UnknownNodes: !available, Contexts: contexts, EngineID: docker.ID}
 			if docker.Engine == "shared" {
-				in.SelfID, in.Workspace = dockerSelfID(cfg), cfg.Workspace
+				in.SelfID, in.Workspace, in.Checkout = cfg.ContainerID, cfg.Workspace, cfg.Checkout
 			}
 			if input == nil || !reflect.DeepEqual(*input, in) {
 				input = &in
@@ -173,15 +214,28 @@ func observe(parent context.Context, cfg Config, saved []byte, contexts []string
 		maps.Copy(targets, kube.Targets)
 		v.offerCorrections(targets)
 		var discovered []*fleetgrpc.AppComposeFile
-		if available {
+		if available && !docker.ambiguous {
 			discovered = ws.files
 		}
 		v.setSources(d, kube, discovered)
+		if !cfg.Host {
+			capture.apply(v, docker)
+		}
+		if !cfg.Host && cfg.Collect {
+			if !reflect.DeepEqual(routes, capture.plan.routes) {
+				routes = capture.plan.routes
+				if err := send(Event{Routes: routes}); err != nil {
+					return err
+				}
+			}
+		} else {
+			routes = nil
+		}
 		requests.clusterProgress(v, docker.Clusters)
 		for _, file := range v.Sources.Files {
 			if file.CanStart {
 				path := filepath.Join(cfg.Workspace, file.Path)
-				targets[fileTarget(file.Path)] = composeStart(cfg.Workspace, filepath.Dir(path), "", []string{path}, "")
+				targets[fileTarget(file.Path)] = docker.composeStart(cfg.Workspace, filepath.Dir(path), "", []string{path}, "")
 			}
 		}
 

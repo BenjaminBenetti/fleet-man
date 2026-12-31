@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -44,13 +45,16 @@ type kubeServer struct {
 	Proxy  string `yaml:"proxy-url"`
 }
 
-type kubeContext struct{ Cluster, User string }
+type kubeContext struct{ Cluster, User, Namespace string }
+
+var kubeNamespace = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$`)
 
 type kubeEndpoint struct {
-	name, context, server string
-	route                 kubeContext
-	hasNode, remote       bool
-	detail                string
+	name, context, server   string
+	route                   kubeContext
+	hasNode, remote         bool
+	remoteShell, remoteLogs bool
+	detail                  string
 }
 
 type kubeRoutes struct {
@@ -110,7 +114,7 @@ func kubeEndpoints(input kubeInput) []kubeEndpoint {
 	nodes := make(map[string]bool)
 	owners := make(map[string]clusterNode)
 	for _, n := range input.Nodes {
-		if n.Name == "" || len(n.Name) > 256 || maskText(n.Name) != n.Name {
+		if n.Name == "" || len(n.Name) > 256 || plainText(n.Name) != n.Name {
 			continue
 		}
 		nodes[n.Name] = nodes[n.Name] || n.Running
@@ -126,7 +130,7 @@ func kubeEndpoints(input kubeInput) []kubeEndpoint {
 	_, lookupErr := exec.LookPath("kubectl")
 	for _, name := range slices.Sorted(maps.Keys(r.contexts)) {
 		c := r.contexts[name]
-		if name == "" || len(name) > 256 || maskText(name) != name || strings.ContainsAny(name, "\r\n\x00") {
+		if name == "" || len(name) > 256 || plainText(name) != name || strings.ContainsAny(name, "\r\n\x00") {
 			continue
 		}
 		server := r.servers[c.Cluster]
@@ -151,6 +155,8 @@ func kubeEndpoints(input kubeInput) []kubeEndpoint {
 		if e.remote {
 			if !slices.Contains(input.Contexts, name) {
 				e.server = ""
+			} else if c.Namespace != "" && !kubeNamespace.MatchString(c.Namespace) {
+				e.detail = "Invalid namespace in this context."
 			}
 		} else {
 			if used[node] || active[e.server] {
@@ -166,7 +172,7 @@ func kubeEndpoints(input kubeInput) []kubeEndpoint {
 			}
 		}
 		if lookupErr != nil && e.server != "" && e.detail == "" {
-			e.detail = "kubectl is missing"
+			e.detail = "Install kubectl in this instance to read the cluster."
 		}
 		out = append(out, e)
 	}
@@ -176,7 +182,7 @@ func kubeEndpoints(input kubeInput) []kubeEndpoint {
 		if !used[name] {
 			detail := "Cluster stopped"
 			if nodes[name] {
-				detail = "No local Kubernetes context"
+				detail = "Set up a local Kubernetes context for this cluster."
 			}
 			out = append(out, kubeEndpoint{name: name, hasNode: true, detail: detail})
 		}
@@ -272,7 +278,7 @@ func watchKube(ctx context.Context, saved []ClusterMemory, changes <-chan kubeIn
 			if w := workers[e]; w != nil {
 				v = w.view
 			}
-			cluster := &fleetgrpc.AppCluster{Name: maskText(e.name), Context: e.context, State: "off", Detail: v.detail}
+			cluster := &fleetgrpc.AppCluster{Name: e.name, Context: e.context, State: "off", Detail: v.detail}
 			switch {
 			case e.remote && e.server == "":
 				cluster.State = "remote"

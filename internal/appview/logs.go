@@ -69,7 +69,7 @@ func readLogStream(ctx context.Context, r io.Reader, source logSource, emit func
 		for p = p[:n]; len(p) > 0 && ctx.Err() == nil; {
 			line, rest, newline := bytes.Cut(p, []byte{'\n'})
 			lines[stream].append(line)
-			if newline && !lines[stream].flush(stream == 1, source, emit) {
+			if newline && !lines[stream].flush(source, emit) {
 				return readErr()
 			}
 			p = rest
@@ -82,7 +82,7 @@ func readLogStream(ctx context.Context, r io.Reader, source logSource, emit func
 		}
 	}
 	for i := range lines {
-		if ctx.Err() == nil && len(lines[i].buf) != 0 && !lines[i].flush(i == 1, source, emit) {
+		if ctx.Err() == nil && len(lines[i].buf) != 0 && !lines[i].flush(source, emit) {
 			return readErr()
 		}
 	}
@@ -90,11 +90,10 @@ func readLogStream(ctx context.Context, r io.Reader, source logSource, emit func
 }
 
 type logBuffer struct {
-	buf        []byte
-	cut        uint64
-	inKey      bool
-	tail       []byte
-	lastMarker string
+	buf      []byte
+	cut      uint64
+	levels   logLevels
+	previous bool
 }
 
 func (b *logBuffer) append(p []byte) {
@@ -109,20 +108,9 @@ func (b *logBuffer) append(p []byte) {
 			b.cut++
 		}
 	}
-	// A discarded suffix can still begin or end a multi-line private key.
-	// Overlap reads by the longest possible PEM marker.
-	const overlap = 80
-	if b.tail == nil {
-		b.tail = append(b.tail, b.buf[len(b.buf)-overlap:]...)
-	}
-	b.tail = append(b.tail, p[n:]...)
-	for _, m := range pemRE.FindAllSubmatch(b.tail, -1) {
-		b.lastMarker = string(m[1])
-	}
-	b.tail = append(b.tail[:0], b.tail[len(b.tail)-overlap:]...)
 }
 
-func (b *logBuffer) flush(stderr bool, source logSource, emit func(*fleetgrpc.AppLogLine)) bool {
+func (b *logBuffer) flush(source logSource, emit func(*fleetgrpc.AppLogLine)) bool {
 	text := string(b.buf)
 	var at time.Time
 	if stamp, rest, ok := strings.Cut(text, " "); ok && len(stamp) <= 40 {
@@ -138,57 +126,43 @@ func (b *logBuffer) flush(stderr bool, source logSource, emit func(*fleetgrpc.Ap
 		}
 		at = time.Now()
 	}
-	inside := b.inKey
-	text, b.inKey = maskPrivateKeys(plainText(text), inside)
-	if b.lastMarker != "" {
-		b.inKey = strings.EqualFold(b.lastMarker, "BEGIN")
+	text = plainText(text)
+	previous := source.previous || at.Before(source.started)
+	if b.previous != previous {
+		b.levels = logLevels{}
 	}
-	text = maskValues(strings.TrimRight(text, " \t"))
-	if n := utf8.RuneCountInString(text); n > maxLogChars {
-		b.cut += uint64(n - maxLogChars)
-		i := 0
-		for range maxLogChars {
-			_, width := utf8.DecodeRuneInString(text[i:])
-			i += width
-		}
-		text = text[:i]
-	}
-	if !inside || text != "" {
-		emit(&fleetgrpc.AppLogLine{
-			Time: at.UnixMilli(), Level: logLevel(text, stderr), Text: text, Cut: uint32(min(b.cut, 1<<32-1)),
-			Previous: source.previous || at.Before(source.started),
-		})
-	}
-	*b = logBuffer{buf: b.buf[:0], inKey: b.inKey}
+	level := b.levels.level(text)
+	text, cut := limitLog(text)
+	emit(&fleetgrpc.AppLogLine{
+		Time: at.UnixMilli(), Level: level, Text: text, Cut: uint32(min(b.cut+uint64(cut), 1<<32-1)),
+		TraceId: logTraceID(text), Previous: previous,
+	})
+	b.buf = b.buf[:0]
+	b.cut = 0
+	b.previous = previous
 	return true
 }
 
-var (
-	logField = regexp.MustCompile(`(?i)\b(?:level|severity|lvl)["']?\s*[:=]\s*["']?(\w+)`)
-	logWord  = regexp.MustCompile(`(?i)\b(debug|trace|info|warn(?:ing)?|err(?:or)?|fatal|panic|critical|failed)\b`)
-)
-
-func logLevel(text string, stderr bool) string {
-	// An explicit level wins over any words in the message or the pipe
-	// chosen by the program. Numeric levels here are the ones pino emits.
-	level := logField.FindStringSubmatch(text)
-	if level == nil {
-		level = logWord.FindStringSubmatch(text)
+// Count characters, not bytes, in both container logs and OTLP bodies.
+func limitLog(text string) (string, int) {
+	if len(text) <= maxLogChars {
+		return text, 0
 	}
-	if level != nil {
-		switch strings.ToLower(level[1]) {
-		case "trace", "debug", "10", "20":
-			return "debug"
-		case "info", "notice", "30":
-			return "info"
-		case "warn", "warning", "40":
-			return "warn"
-		case "err", "error", "fatal", "panic", "critical", "failed", "50", "60":
-			return "error"
+	n := 0
+	for i := range text {
+		if n == maxLogChars {
+			return text[:i], utf8.RuneCountInString(text[i:])
 		}
+		n++
 	}
-	if stderr {
-		return "error"
+	return text, 0
+}
+
+var traceField = regexp.MustCompile(`(?i)\b(?:trace[._-]?id|traceparent)["']?\s*[:=]\s*["']?(?:[a-f0-9]{2}-)?([a-f0-9]{32})\b`)
+
+func logTraceID(text string) string {
+	if m := traceField.FindStringSubmatch(text); m != nil && strings.Trim(m[1], "0") != "" {
+		return strings.ToLower(m[1])
 	}
-	return "info"
+	return ""
 }

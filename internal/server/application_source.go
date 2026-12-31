@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/BenjaminBenetti/fleet-man/internal/appview"
+	"github.com/BenjaminBenetti/fleet-man/internal/appview/tap"
 	"github.com/BenjaminBenetti/fleet-man/internal/fleet"
 )
 
@@ -23,6 +24,7 @@ type applicationSource struct {
 	seq           uint64
 	calls         map[uint64]*applicationCall
 	view, pending *appview.View
+	routes        *appview.Routes
 }
 
 func (w *applicationWatch) source(host bool) *applicationSource {
@@ -48,6 +50,17 @@ func (s *applicationSource) accept(e appview.Event) error {
 	if e.ID != 0 {
 		s.deliver(e)
 		return nil
+	}
+	if e.Logs != nil {
+		s.console(e.Logs)
+		return nil
+	}
+	if e.Export != nil {
+		s.ingest(e.Export)
+		return nil
+	}
+	if e.Routes != nil {
+		s.routes = appview.NewRoutes(e.Routes)
 	}
 	if len(e.History) != 0 {
 		s.save(e.History)
@@ -87,6 +100,7 @@ func (s *applicationSource) accept(e appview.Event) error {
 func (w *applicationWatch) run() {
 	w.loadCorrections()
 	var sibling sync.WaitGroup
+	sibling.Go(w.refreshTelemetry)
 	if w.inst.Backend == "" || w.inst.Backend == fleet.BackendDevcontainer {
 		sibling.Go(func() {
 			s := w.source(true)
@@ -110,7 +124,8 @@ func (w *applicationWatch) run() {
 // Once running, a lost exec gets a fresh snapshot from a new helper.
 func (w *applicationWatch) supervise() {
 	var launch applicationLaunch
-	var repaired, triedRoot bool
+	var repairAfter time.Time
+	var triedRoot bool
 	delay := w.hub.retry
 	for w.ctx.Err() == nil {
 		s := w.source(false)
@@ -135,19 +150,22 @@ func (w *applicationWatch) supervise() {
 				launch = applicationLaunch{}
 			}
 			triedRoot = false
-			delay, repaired = w.hub.retry, false
+			delay, repairAfter = w.hub.retry, time.Time{}
+			w.missedTelemetry()
 			w.progress("failed", "The application helper stopped. Reconnecting…")
-		case !repaired:
+		case !time.Now().Before(repairAfter):
 			w.progress("starting", "Installing the application helper…")
-			repaired = true
 			home, err := w.hub.stage(w.ctx, w.inst)
+			// A lost connection can interrupt installation too. Retry
+			// after backoff without copying a binary on every failed exec.
+			repairAfter = time.Now().Add(30 * time.Second)
 			if err == nil {
-				launch.home = home
+				launch.home, launch.staged = home, true
 				continue
 			}
 			fallthrough
 		default:
-			w.progress("failed", "Fleet could not start the application helper in this instance.")
+			w.progress("failed", "Fleet could not start the application helper. Check that the instance is running, reachable and has free space. Retrying…")
 		}
 		select {
 		case <-w.ctx.Done():
@@ -188,9 +206,10 @@ func (s *applicationSource) serve(launch applicationLaunch, tryRoot bool) (out a
 	wg.Go(func() { <-s.ctx.Done(); _ = conn.Close() })
 	timeout := time.AfterFunc(appview.Lease, s.cancel)
 	defer timeout.Stop()
-	reader := appview.NewReader(conn)
+	counter := tap.NewCounter(conn)
+	reader := appview.NewReader(counter)
 	var hello appview.Event
-	if reader.Read(&hello) != nil || hello.Ready != appview.Protocol {
+	if reader.Read(&hello) != nil || hello.Ready != appview.Protocol || hello.Build != appview.HelperBuild() {
 		return out
 	}
 	cfg := appview.Config{
@@ -200,8 +219,13 @@ func (s *applicationSource) serve(launch applicationLaunch, tryRoot bool) (out a
 	if launch.socket != "" && !cfg.Private {
 		cfg.Workspace = appview.WorkspaceMount(s.ctx, cfg.ContainerID, s.w.inst.WorkspaceDir)
 	}
-	open := appview.Command{Op: "open", Config: &cfg, History: s.load(), Contexts: s.w.selected()}
-	wg.Go(func() { s.write(conn, open) })
+	if s.w.inst.Backend == "" || s.w.inst.Backend == fleet.BackendDevcontainer {
+		cfg.Checkout = appview.CheckoutAt(s.w.inst.WorkspaceDir)
+	}
+	contexts, collect := s.w.settings()
+	cfg.Collect = collect
+	open := appview.Command{Op: "open", Config: &cfg, History: s.load(), Contexts: contexts}
+	wg.Go(func() { s.write(conn, open, counter.Acks) })
 	timeout.Reset(appview.Lease + 5*time.Second)
 	for s.ctx.Err() == nil {
 		var e appview.Event
@@ -229,7 +253,7 @@ func (s *applicationSource) serve(launch applicationLaunch, tryRoot bool) (out a
 	return out
 }
 
-func (s *applicationSource) write(conn io.Writer, cmd appview.Command) {
+func (s *applicationSource) write(conn io.Writer, cmd appview.Command, acks <-chan uint64) {
 	defer s.cancel()
 	ping := time.NewTicker(appview.Lease / 3)
 	defer ping.Stop()
@@ -239,8 +263,11 @@ func (s *applicationSource) write(conn io.Writer, cmd appview.Command) {
 			return
 		case <-ping.C:
 			cmd = appview.Command{Op: "ping"}
+		case ack := <-acks:
+			cmd = appview.Command{Op: "ack", Ack: ack}
 		case <-s.w.changed:
-			cmd = appview.Command{Op: "contexts", Contexts: s.w.selected()}
+			contexts, collect := s.w.settings()
+			cmd = appview.Command{Op: "contexts", Contexts: contexts, Collect: collect}
 		case cmd = <-s.commands:
 		}
 	}

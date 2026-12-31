@@ -19,10 +19,10 @@ class Daemon {
       groups: [], nodes: [], edges: [], removedGroups: [], removedNodes: [], removedEdges: [], snapshot: false, more: false, ...part,
     } });
   }
-  fail(c: Call, code: string) { this.reply(c, { e: { code, message: "failed password=hidden" } }); }
+  fail(c: Call, code: string) { this.reply(c, { e: { code, message: "failed password=qa-stream-marker" } }); }
   cancelled(c: Call) { return this.calls.some((item) => item.cancel && item.id === c.id); }
   lines(c: Call, time: number, dropped = 0) {
-    this.reply(c, { ev: { dropped, lines: [{ node: c.p.request.node, text: "line " + time, time: String(time), level: "info", cut: 0 }] } });
+    this.reply(c, { ev: { dropped, lines: [{ node: c.p.request.node, text: "line " + time, time: String(time), level: "info", cut: 0, previous: false, traceId: "" }] } });
   }
 }
 
@@ -33,6 +33,7 @@ const node = (id: string): Wire.AppNode => ({
   forwardable: [], corrected: false, actionToken: "",
 });
 const sources: Wire.AppSources = {
+  telemetry: "", standIn: "", sampled: false, missed: false, telemetryDetail: "",
   engine: "own", helper: "ready", detail: "", user: "", socket: "", files: [], clusters: [], otherContainers: 0, finishedContainers: 0,
 };
 const picture = { snapshot: true, sources, nodes: [node("api"), node("worker")] };
@@ -52,6 +53,69 @@ afterEach(() => {
 });
 
 describe("a visible Application panel", () => {
+  it("shows first listen, measured traffic and the remaining socket as complete watch updates", () => {
+    const link = { id: "job", from: "api", to: "worker", source: "sockets", plumbing: false };
+    const waiting = { ...sources, telemetry: "none-seen", standIn: "collector:4317", waiting: true, hasTraces: false };
+    d.frame({ ...picture, sources: waiting, edges: [link] });
+    const first = w.get();
+    expect(first.sources).toMatchObject({ telemetry: "none-seen", waiting: true, hasTraces: false });
+    expect(first.app.edges[0]!.rps).toBeUndefined();
+
+    const measured = { ...link, source: "traces", rps: 4, errors: 0.25, p50: 10, p95: 1200 };
+    d.frame({ more: true, edges: [measured] });
+    expect(w.get()).toBe(first);
+    d.frame({ sources: { ...waiting, telemetry: "receiving", waiting: false, hasTraces: true } });
+    const current = w.get();
+    expect(current.sources).toMatchObject({ telemetry: "receiving", waiting: false, hasTraces: true });
+    expect(current.app.edges[0]).toMatchObject({ rps: 4, errors: 0.25, p50: 10, p95: 1200 });
+
+    d.frame({ more: true, sources: { ...sources, telemetry: "off", waiting: false, hasTraces: true } });
+    expect(w.get()).toBe(current);
+    d.frame({ edges: [link] });
+    expect(w.get().sources).toMatchObject({ telemetry: "off", standIn: undefined, hasTraces: true });
+    expect(w.get().app.edges).toEqual([{ id: "job", from: "api", to: "worker", source: "sockets" }]);
+    expect(d.by("SetApplicationTelemetry")).toHaveLength(0);
+  });
+
+  it("starts with just a watch and waits for its frames before changing the telemetry state", async () => {
+    const enabled = { ...sources, telemetry: "receiving" };
+    d.frame({ ...picture, sources: enabled });
+    await w.setTelemetry(true);
+    expect(d.calls.map((c) => c.p.method)).toEqual(["WatchApplication"]);
+    const off = w.setTelemetry(false);
+    await w.setTelemetry(false);
+    expect(w.get().changingTelemetry).toBe(true);
+    const [call] = d.by("SetApplicationTelemetry");
+    expect(call!.p.request).toEqual({ ...ref, enabled: false });
+    expect(d.by("SetApplicationTelemetry")).toHaveLength(1);
+    d.reply(call!, { r: {} });
+    await off;
+    expect(w.get().changingTelemetry).toBe(false);
+    expect(w.get().sources.telemetry).toBe("receiving");
+    d.frame({ sources: { ...sources, telemetry: "off" } });
+    const on = w.setTelemetry(true);
+    const again = d.by("SetApplicationTelemetry")[1]!;
+    expect(again.p.request).toEqual({ ...ref, enabled: true });
+    d.fail(again, "PermissionDenied");
+    await expect(on).rejects.toThrow();
+    expect(w.get().changingTelemetry).toBe(false);
+    expect(w.get().sources.telemetry).toBe("off");
+  });
+
+  it("leaves disabled, hidden and older daemons alone and never streams Docker logs for telemetry-only nodes", async () => {
+    d.frame(picture);
+    await w.setTelemetry(false);
+    d.frame({ ...picture, nodes: [{ ...node("sdk"), actions: [], telemetry: true }, node("web")],
+      sources: { ...sources, telemetry: "off" } });
+    await w.setTelemetry(false);
+    w.requestLogs(["sdk", "web"]);
+    expect(w.get().logNodes).toEqual(["sdk", "web"]);
+    expect(d.by("ApplicationLogs").map((c) => c.p.request.node)).toEqual(["web"]);
+    close();
+    await w.setTelemetry(true);
+    expect(d.by("SetApplicationTelemetry")).toHaveLength(0);
+  });
+
   it("cancels both streams, ignores late replies and waits for a fresh map on return", () => {
     const watch = d.map;
     expect(watch.p.request).toEqual({ ...ref, contexts: [] });
@@ -120,8 +184,17 @@ describe("a visible Application panel", () => {
     d.fail(d.map, "PermissionDenied");
     await vi.advanceTimersByTimeAsync(60_000);
     expect(w.get().sources.helper).toBe("failed");
-    expect(w.get().sources.detail).not.toContain("hidden");
+    expect(w.get().sources.detail).toContain("failed password=qa-stream-marker");
     expect(d.by("WatchApplication")).toHaveLength(2);
+  });
+
+  it("explains missing log support on a daemon with a working map", async () => {
+    d.frame(picture);
+    w.requestLogs(["api"]);
+    d.fail(d.log("api"), "Unimplemented");
+    await vi.advanceTimersByTimeAsync(60);
+    expect(w.get().logError).toMatch(/does not support Application logs.*Update the Fleet daemon/);
+    expect(w.ready).toBe(true);
   });
 
   it("lists remote contexts without using them until chosen, and can deselect", () => {
@@ -342,6 +415,38 @@ describe("log subscriptions", () => {
     expect(d.by("ApplicationLogs")).toHaveLength(201);
   });
 
+  it("discards only the replaced workload's displayed and in-flight tails in a large project", async () => {
+    const ids = Array.from({ length: 65 }, (_, i) => String(i));
+    const first = { ...node("0"), actionToken: "old" };
+    d.frame({ snapshot: true, sources, nodes: [first, ...ids.slice(1).map(node)] });
+    w.requestLogs(ids);
+    const finish = async (start: number) => {
+      for (let i = start; i < start + ids.length; i += 8) {
+        const batch = d.by("ApplicationLogs").slice(i);
+        expect(batch).toHaveLength(Math.min(start + ids.length - i, 8));
+        for (const read of batch) {
+          d.lines(read, start + 1);
+          d.reply(read, { end: true });
+        }
+        await vi.advanceTimersByTimeAsync(0);
+      }
+    };
+    await finish(0);
+    expect(w.get().logs).toHaveLength(65);
+    await vi.advanceTimersByTimeAsync(3_000);
+    const old = d.log("0");
+    d.lines(old, 20);
+    d.frame({ nodes: [{ ...first, actionToken: "new" }] });
+    expect(w.get().logs.some((l) => l.node === "0")).toBe(false);
+    expect(d.cancelled(old)).toBe(true);
+    expect(d.cancelled(d.log("1"))).toBe(false);
+    await finish(65);
+    expect(w.get().logs.map((l) => l.node)).toEqual(ids.slice(1));
+    await vi.advanceTimersByTimeAsync(3_000);
+    await finish(130);
+    expect(w.get().logs.find((l) => l.node === "0")?.time).toBe(131);
+  });
+
   it("leaves the empty state visible while following a quiet container", () => {
     d.frame(picture);
     w.requestLogs(["api"]);
@@ -351,6 +456,50 @@ describe("log subscriptions", () => {
     d.lines(d.log("api"), 60);
     vi.advanceTimersByTime(60);
     expect(w.get().logs[0]?.time).toBe(60);
+  });
+
+  it("clears Docker errors and poll state when the next log is from the SDK only", async () => {
+    const ids = Array.from({ length: 65 }, (_, i) => String(i));
+    d.frame({ ...picture, nodes: [...ids.map(node), { ...node("sdk"), actions: [], telemetry: true }] });
+    w.requestLogs(["0"]);
+    d.lines(d.log("0"), 1, 3);
+    d.fail(d.log("0"), "NotFound");
+    await vi.advanceTimersByTimeAsync(60);
+    expect(w.get().logError).toBeDefined();
+    w.requestLogs([]);
+    w.requestLogs(["sdk"]);
+    expect(w.get()).toMatchObject({ logError: undefined, droppedLogs: 0, logs: [], loadingLogs: false });
+    w.requestLogs(ids);
+    const poll = d.by("ApplicationLogs").slice(1);
+    expect(poll).toHaveLength(8);
+    w.requestLogs(["sdk"]);
+    expect(poll.every((c) => d.cancelled(c))).toBe(true);
+    expect(w.get()).toMatchObject({ pollingLogs: false, loadingLogs: false });
+  });
+
+  it("counts skipped incoming lines by size and number, without counting normal history eviction", () => {
+    d.frame(picture);
+    w.requestLogs(["api"]);
+    const stream = d.log("api");
+    let time = 0;
+    function burst(count: number, length: number) {
+      const text = "x".repeat(length);
+      for (let i = 0; i < count; i += 100) {
+        const lines = Array.from({ length: 100 }, () => ({ node: "api", text, time: String(++time), level: "info" }));
+        d.reply(stream, { ev: { lines, dropped: i === 0 ? 2 : 0 } });
+      }
+      vi.advanceTimersByTime(60);
+    }
+    burst(4100, 5);
+    expect(w.get().logs[0]?.time).toBe(101);
+    expect(w.get().droppedLogs).toBe(102);
+    d.lines(stream, ++time);
+    vi.advanceTimersByTime(60);
+    expect(w.get().droppedLogs).toBe(102);
+    burst(1100, 2000);
+    expect(w.get().logs).toHaveLength(1000);
+    expect(w.get().logs.at(-1)?.time).toBe(time);
+    expect(w.get().droppedLogs).toBe(204);
   });
 
   it("batches, sorts and bounds lines and reports drops and stream errors", async () => {
@@ -366,7 +515,7 @@ describe("log subscriptions", () => {
     d.fail(d.log("api"), "NotFound");
     await vi.advanceTimersByTimeAsync(100);
     expect(w.get().logError).toContain("api");
-    expect(w.get().logError).not.toContain("hidden");
+    expect(w.get().logError).toContain("failed password=qa-stream-marker");
     w.retryLogs();
     expect(w.get().logError).toBeUndefined();
     const lines = Array.from({ length: 5000 }, (_, time) => ({ ...w.get().logs[0]!, time }));
@@ -414,5 +563,38 @@ describe("log subscriptions", () => {
     d.lines(fresh, 21);
     vi.advanceTimersByTime(60);
     expect(w.get().logs.map((l) => l.time)).toEqual([10, 20, 21, 21]);
+  });
+
+  it("reads a fresh tail when a manual restart changes the target but not Docker's restart count", () => {
+    const api = { ...node("api"), actionToken: "first" };
+    d.frame({ ...picture, nodes: [api, node("worker")] });
+    w.requestLogs(["api", "worker"]);
+    const before = d.log("api"), worker = d.log("worker");
+    d.lines(before, 10);
+    d.lines(worker, 20);
+    vi.advanceTimersByTime(60);
+    d.frame({ nodes: [{ ...api, actionToken: "second", since: "20000" }] });
+    const fresh = d.log("api");
+    expect(d.cancelled(before)).toBe(true);
+    expect(fresh).not.toBe(before);
+    expect(d.log("worker")).toBe(worker);
+    d.lines(before, 25);
+    d.reply(fresh, { ev: { dropped: 0, lines: [
+      { node: "api", text: "line 10", time: "10", level: "info", previous: true },
+      { node: "api", text: "new run", time: "30", level: "info" },
+    ] } });
+    vi.advanceTimersByTime(60);
+    expect(w.get().logs.map((l) => [l.time, !!l.previous])).toEqual([[10, true], [20, false], [30, false]]);
+  });
+
+  it("does not pass off the old tail as output of a quiet replacement", () => {
+    d.frame(picture);
+    w.requestLogs(["api"]);
+    d.lines(d.log("api"), 10);
+    vi.advanceTimersByTime(60);
+    d.frame({ nodes: [{ ...node("api"), restarts: 1 }] });
+    vi.advanceTimersByTime(2000);
+    expect(w.get().loadingLogs).toBe(false);
+    expect(w.get().logs).toEqual([]);
   });
 });

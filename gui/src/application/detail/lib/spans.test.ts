@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Span, Trace } from "../../model";
 import { APP, TRACES } from "../../../../test/application/shop";
-import { callsOn, cameIn, origin, rowOf, seat, spanTree, timeSpent, touched, tracePath, waterfallRows, wayTo } from "./spans";
+import { callsOn, cameIn, origin, rowOf, seat, selfTime, spanTree, timeSpent, touched, tracePath, waterfallRows, wayTo } from "./spans";
 
 const span = (id: string, parent: string | undefined, node: string, start: number, duration: number, more: Partial<Span> = {}): Span => ({ id, parent, node, name: `${node} work`, kind: "server", start, duration, attributes: {}, ...more });
 const trace = (spans: Span[]): Trace => ({ id: "t", name: "t", time: 1000, duration: 100, error: false, spans });
@@ -99,6 +99,10 @@ describe("timeSpent", () => {
     const tree = spanTree([span("a", undefined, "x", 0, 100), span("b", "a", "y", 10, 30), span("c", "a", "y", 20, 40), span("d", "a", "z", 90, 50)]);
     expect(timeSpent(tree)).toEqual([{ node: "y", ms: 70 }, { node: "z", ms: 50 }, { node: "x", ms: 40 }]);
   });
+  it("excludes nested spans of the same service from a single step's own time", () => {
+    const tree = spanTree([span("a", undefined, "x", 0, 100), span("b", "a", "x", 10, 30), span("c", "a", "x", 20, 40)]);
+    expect(selfTime(tree[0]!)).toBe(50);
+  });
   it("gives a database the time its callers waited for it", () => {
     expect(seat({ ...span("a", undefined, "api", 0, 1), kind: "client", peer: "db" })).toBe("db");
     expect(timeSpent(spanTree(products.spans))[0]!.node).toBe("storefront/postgres");
@@ -128,6 +132,17 @@ describe("a trace on the map", () => {
   it("names what it touched in order", () => {
     expect(touched(checkout).slice(0, 4)).toEqual(["storefront/gateway", "storefront/api", "storefront/redis", "storefront/orders"]);
   });
+  it("visits the caller first even when the SDK reports several hops in the same millisecond", () => {
+    const t = trace([
+      span("1", "2", "api", 0, 5, { kind: "client", peer: "db" }),
+      span("2", "3", "api", 0, 6),
+      span("3", "4", "web", 0, 7, { kind: "client", peer: "api" }),
+      span("4", undefined, "web", 0, 8, { caller: "gateway" }),
+    ]);
+    const path = ["gateway", "web", "api", "db"];
+    expect(touched(t)).toEqual(path);
+    expect(tracePath(t, APP).nodes).toEqual(path);
+  });
   it("finds where a failure began", () => {
     expect(origin(spanTree(locked.spans))).toMatchObject({ node: "payments/payments-api", peer: "payments/ledger-db", name: "UPDATE accounts" });
     expect(origin(spanTree(checkout.spans))).toBeUndefined();
@@ -135,11 +150,40 @@ describe("a trace on the map", () => {
 });
 
 describe("callsOn", () => {
+  it("links verified callers to root and orphan steps without adding a span or an outside request", () => {
+    const link = { id: "x>y", from: "x", to: "y", source: "traces" as const };
+    const app = { nodes: [], groups: [], edges: [link] };
+    for (const kind of ["server", "consumer"] as const) for (const parent of [undefined, "missing"]) {
+      const step = span("root", parent, "y", 1, 5, { kind, caller: "x", error: "timeout" });
+      const t = trace([step]);
+      expect(callsOn(link, [t])).toEqual([{ trace: t, span: step, time: 1001, duration: 5, error: "timeout" }]);
+      expect(touched(t)).toEqual(["x", "y"]);
+      expect(cameIn("y", [t])).toBe(0);
+      expect(tracePath(t, app)).toEqual({ nodes: ["x", "y"], edges: ["x>y"], notes: { "x>y": "5.0 ms" }, wrong: { edge: "x>y" } });
+      expect(spanTree(t.spans)).toHaveLength(1);
+    }
+  });
+  it("gives an observed parent precedence over a provisional caller, including a same-service parent", () => {
+    const link = { id: "x>y", from: "x", to: "y", source: "traces" as const };
+    for (const parent of ["y", "z"]) {
+      const t = trace([span("a", undefined, parent, 0, 7), span("b", "a", "y", 1, 2, { caller: "x" })]);
+      expect(callsOn(link, [t])).toEqual([]);
+      expect(touched(t)).not.toContain("x");
+      expect(tracePath(t, { nodes: [], groups: [], edges: [link] }).nodes).not.toContain("x");
+      expect(callsOn({ ...link, from: "z" }, [t])).toHaveLength(parent === "z" ? 1 : 0);
+    }
+  });
   it("counts a call once, whether its caller or the called one told of it", () => {
     const checkouts = TRACES.filter((t) => t.name === "POST /checkout").length;
     expect(callsOn(edge("storefront/orders>payments/payments-api"), TRACES)).toHaveLength(checkouts);
     const both = trace([span("a", undefined, "x", 0, 9), span("b", "a", "x", 1, 5, { kind: "client", peer: "y" }), span("c", "b", "y", 2, 3)]);
     expect(callsOn({ id: "", from: "x", to: "y", source: "traces" }, [both])).toHaveLength(1);
+  });
+  it("keeps the client's time and the server's failure without double counting", () => {
+    const both = trace([span("a", undefined, "x", 0, 9, { kind: "client", peer: "y" }), span("b", "a", "y", 1, 5, { error: "timeout" })]);
+    const link = { id: "x>y", from: "x", to: "y", source: "traces" as const };
+    expect(callsOn(link, [both])).toMatchObject([{ duration: 9, error: "timeout" }]);
+    expect(tracePath(both, { groups: [], nodes: [], edges: [link] })).toMatchObject({ wrong: { edge: "x>y" }, notes: { "x>y": "9.0 ms" } });
   });
   it("has the newest first, with what failed", () => {
     const calls = callsOn(edge("payments/payments-api>payments/ledger-db"), TRACES);

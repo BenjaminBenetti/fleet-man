@@ -22,17 +22,26 @@ const enum Cell { block = 1, label = 2, hidden = 4, flat = 8, title = 16 }
 /** `rev` changes when the way does; `cells` is the same way, step by step. */
 export interface Route { id: string; from: string; to: string; points: P[]; rev: number; cells: readonly P[]; /** How many of them are where a line should not be: under a name, behind a block. */ bad: number }
 
+/** Count visits in ground coordinates. The click targets and labels both
+ * need to distinguish a shared stretch from a line's own cells. */
+export function sharedCells(routes: Iterable<Route>): (p: P) => boolean {
+  const seen = new Map<number, Map<number, number>>();
+  for (const r of routes) for (const { x, y } of r.cells) {
+    let col = seen.get(x);
+    if (!col) seen.set(x, col = new Map());
+    col.set(y, (col.get(y) ?? 0) + 1);
+  }
+  return ({ x, y }) => (seen.get(x)?.get(y) ?? 0) > 1;
+}
+
 /** A short connection can share its whole path with longer routes. Give
  * connections with the least space of their own first claim on shared parts
  * by drawing their transparent hit targets last. */
-export function hitOrder(lines: readonly Line[], routes: ReadonlyMap<string, Route>): Line[] {
-  const seen = new Set<string>(), shared = new Set<string>();
-  const paths = lines.map((line) => {
-    const cells = routes.get(line.id)!.cells.map(({ x, y }) => `${x},${y}`);
-    for (const p of cells) (seen.has(p) ? shared : seen).add(p);
-    return { line, cells };
-  });
-  return paths.map(({ line, cells }) => ({ line, length: cells.length, free: cells.filter((p) => !shared.has(p)).length }))
+export function hitOrder(lines: readonly Line[], routes: ReadonlyMap<string, Route>, shared = sharedCells(routes.values())): Line[] {
+  return lines.map((line) => {
+    const cells = routes.get(line.id)!.cells;
+    return { line, length: cells.length, free: cells.reduce((n, c) => n + Number(!shared(c)), 0) };
+  })
     .sort((a, b) => b.free - a.free || b.length - a.length).map(({ line }) => line);
 }
 interface Kept extends Route { keys: Int32Array; grid: string; /** x1 y1 x2 y2 of its ends */ ends: string; /** Comes in beside the lines that do well. */ apart: boolean }
@@ -117,6 +126,16 @@ class Heap {
 
 /** How many cells more of a line may lie under a label before it is worked out again. */
 const SLACK = 2;
+
+/** Locations, obstacles and directions identify a layout whose routes can
+ * be reused through new samples. Failure lanes are checked separately. */
+export function routingKey(world: World, lines: readonly Line[]): string {
+  return JSON.stringify([
+    world.x, world.y, world.w, world.h, world.col, world.beside, world.plates,
+    world.nodes.map(({ item: i, x, y }) => [i.id, x, y, i.group, i.name, i.form, i.state, i.trouble, i.slices, i.cubes]),
+    lines.map((l) => [l.id, l.source]),
+  ]);
+}
 
 /** Keeps the routes of one map from one snapshot to the next. */
 export class Router {
@@ -277,7 +296,8 @@ class Grid {
     if (r.apart) this.failing.add(t);
     for (let n = 1; n < r.keys.length; n++) {
       const a = r.keys[n - 1]!, b = r.keys[n]!, along = Math.abs(b - a) === 1 ? 0 : 1;
-      for (const k of [a, b]) { this.target[along][k] = t; this.source[along][k] = s; }
+      this.target[along][a] = this.target[along][b] = t;
+      this.source[along][a] = this.source[along][b] = s;
     }
   }
 

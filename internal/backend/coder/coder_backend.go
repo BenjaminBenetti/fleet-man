@@ -18,6 +18,9 @@ import (
 // CoderBackend implements backend.Backend using the Coder CLI.
 // The "containerID" for coder workspaces is the workspace name.
 type CoderBackend struct {
+	// Set only on a dedicated observer. Background inspection and its
+	// installer must never wake up a stopped workspace.
+	observer   context.Context
 	verbose    bool
 	template   string            // coder template name
 	preset     string            // coder preset name
@@ -48,6 +51,15 @@ func New(opts ...Option) *CoderBackend {
 		opt(coderBackend)
 	}
 	return coderBackend
+}
+
+// ForApplication resolves one agent for the whole observation or install.
+// Keep the ordinary backend's interactive autostart behaviour unchanged.
+func (*CoderBackend) ForApplication(ctx context.Context, id string) backend.Backend {
+	b := New()
+	b.observer = ctx
+	b.workspaceName = b.resolveSSHTarget(id)
+	return b
 }
 
 // RegisterName associates a workspace dir with its recorded container ID (the
@@ -220,22 +232,42 @@ func (coderBackend *CoderBackend) Exec(workspaceDir string, command []string) er
 // single timed "container exec" event when the caller runs it via
 // Run/Output/CombinedOutput. Hot polling loops should use ExecCommandQuiet.
 func (coderBackend *CoderBackend) ExecCommand(workspaceDir string, command []string) *backend.Cmd {
-	return backend.NewCmd(coderBackend.rawExec(workspaceDir, command), func(d time.Duration, err error) {
+	return coderBackend.execOnAgent(workspaceDir, coderBackend.workspaceTarget(workspaceDir), command)
+}
+
+func (b *CoderBackend) execOnAgent(workspaceDir, target string, command []string) *backend.Cmd {
+	if b.observer != nil {
+		return backend.NewCmd(exec.CommandContext(b.observer, "coder", sshArgs(target, command, "--disable-autostart")...), nil)
+	}
+	cmd := exec.Command("coder", sshArgs(target, command)...)
+	return backend.NewCmd(cmd, func(d time.Duration, err error) {
 		flog.ContainerExec("coder", workspaceDir, command, d, err)
 	})
 }
 
 // ExecCommandQuiet is ExecCommand without any event-log entries.
 func (coderBackend *CoderBackend) ExecCommandQuiet(workspaceDir string, command []string) *backend.Cmd {
+	if coderBackend.observer != nil {
+		return coderBackend.ExecCommand(workspaceDir, command)
+	}
 	return backend.NewCmd(coderBackend.rawExec(workspaceDir, command), nil)
 }
 
-// rawExec builds the underlying `coder ssh` *exec.Cmd shared by ExecCommand
-// and ExecCommandQuiet.
-func (coderBackend *CoderBackend) rawExec(workspaceDir string, command []string) *exec.Cmd {
-	name := coderBackend.resolveWorkspaceName(workspaceDir)
-	target := coderBackend.resolveSSHTarget(name)
-	args := sshArgs(target, command)
+// TerminalExecCommand asks Coder for a remote PTY. Unlike a login shell,
+// a command such as "docker exec -it" does not get one by default.
+func (coderBackend *CoderBackend) TerminalExecCommand(workspaceDir string, command []string) *backend.Cmd {
+	return backend.NewCmd(coderBackend.rawExec(workspaceDir, command, "-t"), nil)
+}
+
+func (coderBackend *CoderBackend) workspaceTarget(workspaceDir string) string {
+	if coderBackend.observer != nil {
+		return coderBackend.workspaceName
+	}
+	return coderBackend.resolveSSHTarget(coderBackend.resolveWorkspaceName(workspaceDir))
+}
+
+func (coderBackend *CoderBackend) rawExec(workspaceDir string, command []string, flags ...string) *exec.Cmd {
+	args := sshArgs(coderBackend.workspaceTarget(workspaceDir), command, flags...)
 	return exec.Command("coder", args...)
 }
 
@@ -425,7 +457,13 @@ func (coderBackend *CoderBackend) EditorURI(workspaceDir string, projectName str
 
 // getWorkspace fetches workspace details via `coder list -o json`.
 func (coderBackend *CoderBackend) getWorkspace(name string) (*coderWorkspace, error) {
-	cmd := exec.Command("coder", "list", "-o", "json", "--search", "name:"+name)
+	ctx := context.Background()
+	if coderBackend.observer != nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(coderBackend.observer, 10*time.Second)
+		defer cancel()
+	}
+	cmd := exec.CommandContext(ctx, "coder", "list", "-o", "json", "--search", "name:"+name)
 	out, err := cmd.Output()
 	if err != nil {
 		return nil, fmt.Errorf("coder list: %w", err)
@@ -575,8 +613,8 @@ func (coderBackend *CoderBackend) fetchWorkspaceStats(wsName string) (*backend.C
 // coder ssh concatenates everything after -- and passes it to the remote
 // shell, so "sh -c 'script'" must be collapsed to just "script" to
 // avoid double-shell wrapping.
-func sshArgs(wsName string, command []string) []string {
-	args := []string{"ssh"}
+func sshArgs(wsName string, command []string, flags ...string) []string {
+	args := append([]string{"ssh"}, flags...)
 	// Forward SSH agent when available on the host.
 	if os.Getenv("SSH_AUTH_SOCK") != "" {
 		args = append(args, "-A")

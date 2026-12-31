@@ -1,6 +1,7 @@
 // Turns what the daemon says into what the map draws: nothing is dropped, and
 // nothing here throws on data it does not expect.
 import type { App, AppEdge, AppGroup, AppNode, EdgeSource, Kind } from "../model";
+import { demand } from "../shared/demand";
 import { isForm, type Form, type Slices } from "./shapes";
 import { isPast, isUp, stateOf, troubles, worst, type Sign, type State, type Trouble } from "../shared/words";
 
@@ -57,6 +58,15 @@ function cubesOf(states: readonly State[]): State[] {
   return [...sorted.slice(0, CUBES - +running), ...(running ? (["running"] as const) : [])];
 }
 
+/** Hide collector traffic before folding groups: otherwise a socket to the
+ * collector can change the meaning of a dependency to its neighbour. An
+ * explicit selection, e.g. in the details, still reveals its own connection. */
+export function forMap(app: App, plumbing: boolean, chosen?: string, route?: readonly string[]): App {
+  if (plumbing || !app.edges.some((e) => e.plumbing)) return app;
+  const path = new Set(route);
+  return { ...app, edges: app.edges.filter((e) => !e.plumbing || chosen === e.id || path.has(e.id)) };
+}
+
 export function prepare(app: App, collapsed: ReadonlySet<string> = new Set()): Scene {
   const groups = new Map<string, AppGroup>(), items = new Map<string, Item>(), itemOf = new Map<string, string>(), bad = troubles(app), byId = new Map(app.nodes.map((n) => [n.id, n]));
   for (const g of app.groups) {
@@ -103,20 +113,29 @@ export function prepare(app: App, collapsed: ReadonlySet<string> = new Set()): S
     const from = itemOf.get(e.from), to = itemOf.get(e.to);
     // Itself, or an end that is not on the map (it may come with the next snapshot).
     if (!from || !to || from === to) continue;
-    const id = linkKey(from, to), at = lines.get(id), whole = from !== e.from || to !== e.to;
-    if (!at) {
-      lines.set(id, { id, from, to, source: e.source, rps: e.rps, errors: e.errors, p50: e.p50, p95: e.p95, plumbing: !!e.plumbing, past: isPast(e, byId), edges: [e] });
-      continue;
+    const id = linkKey(from, to), at = lines.get(id);
+    if (at) at.edges.push(e);
+    else lines.set(id, { id, from, to, source: e.source, plumbing: !!e.plumbing, edges: [e] });
+  }
+  // A collapsed group can have several connections with the same neighbour.
+  // Do the arithmetic once. In particular, a socket adds no measured calls,
+  // and a missing failure rate is not a measurement of zero failures.
+  for (const line of lines.values()) {
+    const { edges } = line;
+    if (edges.length > 1) {
+      edges.sort((a, b) => PROVEN[b.source] - PROVEN[a.source]);
+      line.source = edges[0]!.source;
+      line.plumbing = edges.every((e) => e.plumbing);
     }
-    const all = [...at.edges, e], best = Math.max(...all.map((x) => PROVEN[x.source] ?? 0));
-    const traced = all.filter((x) => x.source === "traces"), rps = traced.reduce((s, x) => s + (x.rps ?? 0), 0);
-    lines.set(id, {
-      id, from, to, past: all.every((x) => isPast(x, byId)), plumbing: all.every((x) => x.plumbing), edges: whole ? all : [...all].sort((a, b) => (PROVEN[b.source] ?? 0) - (PROVEN[a.source] ?? 0)),
-      source: best === 2 ? "traces" : best === 1 ? "sockets" : "declared",
-      ...(traced.length && { rps, errors: rps ? traced.reduce((s, x) => s + (x.errors ?? 0) * (x.rps ?? 0), 0) / rps : 0 }),
-      // Times of different connections do not add up to one.
-      ...(traced.length === 1 && { p50: traced[0]!.p50, p95: traced[0]!.p95 }),
-    });
+    line.past = line.source === "sockets" && edges.every((e) => e.source !== "sockets" || isPast(e, byId));
+    if (line.source !== "traces") continue;
+    if (edges[1]?.source === "traces") {
+      // Different connections' percentiles cannot be combined.
+      Object.assign(line, demand(edges));
+    } else {
+      const { rps, errors, p50, p95 } = edges[0]!;
+      Object.assign(line, { rps, errors, p50, p95 });
+    }
   }
   return { groups: [...groups.values()].filter((g) => used.has(g.id)), items: [...items.values()], lines: [...lines.values()], itemOf };
 }

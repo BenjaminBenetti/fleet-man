@@ -81,8 +81,9 @@ type ptyParams struct {
 	Stage       string `json:"stage"`
 	Round       int32  `json:"round"`
 	// Command runs in place of a shell.
-	Command []string `json:"command"`
-	Size    ptySize  `json:"size"`
+	Command []string         `json:"command"`
+	Target  *instanceVersion `json:"target"`
+	Size    ptySize          `json:"size"`
 	// Images lets the programs of the session draw images in the terminal.
 	Images bool `json:"images"`
 }
@@ -91,6 +92,9 @@ type ptyParams struct {
 func (b *Bridge) ptyAttach(c *Call, raw json.RawMessage) error {
 	var p ptyParams
 	if err := bind(raw, &p); err != nil {
+		return err
+	}
+	if err := b.link.checkInstance(p.Target, p.instanceRef); err != nil {
 		return err
 	}
 	b.terminals.Add(1)
@@ -109,9 +113,9 @@ func (b *Bridge) ptyAttach(c *Call, raw json.RawMessage) error {
 		c.pid = &pidScanner{}
 		var exit ptyExit
 		if isRemote {
-			exit, err = b.runRemotePTY(c, p.instanceRef, argv, &size)
+			exit, err = b.runRemotePTY(c, p, argv, &size)
 		} else {
-			exit, err = b.runResolvedPTY(c, p.instanceRef, argv, &size)
+			exit, err = b.runResolvedPTY(c, p, argv, &size)
 		}
 		if err != nil {
 			// A remote terminal ends with its connection, too, such as by a
@@ -337,15 +341,22 @@ func (b *Bridge) hangUp(remote fleetclient.Remote, isRemote bool, ref instanceRe
 
 // runResolvedPTY runs the argv a local daemon resolves on this machine, as the
 // TUI's panes do: the terminal outlives a daemon restart.
-func (b *Bridge) runResolvedPTY(c *Call, ref instanceRef, argv []string, size *ptySize) (ptyExit, error) {
+func (b *Bridge) runResolvedPTY(c *Call, p ptyParams, argv []string, size *ptySize) (ptyExit, error) {
+	ref := p.instanceRef
 	var reply *fleetgrpc.ResolveExecCommandReply
 	err := b.link.call(c.ctx, execResolveTimeout, func(ctx context.Context, svc fleetgrpc.FleetServiceClient) (err error) {
+		if err := b.link.checkInstance(p.Target, ref); err != nil {
+			return err
+		}
 		reply, err = svc.ResolveExecCommand(ctx, &fleetgrpc.ResolveExecCommandRequest{
 			Fleet: ref.Fleet, Instance: ref.Instance, Argv: argv, Attach: true,
 		})
 		return err
 	})
 	if err != nil {
+		return ptyExit{}, err
+	}
+	if err := b.link.checkInstance(p.Target, ref); err != nil {
 		return ptyExit{}, err
 	}
 	if len(reply.GetArgv()) == 0 {
@@ -463,7 +474,7 @@ func exitOf(err error) ptyExit {
 
 // runRemotePTY runs argv through the Exec stream: a remote daemon's argv means
 // nothing on this machine.
-func (b *Bridge) runRemotePTY(c *Call, ref instanceRef, argv []string, size *ptySize) (ptyExit, error) {
+func (b *Bridge) runRemotePTY(c *Call, p ptyParams, argv []string, size *ptySize) (ptyExit, error) {
 	svc, err := b.link.service(c.ctx)
 	if err != nil {
 		return ptyExit{}, err
@@ -482,8 +493,11 @@ func (b *Bridge) runRemotePTY(c *Call, ref instanceRef, argv []string, size *pty
 	if err != nil {
 		return ptyExit{}, err
 	}
+	if err := b.link.checkInstance(p.Target, p.instanceRef); err != nil {
+		return ptyExit{}, err
+	}
 	start := &fleetgrpc.ExecIn{Msg: &fleetgrpc.ExecIn_Start{Start: &fleetgrpc.ExecStart{
-		Fleet: ref.Fleet, Instance: ref.Instance, Argv: argv, Tty: true, Env: termEnv,
+		Fleet: p.Fleet, Instance: p.Instance, Argv: argv, Tty: true, Env: termEnv,
 	}}}
 	if err := stream.Send(start); err != nil && !errors.Is(err, io.EOF) {
 		return ptyExit{}, err

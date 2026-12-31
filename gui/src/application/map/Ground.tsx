@@ -19,7 +19,7 @@ export interface Lit {
   way?: { notes: ReadonlyMap<string, string>; line?: string; item?: string };
 }
 /** Whether a line is drawn as failing. On the way of one request only the line where that one failed is. */
-export const fails = (l: Line, lit?: Lit): boolean => (lit?.way && lit.lines.has(l.id) ? lit.way.line === l.id : isFailing(l));
+export const fails = (l: Line, lit?: Lit): boolean => (lit?.way ? lit.way.line === l.id : isFailing(l));
 
 const DEPTH = 0.13;
 export const Plates = memo(function Plates({ world, scene, view }: { world: World; scene: Scene; view: View }) {
@@ -59,30 +59,58 @@ const thick = (w: number) => ({ strokeWidth: `calc(${w.toFixed(2)}px * var(--av-
 /** How far an edge reaches to both sides of a crossing, in units. */
 const BED = 0.17;
 
-export const Lines = memo(function Lines({ world, lines, routes, view, lit, onPoint, onPick }: { world: World; lines: readonly Line[]; routes: ReadonlyMap<string, Route>; view: View; lit?: Lit; onPoint: (id: string | undefined) => void; onPick: (l: Line, e: MouseEvent) => void }) {
-  // Lines that join up are drawn together, the stronger over the weaker.
-  const sorted = useMemo(() => {
+export const Lines = memo(function Lines({ world, lines, routes, shared, view, lit, onPoint, onPick }: { world: World; shared?: (p: P) => boolean; lines: readonly Line[]; routes: ReadonlyMap<string, Route>; view: View; lit?: Lit; onPoint: (id: string | undefined) => void; onPick: (l: Line, e: MouseEvent) => void }) {
+  // A new rate changes widths and labels, not the order, crossings or hit
+  // targets. The router publishes a new set of paths after a change to any
+  // source or failure lane. Cache only geometry and IDs, always pick the current measurement.
+  const current = new Map(lines.map((l) => [l.id, l]));
+  const { groups, targets, bridges } = useMemo(() => {
     const by = new Map<string, Line[]>(), weight = (l: Line) => (l.source === "declared" ? 0 : l.source === "sockets" ? 1 : isFailing(l) ? 3 : 2);
-    for (const l of lines) if (routes.has(l.id)) { const k = `${l.to}\n${isFailing(l)}`; by.set(k, [...(by.get(k) ?? []), l]); }
-    return [...by].map(([key, g]) => ({ key, lines: g.sort((a, b) => weight(a) - weight(b)) })).sort((a, b) => weight(a.lines[a.lines.length - 1]!) - weight(b.lines[b.lines.length - 1]!));
-  }, [lines, routes]);
-  const order = lit ? [...sorted].sort((a, b) => Number(a.lines.some((l) => lit.lines.has(l.id))) - Number(b.lines.some((l) => lit.lines.has(l.id)))) : sorted;
+    for (const l of lines) if (routes.has(l.id)) {
+      const key = `${l.to}\n${isFailing(l)}`, group = by.get(key);
+      if (group) group.push(l);
+      else by.set(key, [l]);
+    }
+    const sorted = [...by].map(([key, g]) => ({ key, lines: g.sort((a, b) => weight(a) - weight(b)) })).sort((a, b) => weight(a.lines.at(-1)!) - weight(b.lines.at(-1)!));
+    const all = sorted.flatMap((g) => g.lines), at = new Map(all.map((l, i) => [l.id, i]));
+    const bridges = crossings([...routes.values()], (a, b) => at.get(a.id)! > at.get(b.id)!).map(({ route, at: p, along }) => ({
+      id: route.id, p, dx: along ? 0 : BED, dy: along ? BED : 0,
+      street: !world.plates.some((q) => p.x > q.x && p.x < q.x + q.w && p.y > q.y && p.y < q.y + q.h),
+    }));
+    return {
+      bridges,
+      groups: sorted.map(({ key, lines }) => ({ key, lines: lines.map((l) => l.id) })),
+      targets: hitOrder(all, routes, shared).map((l) => l.id),
+    };
+  }, [routes, shared]);
+  const order = lit ? [...groups].sort((a, b) => Number(a.lines.some((id) => lit.lines.has(id))) - Number(b.lines.some((id) => lit.lines.has(id)))) : groups;
   const beds = useMemo(() => {
-    const at = new Map(sorted.flatMap((g) => g.lines).map((l, i) => [l.id, i])), out = new Map<string, { d: string; street: boolean }[]>();
-    for (const { route, at: p, along } of crossings([...routes.values()].filter((r) => at.has(r.id)), (a, b) => at.get(a.id)! > at.get(b.id)!)) {
-      const [dx, dy] = along ? [0, BED] : [BED, 0], street = !world.plates.some((q) => p.x > q.x && p.x < q.x + q.w && p.y > q.y && p.y < q.y + q.h);
-      out.set(route.id, [...(out.get(route.id) ?? []), { street, d: path([view.at(p.x - dx, p.y - dy), view.at(p.x + dx, p.y + dy)], false) }]);
+    // A dense map can have thousands of crossings. Join the short strokes
+    // of a line into one path per ground colour.
+    const out = new Map<string, { street: string; plate: string }>();
+    for (const { id, p, dx, dy, street } of bridges) {
+      let bed = out.get(id);
+      if (!bed) out.set(id, bed = { street: "", plate: "" });
+      const a = view.at(p.x - dx, p.y - dy), b = view.at(p.x + dx, p.y + dy);
+      bed[street ? "street" : "plate"] += `M${a.x.toFixed(1)} ${a.y.toFixed(1)}L${b.x.toFixed(1)} ${b.y.toFixed(1)}`;
     }
     return out;
-  }, [sorted, routes, world, view]);
+  }, [bridges, view]);
   // Hover changes the paint order. It must not change what a click will pick.
-  const targets = useMemo(() => hitOrder(sorted.flatMap((g) => g.lines), routes), [sorted, routes]);
-  const paths = useMemo(() => new Map(targets.map((l) => [l.id, trace(routes.get(l.id)!.points, view)])), [targets, routes, view]);
+  const paths = useMemo(() => new Map(targets.map((id) => [id, trace(routes.get(id)!.points, view)])), [targets, routes, view]);
   const ink = order.map(({ key, lines: group }) => (
     <g key={key}>
-      {group.map((l) => (!lit || lit.lines.has(l.id)) && beds.get(l.id)?.map((b, i) => <path key={`${l.id} ${i}`} className={cx("av-bed", b.street && "is-street")} d={b.d} style={thick(lineWidth(l) + 5)} />))}
-      {(lit ? [...group].sort((a, b) => Number(lit.lines.has(a.id)) - Number(lit.lines.has(b.id))) : group).map((l) => {
-        const r = routes.get(l.id)!, hot = lit?.lines.has(l.id);
+      {group.map((id) => {
+        const bed = beds.get(id);
+        if (!bed || (lit && !lit.lines.has(id))) return null;
+        const style = thick(lineWidth(current.get(id)!) + 5);
+        return <g key={id} style={style}>
+          {bed.plate && <path className="av-bed" d={bed.plate} />}
+          {bed.street && <path className="av-bed is-street" d={bed.street} />}
+        </g>;
+      })}
+      {(lit ? [...group].sort((a, b) => Number(lit.lines.has(a)) - Number(lit.lines.has(b))) : group).map((id) => {
+        const l = current.get(id)!, r = routes.get(id)!, hot = lit?.lines.has(id);
         return (
           <g key={`${l.id}:${r.rev}`} className={cx("av-line", `is-${l.source}`, fails(l, lit) && "is-failing", l.plumbing && "is-plumbing", l.past && "is-past", hot && "is-hot", lit && !hot && (lit.soft ? "is-quiet" : "is-faded"))}>
             <path className="av-wire" d={paths.get(l.id)} style={thick(lineWidth(l))} />
@@ -92,9 +120,9 @@ export const Lines = memo(function Lines({ world, lines, routes, view, lit, onPo
       })}
     </g>
   ));
-  return <>{ink}{targets.map((l) => (
-    <path key={l.id} className="av-hit" d={paths.get(l.id)} data-line={l.id}
-      onPointerEnter={() => onPoint(l.id)} onPointerLeave={() => onPoint(undefined)} onClick={(e) => onPick(l, e)} />
+  return <>{ink}{targets.map((id) => (
+    <path key={id} className="av-hit" d={paths.get(id)} data-line={id}
+      onPointerEnter={() => onPoint(id)} onPointerLeave={() => onPoint(undefined)} onClick={(e) => onPick(current.get(id)!, e)} />
   ))}</>;
 });
 

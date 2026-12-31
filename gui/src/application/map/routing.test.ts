@@ -5,17 +5,38 @@ import { broken, dense, every, flat60, groups, plain } from "../../../test/appli
 import { flaws } from "../../../test/application/flaws";
 import { APP as SHOP } from "../../../test/application/shop";
 import { dotsFor } from "./flow";
-import { isBusy, shownLines } from "./density";
-import { around, HALF, meet } from "./geometry";
+import { isBusy, MOST_LINES, shownLines } from "./density";
+import { HALF, meet } from "./geometry";
 import { settle, tidy } from "./layout";
 import { prepare } from "./prepare";
 import { isFailing } from "../shared/words";
-import { crossings, hitOrder, lengthOf, pieces, Router, STEP, trace, type Route } from "./routing";
+import { crossings, hitOrder, lengthOf, pieces, Router, routingKey, STEP, trace, type Route } from "./routing";
 import { layout } from "./world";
-import { body, extent, labelBox, titleBox } from "./boxes";
-import { chipBox, placeChips } from "./chips";
+import { bodyBox, extent, labelBox, titleBox } from "./boxes";
+import { chipBox, chipGrid, placeChips } from "./chips";
 
 const home = viewOf(HOME);
+test("a required rate and p95 can slide along a short line to clear both labels", () => {
+  const cells = [-1, 0, 1, 2].map((i) => ({ x: i * STEP, y: 0 }));
+  const route: Route = { id: "line", from: "api", to: "orders", cells, points: cells, rev: 1, bad: 0 };
+  const note = { id: route.id, text: "1.4/s · 11% fail · p95 1.23 s", weight: 100, must: true };
+  const { width, height } = chipBox(note.text, 1);
+  const left = { x: -width, y: -30, width: width * 0.25, height: 60 };
+  const right = { x: width * 0.37, y: -30, width: 120, height: 60 };
+  const [p] = placeChips([note], new Map([[route.id, route]]), home, 1, [left, right]);
+  const box = { x: p!.x - width / 2, y: p!.y - height / 2, width, height };
+  expect(meet(left, box) || meet(right, box)).toBe(false);
+  expect(Math.abs(p!.x)).toBeLessThan(width / 2);
+  expect(Math.abs(p!.y)).toBeLessThanOrEqual(height / 2);
+
+  // No clear space at all. Keep the words clear at the expense of a
+  // corner of the block, and drop optional labels as usual.
+  const tight = [{ ...left, width, block: true }, { ...right, x: 10 }];
+  const short = new Map([[route.id, { ...route, cells: cells.slice(0, 3) }]]);
+  expect(placeChips([{ ...note, must: false }], short, home, 1, tight)).toEqual([]);
+  expect(placeChips([note], short, home, 1, tight)[0]!.x + width / 2).toBeLessThanOrEqual(10);
+});
+
 test("a route buried between two other paths gets the first click on their shared stretch", () => {
   const { lines, routes } = routed(SHOP);
   const cells = [[0, 1, 2, 3], [0, 1, 4], [2, 3, 5]];
@@ -90,7 +111,7 @@ describe("lines that fail", () => {
   });
   test("have their share on a stretch of their own, and on nothing else", () => {
     for (const zoom of [0.5, 0.72, 1]) {
-      const taken = [...world.nodes.flatMap((n) => [around(body(n, home)), labelBox(n, world, home, zoom)]), ...world.plates.map((p) => titleBox(p, world.nodes, home, zoom)!)];
+      const taken = [...world.nodes.flatMap((n) => [bodyBox(n, home), labelBox(n, world, home, zoom)]), ...world.plates.map((p) => titleBox(p, world.nodes, home, zoom)!)];
       const chips = placeChips([...failing].map((id) => ({ id, text: "13% fail", weight: 1 })), new Map(routes.map((r) => [r.id, r])), home, zoom, taken), boxes = chips.map((c) => { const { width, height } = chipBox(c.text, zoom); return { x: c.x - width / 2, y: c.y - height / 2, width, height }; });
       expect(chips.length).toBeGreaterThanOrEqual(2);
       boxes.forEach((b, i) => { for (const o of [...taken, ...boxes.slice(0, i)]) expect(meet(b, o)).toBe(false); });
@@ -201,4 +222,59 @@ test("only traces say that calls fail, and numbers of many connections are weigh
   expect(s.lines).toHaveLength(1);
   expect(s.lines[0]).toMatchObject({ source: "traces", rps: 100, errors: 0.05 });
   expect(s.lines[0]!.p95).toBeUndefined();
+});
+
+test("an observed connection never inherits a number, even on a collapsed map", () => {
+  const app: App = {
+    groups: [{ id: "g", name: "app", kind: "compose" }],
+    nodes: ["a", "b", "c"].map((id) => ({ id, name: id, group: id === "c" ? undefined : "g", kind: "service", status: "running" })),
+    edges: [
+      { id: "1", from: "a", to: "c", source: "sockets", rps: 42, errors: 1, p95: 999 },
+      { id: "2", from: "b", to: "c", source: "declared" },
+    ],
+  };
+  const groups = new Set(["g"]), merged = () => prepare(app, groups).lines[0]!;
+  for (const line of [prepare(app).lines[0]!, merged()]) {
+    expect(line.source).toBe("sockets");
+    expect([line.rps, line.errors, line.p95]).toEqual([undefined, undefined, undefined]);
+  }
+  app.nodes[0]!.status = "stopped";
+  expect(merged().past).toBe(true);
+  app.edges.push({ id: "3", from: "b", to: "c", source: "traces", errors: 0.2, p95: 15, rps: 8 });
+  expect(merged()).toMatchObject({ source: "traces", errors: 0.2, p95: 15, rps: 8 });
+  app.edges.push({ id: "4", from: "a", to: "c", source: "traces", rps: 2 });
+  const line = merged();
+  expect(line.rps).toBe(10);
+  expect(line.p95).toBeUndefined();
+  expect(line.errors).toBeUndefined();
+});
+
+test("a 60-container map can show all 200 connections and reuse their geometry through new measurements", () => {
+  const app = flat60();
+  app.edges = Array.from({ length: 200 }, (_, i) => ({
+    id: String(i), source: "traces", rps: i + 1, errors: i % 10 === 0 ? 0.2 : 0,
+    from: app.nodes[i % 60]!.id, to: app.nodes[(i + 1 + Math.floor(i / 60) * 7) % 60]!.id,
+  }));
+  const { world, lines, routes, places, router } = routed(app);
+  expect(isBusy(prepare(app), world, false)).toBe(true);
+  expect(shownLines(lines, true, {})).toHaveLength(20);
+  expect(shownLines(lines, false, {})).toHaveLength(200);
+  expect(routes.length).toBeLessThanOrEqual(MOST_LINES);
+  expect(routes).toHaveLength(200);
+  const updated = prepare({ ...app, nodes: app.nodes.map((n) => ({ ...n, cpu: 50 })), edges: app.edges.map((e) => ({ ...e, rps: e.rps! * 1.1, p95: 41 })) });
+  const next = layout(updated, settle(updated, places));
+  expect(routingKey(world, lines)).toBe(routingKey(next, updated.lines));
+  expect(router.route(next, updated.lines).every((route, i) => route.points === routes[i]!.points)).toBe(true);
+  const paths = new Map(routes.map((r) => [r.id, r])), grid = chipGrid(paths, home);
+  // Compare the spatial index against a direct count across tile boundaries.
+  for (const r of routes.slice(0, 5)) {
+    const p = r.cells[Math.floor(r.cells.length / 2)]!, at = home.at(p.x, p.y);
+    const b = { x: at.x - 63, y: at.y - 14, width: 126, height: 28 };
+    let expected = 0;
+    for (const other of routes) if (other !== r) for (const cell of other.cells) {
+      const q = home.at(cell.x, cell.y);
+      if (q.x > b.x && q.x < b.x + b.width && q.y > b.y && q.y < b.y + b.height) expected++;
+    }
+    expect(grid.over(b, r.id)).toBe(expected);
+  }
 });

@@ -1,7 +1,9 @@
 import { createContext, useContext } from "react";
-import type { App, AppNode, ForwardedPort, Kind, LogLine, Selection } from "../model";
+import type { App, AppEdge, AppNode, ForwardedPort, Kind, LogLine, Selection, Sources, Trace } from "../model";
+import type { Highlight } from "../shared/highlight";
+import type { Scope } from "./lib/scope";
 
-export type DetailAction = "logs" | "start" | "stop" | "restart" | "shell" | "openPort" | "forwardPort" | "setKind";
+type DetailAction = "logs" | "start" | "stop" | "restart" | "shell" | "openPort" | "forwardPort" | "setKind";
 
 export interface DetailActions {
   /** Check against the actions advertised for this node in the latest snapshot. */
@@ -16,12 +18,14 @@ export interface DetailActions {
   /** With no kind, use what the detector found again. */
   setKind?(id: string, kind?: Kind, product?: string): void;
   forget?(group: string): void;
+  collectTelemetry?(on: boolean): void;
 }
 
 export interface DetailData {
   app: App;
   forwards?: readonly ForwardedPort[];
   logs: readonly LogLine[];
+  sources?: Sources;
   loadingLogs?: boolean;
   pollingLogs?: boolean;
   logError?: string;
@@ -35,18 +39,30 @@ export interface DetailData {
   busy: Readonly<Record<string, string>>;
 }
 
-export type Tab = "overview" | "logs";
-export interface Place { selection: Selection; tab?: Tab }
+export type Tab = "overview" | "logs" | "traces";
+/** Where to return after following a link. Keep a copy of an opened request
+ * because the daemon evicts older traces as new ones come in. */
+export interface Place {
+  selection: Selection;
+  tab?: Tab;
+  trace?: Trace;
+  span?: string;
+  picked?: Scope;
+  streams?: string;
+  opener?: string;
+}
 export interface Anchor { key: string | number; within: number }
 /** Where the reader was in each list, for as long as the details are open. */
 export interface Places { rows: Map<string, Anchor>; logs: Map<string, { follow: boolean; seen: number }> }
 
 export interface Detail extends DetailData {
   nodes: ReadonlyMap<string, AppNode>;
+  edges: ReadonlyMap<string, AppEdge>;
   /** The colour a node has in lists and bars, always beside its name. */
   hue(id: string): string;
   name(id: string): string;
   go(to: Place): void;
+  highlight(path: Highlight | undefined): void;
   places: Places;
 }
 

@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -242,14 +243,14 @@ func TestKubeListWatchLogsAndStats(t *testing.T) {
 		}
 	}
 	v := next("")
-	if !v.online || v.uid != "cluster" || v.detail == "" || len(v.Nodes) != 1 || v.Nodes[0].Status != "running" {
+	if !v.online || v.uid != "cluster" || !strings.Contains(v.detail, "permissions") || len(v.Nodes) != 1 || v.Nodes[0].Status != "running" {
 		t.Fatalf("first view: %+v", v)
 	}
 	nodeID := v.Nodes[0].Id
 	target := v.Targets[nodeID]
 	var lines []*fleetgrpc.AppLogLine
 	err := target.Logs(ctx, 8, true, func(line *fleetgrpc.AppLogLine) { lines = append(lines, line) })
-	if err != nil || len(lines) != 1 || strings.Contains(lines[0].Text, "private-value") {
+	if err != nil || len(lines) != 1 || lines[0].Text != "token=private-value" {
 		t.Fatalf("logs %v, %v", lines, err)
 	}
 	var o kubeObject
@@ -392,7 +393,7 @@ func TestKubePreviousLogs(t *testing.T) {
 				t.Fatal(err)
 			}
 			if !tc.absent {
-				if len(lines) == 0 || !lines[0].Previous || lines[0].Text != "old token="+hidden {
+				if len(lines) == 0 || !lines[0].Previous || lines[0].Text != "old token=private" {
 					t.Fatalf("previous: %v", lines)
 				}
 				lines = lines[1:]
@@ -401,5 +402,75 @@ func TestKubePreviousLogs(t *testing.T) {
 				t.Fatalf("current: %v", lines)
 			}
 		})
+	}
+}
+
+func TestRemoteKubeNamespace(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	writeKubeFile(t, filepath.Join(dir, "kubectl"), `#!/bin/sh
+test "$*" = "--context=dev auth can-i get pods --subresource=log --quiet --namespace=shop"
+`)
+	t.Setenv("KUBECONFIG", writeKubeFile(t, filepath.Join(dir, "config"), `
+clusters:
+- {name: api, cluster: {server: "https://kubernetes.default.svc"}}
+contexts:
+- {name: bad, context: {cluster: api, namespace: "../another"}}
+- {name: dev, context: {cluster: api, namespace: shop}}
+`))
+	e := kubeEndpoints(kubeInput{Contexts: []string{"dev", "bad"}})
+	if len(e) != 2 || !e[1].remote || e[1].detail != "" {
+		t.Fatal(e)
+	}
+	if e[0].detail == "" {
+		t.Error("did not reject an invalid namespace")
+	}
+	client := testKubeClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/namespaces/kube-system" {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		if !strings.Contains(r.URL.Path, "/namespaces/shop/") {
+			t.Errorf("requested %s outside the selected namespace", r.URL.Path)
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		if r.URL.Query().Get("watch") == "true" {
+			<-r.Context().Done()
+			return
+		}
+		items := ""
+		if r.URL.Path == "/api/v1/namespaces/shop/pods" {
+			items = `{"metadata":{"name":"web","namespace":"shop","uid":"web"},"spec":{"containers":[{"name":"main","image":"nginx"}]},"status":{"containerStatuses":[{"name":"main","state":{"running":{}},"ready":true}]}}`
+			// A proxy that drops the namespace must not widen the map
+			// or grant access to a pod in another namespace.
+			items += `,{"metadata":{"name":"other","namespace":"outside","uid":"other"}}`
+		}
+		io.WriteString(w, `{"metadata":{"resourceVersion":"1"},"items":[`+items+`]}`)
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	var v kubeResult
+	client.watch(ctx, e[1], func(result kubeResult) { v = result; cancel() })
+	if !v.online || len(v.Nodes) != 1 || v.Nodes[0].Name != "web" || v.Targets[v.Nodes[0].Id].Logs == nil {
+		t.Fatalf("no logs or map on the namespaced account: %+v", v)
+	}
+	if !strings.Contains(v.detail, "read-only") || v.Targets[v.Nodes[0].Id].Action != nil {
+		t.Error("remote cluster must be marked read-only")
+	}
+	if v.Nodes[0].Shell != nil || !strings.Contains(v.detail, "shell") {
+		t.Error("offered pods/exec to an account with no shell permission")
+	}
+	writeKubeFile(t, filepath.Join(dir, "kubectl"), `#!/bin/sh
+test "$*" = "--context=dev auth can-i create pods --subresource=exec --quiet --namespace=shop"
+`)
+	allowed, done := context.WithTimeout(t.Context(), 5*time.Second)
+	defer done()
+	client.watch(allowed, e[1], func(result kubeResult) { v = result; done() })
+	if len(v.Nodes) != 1 || v.Nodes[0].GetShell().GetNamespace() != "shop" || strings.Contains(v.detail, "shell") {
+		t.Error("did not offer a shell for an authorized account")
+	}
+	if v.Targets[v.Nodes[0].Id].Logs != nil || slices.Contains(v.Nodes[0].Actions, "logs") || !strings.Contains(v.detail, "pods/log") {
+		t.Error("offered logs to an account with only shell permission")
 	}
 }

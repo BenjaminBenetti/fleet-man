@@ -9,16 +9,19 @@ export interface MapMemory {
   camera?: Camera;
   places?: Places;
   collapsed?: string[];
+  /** Include connections used to send telemetry to the collector. */
+  plumbing?: boolean;
   /** Without a preference, the density of the map decides. */
   lines?: "all" | "pointed";
 }
 
 export function restore(memory?: MapMemory): MapMemory {
-  const { camera, places, collapsed, lines } = memory ?? {};
+  const { camera, places, collapsed, lines, plumbing } = memory ?? {};
   if (places && !validPlaces(places)) return {};
   const out: MapMemory = {};
   if (places) out.places = places;
   if (Array.isArray(collapsed) && collapsed.every((id) => typeof id === "string")) out.collapsed = collapsed;
+  if (typeof plumbing === "boolean") out.plumbing = plumbing;
   if (lines === "all" || lines === "pointed") out.lines = lines;
   if (camera && typeof camera.auto === "boolean" && Number.isFinite(camera.x) && Number.isFinite(camera.y)
     && inRange(camera.yaw, ...LIMITS.yaw) && inRange(camera.pitch, ...LIMITS.pitch)

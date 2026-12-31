@@ -1,6 +1,9 @@
 package devcontainer
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -187,13 +190,36 @@ func TestRunUserCommandsArgs(t *testing.T) {
 }
 
 func TestForwardStdioCommandArgv(t *testing.T) {
-	cmd, ok := New().ForwardStdioCommand("cid123", 8080)
+	b := New()
+	b.userCache["cid123"] = "node"
+	cmd, ok := b.ForwardStdioCommand("cid123", 8080)
 	if !ok {
 		t.Fatalf("devcontainer backend should support a stdio bridge")
 	}
-	want := []string{"docker", "exec", "-i", "cid123", "socat", "STDIO", "TCP:localhost:8080"}
-	if !slices.Equal(cmd.Args, want) {
-		t.Fatalf("argv = %v, want %v", cmd.Args, want)
+	want := []string{"docker", "exec", "-i", "-u", "node", "cid123", "sh", "-c"}
+	if len(cmd.Args) != len(want)+3 || !slices.Equal(cmd.Args[:len(want)], want) {
+		t.Fatalf("argv = %v", cmd.Args)
+	}
+	dir := t.TempDir()
+	system := filepath.Join(dir, "system")
+	script := strings.ReplaceAll(cmd.Args[len(want)], fleetlaunch.RemotePath, system)
+	for _, tc := range []struct{ bin, want string }{
+		{".fleet/bin/fleet", "appview stdio 8080"},
+		{"system", "appview stdio 8080"},
+		{"socat", "STDIO TCP:localhost:8080"},
+	} {
+		bin := filepath.Join(dir, tc.bin)
+		if err := os.MkdirAll(filepath.Dir(bin), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(bin, []byte("#!/bin/sh\necho \"$0\" \"$@\"\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		sh := exec.Command("sh", "-c", script, cmd.Args[len(want)+1], cmd.Args[len(want)+2])
+		sh.Env = []string{"HOME=" + dir, "PATH=" + dir}
+		if out, err := sh.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != bin+" "+tc.want {
+			t.Fatalf("%s: %q (%v)", tc.bin, out, err)
+		}
 	}
 }
 

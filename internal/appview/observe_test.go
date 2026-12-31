@@ -178,3 +178,34 @@ func TestAllLogsLeavesRoomForControls(t *testing.T) {
 		t.Fatal("action starved by logs")
 	}
 }
+
+func TestHelperReadsAcknowledgementsBehindLogRequests(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		daemon, helper := net.Pipe()
+		done := make(chan error, 1)
+		go func() { done <- serveHelper(t.Context(), helper, helper, Lease) }()
+		defer func() { _ = daemon.Close(); <-done }()
+		// Leave the first write blocked to simulate a writer waiting on
+		// window credit. The observer cannot consume commands until the
+		// reader reaches the acknowledgement behind this ordinary burst.
+		if err := daemon.SetWriteDeadline(time.Now().Add(time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		if err := Write(daemon, Command{Op: "open", Config: &Config{}}); err != nil {
+			t.Fatal(err)
+		}
+		for i := range MaxLogStreams {
+			if err := Write(daemon, Command{Op: "logs", ID: uint64(i + 1), Follow: true, Target: "service"}); err != nil {
+				t.Fatalf("input stalled at log request %d before the acknowledgement: %v", i+1, err)
+			}
+		}
+		for i := range MaxLogStreams {
+			if err := Write(daemon, Command{Op: "cancel", ID: uint64(i + 1)}); err != nil {
+				t.Fatal("could not stop log stream", err)
+			}
+		}
+		if err := Write(daemon, Command{Op: "ack", Ack: 1}); err != nil {
+			t.Fatal("could not acknowledge output", err)
+		}
+	})
+}

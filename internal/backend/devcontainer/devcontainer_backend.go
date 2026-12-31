@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -809,14 +810,20 @@ func (devcontainerBackend *DevcontainerBackend) PortForwardCommand(containerID s
 	return exec.Command("sh", "-c", script)
 }
 
-// ForwardStdioCommand returns an unstarted *exec.Cmd that bridges one
-// connection to remotePort inside the container: socat pipes the docker
-// exec's stdin/stdout to a TCP connection opened from within the
-// container's own network namespace, so it works regardless of whether
-// the container's IP is reachable from the host.
+// ForwardStdioCommand bridges one connection from inside the container.
+// The Application panel's private relays listen only on loopback. Even on
+// Linux that requires an in-container bridge. Minimal images may lack
+// socat, but the panel has already staged fleet as the session user.
 func (devcontainerBackend *DevcontainerBackend) ForwardStdioCommand(containerID string, remotePort int) (*exec.Cmd, bool) {
-	return exec.Command("docker", "exec", "-i", containerID,
-		"socat", "STDIO", fmt.Sprintf("TCP:localhost:%d", remotePort)), true
+	args := []string{"exec", "-i"}
+	if user := devcontainerBackend.containerUser(containerID); user != "" {
+		args = append(args, "-u", user)
+	}
+	const bridge = `if command -v socat >/dev/null 2>&1; then exec socat STDIO "TCP:localhost:$1"; fi
+set -- stdio "$1"
+` + fleetlaunch.UserApplicationScript
+	args = append(args, containerID, "sh", "-c", bridge, "sh", strconv.Itoa(remotePort))
+	return exec.Command("docker", args...), true
 }
 
 // SupportsMicSink reports that devcontainer instances can host the virtual

@@ -11,7 +11,9 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -26,7 +28,7 @@ func watchKubeCluster(ctx context.Context, e kubeEndpoint, publish func(kubeResu
 		if ctx.Err() != nil {
 			return
 		}
-		publish(kubeResult{detail: "Cannot reach the cluster"})
+		publish(kubeResult{detail: "Fleet could not read the cluster. Check the context and credentials with kubectl."})
 		select {
 		case <-ctx.Done():
 			return
@@ -265,18 +267,47 @@ func (c kubeClient) uid(ctx context.Context) (string, error) {
 	return ns.Metadata.UID, err
 }
 
+// Listing pods, reading logs and opening shells are separate permissions.
+// Only check a selected remote context, outside the read-only proxy.
+func (e kubeEndpoint) podAccess(ctx context.Context) (shell, logs bool) {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	scope := "--all-namespaces"
+	if e.route.Namespace != "" {
+		scope = "--namespace=" + e.route.Namespace
+	}
+	check := func(verb, subresource string) bool {
+		return e.kubectl(ctx, "auth", "can-i", verb, "pods", "--subresource="+subresource, "--quiet", scope).Run() == nil
+	}
+	var wg sync.WaitGroup
+	wg.Go(func() { shell = check("create", "exec") })
+	logs = check("get", "log")
+	wg.Wait()
+	return shell, logs
+}
+
 func (c kubeClient) watch(parent context.Context, endpoint kubeEndpoint, publish func(kubeResult)) {
 	uid, err := c.uid(parent)
 	if err != nil {
 		return
 	}
+	var checkAccess time.Time
 	ctx, cancel := context.WithCancel(parent)
 	var wg sync.WaitGroup
 	defer func() { cancel(); wg.Wait() }()
 	events := make(chan kubeEvent)
-	for kind, path := range kubeResources {
+	var namespace string
+	if endpoint.remote {
+		namespace = endpoint.route.Namespace
+	}
+	for kind, resource := range kubeResources {
+		// A pod's credentials may grant list and watch only in the
+		// selected namespace. Do not try a cluster-wide list first.
+		if namespace != "" {
+			resource = path.Join(path.Dir(resource), "namespaces", namespace, path.Base(resource))
+		}
 		wg.Go(func() {
-			c.resource(ctx, kind, path, func(e kubeEvent) {
+			c.resource(ctx, kind, resource, func(e kubeEvent) {
 				select {
 				case events <- e:
 				case <-ctx.Done():
@@ -309,13 +340,16 @@ func (c kubeClient) watch(parent context.Context, endpoint kubeEndpoint, publish
 					}
 				}
 			} else {
+				if namespace != "" && e.Object.Metadata.Namespace != namespace {
+					continue
+				}
 				delete(objects, e.Object.Metadata.UID)
 				if e.Type != "DELETED" {
 					e.list = []*kubeObject{e.Object}
 				}
 			}
 			for _, o := range e.list {
-				if o != nil && o.visible() {
+				if o != nil && (namespace == "" || o.Metadata.Namespace == namespace) && o.visible() {
 					o.Kind = e.kind
 					objects[o.Metadata.UID] = o
 				}
@@ -340,10 +374,23 @@ func (c kubeClient) watch(parent context.Context, endpoint kubeEndpoint, publish
 		case <-flush:
 			flush = nil
 		}
+		if endpoint.remote && !time.Now().Before(checkAccess) {
+			endpoint.remoteShell, endpoint.remoteLogs = endpoint.podAccess(ctx)
+			checkAccess = time.Now().Add(30 * time.Second)
+		}
 		v := kubeResult{part: c.mapWorkloads(endpoint, uid, objects, stats), uid: uid, online: true}
+		if endpoint.remote {
+			v.detail = "Remote clusters are read-only. Fleet cannot control workloads, forward ports or collect telemetry there."
+			if !endpoint.remoteShell {
+				v.detail += " Opening a shell needs create permission on pods/exec."
+			}
+			if !endpoint.remoteLogs {
+				v.detail += " Reading logs needs get permission on pods/log."
+			}
+		}
 		for _, blocked := range denied {
 			if blocked {
-				v.detail = "Some workloads could not be read"
+				v.detail = strings.TrimSpace(v.detail + " Some workloads could not be read. Check list and watch permissions for this context.")
 				break
 			}
 		}
