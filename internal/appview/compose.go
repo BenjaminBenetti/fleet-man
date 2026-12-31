@@ -13,7 +13,6 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
-	"time"
 
 	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
 	"gopkg.in/yaml.v3"
@@ -245,8 +244,6 @@ func runCompose(ctx context.Context, dir string, args ...string) error {
 	cmd := exec.CommandContext(ctx, "docker", args...)
 	cmd.Dir = dir
 	// The plugin is a child of the CLI. Cancel both if the viewer leaves.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-	cmd.WaitDelay = time.Second
+	protectChild(cmd)
 	return cmd.Run()
 }

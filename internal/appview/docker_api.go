@@ -1,0 +1,196 @@
+package appview
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
+)
+
+// Follow the CLI's selected Docker endpoint, but never contact a remote
+// engine or silently fall through to another engine when one is selected.
+func dockerSocket() string {
+	dir := os.Getenv("DOCKER_CONFIG")
+	home, _ := os.UserHomeDir()
+	if dir == "" {
+		dir = filepath.Join(home, ".docker")
+	}
+	name := os.Getenv("DOCKER_CONTEXT")
+	host := os.Getenv("DOCKER_HOST")
+	if name == "" && host == "" {
+		var config struct{ CurrentContext string }
+		if readDockerConfig(filepath.Join(dir, "config.json"), &config) {
+			name = config.CurrentContext
+		}
+	}
+	if name != "" && name != "default" {
+		var meta struct {
+			Endpoints map[string]struct{ Host string }
+		}
+		key := fmt.Sprintf("%x", sha256.Sum256([]byte(name)))
+		if !readDockerConfig(filepath.Join(dir, "contexts", "meta", key, "meta.json"), &meta) {
+			return ""
+		}
+		host = meta.Endpoints["docker"].Host
+		if host == "" {
+			return ""
+		}
+	}
+	if host != "" {
+		sock, ok := strings.CutPrefix(host, "unix://")
+		if !ok || !filepath.IsAbs(sock) {
+			return ""
+		}
+		return sock
+	}
+	paths := []string{"/var/run/docker.sock", "/var/run/docker-host.sock", "/run/podman/podman.sock"}
+	if d := os.Getenv("XDG_RUNTIME_DIR"); filepath.IsAbs(d) {
+		paths = append(paths, filepath.Join(d, "docker.sock"), filepath.Join(d, "podman/podman.sock"))
+	}
+	if filepath.IsAbs(home) {
+		paths = append(paths, filepath.Join(home, ".docker/run/docker.sock"))
+	}
+	for _, path := range paths {
+		if info, err := os.Stat(path); errors.Is(err, os.ErrPermission) || err == nil && info.Mode()&os.ModeSocket != 0 {
+			return path
+		}
+	}
+	return ""
+}
+
+func readDockerConfig(path string, v any) bool {
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	return json.NewDecoder(io.LimitReader(f, 1<<20)).Decode(v) == nil
+}
+
+type dockerAPI struct {
+	client *http.Client
+	prefix string
+}
+
+func newDockerAPI(socket string) *dockerAPI {
+	return &dockerAPI{client: &http.Client{
+		Transport: &http.Transport{
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				return (&net.Dialer{Timeout: 2 * time.Second}).DialContext(ctx, "unix", socket)
+			},
+			IdleConnTimeout:       15 * time.Second,
+			MaxIdleConnsPerHost:   8,
+			ResponseHeaderTimeout: 30 * time.Second,
+		},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}}
+}
+
+func (d *dockerAPI) request(ctx context.Context, method, path string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, method, "http://localhost"+d.prefix+path, nil)
+	if err != nil {
+		return nil, err
+	}
+	r, err := d.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if r.StatusCode/100 == 2 || method == http.MethodPost && r.StatusCode == http.StatusNotModified {
+		return r, nil
+	}
+	// A Docker error body can contain arguments, paths and secrets.
+	r.Body.Close()
+	switch r.StatusCode {
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return nil, os.ErrPermission
+	case http.StatusNotFound:
+		return nil, os.ErrNotExist
+	default:
+		return nil, errors.New("Docker request failed")
+	}
+}
+
+func (d *dockerAPI) get(ctx context.Context, path string, v any) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	r, err := d.request(ctx, http.MethodGet, path)
+	if err != nil {
+		return err
+	}
+	defer r.Body.Close()
+	return json.NewDecoder(io.LimitReader(r.Body, 32<<20)).Decode(v)
+}
+
+func (d *dockerAPI) ping(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	r, err := d.request(ctx, http.MethodGet, "/_ping")
+	if err != nil {
+		return err
+	}
+	r.Body.Close()
+	if v := r.Header.Get("API-Version"); strings.HasPrefix(v, "1.") {
+		if _, err := strconv.ParseUint(v[2:], 10, 16); err == nil {
+			d.prefix = "/v" + v
+		}
+	}
+	return nil
+}
+
+// The closures capture a full engine-issued id after checking visibility.
+// No caller-supplied name, command or arbitrary URL is accepted here.
+func (d *dockerAPI) target(id string, tty bool) target {
+	path := "/containers/" + id + "/"
+	return target{
+		Action: func(ctx context.Context, action string) error {
+			switch action {
+			case "start", "stop", "restart":
+			default:
+				return errors.New("unsupported container action")
+			}
+			ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			defer cancel()
+			r, err := d.request(ctx, http.MethodPost, path+action)
+			if err != nil {
+				if errors.Is(err, os.ErrNotExist) {
+					return errors.New("the container no longer exists")
+				}
+				return fmt.Errorf("Docker could not %s the container", action)
+			}
+			r.Body.Close()
+			return nil
+		},
+		Logs: func(ctx context.Context, tail uint32, follow bool, emit func(*fleetgrpc.AppLogLine)) error {
+			q := url.Values{
+				"stdout": {"true"}, "stderr": {"true"}, "timestamps": {"true"},
+				"follow": {strconv.FormatBool(follow)}, "tail": {strconv.FormatUint(uint64(tail), 10)},
+			}
+			r, err := d.request(ctx, http.MethodGet, path+"logs?"+q.Encode())
+			if err != nil {
+				return errors.New("Docker could not read the container logs")
+			}
+			defer r.Body.Close()
+			err = readLogStream(ctx, r.Body, !tty, emit)
+			if err != nil && !errors.Is(err, io.EOF) && ctx.Err() == nil {
+				return errors.New("the container log stream ended unexpectedly")
+			}
+			return ctx.Err()
+		},
+	}
+}

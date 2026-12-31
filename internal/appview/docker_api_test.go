@@ -1,0 +1,332 @@
+package appview
+
+import (
+	"context"
+	"encoding/binary"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
+)
+
+// Exercise the real transport and event reader without using a Docker engine.
+func testDockerSocket(t *testing.T, handle http.HandlerFunc) string {
+	t.Helper()
+	// A Unix socket path under t.TempDir can exceed macOS's limit.
+	dir, err := os.MkdirTemp("/tmp", "avd-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	path := filepath.Join(dir, "d")
+	s := httptest.NewUnstartedServer(handle)
+	s.Listener.Close()
+	s.Listener, err = net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Start()
+	t.Cleanup(s.Close)
+	return path
+}
+
+func testDockerWatch(t *testing.T, cfg Config) func() engineUpdate {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	updates := make(chan engineUpdate, 8)
+	go func() {
+		defer close(done)
+		watchDocker(ctx, cfg, func(u engineUpdate) {
+			select {
+			case updates <- u:
+			case <-ctx.Done():
+			}
+		})
+	}()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			t.Error("Docker watch failed to stop")
+		}
+	})
+	return func() engineUpdate {
+		t.Helper()
+		select {
+		case u := <-updates:
+			return u
+		case <-time.After(8 * time.Second):
+			t.Fatal("Docker discovery stalled")
+		}
+		return engineUpdate{}
+	}
+}
+
+func TestDockerWatch(t *testing.T) {
+	me, db, foreign := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)
+	var stage, subscriptions, posts, tops atomic.Int32
+	events := make(chan string, 8)
+	socket := testDockerSocket(t, func(w http.ResponseWriter, r *http.Request) {
+		phase := stage.Load()
+		q := r.URL.Query()
+		switch r.URL.Path {
+		case "/_ping":
+			w.Header().Set("API-Version", "1.44")
+			fmt.Fprint(w, "OK")
+		case "/v1.44/info":
+			fmt.Fprint(w, `{"ID":"test-engine"}`)
+		case "/v1.44/containers/" + me + "/json":
+			fmt.Fprintf(w, `{"Id":%q,"Config":{"Labels":{"com.docker.compose.project":"dev","com.docker.compose.service":"app"}}}`, me)
+		case "/v1.44/events":
+			var f map[string][]string
+			if json.Unmarshal([]byte(q.Get("filters")), &f) != nil || !slices.Equal(f["type"], []string{"container"}) || !slices.Contains(f["event"], "health_status") || !slices.Contains(f["event"], "die") || slices.Contains(f["event"], "exec_create") {
+				t.Errorf("event filter=%v", f)
+			}
+			subscriptions.Add(1)
+			w.(http.Flusher).Flush()
+			for {
+				select {
+				case ev := <-events:
+					if ev == "" {
+						return
+					}
+					fmt.Fprintf(w, "{\"Action\":%q,\"Actor\":{\"ID\":%q}}\n", ev, db)
+					w.(http.Flusher).Flush()
+				case <-r.Context().Done():
+					return
+				}
+			}
+		case "/v1.44/containers/json":
+			if subscriptions.Load() == 0 || q.Get("all") != "1" {
+				t.Error("must subscribe before listing all containers")
+			}
+			fmt.Fprintf(w, `[{"Id":%q},{"Id":%q},{"Id":"../invalid"}`, me, foreign)
+			if phase != 4 {
+				fmt.Fprintf(w, `,{"Id":%q,"Labels":{"com.docker.compose.project":"dev"}}`, db)
+			}
+			fmt.Fprint(w, "]")
+		case "/v1.44/containers/" + db + "/json":
+			state, exit := "running", 0
+			if phase == 1 || phase == 3 {
+				state, exit = "exited", 3
+			}
+			fmt.Fprintf(w, `{
+				"Id":%q,"Name":"/dev-db-1","Path":"start.sh","Args":["--password","do-not-show"],
+				"Config":{"Image":"custom/db:dev","Tty":%t,"Env":["PG_VERSION=16","POSTGRES_PASSWORD=do-not-show"],"Labels":{
+					"com.docker.compose.project":"dev","com.docker.compose.service":"db","com.docker.compose.container-number":"1",
+					"com.docker.compose.project.working_dir":"/workspace","com.docker.compose.project.config_files":"compose.yaml,/workspace/override.yml","com.docker.compose.depends_on":"cache:service_started:false"
+				}},
+				"State":{"Status":%q,"ExitCode":%d,"Error":"do-not-show","StartedAt":"2026-12-31T00:00:0%dZ","FinishedAt":"2026-12-31T00:00:05Z"}
+			}`, db, phase == 1, state, exit, phase/2)
+		case "/v1.44/containers/" + db + "/top":
+			tops.Add(1)
+			fmt.Fprint(w, `{"Titles":["PID","COMMAND"],"Processes":[["123","postgres -D /var/lib/data"]]}`)
+		case "/v1.44/containers/" + db + "/logs":
+			if q.Get("timestamps") != "true" || q.Get("tail") != "25" || q.Get("stdout") != "true" || q.Get("stderr") != "true" || q.Get("follow") != "false" {
+				t.Errorf("logs query=%v", q)
+			}
+			line := "2026-12-31T00:00:03Z warning password=do-not-show\n"
+			if phase != 1 {
+				header := []byte{1, 0, 0, 0, 0, 0, 0, 0}
+				binary.BigEndian.PutUint32(header[4:], uint32(len(line)))
+				w.Write(header)
+			}
+			fmt.Fprint(w, line)
+		case "/v1.44/containers/" + db + "/stop", "/v1.44/containers/" + db + "/restart", "/v1.44/containers/" + db + "/start":
+			posts.Add(1)
+			if r.Method != "POST" {
+				t.Errorf("unexpected action method %q", r.Method)
+			}
+			if strings.HasSuffix(r.URL.Path, "/restart") {
+				http.Error(w, "do-not-show", http.StatusInternalServerError)
+			} else {
+				w.WriteHeader(http.StatusNoContent)
+			}
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	next := testDockerWatch(t, Config{Socket: socket, ContainerID: me})
+	check := func(want string) container {
+		t.Helper()
+		u := next()
+		if u.Engine != "shared" || u.ID != "test-engine" || u.Other != 1 || len(u.Containers) != 1 || u.SelfProject != "dev" || u.SelfService != "app" {
+			t.Fatalf("incorrect engine scope: %+v", u)
+		}
+		c := u.Containers[0]
+		if c.ID != db || c.Node.Status != want || c.Node.Product != "postgresql" || c.Project != "dev" || c.Service != "db" || c.Number != "1" || c.Depends != "cache:service_started:false" || !slices.Equal(c.Files, []string{"/workspace/compose.yaml", "/workspace/override.yml"}) {
+			t.Fatalf("want %s, got %+v", want, c)
+		}
+		if strings.Contains(c.Node.String(), "do-not-show") {
+			t.Error("raw inspect information escaped")
+		}
+		return c
+	}
+	logs := func(c container) {
+		t.Helper()
+		var lines []*fleetgrpc.AppLogLine
+		err := c.Target.Logs(t.Context(), 25, false, func(l *fleetgrpc.AppLogLine) { lines = append(lines, l) })
+		if err != nil || len(lines) != 1 || !strings.Contains(lines[0].Text, "password") || strings.Contains(lines[0].Text, "do-not-show") {
+			t.Fatalf("logs %v: %v", lines, err)
+		}
+	}
+	c := check("running")
+	logs(c)
+	if err := c.Target.Action(t.Context(), "stop"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Target.Action(t.Context(), "restart"); err == nil || strings.Contains(err.Error(), "do-not-show") {
+		t.Errorf("restart error was not sanitized: %v", err)
+	}
+	if err := c.Target.Action(t.Context(), "../../other/stop"); err == nil {
+		t.Error("arbitrary action accepted")
+	}
+	stage.Store(1)
+	events <- "kill"
+	events <- "die"
+	stopped := check("stopped")
+	logs(stopped)
+	if err := stopped.Target.Action(t.Context(), "start"); err != nil {
+		t.Fatal(err)
+	}
+	stage.Store(2)
+	events <- "start"
+	restarted := check("running")
+	if c.Started == restarted.Started || c.Node.Status != "running" || stopped.Node.Status != "stopped" {
+		t.Fatal("restart mutated previous observation or lost change of generation")
+	}
+	stage.Store(3)
+	events <- "die"
+	check("failing")
+	if tops.Load() != 2 || posts.Load() != 3 {
+		t.Errorf("top requests=%d actions=%d", tops.Load(), posts.Load())
+	}
+	// Lose an event during a disconnect. The next list must remove db.
+	stage.Store(4)
+	events <- ""
+	if u := next(); len(u.Containers) != 0 || subscriptions.Load() < 2 {
+		t.Fatalf("no fresh snapshot on reconnect: %+v", u)
+	}
+}
+
+func TestDockerStats(t *testing.T) {
+	id := strings.Repeat("a", 64)
+	var seq atomic.Int32
+	socket := testDockerSocket(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/containers/"+id+"/stats" || r.URL.Query().Get("one-shot") != "true" || r.URL.Query().Get("stream") != "false" {
+			t.Errorf("unexpected request %v", r.URL)
+		}
+		n := seq.Add(1)
+		fmt.Fprintf(w, `{"cpu_stats":{"cpu_usage":{"total_usage":%d},"online_cpus":4,"system_cpu_usage":%d},"memory_stats":{"usage":300,"stats":{"inactive_file":100}}}`, n*15, n*120)
+	})
+	api := newDockerAPI(socket)
+	defer api.client.CloseIdleConnections()
+	c := container{ID: id, Node: &fleetgrpc.AppNode{Status: "running"}}
+	v := dockerView{api: api, update: engineUpdate{Containers: []container{c}}, entries: map[string]*dockerEntry{id: {container: c}}}
+	v.sample(t.Context())
+	first := v.update.Containers[0].Node
+	v.sample(t.Context())
+	second := v.update.Containers[0].Node
+	if c.Node.Memory != nil || first.GetMemory() != 200 || first.Cpu != nil || second.GetCpu() != 50 {
+		t.Errorf("first=%v second=%v", first, second)
+	}
+}
+
+func TestDockerDenied(t *testing.T) {
+	socket := testDockerSocket(t, func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "secret", http.StatusForbidden)
+	})
+	u := testDockerWatch(t, Config{Private: true, Socket: socket})()
+	if u.Engine != "denied" || u.Socket != socket || u.User == "" {
+		t.Fatalf("expected socket denial: %+v", u)
+	}
+}
+
+func TestDockerNonComposeHost(t *testing.T) {
+	me := strings.Repeat("a", 64)
+	socket := testDockerSocket(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/_ping":
+			fmt.Fprint(w, "OK")
+		case "/containers/" + me + "/json":
+			fmt.Fprintf(w, `{"Id":%q}`, me)
+		default:
+			t.Errorf("unrelated host request %v", r.URL)
+		}
+	})
+	u := testDockerWatch(t, Config{Host: true, ContainerID: me, Socket: socket})()
+	if u.Engine != "" || len(u.Containers) != 0 {
+		t.Fatalf("unexpected host view: %+v", u)
+	}
+}
+
+// Even if the daemon ignores a list filter, the host source must never
+// inspect a container outside the instance's own Compose project.
+func TestDockerEngines(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		host, private bool
+		engine        string
+		want          int
+	}{
+		{"inner", false, false, "own", 2},
+		{"pod", false, true, "own", 2},
+		{"siblings", true, false, "shared", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			me, db, other := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)
+			socket := testDockerSocket(t, func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/_ping":
+					fmt.Fprint(w, "OK")
+				case "/info":
+					fmt.Fprint(w, `{"ID":"engine"}`)
+				case "/containers/" + me + "/json":
+					if tc.private {
+						t.Error("unexpected lookup of a pod on its own engine")
+					}
+					if !tc.host {
+						w.WriteHeader(http.StatusNotFound)
+						return
+					}
+					fmt.Fprintf(w, `{"Id":%q,"Config":{"Labels":{"com.docker.compose.project":"dev"}}}`, me)
+				case "/events", "/containers/json":
+					if tc.host && !strings.Contains(r.URL.Query().Get("filters"), "com.docker.compose.project=dev") {
+						t.Error("missing host project filter")
+					}
+					if r.URL.Path == "/events" {
+						w.(http.Flusher).Flush()
+						<-r.Context().Done()
+						return
+					}
+					fmt.Fprintf(w, `[{"Id":%q,"Labels":{"com.docker.compose.project":"dev"}},{"Id":%q}]`, db, other)
+				case "/containers/" + db + "/json", "/containers/" + other + "/json":
+					id := strings.Split(r.URL.Path, "/")[2]
+					if tc.host && id != db {
+						t.Error("inspected unrelated host container")
+					}
+					fmt.Fprintf(w, `{"Id":%q,"State":{"Status":"running"}}`, id)
+				default:
+					t.Errorf("unexpected request %v", r.URL)
+				}
+			})
+			u := testDockerWatch(t, Config{Host: tc.host, Private: tc.private, ContainerID: me, Socket: socket})()
+			if u.Engine != tc.engine || len(u.Containers) != tc.want {
+				t.Fatalf("unexpected view: %+v", u)
+			}
+		})
+	}
+}
