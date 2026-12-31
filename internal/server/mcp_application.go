@@ -25,7 +25,7 @@ func registerApplicationTools(srv *mcp.Server, s *service) {
 		return &mcp.Tool{Name: name, Description: help + " " + appDataNotice,
 			Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}
 	}
-	mcp.AddTool(srv, read("fleet_app_summary", "Summarize unhealthy services, failed requests, slow spans and error logs in an instance."), s.mcpAppSummary)
+	mcp.AddTool(srv, read("fleet_app_summary", "Summarize failures by route, affected service paths, slow successes and error logs."), s.mcpAppSummary)
 	mcp.AddTool(srv, read("fleet_app_map", "List application nodes, their state and connections with observed rates, errors and latency."), s.mcpAppMap)
 	mcp.AddTool(srv, read("fleet_app_traces", "Find requests by service, route, errors or time. Return trace IDs and notable spans."), s.mcpAppTraces)
 	mcp.AddTool(srv, read("fleet_app_trace", "Read one request's spans by trace_id, including timings, parents, errors and attributes."), s.mcpAppTrace)

@@ -89,9 +89,9 @@ func TestMCPApplicationTools(t *testing.T) {
 
 		var summary FleetAppSummaryOutput
 		appTool(t, cs, "summary", nil, &summary)
-		if summary.Telemetry.State != "receiving" || len(summary.ProblemNodes) != 1 || len(summary.RecentFailures) != 1 ||
-			summary.RecentFailures[0].Failure.Node != appBilling || !strings.Contains(summary.RecentFailures[0].Failure.Error, "lock timeout") ||
-			len(summary.Slowest) != 1 || summary.Slowest[0].LongestLeaf.Name != "SELECT inventory" || len(summary.ErrorLogs) != 2 || len(summary.FailingConnections) != 2 {
+		if summary.Telemetry.State != "receiving" || len(summary.ProblemNodes) != 1 || len(summary.Requests) != 1 || summary.Requests[0].Failed != 1 || summary.Requests[0].Total != 2 ||
+			summary.Requests[0].LatestFailure.Failure.Node != appBilling || !strings.Contains(summary.Requests[0].LatestFailure.Failure.Error, "lock timeout") ||
+			len(summary.Requests[0].LatestFailure.Path) != 3 || summary.Requests[0].SlowestSuccess.LongestLeaf.Name != "SELECT inventory" || len(summary.ErrorLogs) != 2 || len(summary.FailingConnections) != 2 {
 			t.Fatalf("bad summary %+v", summary)
 		}
 		nodes := map[string]bool{}
@@ -117,7 +117,7 @@ func TestMCPApplicationTools(t *testing.T) {
 		}
 		var traces FleetAppTracesOutput
 		appTool(t, cs, "traces", map[string]any{"service": "orders", "errors_only": true, "route": "CHECKOUT", "since": "last 5m", "until": "30s"}, &traces)
-		if len(traces.Traces) != 1 || traces.Traces[0].TraceID != appBadID || *traces.FailedTraces != 1 || *traces.TotalTraces != 2 || *traces.MatchingTraces != 1 {
+		if len(traces.Traces) != 1 || traces.Traces[0].TraceID != appBadID || *traces.FailedTraces != 1 || *traces.TotalTraces != 2 || *traces.MatchingTraces != 1 || *traces.MatchingFailed != 1 {
 			t.Fatal("filtered traces", traces)
 		}
 		var first, second FleetAppTracesOutput

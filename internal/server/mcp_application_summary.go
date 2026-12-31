@@ -15,41 +15,85 @@ import (
 
 type FleetAppSummaryInput struct {
 	FleetInstanceInput
+	Route string `json:"route,omitempty" jsonschema:"restrict request statistics to matching routes or spans; map and error logs stay instance-wide"`
 	Since string `json:"since,omitempty" jsonschema:"start of the trace and log window, e.g. last 5m (default) or RFC3339"`
 	Wait  bool   `json:"wait,omitempty" jsonschema:"allow up to 15s for cold discovery instead of 2s"`
 }
 
 type FleetAppSummaryOutput struct {
 	mcpAppInfo
-	Since              string              `json:"since"`
-	ProblemNodes       []mcpAppNode        `json:"problem_nodes,omitempty"`
-	FailingConnections []mcpAppConnection  `json:"failing_connections,omitempty"`
-	TotalTraces        *uint32             `json:"total_traces,omitempty"`
-	FailedTraces       *uint32             `json:"failed_traces,omitempty"`
-	RecentFailures     []mcpAppTraceSample `json:"recent_failures,omitempty"`
-	Slowest            []mcpAppTraceSample `json:"slowest,omitempty"`
-	ErrorLogs          []mcpAppLog         `json:"error_logs,omitempty"`
+	Since              string             `json:"since"`
+	ProblemNodes       []mcpAppNode       `json:"problem_nodes,omitempty"`
+	FailingConnections []mcpAppConnection `json:"failing_connections,omitempty"`
+	TotalTraces        *uint32            `json:"total_traces,omitempty"`
+	FailedTraces       *uint32            `json:"failed_traces,omitempty"`
+	Requests           []mcpAppRequest    `json:"requests,omitempty" jsonschema:"up to five root operations, including the slowest success"`
+	ErrorLogs          []mcpAppLog        `json:"error_logs,omitempty"`
 }
 
-// Keep examples of distinct operations. A burst of the same failed
-// request should not hide every other signal in the summary.
-func distinctRequests(traces []*fleetgrpc.AppTrace, seen map[string]bool) []mcpAppTraceSample {
-	var out []mcpAppTraceSample
-	for _, tr := range traces {
-		sample := appTraceSample(tr)
-		key := sample.Name
-		if op := cmp.Or(sample.Failure, sample.LongestLeaf); op != nil {
-			key += "\x00" + op.Node + "\x00" + op.Name + "\x00" + op.Error
-		}
-		if !seen[key] {
-			seen[key] = true
-			out = append(out, sample)
-			if len(out) == 3 {
-				break
+type mcpAppRequest struct {
+	Node           string             `json:"node"`
+	Name           string             `json:"name"`
+	Total          uint32             `json:"total"`
+	Failed         uint32             `json:"failed"`
+	FailureMS      []float64          `json:"failure_range_ms,omitempty" jsonschema:"minimum and maximum failed duration"`
+	SuccessMS      []float64          `json:"success_range_ms,omitempty" jsonschema:"minimum and maximum successful duration"`
+	LatestFailure  *mcpAppTraceSample `json:"latest_failure,omitempty"`
+	SlowestSuccess *mcpAppTraceSample `json:"slowest_success,omitempty"`
+}
+
+// Keep repeated failures and routine probes from hiding a different
+// operation or a slow success. The store counts once across all pages.
+// Fetch at most three examples by ID, each through the same query API.
+func (s *service) requestSummary(ctx context.Context, in FleetAppSummaryInput, stats *fleetgrpc.QueryApplicationTelemetryReply) ([]mcpAppRequest, error) {
+	example := func(id string) (*mcpAppTraceSample, error) {
+		rows := stats.Traces
+		if len(rows) == 0 || rows[0].Id != id {
+			page, err := s.QueryApplicationTelemetry(ctx, &fleetgrpc.QueryApplicationTelemetryRequest{
+				Fleet: in.Fleet, Instance: in.Instance, TraceId: id,
+			})
+			if err != nil {
+				return nil, err
 			}
+			rows = page.Traces
+		}
+		if len(rows) == 0 {
+			return nil, nil // evicted between queries
+		}
+		sample := appTraceSample(rows[0])
+		return &sample, nil
+	}
+	var slowest *fleetgrpc.AppTraceGroup
+	for _, g := range stats.Groups {
+		if g.SlowestSuccess != "" && (slowest == nil || g.MaxSuccessMs > slowest.MaxSuccessMs) {
+			slowest = g
 		}
 	}
-	return out
+	var out []mcpAppRequest
+	for i, g := range stats.Groups {
+		r := mcpAppRequest{Node: appview.MaskedText(g.Node), Name: appShort(g.Name, 160), Total: g.Total, Failed: g.Failed}
+		if g.Failed > 0 {
+			r.FailureMS = []float64{g.MinFailedMs, g.MaxFailedMs}
+		}
+		if g.Total > g.Failed {
+			r.SuccessMS = []float64{g.MinSuccessMs, g.MaxSuccessMs}
+		}
+		var err error
+		if i < 2 && g.LatestFailure != "" {
+			r.LatestFailure, err = example(g.LatestFailure)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if g == slowest {
+			r.SlowestSuccess, err = example(g.SlowestSuccess)
+			if err != nil {
+				return nil, err
+			}
+		}
+		out = append(out, r)
+	}
+	return out, nil
 }
 
 func (out *FleetAppSummaryOutput) mapProblems(v *appview.View) {
@@ -90,24 +134,21 @@ func (s *service) mcpAppSummary(ctx context.Context, _ *mcp.CallToolRequest, in 
 	}
 	out.Since = appTimestamp(since)
 	out.mapProblems(v)
-	req := &fleetgrpc.QueryApplicationTelemetryRequest{Fleet: in.Fleet, Instance: in.Instance, Since: since, ErrorsOnly: true, Limit: 12}
-	failed, err := s.QueryApplicationTelemetry(ctx, req)
+	stats, err := s.QueryApplicationTelemetry(ctx, &fleetgrpc.QueryApplicationTelemetryRequest{
+		Fleet: in.Fleet, Instance: in.Instance, Since: since, Text: in.Route, Limit: 1, GroupByRoot: proto.Bool(true),
+	})
 	if err != nil {
 		return nil, out, mcpErr(err)
 	}
-	out.mcpAppInfo = appInfo(failed.Sources)
-	if failed.GetTotalTraces() > 0 {
-		out.TotalTraces, out.FailedTraces = failed.TotalTraces, failed.FailedTraces
-		seen := make(map[string]bool)
-		out.RecentFailures = distinctRequests(failed.Traces, seen)
-		req.ErrorsOnly, req.Slowest = false, true
-		slow, err := s.QueryApplicationTelemetry(ctx, req)
+	out.mcpAppInfo = appInfo(stats.Sources)
+	if stats.GetMatchingTraces() > 0 {
+		out.TotalTraces, out.FailedTraces = stats.MatchingTraces, stats.MatchingFailedTraces
+		out.Requests, err = s.requestSummary(ctx, in, stats)
 		if err != nil {
 			return nil, out, mcpErr(err)
 		}
-		out.Slowest = distinctRequests(slow.Traces, seen)
 	} else if out.Telemetry.HasTraces && out.Telemetry.Detail == "" {
-		out.Telemetry.Detail = "No traces retained in this time window. Try an earlier since."
+		out.Telemetry.Detail = "No matching traces retained. Try an earlier since or a broader route."
 	}
 	logs, err := s.QueryApplicationTelemetry(ctx, &fleetgrpc.QueryApplicationTelemetryRequest{
 		Fleet: in.Fleet, Instance: in.Instance, Kind: "logs", Level: "error", Since: since, Limit: 3, PageBytes: proto.Uint32(appPageBytes),

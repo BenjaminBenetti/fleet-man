@@ -1,8 +1,10 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
@@ -24,6 +26,7 @@ type FleetAppTracesOutput struct {
 	TotalTraces    *uint32             `json:"total_traces,omitempty" jsonschema:"all requests in the time and service scope"`
 	FailedTraces   *uint32             `json:"failed_traces,omitempty" jsonschema:"failed requests in that scope"`
 	MatchingTraces *uint32             `json:"matching_traces,omitempty" jsonschema:"requests matching all filters before paging"`
+	MatchingFailed *uint32             `json:"matching_failed_traces,omitempty" jsonschema:"failed requests matching all filters before paging"`
 	Traces         []mcpAppTraceSample `json:"traces"`
 	NextCursor     string              `json:"next_cursor,omitempty"`
 }
@@ -34,18 +37,22 @@ type mcpAppTraceSample struct {
 	Name        string            `json:"name"`
 	DurationMS  float64           `json:"duration_ms"`
 	Error       bool              `json:"error"`
+	HTTPStatus  string            `json:"http_status,omitempty"`
+	Path        []string          `json:"service_path,omitempty" jsonschema:"observed node IDs leading to the failure or longest leaf"`
 	Failure     *mcpAppSpanSample `json:"failure,omitempty"`
 	LongestLeaf *mcpAppSpanSample `json:"longest_leaf,omitempty"`
 	MoreSpans   bool              `json:"more_spans,omitempty" jsonschema:"only part of the trace was sampled; fleet_app_trace reads all pages"`
 }
 
 type mcpAppSpanSample struct {
-	SpanID     string  `json:"span_id"`
-	Node       string  `json:"node"`
-	Peer       string  `json:"peer,omitempty"`
-	Name       string  `json:"name"`
-	DurationMS float64 `json:"duration_ms"`
-	Error      string  `json:"error,omitempty"`
+	SpanID      string  `json:"span_id"`
+	Node        string  `json:"node"`
+	Peer        string  `json:"peer,omitempty"`
+	Name        string  `json:"name"`
+	DurationMS  float64 `json:"duration_ms"`
+	Error       string  `json:"error,omitempty"`
+	DBSystem    string  `json:"db_system,omitempty"`
+	DBOperation string  `json:"db_operation,omitempty"`
 }
 
 func appShort(s string, n int) string {
@@ -57,7 +64,34 @@ func appShort(s string, n int) string {
 
 func appSpanSample(sp *fleetgrpc.AppSpan) *mcpAppSpanSample {
 	return &mcpAppSpanSample{SpanID: sp.Id, Node: appview.MaskedText(sp.Node), Peer: appview.MaskedText(sp.Peer),
-		Name: appShort(sp.Name, 160), DurationMS: sp.Duration, Error: appShort(sp.Error, 240)}
+		Name: appShort(sp.Name, 160), DurationMS: sp.Duration, Error: appShort(sp.Error, 240),
+		DBSystem:    appShort(cmp.Or(sp.Attributes["db.system.name"], sp.Attributes["db.system"]), 64),
+		DBOperation: appShort(cmp.Or(sp.Attributes["db.operation.name"], sp.Attributes["db.operation"]), 64)}
+}
+
+// Follow actual parent IDs, not timestamps. Clocks on the two sides of
+// an RPC can disagree. Stop on a cycle or a missing parent.
+func (out *mcpAppTraceSample) path(sp *fleetgrpc.AppSpan, byID map[string]*fleetgrpc.AppSpan) {
+	if sp == nil {
+		return
+	}
+	add := func(node string) {
+		if n := len(out.Path); node != "" && (n == 0 || out.Path[n-1] != node) && n < 10 {
+			out.Path = append(out.Path, appview.MaskedText(node))
+		}
+	}
+	add(sp.Peer)
+	for sp != nil {
+		add(sp.Node)
+		out.HTTPStatus = appShort(cmp.Or(sp.Attributes["http.response.status_code"], sp.Attributes["http.status_code"], out.HTTPStatus), 8)
+		delete(byID, sp.Id)
+		parent := byID[sp.Parent]
+		if parent == nil {
+			add(sp.GetCaller())
+		}
+		sp = parent
+	}
+	slices.Reverse(out.Path)
 }
 
 // A failed downstream operation can be obscured by a series of HTTP
@@ -68,7 +102,9 @@ func appTraceSample(t *fleetgrpc.AppTrace) mcpAppTraceSample {
 	out := mcpAppTraceSample{TraceID: t.Id, Time: appTimestamp(t.Time), Name: appShort(t.Name, 160),
 		DurationMS: t.Duration, Error: t.Error, MoreSpans: t.MoreSpans}
 	parents := make(map[string]bool)
+	byID := make(map[string]*fleetgrpc.AppSpan, len(t.Spans))
 	for _, span := range t.Spans {
+		byID[span.Id] = span
 		if span.Parent != "" {
 			parents[span.Parent] = true
 		}
@@ -89,6 +125,7 @@ func appTraceSample(t *fleetgrpc.AppTrace) mcpAppTraceSample {
 	if leaf != nil && leaf != failure && len(t.Spans) > 1 {
 		out.LongestLeaf = appSpanSample(leaf)
 	}
+	out.path(cmp.Or(failure, leaf), byID)
 	return out
 }
 
@@ -111,7 +148,8 @@ func (s *service) mcpAppTraces(ctx context.Context, _ *mcp.CallToolRequest, in F
 	}
 	out.mcpAppInfo = appInfo(reply.Sources)
 	if reply.GetTotalTraces() != 0 || reply.Sources.GetHasTraces() {
-		out.TotalTraces, out.FailedTraces, out.MatchingTraces = reply.TotalTraces, reply.FailedTraces, reply.MatchingTraces
+		out.TotalTraces, out.FailedTraces = reply.TotalTraces, reply.FailedTraces
+		out.MatchingTraces, out.MatchingFailed = reply.MatchingTraces, reply.MatchingFailedTraces
 	}
 	out.Traces = make([]mcpAppTraceSample, 0, len(reply.Traces))
 	for _, tr := range reply.Traces {
