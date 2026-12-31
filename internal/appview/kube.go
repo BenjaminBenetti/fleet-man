@@ -279,6 +279,7 @@ func watchKube(ctx context.Context, saved []ClusterMemory, changes <-chan kubeIn
 			case v.online:
 				cluster.State = "on"
 			}
+			input.offerStart(p, e, cluster)
 			p.Sources.Clusters = append(p.Sources.Clusters, cluster)
 			var replicas map[string]uint32
 			if e.hasNode {
