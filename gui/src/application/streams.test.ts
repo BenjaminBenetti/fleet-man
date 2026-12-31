@@ -30,6 +30,7 @@ const ref = { fleet: "tools", instance: "box" };
 const node = (id: string): Wire.AppNode => ({
   id, name: id, kind: "service", group: "shop", product: "", runtime: "", status: "running", reason: "", cause: "", image: "",
   ports: [], published: [], actions: ["logs", "stop", "restart"], since: "10000", restarts: 0,
+  forwardable: [], corrected: false, actionToken: "",
 });
 const sources: Wire.AppSources = {
   engine: "own", helper: "ready", detail: "", user: "", socket: "", files: [], clusters: [], otherContainers: 0, finishedContainers: 0,
@@ -124,7 +125,7 @@ describe("a visible Application panel", () => {
   });
 
   it("lists remote contexts without using them until chosen, and can deselect", () => {
-    d.frame({ ...picture, sources: { ...sources, clusters: [{ context: "staging", name: "Stage", state: "remote", detail: "" }] } });
+    d.frame({ ...picture, sources: { ...sources, clusters: [{ context: "staging", name: "Stage", state: "remote", detail: "", canStart: false, starting: false, actionToken: "" }] } });
     const first = d.map;
     expect(first.p.request.contexts).toEqual([]);
     w.toggleContext("staging");

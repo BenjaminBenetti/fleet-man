@@ -8,6 +8,7 @@ const frame = (part: Partial<Wire.ApplicationFrame>): Wire.ApplicationFrame => (
 const web: Wire.AppNode = {
   id: "web", group: "site", name: "web", kind: "web", status: "running", image: "web:2", product: "", runtime: "nodejs",
   reason: "", cause: "", actions: ["logs", "shell", "stop"], ports: [80, 8080], published: [8080],
+  forwardable: [80], corrected: false, actionToken: "first",
   memory: "10485760", since: "1800000123456", restarts: 0, cpu: 0,
   shell: { dockerId: "a".repeat(64), context: "", namespace: "", pod: "", container: "" },
 };
@@ -67,15 +68,15 @@ describe("WatchApplication", () => {
   });
 
   it("keeps distinct cluster contexts and explicit pod targets", () => {
-    const cluster = { name: "local", context: "kind-dev", state: "on", detail: "" };
-    const remote = { name: "remote", context: "work-other", state: "remote", detail: "" };
+    const cluster = { name: "local", context: "kind-dev", state: "on", detail: "", canStart: false, starting: false, actionToken: "local-v1" };
+    const remote = { ...cluster, name: "remote", context: "work-other", state: "remote", actionToken: undefined };
     const shell = { context: "kind-dev", namespace: "default", pod: "web-56d9", container: "nginx" };
     const snap = new ApplicationFrames().receive(frame({
-      snapshot: true, sources: { ...sources, clusters: [cluster, remote] },
-      nodes: [{ ...web, replicas: { ready: 0, want: 0 }, shell: { ...shell, dockerId: "" } }],
+      snapshot: true, sources: { ...sources, clusters: [cluster, { ...remote, actionToken: "", canStart: true }] },
+      nodes: [{ ...web, corrected: true, replicas: { ready: 0, want: 0 }, shell: { ...shell, dockerId: "" } }],
     }))!;
     expect(snap.sources.clusters).toEqual([cluster, remote]);
-    expect(snap.app.nodes[0]).toMatchObject({ shell, replicas: { ready: 0, want: 0 } });
+    expect(snap.app.nodes[0]).toMatchObject({ shell, replicas: { ready: 0, want: 0 }, corrected: true, actionToken: "first", forwardable: [80] });
   });
 
   it("masks diagnostic and display fields and never offers a rewritten file path for Start", () => {
@@ -90,9 +91,9 @@ describe("WatchApplication", () => {
 });
 
 it("converts log timestamps, keeps cuts and masks secrets before display or copy", () => {
-  const line = { time: "1800000123456", node: "web", text: "password=123secret", level: "warn", cut: 30 };
-  const lines = logLines({ lines: [line, { ...line, level: "new", text: "ok", cut: 0 }], dropped: 0 });
-  expect(lines[0]).toMatchObject({ node: "web", time: 1800000123456, level: "warn", cut: 30 });
+  const line = { time: "1800000123456", node: "web", text: "password=123secret", level: "warn", cut: 30, previous: true };
+  const lines = logLines({ lines: [line, { ...line, level: "new", text: "ok", cut: 0, previous: false }], dropped: 0 });
+  expect(lines[0]).toMatchObject({ node: "web", time: 1800000123456, level: "warn", cut: 30, previous: true });
   expect(lines[0]!.text).not.toContain("123secret");
-  expect(lines[1]).toMatchObject({ text: "ok", level: "info", cut: undefined });
+  expect(lines[1]).toMatchObject({ text: "ok", level: "info", cut: undefined, previous: undefined });
 });

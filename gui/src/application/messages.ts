@@ -47,11 +47,11 @@ function nodeOf(n: Wire.AppNode): AppNode {
     kind: kindOf(n.kind), product: n.product || undefined, runtime: n.runtime || undefined,
     status: Object.hasOwn(STATE, n.status) ? n.status as Status : "unknown",
     reason: n.reason || undefined, cause: n.cause || undefined, exitCode: n.exitCode,
-    image: n.image || undefined, ports: n.ports, published: n.published,
+    image: n.image || undefined, ports: n.ports, published: n.published, forwardable: n.forwardable,
     replicas: n.replicas, restarts: n.restarts, cpu: n.cpu,
     memory: n.memory === undefined ? undefined : Number(n.memory),
     since: n.since === undefined ? undefined : Number(n.since),
-    actions: n.actions, shell: shellOf(n.shell),
+    actions: n.actions, actionToken: n.actionToken || undefined, corrected: n.corrected, shell: shellOf(n.shell),
   };
 }
 
@@ -59,7 +59,12 @@ function sourcesOf(s: Wire.AppSources): Sources {
   const clusters: Cluster[] = [];
   for (const c of s.clusters) {
     if (c.state !== "on" && c.state !== "off" && c.state !== "remote") continue;
-    clusters.push({ name: cleanText(c.name || c.context), state: c.state, context: c.context, detail: cleanText(c.detail) });
+    const name = cleanText(c.name || c.context);
+    clusters.push({
+      name, state: c.state, context: c.context, detail: cleanText(c.detail),
+      canStart: c.state === "off" && !!c.canStart && !c.starting && !!c.context && name === c.name,
+      starting: c.starting, actionToken: c.actionToken || undefined,
+    });
   }
   return {
     engine: s.engine === "own" || s.engine === "shared" || s.engine === "denied" ? s.engine : "none",
@@ -109,8 +114,8 @@ export class ApplicationFrames {
 }
 
 export function logLines(reply: Wire.ApplicationLogsReply): readonly LogLine[] {
-  return cleanLogs(reply.lines.map(({ time, node, level, text, cut }) => ({
-    time: Number(time), node, text, cut: cut || undefined,
+  return cleanLogs(reply.lines.map(({ time, node, level, text, cut, previous }) => ({
+    time: Number(time), node, text, cut: cut || undefined, previous: previous || undefined,
     level: level === "debug" || level === "warn" || level === "error" ? level : "info",
   })));
 }

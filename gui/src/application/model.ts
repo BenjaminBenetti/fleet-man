@@ -29,6 +29,8 @@ export interface AppNode {
   ports?: number[];
   /** Those of its ports that answer at localhost in the instance. Undefined while nobody looked. */
   published?: number[];
+  /** Internal TCP ports Fleet can forward on request. */
+  forwardable?: readonly number[];
   replicas?: { ready: number; want: number };
   restarts?: number;
   cpu?: number;       // percent of one core
@@ -36,6 +38,10 @@ export interface AppNode {
   since?: number;     // ms, when it entered this status
   /** Actions available on this node, as reported by the daemon. */
   actions?: readonly string[];
+  /** Version of the target the user saw when choosing an action. */
+  actionToken?: string;
+  /** The daemon has a saved type for this service or workload. */
+  corrected?: boolean;
   /** Absent on a native process, which opens an instance shell. */
   shell?: ShellTarget;
   /** Telemetry was received from it in the last minutes. */
@@ -92,6 +98,10 @@ export interface Cluster {
   state: "on" | "off" | "remote";
   context: string;
   detail?: string;
+  /** A local cluster that the instance user can start. */
+  canStart?: boolean;
+  starting?: boolean;
+  actionToken?: string;
 }
 export interface ComposeFile { path: string; services: string[]; canStart?: boolean; canOpen?: boolean }
 
