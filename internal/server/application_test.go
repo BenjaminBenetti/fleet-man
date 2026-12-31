@@ -484,6 +484,7 @@ func TestApplicationSiblings(t *testing.T) {
 				t.Errorf("wrong sibling selector: %+v", cfg)
 			}
 			e := appSnapshot("shared")
+			e.Frame.Sources.Detail = "The instance does not share a network with these services."
 			e.Frame.Edges = []*fleetgrpc.AppEdge{{Id: "e", From: "n", To: "n"}}
 			if err := send(e); err != nil {
 				return err
@@ -542,7 +543,7 @@ func TestApplicationSiblings(t *testing.T) {
 		}
 		p.send(t, appSnapshot("none"))
 		next.Apply(<-frames)
-		if next.Sources.Engine != "shared" || !strings.Contains(next.Sources.Detail, "host") ||
+		if next.Sources.Engine != "shared" || !strings.Contains(next.Sources.Detail, "host") || !strings.Contains(next.Sources.Detail, "network") ||
 			!strings.Contains(next.Sources.TelemetryDetail, "shared") || next.Nodes["host/n"] == nil {
 			t.Fatalf("host-only sibling access missing: %v", next.Sources)
 		}

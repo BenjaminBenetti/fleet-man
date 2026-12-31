@@ -503,9 +503,6 @@ func (v *dockerView) refresh(ctx context.Context, dirty map[string]bool) error {
 	if slices.Contains(failed, true) {
 		v.update.Detail = "Some containers could not be inspected."
 	}
-	if v.update.noStats && len(ids) != 0 {
-		v.update.Detail = strings.TrimSpace(v.update.Detail + " This engine does not measure CPU and memory separately for each container.")
-	}
 	v.entries = make(map[string]*dockerEntry, len(ids))
 	for j, e := range next {
 		if e == nil {
@@ -521,6 +518,7 @@ func (v *dockerView) refresh(ctx context.Context, dirty map[string]bool) error {
 			v.update.Containers = append(v.update.Containers, e.container)
 		}
 	}
+	v.explainAccess()
 	for id := range v.exits {
 		// Docker reports every signal as "kill", including a reload.
 		// A process seen alive afterwards may still crash independently.
@@ -529,6 +527,41 @@ func (v *dockerView) refresh(ctx context.Context, dirty map[string]bool) error {
 		}
 	}
 	return ctx.Err()
+}
+
+// The desktop hides actions it cannot run. Explain the constraints that
+// apply to the visible services, including a privileged socket retry where
+// the observer can read Docker but the session user cannot open a shell.
+func (v *dockerView) explainAccess() {
+	var running, internal bool
+	for _, c := range v.update.Containers {
+		if n := c.Node; isLive(n) {
+			running = true
+			if len(n.Ports) > 0 && len(n.Forwardable) == 0 && len(n.Published) == 0 {
+				internal = true
+			}
+		}
+	}
+	if !running {
+		return
+	}
+	detail := v.update.Detail
+	if v.update.noStats {
+		detail += " This engine does not measure CPU and memory separately for each container."
+	}
+	if !v.scope.host && !v.scope.shell {
+		if v.api.libpod != nil && !v.scope.shared {
+			detail += " Container shells need the Podman CLI in this instance."
+		} else {
+			detail += " Container shells need the Docker CLI and socket access for the instance user."
+		}
+	}
+	if internal && v.scope.shared {
+		detail += " Forwarding needs a TCP port on a network shared with this instance."
+	} else if internal && v.scope.rootless && v.scope.nsenter == "" {
+		detail += " Forwarding private ports needs nsenter and the user who runs the rootless engine."
+	}
+	v.update.Detail = strings.TrimSpace(detail)
 }
 
 type dockerCPU struct {

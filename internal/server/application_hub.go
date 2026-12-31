@@ -5,6 +5,7 @@ import (
 	"io"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -240,6 +241,9 @@ func (w *applicationWatch) publishLocked() {
 				v.Sources.Detail = "Fleet sees Compose services through the host. A shell in a service needs a Docker socket in the instance."
 			}
 			v.Sources.TelemetryDetail = appview.SharedTelemetryDetail
+		}
+		if detail := s.Sources.GetDetail(); detail != "" {
+			v.Sources.Detail = strings.TrimSpace(v.Sources.Detail + " " + detail)
 		}
 	}
 	if w.store != nil {

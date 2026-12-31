@@ -744,6 +744,9 @@ func TestDockerSharedNetworkChange(t *testing.T) {
 				if slices.Contains(n.Forwardable, 5432) != on || slices.Contains(n.Actions, "forward") != on {
 					t.Errorf("%s: offered %v", state, n.Forwardable)
 				}
+				if strings.Contains(v.update.Detail, "network") == on || !host && !strings.Contains(v.update.Detail, "shell") {
+					t.Errorf("%s: wrong explanation of unavailable actions: %q", state, v.update.Detail)
+				}
 			}
 		})
 	}
