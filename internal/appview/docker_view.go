@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -24,6 +25,10 @@ type dockerState struct {
 	Health                        struct {
 		Status        string
 		FailingStreak int
+		Log           []struct {
+			ExitCode int
+			Output   string
+		}
 	}
 }
 
@@ -61,6 +66,40 @@ const (
 	exitedOnOwn
 )
 
+var healthHTTPStatus = regexp.MustCompile(`(?i)(?:^|\bhttp(?:/[\d.]+)?\s+|\breturned(?: error)?[: ]+|\bstatus(?: code)?[: =]+)([45]\d\d)\b`)
+
+func (s dockerState) failedCheck() (cause, reason string) {
+	cause, reason = "Health check failing", "Health check failing"
+	for _, check := range slices.Backward(s.Health.Log) {
+		if check.ExitCode == 0 {
+			continue
+		}
+		// Docker retains up to 4 KiB per check. Mask before selecting a
+		// line, so a multi-line credential cannot become the explanation.
+		out := check.Output[:min(len(check.Output), 8192)]
+		for raw := range strings.SplitSeq(maskText(strings.ReplaceAll(out, "\r", "\n")), "\n") {
+			line := strings.TrimSpace(raw)
+			if line == "" || strings.HasPrefix(line, "+ ") || strings.HasPrefix(line, "% Total") ||
+				strings.HasPrefix(line, "Dload ") || strings.Contains(line, "--:--:--") {
+				continue
+			}
+			if r := []rune(line); len(r) > 240 {
+				line = string(r[:239]) + "…"
+			}
+			reason += ": " + line
+			if match := healthHTTPStatus.FindStringSubmatch(line); match != nil {
+				cause = "Health check " + match[1]
+			}
+			break
+		}
+		break
+	}
+	if s.Health.FailingStreak > 1 {
+		reason += fmt.Sprintf(" (%d consecutive failures)", s.Health.FailingStreak)
+	}
+	return cause, reason
+}
+
 func (s dockerState) apply(n *fleetgrpc.AppNode, exit dockerExit) {
 	since := s.StartedAt
 	switch {
@@ -78,10 +117,8 @@ func (s dockerState) apply(n *fleetgrpc.AppNode, exit dockerExit) {
 		case "starting":
 			n.Status, n.Reason = "starting", "Waiting for the health check."
 		case "unhealthy":
-			n.Status, n.Cause, n.Reason = "unhealthy", "Health check failing", "The health check failed."
-			if s.Health.FailingStreak > 1 {
-				n.Reason = fmt.Sprintf("The health check failed %d times in a row.", s.Health.FailingStreak)
-			}
+			n.Status = "unhealthy"
+			n.Cause, n.Reason = s.failedCheck()
 			since = time.Time{} // StartedAt does not say when it became unhealthy
 		}
 	default:
