@@ -14,7 +14,7 @@ export interface PanelParams {
   dashboard: Record<string, never>;
   inspector: Record<string, never>;
   application: Record<string, never>;
-  files: Record<string, never>;
+  files: { preview?: { key: string; path: string } };
   filePreview: Record<string, never>;
   /** `tab` is the tab to show, again each time `at` changes. */
   activity: { tab?: ActivityTab; at?: number };
@@ -136,6 +136,7 @@ function isMain(g: DockviewGroupPanel): boolean {
 export function panelId<K extends PanelKind>(kind: K, p: PanelParams[K]): string {
   const x = p as Record<string, unknown>;
   switch (kind) {
+    case "files":
     case "settings":
     case "activity":
       return kind;

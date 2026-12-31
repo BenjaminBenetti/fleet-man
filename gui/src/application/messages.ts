@@ -1,6 +1,7 @@
 // The only translation from FleetService's application messages to the panel.
 // Keep one decoder per WatchApplication stream. Nothing from a partial update
 // may replace the picture or escape into the next connection.
+import { workspacePath } from "../lib/files";
 import type * as Wire from "../api/proto.gen";
 import type { App, AppEdge, AppGroup, AppNode, Cluster, Kind, LogLine, ShellTarget, Sources, Status } from "./model";
 import { cleanApp, cleanLogs, cleanText } from "./shared/clean";
@@ -67,7 +68,8 @@ function sourcesOf(s: Wire.AppSources): Sources {
     otherContainers: s.otherContainers, finishedContainers: s.finishedContainers, clusters,
     files: s.files.map((f) => {
       const path = cleanText(f.path);
-      return { path, services: f.services.map(cleanText), canStart: f.canStart && f.path === path };
+      const canOpen = f.path === path && workspacePath(path);
+      return { path, services: f.services.map(cleanText), canOpen, canStart: f.canStart && canOpen };
     }),
   };
 }

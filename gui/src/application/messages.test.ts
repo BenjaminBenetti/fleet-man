@@ -85,7 +85,7 @@ describe("WatchApplication", () => {
       sources: { ...sources, helper: "failed", detail: dirty, files: [{ path: dirty, services: [dirty], canStart: true }] },
     }))!;
     expect(JSON.stringify(snap)).not.toContain("123secret");
-    expect(snap.sources.files![0]!.canStart).toBe(false);
+    expect(snap.sources.files![0]).toMatchObject({ canStart: false, canOpen: false });
   });
 });
 

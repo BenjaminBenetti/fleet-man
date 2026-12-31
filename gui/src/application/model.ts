@@ -83,7 +83,7 @@ export interface Cluster {
   context: string;
   detail?: string;
 }
-export interface ComposeFile { path: string; services: string[]; canStart?: boolean }
+export interface ComposeFile { path: string; services: string[]; canStart?: boolean; canOpen?: boolean }
 
 /** Sources and limitations of the current discovery. */
 export interface Sources {

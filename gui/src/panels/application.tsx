@@ -14,7 +14,7 @@ import { cleanText } from "../application/shared/clean";
 import { ApplicationWatch } from "../application/streams";
 import { useApplicationVisible } from "../application/visibility";
 import { makeActive } from "../dock/active";
-import { openShell } from "../dock/open";
+import { openShell, openWorkspaceFile } from "../dock/open";
 import { displayName, isBusy, isFailed, isRunning, isStopped, parseRef, STATUS, stepLabel } from "../lib/instance";
 import { useData, useFleets } from "../store/data";
 import { notify, setPrefs, ui, useActiveKey, useUI } from "../store/ui";
@@ -71,6 +71,9 @@ export function ApplicationPanel({ api }: IDockviewPanelProps) {
     again: () => connected ? watch.refresh() : void bridge().call("daemon.reconnect").catch(failed),
     toggleContext: watch.toggleContext, onLogs: watch.requestLogs, retryLogs: watch.retryLogs,
     startInstance: () => void startInstance(ref), showLogs: () => showLogs(ref),
+    openFile: (path) => {
+      if (watch.ready) { makeActive(ref); openWorkspaceFile(ref, path); }
+    },
     startFile: (path) => act("start-file", path), forget: (group) => act("forget", group),
     start: (id) => act("start", id), stop: (id) => act("stop", id), restart: (id) => act("restart", id),
     can(id, action, port) {

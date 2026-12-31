@@ -1,6 +1,6 @@
 // Opens each kind of panel with its title.
 import type { ShellTarget } from "../application/model";
-import type { Ref } from "../lib/instance";
+import { refKey, type Ref } from "../lib/instance";
 import { rpc } from "../api/client";
 import { data } from "../store/data";
 import { openPanel, panelId, type ActivityTab, type OpenOptions } from "./dock";
@@ -12,6 +12,9 @@ export const openDashboard = (o?: OpenOptions) => openPanel("dashboard", {}, "Da
 export const openInspector = (o?: OpenOptions) => openPanel("inspector", {}, "Inspector", o);
 export const openApplication = (o?: OpenOptions) => openPanel("application", {}, "Application", o);
 export const openFiles = (o?: OpenOptions) => openPanel("files", {}, "File browser", o);
+/** One-shot selection in the active instance's workspace. */
+export const openWorkspaceFile = (r: Ref, path: string) =>
+  openPanel("files", { preview: { key: refKey(r), path } }, "File browser");
 export const openFilePreview = () => openPanel("filePreview", {}, "File preview");
 /** Opens the Activity panel; on its tab `tab`, when given. */
 export const openActivity = (o?: OpenOptions, tab?: ActivityTab) => openPanel("activity", tab ? { tab, at: ++n } : {}, "Activity", o);

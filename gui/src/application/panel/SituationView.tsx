@@ -73,7 +73,7 @@ function Files({ files, actions, busy }: { files: ComposeFile[]; actions: Situat
         <li key={f.path}>
           <FileCode2 size={15} aria-hidden />
           <span className="grow">
-            {actions.openFile ? <button type="button" className="link mono truncate" onClick={() => actions.openFile!(f.path)}>{f.path}</button> : <span className="mono truncate">{f.path}</span>}
+            {f.canOpen && actions.openFile ? <button type="button" className="link mono truncate" onClick={() => actions.openFile!(f.path)}>{f.path}</button> : <span className="mono truncate">{f.path}</span>}
             <span className="muted truncate" data-tip={f.services.join("\n")}>{short(f.services, 3)}</span>
           </span>
           {f.canStart && actions.startFile && <Button size="sm" icon={<Play size={12} />} tip={`docker compose -f ${f.path} up -d`} disabled={busy} onClick={() => actions.startFile!(f.path)}>Start</Button>}
