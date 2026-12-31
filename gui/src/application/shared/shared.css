@@ -1,0 +1,27 @@
+/* What the map, the list and the details share. The colours named --av-* are
+ * worked out in colors.ts and set on the panel; a menu is outside of it. */
+.av-mark { flex: none; display: inline-block; vertical-align: -1px; overflow: visible; --tone: var(--av-line, var(--muted)); }
+.av-mark:is(.is-running, .is-completed) { --tone: var(--av-success, var(--success)); }
+.av-mark.is-starting { --tone: var(--av-info, var(--info)); }
+.av-mark.is-unhealthy { --tone: var(--av-warning, var(--warning)); }
+.av-mark.is-failing { --tone: var(--av-danger, var(--danger)); }
+.av-fill { fill: var(--tone); }
+.av-join { stroke: var(--tone); stroke-linejoin: round; }
+.av-stroke { fill: none; stroke: var(--tone); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.av-line-faint { fill: none; stroke: var(--tone); stroke-width: 1.8; opacity: 0.3; }
+.av-dashes { stroke-width: 1.5; stroke-dasharray: 2 2.5; stroke-linecap: butt; }
+.av-cut { fill: none; stroke: var(--av-cut, var(--av-plate, var(--card))); stroke-width: 1.5; stroke-linecap: round; }
+
+.av-node-icon { flex: none; overflow: visible; }
+.av-brand { fill: currentColor; }
+.av-letters { fill: currentColor; font: 700 15px/1 var(--font); letter-spacing: -0.02em; }
+
+.av-find { display: flex; align-items: center; gap: 6px; flex: 0 1 190px; min-width: 96px; height: 27px; padding: 0 3px 0 8px; border: 1px solid var(--border-soft); border-radius: 8px; background: var(--card); color: var(--muted); cursor: text; }
+.av-find:focus-within { border-color: var(--accent-border); }
+.av-find > svg { flex: none; }
+.av-find input { flex: 1; min-width: 0; padding: 0; border: 0; outline: 0; background: none; color: var(--text); font-size: 12px; }
+.av-find-note { flex: none; padding-right: 5px; font-size: 11.5px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.av-find input::placeholder { color: var(--muted); }
+
+/* What a program wrote. */
+.av-output { max-height: 114px; margin: 0; padding: 8px 10px; overflow: auto; font: 11.5px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; background: var(--term-bg); border: 1px solid var(--border-soft); border-radius: 8px; text-align: left; }

@@ -107,6 +107,31 @@ func (br *browsers) running(ref instanceRef) error {
 	return fmt.Errorf("Instance no longer exists: %s", ref.key()) //nolint:staticcheck // shown to the user as is
 }
 
+// browserPortURL leaves the configured landing page alone unless the user
+// clicked a specific application port. The browser proxy resolves localhost
+// inside the instance.
+func browserPortURL(port, forwardedFrom *int) (string, error) {
+	if port == nil {
+		return "", nil
+	}
+	if *port < 1 || *port > 65535 {
+		return "", fmt.Errorf("invalid application port %d", *port)
+	}
+	// The ephemeral loopback port tells us nothing about the protocol.
+	service := *port
+	if forwardedFrom != nil {
+		service = *forwardedFrom
+		if service < 1 || service > 65535 {
+			return "", fmt.Errorf("invalid forwarded port %d", service)
+		}
+	}
+	scheme := "http"
+	if service == 443 || service == 8443 {
+		scheme = "https"
+	}
+	return fmt.Sprintf("%s://localhost:%d", scheme, *port), nil
+}
+
 // open prepares the proxy and opens (or, with replace, restarts) the browser.
 func (br *browsers) open(ctx context.Context, ref instanceRef, replace bool, target string) (int, error) {
 	if err := br.running(ref); err != nil {

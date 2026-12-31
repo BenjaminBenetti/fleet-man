@@ -1003,6 +1003,7 @@ func (s *service) destroy(fleetName, instanceName string, destroyFleet bool) []s
 				warnings = append(warnings, fmt.Sprintf("remove workspace %s: %v", t.workspaceDir, err))
 			}
 		}
+		s.applications.destroy(fleetName, t.name)
 		removeCreationLog(fleetName, t.name)
 	}
 

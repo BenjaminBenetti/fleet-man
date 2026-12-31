@@ -23,6 +23,7 @@ const ALSO: Record<string, string> = {
   "New session…": "create terminal desktop environment kde gnome xfce hyprland mate lxqt cinnamon",
   "Plain shell": "terminal bash",
   "External terminal": "window",
+  "Application": "app map containers docker compose kubernetes pods services logs",
   "VS Code": "editor ide files",
   "VS Code (desktop)": "editor ide external remote ssh",
   Browser: "web chrome",

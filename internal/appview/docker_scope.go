@@ -1,0 +1,248 @@
+package appview
+
+import (
+	"bufio"
+	"context"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/BenjaminBenetti/fleet-man/internal/devmeta"
+)
+
+const dockerComposeLabel = "com.docker.compose."
+
+var dockerID = regexp.MustCompile("^[0-9a-f]{12,64}$")
+
+// WorkspaceMount resolves the recorded checkout on the daemon's engine.
+// A privileged retry must never walk a directory chosen by the user helper.
+func WorkspaceMount(ctx context.Context, id, checkout string) string {
+	if !dockerID.MatchString(id) || !filepath.IsAbs(checkout) {
+		return ""
+	}
+	socket := dockerSocket()
+	if socket == "" {
+		return ""
+	}
+	api := newDockerAPI(socket)
+	defer api.client.CloseIdleConnections()
+	var me dockerMeta
+	if api.ping(ctx) != nil || api.get(ctx, "/containers/"+id+"/json", &me) != nil ||
+		!dockerID.MatchString(me.ID) || !strings.HasPrefix(me.ID, id) {
+		return ""
+	}
+	for _, m := range me.Mounts {
+		if m.Type == "bind" && filepath.Clean(m.Source) == filepath.Clean(checkout) &&
+			filepath.IsAbs(m.Destination) && filepath.Clean(m.Destination) != "/" {
+			return filepath.Clean(m.Destination)
+		}
+	}
+	return ""
+}
+
+// The devcontainer backend supplies the actual id. The hostname mount
+// can belong to a sibling in network_mode: service:..., so use it only
+// when there is no Docker id (e.g. a Coder workspace).
+func dockerSelfID(config Config) string {
+	if dockerID.MatchString(config.ContainerID) {
+		return config.ContainerID
+	}
+	if !config.Host && !config.Private {
+		if f, err := os.Open("/proc/self/mountinfo"); err == nil {
+			defer f.Close()
+			return dockerMountID(f)
+		}
+	}
+	return ""
+}
+
+func dockerMountID(r io.Reader) string {
+	sc := bufio.NewScanner(r)
+	for sc.Scan() {
+		f := strings.Fields(sc.Text())
+		if len(f) < 5 || f[4] != "/etc/hostname" {
+			continue
+		}
+		dir := filepath.Dir(f[3])
+		if filepath.Base(dir) == "userdata" {
+			dir = filepath.Dir(dir)
+		}
+		if id := filepath.Base(dir); len(id) == 64 && dockerID.MatchString(id) {
+			return id
+		}
+	}
+	return ""
+}
+
+type dockerMount struct{ Type, Source, Destination string }
+type dockerNetwork struct {
+	IPAddress, GlobalIPv6Address string
+	IPAMConfig                   struct{ IPv4Address, IPv6Address string }
+}
+type dockerBinding struct{ HostIP, HostPort string }
+type dockerMeta struct {
+	ID              string
+	Mounts          []dockerMount
+	NetworkSettings struct {
+		Networks map[string]dockerNetwork
+		Ports    map[string][]dockerBinding
+	}
+}
+
+// The list, unlike inspect, lets us decide whether the container is ours
+// without fetching its environment or querying its processes.
+type dockerSummary struct {
+	dockerMeta
+	Names  []string
+	Labels map[string]string
+	State  string
+}
+
+type dockerScope struct {
+	forwardSibling                    func(context.Context, string, func(uint32)) error
+	host, shared, shell, localPorts   bool
+	self, project, service, workspace string
+	binds                             []string
+	networks                          map[string]dockerNetwork
+}
+
+// Docker paths are absolute. A textual prefix would also match a checkout
+// called "shop-old" next to "shop". Never accept / as a workspace.
+func dockerUnder(path, root string) bool {
+	if !filepath.IsAbs(root) || !filepath.IsAbs(path) {
+		return false
+	}
+	root, path = filepath.Clean(root), filepath.Clean(path)
+	return root != "/" && (path == root || strings.HasPrefix(path, root+"/"))
+}
+
+func (s *dockerScope) setSelf(self *dockerInspect) {
+	s.shared, s.self = true, self.ID
+	s.project = self.Config.Labels[dockerComposeLabel+"project"]
+	s.service = self.Config.Labels[dockerComposeLabel+"service"]
+	s.localPorts = !s.host && self.HostConfig.NetworkMode == "host"
+	s.networks = self.NetworkSettings.Networks
+	s.binds = nil
+	for _, m := range self.Mounts {
+		if m.Type == "bind" && filepath.IsAbs(m.Source) && dockerUnder(s.workspace, m.Destination) {
+			rel, err := filepath.Rel(m.Destination, s.workspace)
+			if err == nil {
+				s.binds = append(s.binds, filepath.Join(m.Source, rel))
+			}
+		}
+	}
+}
+
+// Compose on the daemon host records host paths in sibling labels.
+// Translate only through the known workspace bind, never through arbitrary
+// mounts. The in-instance reader still opens the result under os.Root.
+func (s dockerScope) workspacePath(path string) string {
+	if !s.shared || s.host || dockerUnder(path, s.workspace) {
+		return path
+	}
+	for _, bind := range s.binds {
+		if dockerUnder(path, bind) {
+			if rel, err := filepath.Rel(bind, path); err == nil {
+				return filepath.Join(s.workspace, rel)
+			}
+		}
+	}
+	return path
+}
+
+func (s dockerScope) includes(c dockerSummary) bool {
+	if !s.shared {
+		return !s.host
+	}
+	if c.ID == s.self {
+		return false
+	}
+	if _, dev := c.Labels[devmeta.LocalFolderLabel]; dev {
+		return false
+	}
+	for _, n := range c.Names {
+		if strings.HasPrefix(n, "/fleet-") && (strings.HasSuffix(n, "-aptcache") || strings.HasSuffix(n, "-imgcache") || strings.HasSuffix(n, "-buildkit")) {
+			return false
+		}
+	}
+	if s.project != "" && s.project == c.Labels[dockerComposeLabel+"project"] {
+		return true
+	}
+	if s.host { // the daemon host may contribute Compose siblings only
+		return false
+	}
+	if dockerUnder(c.Labels[dockerComposeLabel+"project.working_dir"], s.workspace) {
+		return true
+	}
+	for _, m := range c.Mounts {
+		if m.Type == "bind" && slices.ContainsFunc(s.binds, func(src string) bool { return dockerUnder(m.Source, src) }) {
+			return true
+		}
+	}
+	for name := range c.NetworkSettings.Networks {
+		switch name {
+		case "host", "none", "bridge", "default", "podman", "":
+			continue
+		}
+		// Every instance in this fleet can reach its caches on this network.
+		if strings.HasPrefix(name, "fleet-") && strings.HasSuffix(name, "-net") {
+			continue
+		}
+		if _, ok := s.networks[name]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+func (c dockerSummary) hidden() bool {
+	for label := range c.Labels {
+		if strings.HasPrefix(label, "io.kubernetes.") || label == dockerComposeLabel+"hook" || label == dockerComposeLabel+"relay" {
+			return true
+		}
+	}
+	return strings.EqualFold(c.Labels["org.testcontainers"], "true")
+}
+
+func (c dockerSummary) cluster() (clusterNode, bool) {
+	l := c.Labels
+	n := clusterNode{ID: c.ID, Running: c.State == "running", Stopped: c.State == "exited"}
+	switch {
+	case l["created_by.minikube.sigs.k8s.io"] == "true":
+		n.Driver = "minikube"
+		n.Name = l["profile.minikube.sigs.k8s.io"]
+		if n.Name == "" {
+			n.Name = l["name.minikube.sigs.k8s.io"]
+		}
+		if n.Name == "" && len(c.Names) > 0 {
+			n.Name = strings.TrimPrefix(c.Names[0], "/")
+		}
+	case l["io.x-k8s.kind.cluster"] != "":
+		n.Driver = "kind"
+		n.Name = "kind-" + l["io.x-k8s.kind.cluster"]
+	case l["k3d.cluster"] != "":
+		n.Driver = "k3d"
+		n.Name = "k3d-" + l["k3d.cluster"]
+	default:
+		return clusterNode{}, false
+	}
+	for _, net := range c.NetworkSettings.Networks {
+		ips := []string{net.IPAddress, net.GlobalIPv6Address}
+		// Once minikube stops, only the address reserved by Docker remains.
+		// It identifies the stopped cluster, never an endpoint to contact.
+		if !n.Running {
+			ips = append(ips, net.IPAMConfig.IPv4Address, net.IPAMConfig.IPv6Address)
+		}
+		for _, ip := range ips {
+			if ip != "" {
+				n.IPs = append(n.IPs, ip)
+			}
+		}
+	}
+	slices.Sort(n.IPs)
+	n.IPs = slices.Compact(n.IPs)
+	return n, true
+}

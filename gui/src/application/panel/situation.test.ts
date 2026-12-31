@@ -1,0 +1,80 @@
+import { describe, expect, it } from "vitest";
+import type { Instance, InstanceStatus } from "../../api/proto.gen";
+import { ApplicationWatch, type Live } from "../streams";
+import type { Sources } from "../model";
+import { APP } from "../../../test/application/shop";
+import { notices } from "./notices";
+import { situationOf } from "./situation";
+
+const i = (status: InstanceStatus = "INSTANCE_STATUS_RUNNING"): Instance => ({
+  name: "box", status, backend: "BACKEND_TYPE_DEVCONTAINER", warnings: [], automated: false, workflowRun: "",
+});
+const base = new ApplicationWatch({ fleet: "qa", instance: "box" }).get();
+const live = (s: Partial<Sources> = {}, extra: Partial<Live> = {}): Live => ({
+  ...base, sources: { helper: "ready", engine: "own", ...s }, ...extra,
+});
+
+describe("Application before there is a map", () => {
+  it("puts instance lifecycle before helper state", () => {
+    expect(situationOf(undefined, base)).toEqual({ state: "no-instance" });
+    expect(situationOf(i("INSTANCE_STATUS_STOPPED"), live({}, { app: APP }))).toMatchObject({ state: "instance-stopped" });
+    expect(situationOf(i("INSTANCE_STATUS_STARTING"), base, "working")).toMatchObject({ state: "instance-starting", step: "working" });
+    expect(situationOf(i("INSTANCE_STATUS_REBUILDING"), live(), "working")).toMatchObject({ state: "instance-starting", rebuilding: true });
+    expect(situationOf(i("INSTANCE_STATUS_FAILED"), base)).toMatchObject({ state: "instance-unavailable", word: "failed" });
+  });
+
+  it("explains connection, missing RPC and helper failures separately", () => {
+    expect(situationOf(i(), live({}, { lost: 5 }))).toEqual({ state: "disconnected" });
+    expect(situationOf(i(), live({}, { unsupported: true }))).toEqual({ state: "unsupported" });
+    expect(situationOf(i(), base)).toMatchObject({ state: "helper-starting" });
+    expect(situationOf(i(), live({ helper: "failed", detail: "out of space" }))).toEqual({ state: "helper-failed", error: "out of space" });
+    expect(situationOf(i(), live({ helper: "failed" }, { app: APP }))).toBeUndefined();
+    expect(situationOf(i(), live({}, { app: APP, lost: 5 }))).toBeUndefined();
+  });
+
+  it("distinguishes empty, denied and unreachable sources", () => {
+    const clusters = [{ name: "mini", context: "test", state: "off" as const }];
+    expect(situationOf(i(), live({ engine: "none" }))).toEqual({ state: "no-engine", instance: "box" });
+    expect(situationOf(i(), live({ engine: "denied", user: "me" }))).toMatchObject({ state: "denied", user: "me" });
+    expect(situationOf(i(), live({ clusters }))).toMatchObject({ state: "cluster-off", cluster: "mini" });
+    expect(situationOf(i(), live())).toMatchObject({ state: "nothing-running", files: [] });
+    const files = [{ path: "compose.yaml", services: ["worker"], canStart: true }];
+    expect(situationOf(i(), live({ files }))).toMatchObject({ state: "nothing-running", files, before: false });
+    const sources = live({ clusters, engine: "shared", otherContainers: 3, finishedContainers: 1 }).sources;
+    expect(notices(APP, sources).map((n) => n.id)).toEqual(["cluster-test", "shared", "finished"]);
+  });
+
+  it("offers the declared local cluster in the empty view and beside a running project", () => {
+    const clusters = [
+      { name: "other", context: "other", state: "off" as const },
+      { name: "minikube", context: "profile", state: "off" as const, canStart: true },
+      { name: "remote", context: "prod", state: "remote" as const },
+    ];
+    const empty = live({ clusters, engine: "none" });
+    expect(situationOf(i(), empty)).toMatchObject({ state: "cluster-off", cluster: "minikube", canStart: true });
+    const list = notices(APP, empty.sources);
+    expect(list.map((n) => n.action)).toEqual([undefined, { id: "start-cluster", label: "Start minikube", name: "minikube" }]);
+    expect(notices(APP, { ...empty.sources, helper: "failed" }).some((n) => n.action?.id === "start-cluster")).toBe(false);
+  });
+
+  it("distinguishes stopped profiles after their contexts have gone", () => {
+    const profiles = ["mini", "other"].map((name) => ({ name, state: "off" as const, context: "", canStart: true, detail: "Cluster stopped" }));
+    const groups = [{ id: "namespace", name: "search", kind: "kubernetes" as const, where: "mini" }];
+    const list = notices({ ...APP, groups }, live({ clusters: profiles }).sources);
+    expect(list.map((n) => n.id)).toEqual(["cluster-mini", "cluster-other"]);
+    expect(list[0]).toMatchObject({ text: "Its workloads are shown as stopped.", action: { name: "mini" } });
+    expect(list[1]).toMatchObject({ text: "What runs in it is missing here.", action: { name: "other" } });
+  });
+
+  it("shows startup progress from this window and from another viewer", () => {
+    const cluster = { name: "edge", context: "kind-edge", state: "off" as const };
+    const pending = live({ clusters: [{ ...cluster, detail: "connection refused" }] }, { busy: { "cluster-edge": "Starting cluster" } });
+    expect(situationOf(i(), pending)).toMatchObject({ state: "cluster-starting", progress: expect.stringMatching(/Waiting/) });
+    const started = live({ clusters: [{ ...cluster, starting: true, detail: "Starting nodes" }] });
+    expect(situationOf(i(), started)).toEqual({ state: "cluster-starting", progress: "Starting nodes", cluster: "edge" });
+    expect(notices(APP, started.sources)[0]).toMatchObject({ waiting: true, stays: true, text: "Starting nodes" });
+    const first = live({ clusters: [{ ...cluster, starting: true, detail: "Starting edge…" }] });
+    expect(notices(APP, first.sources)[0]).toMatchObject({ title: "Starting edge", text: expect.stringMatching(/Waiting/) });
+    expect(situationOf(i(), first)).toMatchObject({ state: "cluster-starting", progress: expect.stringMatching(/Waiting/) });
+  });
+});

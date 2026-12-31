@@ -1,0 +1,73 @@
+import type { LogLine } from "../../model";
+
+export type Level = LogLine["level"];
+export const LEVELS: readonly Level[] = ["debug", "info", "warn", "error"];
+
+export interface LogFilter {
+  /** Lines of these containers only. */
+  nodes?: ReadonlySet<string>;
+  /** Lines of this level and worse. */
+  level: Level;
+  query: string;
+  traceId?: string;
+}
+
+export function filterLogs(lines: readonly LogLine[], f: LogFilter): LogLine[] {
+  const least = LEVELS.indexOf(f.level);
+  const query = f.query.trim().toLowerCase();
+  return lines.filter((l) => (!f.nodes || f.nodes.has(l.node)) && (!f.traceId || l.traceId === f.traceId) && LEVELS.indexOf(l.level) >= least && (!query || l.text.toLowerCase().includes(query)));
+}
+
+/** Keep the exception beside the error even when the engine split the stack
+ * into lines. A retry warning shouldn't hide why the last attempt failed. */
+export function lastProblem(lines: readonly LogLine[], node: string): LogLine | undefined {
+  let at = -1;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const l = lines[i]!;
+    if (l.node !== node) continue;
+    if (at !== -1 && !!l.previous !== !!lines[at]!.previous) break;
+    if (l.level === "error") { at = i; break; }
+    if (at === -1 && l.level === "warn") at = i;
+  }
+  if (at === -1) return;
+  const problem = lines[at]!;
+  let text = problem.text;
+  for (let i = at + 1; i < lines.length && i <= at + 4 && text.length < 2000; i++) {
+    const l = lines[i]!;
+    if (l.node !== node || !!l.previous !== !!problem.previous) break;
+    if (!/^(?:\s+at\s|Caused by: |[\w.$]+(?:Error|Exception)\b)/.test(l.text)) break;
+    text += "\n" + l.text;
+  }
+  return { ...problem, text: text.slice(0, 2000) };
+}
+
+export interface Part { text: string; hit: boolean }
+
+/** `text` in pieces, with those that match the search marked. */
+export function searchParts(text: string, query: string): Part[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return [{ text, hit: false }];
+  const low = text.toLowerCase(), parts: Part[] = [];
+  // Letters whose lower case has another length would shift every hit.
+  if (low.length !== text.length) return [{ text, hit: low.includes(q) }];
+  let from = 0;
+  for (let at = low.indexOf(q); at >= 0; at = low.indexOf(q, from)) {
+    if (at > from) parts.push({ text: text.slice(from, at), hit: false });
+    parts.push({ text: text.slice(at, at + q.length), hit: true });
+    from = at + q.length;
+  }
+  if (from < text.length) parts.push({ text: text.slice(from), hit: false });
+  return parts;
+}
+
+/** The rows a text takes when it wraps after `columns` characters. */
+export function rowsOf(text: string, columns: number): number {
+  let rows = 0;
+  for (let from = 0; from <= text.length; ) {
+    let to = text.indexOf("\n", from);
+    if (to < 0) to = text.length;
+    rows += Math.max(1, Math.ceil((to - from) / Math.max(1, columns)));
+    from = to + 1;
+  }
+  return rows;
+}

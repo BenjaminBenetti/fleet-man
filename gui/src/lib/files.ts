@@ -38,6 +38,9 @@ export const inside = (dir: string, name: string) => dir === "/" ? "/" + name : 
 export const parentOf = (dir: string) => dir.slice(0, dir.lastIndexOf("/")) || "/";
 export const basename = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 
+export const workspacePath = (path: string) => typeof path === "string" &&
+  path.split("/").every((part) => part !== "" && part !== ".." && part !== "." && !part.includes("\0"));
+
 export function breadcrumbs(dir: string) {
   const parts = [{ name: "/", path: "/" }];
   for (const name of dir.split("/").filter(Boolean)) parts.push({ name, path: inside(parts.at(-1)!.path, name) });

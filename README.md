@@ -267,6 +267,11 @@ can be open side by side, and sessions and their pane layouts are shared.
   or pop it out into a window of its own. Arrangements are kept per daemon, and
   can be saved under a name (`Ctrl+Shift+P` → *Save layout…*). Right-click a
   tab → *Rename…* to give it another name until the GUI quits.
+- **[Application](docs/gui/application.md).** Right-click an instance →
+  *Application* to see its Docker containers, Compose projects, Kubernetes
+  workloads and listening processes. Click a failure to see what went wrong,
+  read logs from the previous run or restart a container or local workload.
+  Switch to **List** for a compact view with problems at the top.
 - **[File browser](docs/gui/files.md).** Right-click an instance → *File
   browser*, or choose it from the **+** menu. The panel follows the active
   instance and opens in its workspace. Press Space to preview a file. Copy

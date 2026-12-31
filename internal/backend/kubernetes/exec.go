@@ -43,11 +43,15 @@ type PodCommand struct {
 	// Audio runs it on the agent session, not resumable (an audio stream
 	// fails closed: a lost transport ends it), after a lazy restage of the
 	// pod's fleet binary (an audio open is one of its moments).
-	Audio bool
+	Audio        bool
+	NonResumable bool
 }
 
 // execClass is the execas class of a backend exec class.
 func execClass(c backend.ExecClass) execas.Class {
+	if c == backend.ExecClassRoot {
+		return execas.ClassRoot
+	}
 	if c == backend.ExecClassScript {
 		return execas.ClassScript
 	}
@@ -57,7 +61,7 @@ func execClass(c backend.ExecClass) execas.Class {
 // OpenExec starts req's command in the instance's pod (backend.StreamExecer).
 // ctx bounds the start: a wait for the pod's agent when none is connected.
 func (b *Backend) OpenExec(ctx context.Context, req backend.ExecRequest) (backend.ExecStream, error) {
-	return b.OpenPodExec(ctx, PodCommand{Class: execClass(req.Class), Argv: req.Argv, Env: req.Env, TTY: req.TTY, Rows: req.Rows, Cols: req.Cols, Bulk: req.Bulk, Audio: req.Audio})
+	return b.OpenPodExec(ctx, PodCommand{Class: execClass(req.Class), Argv: req.Argv, Env: req.Env, TTY: req.TTY, Rows: req.Rows, Cols: req.Cols, Bulk: req.Bulk, Audio: req.Audio, NonResumable: req.NonResumable})
 }
 
 // OpenPodExec starts cmd in the instance's pod. ctx bounds the start.
@@ -94,7 +98,7 @@ func (b *Backend) OpenPodExec(ctx context.Context, cmd PodCommand) (backend.Exec
 		}
 		return podStream{e}, nil
 	}
-	header.Resumable = !cmd.Audio
+	header.Resumable = !cmd.Audio && !cmd.NonResumable
 	e, err := s.Exec(ctx, header)
 	if err != nil {
 		return nil, startError(err)

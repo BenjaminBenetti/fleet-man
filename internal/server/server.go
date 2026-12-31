@@ -199,6 +199,10 @@ func Serve(ctx context.Context) error {
 	// Idle — no config reads, no execs — whenever no provider is attached.
 	go svc.mic.run(hubCtx)
 	go svc.output.run(hubCtx)
+	loops = append(loops, goLoop(func() {
+		<-hubCtx.Done()
+		svc.applications.close()
+	}))
 
 	grpcServer := grpc.NewServer(grpc.ChainStreamInterceptor(endStreamsOnShutdown(hubCtx)))
 	fleetgrpc.RegisterFleetServiceServer(grpcServer, svc)

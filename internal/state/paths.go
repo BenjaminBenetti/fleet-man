@@ -228,3 +228,9 @@ func ReplaceWarnLine(fleetName, instanceName, prefix, line string) bool {
 	}
 	return true
 }
+
+// ApplicationDir holds the small record of services and local clusters last
+// seen in this instance. Like the creation log, it goes with the instance.
+func ApplicationDir(fleetName, instance string) string {
+	return filepath.Join(FleetDir(), "application", safeLogSegment(fleetName), safeLogSegment(instance))
+}

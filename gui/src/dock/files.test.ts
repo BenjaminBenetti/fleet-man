@@ -64,10 +64,10 @@ it("creates a new main group and preserves the sidebar if all main tabs are clos
   expect(browser.api.setSize).toHaveBeenCalledWith({ width: 214 });
 });
 
-it("keeps normal panels off a standalone sidebar while allowing them in a wide browser group", () => {
+it.each(["files", "application"])("keeps normal panels off a narrow %s sidebar, but allows them in a wide group", (kind) => {
   const center = group(800, "dashboard");
   for (const width of [296, 640]) {
-    const browser = group(width, "files");
+    const browser = group(width, kind);
     const add = layout(browser, center);
     openPanel("settings", {}, "Settings");
     expect(add.mock.calls[0]?.[0].position.referenceGroup).toBe(width === 296 ? center : browser);

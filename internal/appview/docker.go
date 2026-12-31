@@ -1,0 +1,438 @@
+package appview
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"os/user"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+)
+
+var errDockerEvents = errors.New("Docker events disconnected")
+
+const dockerSamplePeriod = 4 * time.Second
+
+// Each connection starts from scratch. Docker's event replay buffer is
+// small and can be exhausted just by a few containers' health checks.
+func watchDocker(ctx context.Context, config Config, publish func(engineUpdate)) {
+	scope := dockerScope{host: config.Host, workspace: config.Workspace, localPorts: !config.Host, forwardSibling: config.ForwardSibling}
+	if !config.Private {
+		scope.self = dockerSelfID(config)
+	}
+	for ctx.Err() == nil {
+		socket := config.Socket
+		if socket == "" {
+			socket = dockerSocket()
+		}
+		if config.Host && scope.self == "" {
+			publish(engineUpdate{})
+			return
+		}
+		err := os.ErrNotExist
+		if filepath.IsAbs(socket) {
+			if scope.self == "" && !config.Private {
+				publish(engineUpdate{Engine: "none", Detail: "Fleet could not tell which Docker containers belong to this instance."})
+				return
+			}
+			api := newDockerAPI(socket)
+			err = api.watch(ctx, config, &scope, publish)
+			api.client.CloseIdleConnections()
+			if err == nil || ctx.Err() != nil {
+				return
+			}
+		}
+		if !errors.Is(err, errDockerEvents) {
+			update := engineUpdate{Engine: "none"}
+			switch {
+			case config.Host:
+				// An empty Engine ends the sibling watch. Clear stale
+				// targets and retry while the host engine is unavailable.
+			case errors.Is(err, os.ErrPermission), errors.Is(err, errDockerDenied):
+				update.Engine = "denied"
+				if errors.Is(err, os.ErrPermission) {
+					update.Socket = maskText(socket)
+				} else {
+					update.Detail = "Docker denied the request."
+				}
+				update.User = strconv.Itoa(os.Getuid())
+				if u, err := user.Current(); err == nil {
+					update.User = maskText(u.Username)
+				}
+			case socket != "":
+				update.Detail = "Docker is not responding."
+			case os.Getenv("DOCKER_HOST") != "" || os.Getenv("DOCKER_CONTEXT") != "":
+				update.Detail = "Fleet needs a local Docker socket."
+			}
+			publish(update)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(3 * time.Second):
+		}
+	}
+}
+
+type dockerEntry struct {
+	container
+	cpu dockerCPU
+}
+
+type dockerView struct {
+	api     *dockerAPI
+	scope   dockerScope
+	update  engineUpdate
+	exits   map[string]dockerExit
+	entries map[string]*dockerEntry
+}
+
+func (d *dockerAPI) watch(ctx context.Context, cfg Config, scope *dockerScope, publish func(engineUpdate)) error {
+	if err := d.ping(ctx); err != nil {
+		return err
+	}
+	// A host-side view does no further work on a non-Compose instance.
+	if self := scope.self; self != "" {
+		var me dockerInspect
+		err := d.get(ctx, "/containers/"+self+"/json", &me)
+		switch {
+		case err == nil:
+			if !dockerID.MatchString(me.ID) || !strings.HasPrefix(me.ID, self) {
+				return errors.New("unexpected Docker container id")
+			}
+			scope.setSelf(&me)
+		case scope.shared || !errors.Is(err, os.ErrNotExist):
+			// Once identified as shared, a missing instance after a
+			// reconnect is never evidence of a private engine.
+			return err
+		}
+	}
+	v := dockerView{api: d, scope: *scope, exits: make(map[string]dockerExit)}
+	if cfg.Host && v.scope.project == "" {
+		publish(engineUpdate{})
+		return nil
+	}
+	if !cfg.Host && cfg.Socket == "" {
+		_, err := exec.LookPath("docker")
+		v.scope.shell = err == nil
+	}
+	var info struct{ ID string }
+	if err := d.get(ctx, "/info", &info); err != nil {
+		return err
+	}
+	v.update = engineUpdate{ID: info.ID, Engine: "own", SelfProject: v.scope.project, SelfService: v.scope.service}
+	if v.scope.shared {
+		v.update.Engine = "shared"
+	}
+
+	// Attach first so a change during the initial list is never missed.
+	events, stop := v.subscribe(ctx)
+	defer stop()
+	if err := v.refresh(ctx, nil); err != nil {
+		return err
+	}
+	publish(v.update)
+	if events == nil {
+		return errDockerEvents // fall back to listing while events are unavailable
+	}
+	stats := time.NewTicker(dockerSamplePeriod)
+	defer stats.Stop()
+	relist := time.NewTicker(time.Minute)
+	defer relist.Stop()
+	dirty := make(map[string]bool)
+	var flush <-chan time.Time
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case event, ok := <-events:
+			if !ok {
+				return errDockerEvents
+			}
+			switch event.Action {
+			case "kill", "stop":
+				v.exits[event.ID] = dockerStopped
+			case "die":
+				// "stop" may arrive before or after "die".
+				if v.exits[event.ID] != dockerStopped {
+					v.exits[event.ID] = exitedOnOwn
+				}
+			case "start", "remove", "destroy":
+				delete(v.exits, event.ID)
+			}
+			dirty[event.ID] = true
+			if flush == nil {
+				flush = time.After(100 * time.Millisecond)
+			}
+			continue
+		case <-flush:
+			if err := v.refresh(ctx, dirty); err != nil {
+				return err
+			}
+		case <-relist.C:
+			if err := v.refresh(ctx, nil); err != nil {
+				return err
+			}
+		case <-stats.C:
+			if len(v.update.Containers) != 0 {
+				v.sample(ctx)
+				publish(v.update)
+			}
+			continue
+		}
+		clear(dirty)
+		flush = nil
+		publish(v.update)
+	}
+}
+
+type dockerEvent struct {
+	ID, Action string
+	Actor      struct{ ID string }
+}
+
+func (v *dockerView) subscribe(ctx context.Context) (<-chan dockerEvent, func()) {
+	filters := v.filters()
+	filters["type"] = []string{"container"}
+	filters["event"] = []string{
+		"create", "start", "restart", "die", "stop", "kill", "oom",
+		"pause", "unpause", "destroy", "remove", "rename", "health_status", "update",
+	}
+	if v.scope.shared && !v.scope.host {
+		// Network membership grants visibility and can change on either
+		// end without a container event.
+		filters["type"] = append(filters["type"], "network")
+		filters["event"] = append(filters["event"], "connect", "disconnect")
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	// Bound the handshake without imposing a deadline on the stream.
+	timer := time.AfterFunc(5*time.Second, cancel)
+	r, err := v.api.request(ctx, http.MethodGet, "/events?filters="+dockerFilters(filters))
+	timer.Stop()
+	if err != nil {
+		cancel()
+		return nil, func() {}
+	}
+	events := make(chan dockerEvent, 128)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer close(events)
+		defer r.Body.Close()
+		sc := bufio.NewScanner(r.Body)
+		sc.Buffer(nil, 1<<20)
+		for sc.Scan() {
+			var e dockerEvent
+			if json.Unmarshal(sc.Bytes(), &e) != nil {
+				return
+			}
+			if e.ID == "" {
+				e.ID = e.Actor.ID
+			}
+			if !dockerID.MatchString(e.ID) {
+				continue
+			}
+			select {
+			case events <- e:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	return events, func() {
+		cancel()
+		<-done
+	}
+}
+
+func (v *dockerView) filters() map[string][]string {
+	f := make(map[string][]string)
+	if v.scope.host {
+		f["label"] = []string{dockerComposeLabel + "project=" + v.scope.project}
+	}
+	return f
+}
+
+func dockerFilters(filters map[string][]string) string {
+	raw, _ := json.Marshal(filters)
+	return url.QueryEscape(string(raw))
+}
+
+// Bound engine concurrency, including on a busy shared host.
+func dockerParallel(n int, fn func(int)) {
+	var wg sync.WaitGroup
+	for i := range min(8, n) {
+		wg.Go(func() {
+			for j := i; j < n; j += 8 {
+				fn(j)
+			}
+		})
+	}
+	wg.Wait()
+}
+
+// A burst of Compose events costs one list and an inspect for each changed
+// visible container. The periodic full list refreshes every inspection.
+func (v *dockerView) refresh(ctx context.Context, dirty map[string]bool) error {
+	var all []dockerSummary
+	if err := v.api.get(ctx, "/containers/json?all=1&filters="+dockerFilters(v.filters()), &all); err != nil {
+		return err
+	}
+	slices.SortFunc(all, func(a, b dockerSummary) int { return strings.Compare(a.ID, b.ID) })
+	all = slices.CompactFunc(all, func(a, b dockerSummary) bool { return a.ID == b.ID })
+	if v.scope.self != "" && !v.scope.host {
+		self := slices.IndexFunc(all, func(c dockerSummary) bool { return strings.HasPrefix(c.ID, v.scope.self) })
+		if v.scope.shared != (self >= 0) {
+			return errors.New("Docker list and inspect disagree about the instance")
+		}
+		if self >= 0 {
+			v.scope.networks = all[self].NetworkSettings.Networks
+		}
+	}
+	v.update.Other, v.update.Finished = 0, 0
+	v.update.Containers, v.update.Clusters = nil, nil
+	var ids []string
+	for _, c := range all {
+		if !dockerID.MatchString(c.ID) || c.ID == v.scope.self {
+			continue
+		}
+		if !v.scope.includes(c) {
+			if !v.scope.host {
+				v.update.Other++
+			}
+			continue
+		}
+		if c.hidden() {
+			continue
+		}
+		if node, ok := c.cluster(); ok {
+			if !v.scope.host && node.Name != "" {
+				v.update.Clusters = append(v.update.Clusters, node)
+			}
+			continue
+		}
+		ids = append(ids, c.ID)
+	}
+	next := make([]*dockerEntry, len(ids))
+	failed := make([]bool, len(ids))
+	now := time.Now()
+	dockerParallel(len(ids), func(j int) {
+		id := ids[j]
+		prev := v.entries[id]
+		if dirty != nil && !dirty[id] && prev != nil {
+			next[j] = prev
+			return
+		}
+		var i dockerInspect
+		if err := v.api.get(ctx, "/containers/"+id+"/json", &i); err != nil || i.ID != id {
+			if !errors.Is(err, os.ErrNotExist) {
+				failed[j] = true
+				next[j] = prev
+			}
+			return
+		}
+		e := &dockerEntry{}
+		next[j] = e
+		if i.finished(now) {
+			return
+		}
+		var last container
+		if prev != nil {
+			last = prev.container
+		}
+		e.container = v.api.describe(ctx, &i, v.scope, last, v.exits[id])
+		if prev != nil && last.Node != nil && last.Started.Equal(e.Started) && i.State.Status == "running" {
+			e.cpu = prev.cpu
+			e.Node.Cpu, e.Node.Memory = last.Node.Cpu, last.Node.Memory
+		}
+	})
+	v.update.Detail = ""
+	if slices.Contains(failed, true) {
+		v.update.Detail = "Some containers could not be inspected."
+	}
+	v.entries = make(map[string]*dockerEntry, len(ids))
+	for j, e := range next {
+		if e == nil {
+			continue
+		}
+		v.entries[ids[j]] = e
+		if e.Node == nil {
+			v.update.Finished++
+		} else {
+			v.update.Containers = append(v.update.Containers, e.container)
+		}
+	}
+	for id := range v.exits {
+		// Docker reports every signal as "kill", including a reload.
+		// A process seen alive afterwards may still crash independently.
+		if e := v.entries[id]; e == nil || e.Node == nil || isLive(e.Node) {
+			delete(v.exits, id)
+		}
+	}
+	return ctx.Err()
+}
+
+type dockerCPU struct {
+	Usage struct {
+		Total  uint64   `json:"total_usage"`
+		PerCPU []uint64 `json:"percpu_usage"`
+	} `json:"cpu_usage"`
+	System uint64 `json:"system_cpu_usage"`
+	Online uint32 `json:"online_cpus"`
+}
+
+func (c dockerCPU) percent(prev dockerCPU) *float64 {
+	if prev.System == 0 || c.System <= prev.System || c.Usage.Total < prev.Usage.Total {
+		return nil
+	}
+	cores := max(1, int(c.Online), len(c.Usage.PerCPU))
+	pct := 100 * float64(cores) * float64(c.Usage.Total-prev.Usage.Total) / float64(c.System-prev.System)
+	return &pct
+}
+
+func (v *dockerView) sample(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	cs := slices.Clone(v.update.Containers)
+	dockerParallel(len(cs), func(j int) {
+		c := &cs[j]
+		if c.Node.Status != "running" && c.Node.Status != "unhealthy" && c.Node.Status != "starting" {
+			return
+		}
+		var stats struct {
+			CPU    dockerCPU `json:"cpu_stats"`
+			Memory struct {
+				Usage *uint64           `json:"usage"`
+				Stats map[string]uint64 `json:"stats"`
+			} `json:"memory_stats"`
+		}
+		e := v.entries[c.ID]
+		n := proto.CloneOf(c.Node)
+		c.Node = n
+		c.checkWorker("/proc", time.Now())
+		e.Node = n
+		if v.api.get(ctx, "/containers/"+c.ID+"/stats?stream=false&one-shot=true", &stats) != nil {
+			return
+		}
+		n.Cpu, e.cpu = stats.CPU.percent(e.cpu), stats.CPU
+		n.Memory = stats.Memory.Usage
+		if n.Memory != nil {
+			cache := max(stats.Memory.Stats["total_inactive_file"], stats.Memory.Stats["inactive_file"])
+			if *n.Memory >= cache {
+				*n.Memory -= cache
+			}
+		}
+	})
+	v.update.Containers = cs
+}
