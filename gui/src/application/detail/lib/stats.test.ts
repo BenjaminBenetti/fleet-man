@@ -1,22 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { percentile, ticks, sample } from "./stats";
-
-describe("percentile", () => {
-  it("is a value that was measured", () => {
-    const values = Array.from({ length: 100 }, (_, i) => 100 - i);
-    expect(percentile(values, 0.5)).toBe(50);
-    expect(percentile(values, 0.95)).toBe(95);
-    expect(percentile([3, 1, 2], 0.5)).toBe(2);
-    expect(percentile([7], 0.95)).toBe(7);
-    expect(percentile([1, 2], 0)).toBe(1);
-  });
-  it("is unknown without values", () => expect(percentile([], 0.5)).toBeUndefined());
-  it("leaves the values as they were", () => {
-    const values = [3, 1, 2];
-    percentile(values, 0.5);
-    expect(values).toEqual([3, 1, 2]);
-  });
-});
+import { ticks, sample } from "./stats";
 
 describe("ticks", () => {
   it("are round and reach the end", () => {

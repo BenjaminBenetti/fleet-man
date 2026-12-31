@@ -209,9 +209,10 @@ describe("Call measurements and connection details", () => {
     for (const html of [from, to, edge]) {
       expect(html).toContain("1.5/s");
       expect(html).toContain("10%");
-      expect(html).toContain("8.0 ms");
-      expect(html).toContain("21 ms");
     }
+    for (const html of [from, to]) expect(html).toContain('class="av-d-p50">8.0 ms</span><span>21 ms</span>');
+    expect(edge).toContain("<dt>Typical (p50)</dt><dd>8.0 ms</dd>");
+    expect(edge).toContain("<dt>Slow (p95)</dt><dd>21 ms</dd>");
     expect(edge).toContain("How long each call took");
     expect(edge).toContain("Recent calls");
     expect(edge).toContain("lock timeout");

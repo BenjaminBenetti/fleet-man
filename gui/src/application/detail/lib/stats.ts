@@ -1,10 +1,3 @@
-/** The value that a share `p` (0..1) of all values does not exceed. */
-export function percentile(values: readonly number[], p: number): number | undefined {
-  if (!values.length) return undefined;
-  const sorted = [...values].sort((a, b) => a - b);
-  return sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil(p * sorted.length) - 1))];
-}
-
 /** Round steps from 0 to at least `max`, about `count` of them. */
 export function ticks(max: number, count = 4): number[] {
   if (!(max > 0) || !Number.isFinite(max)) return [0];
