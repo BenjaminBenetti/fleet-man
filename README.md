@@ -437,6 +437,22 @@ commands), the custom-mount tools `fleet_mount_list` / `fleet_mount_set` /
 Interactive, open-ended commands (`fleet shell`, log following) are intentionally
 not exposed.
 
+### Application telemetry for agents
+
+An agent can inspect services inside an instance with five read-only tools.
+`fleet_app_summary` compares failed and successful requests by route.
+`fleet_app_map` shows service IDs, health and connections. `fleet_app_traces`
+finds requests by service, route, time, error or duration. A trace ID links
+the spans in `fleet_app_trace` to the lines in `fleet_app_logs`.
+
+Collection normally starts when someone opens
+[Application](docs/gui/application.md). For a fleet that needs history before
+anyone opens the panel, enable **Auto-start telemetry** in the fleet's
+settings or set `settings.auto_start_telemetry` to `true` with `fleet_edit`.
+This starts collection for running instances and resumes it after a daemon
+restart. Turning telemetry off in Application for one instance takes priority.
+The tools explain when collection is unavailable. They never start it.
+
 ### Fleet MCP inside instances
 
 A fleet can also provide these tools to the coding agents running **inside its
