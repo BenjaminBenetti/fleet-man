@@ -167,6 +167,7 @@ describe("Trace details", () => {
     expect(empty({ telemetry: "encrypted" })).toContain("No traces to read");
     expect(empty({ telemetry: "encrypted" })).not.toContain("unencrypted");
     expect(empty({ telemetry: "nothing-listening" })).toContain("nothing listens");
+    expect(empty({ telemetry: "nothing-listening", unservedTarget: "missing:4317" })).toContain("missing:4317");
     expect(empty({ telemetry: "none-seen" })).toContain("None have arrived");
     expect(empty({ telemetry: "off" })).toContain("Turn on telemetry");
     expect(empty({ telemetry: "off" })).not.toContain("Collect telemetry");

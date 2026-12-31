@@ -108,7 +108,8 @@ function Among({ edges, at, onPick }: { edges: readonly AppEdge[]; at: string; o
 
 /** What nobody can tell about a line, and what would. */
 function Unknown({ edge, from, to }: { edge: AppEdge; from: string; to: string }) {
-  const { sources, actions, nodes, go, to: address } = useDetail();
+  const { sources, actions, nodes, go } = useDetail();
+  const address = sources?.unservedTarget;
   const muted = sources?.telemetry === "off", deaf = sources?.telemetry === "nothing-listening", collect = muted && actions.collectTelemetry;
   if (edge.source === "declared") {
     const services = [edge.from, edge.to].flatMap((id) => nodes.get(id) ?? []);

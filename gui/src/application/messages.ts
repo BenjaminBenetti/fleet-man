@@ -96,6 +96,8 @@ function sourcesOf(s: Wire.AppSources): Sources {
     helper: s.helper === "ready" || s.helper === "starting" ? s.helper : "failed",
     detail: cleanText(s.detail), user: cleanText(s.user), socket: cleanText(s.socket),
     telemetry: telemetryOf(s.telemetry), standIn: s.standIn ? cleanText(s.standIn) : undefined,
+    unservedTarget: s.unservedTarget ? cleanText(s.unservedTarget) : undefined,
+    waiting: s.waiting, hasTraces: s.hasTraces,
     sampled: s.sampled, missed: s.missed, telemetryDetail: s.telemetryDetail ? cleanText(s.telemetryDetail) : undefined,
     otherContainers: s.otherContainers, finishedContainers: s.finishedContainers, clusters,
     files: s.files.map((f) => {

@@ -21,7 +21,7 @@ describe("notices", () => {
   });
   it("says that fleet stands in and how to stop that, before and after telemetry comes", () => {
     const at = { standIn: "otel-collector:4317" };
-    for (const [n] of [notices(plain(), s({ telemetry: "none-seen", ...at }), { waiting: true }), notices(APP, s({ telemetry: "receiving", ...at }))]) {
+    for (const [n] of [notices(plain(), s({ telemetry: "none-seen", ...at, waiting: true })), notices(APP, s({ telemetry: "receiving", ...at }))]) {
       expect(n).toMatchObject({ tone: "info", action: { id: "stop-collecting" } });
       expect(n!.text).toContain("to otel-collector:4317, where nothing else listens");
     }
@@ -31,11 +31,16 @@ describe("notices", () => {
     for (const telemetry of ["none-seen", "nothing-listening", "encrypted", "receiving"] as const) expect(notices(plain(), s({ telemetry }))[0]!.action).toBeUndefined();
   });
   it("names the address where nothing listens and fleet cannot either", () => {
-    const [n] = notices(plain(), s({ telemetry: "nothing-listening" }), { to: "otel-collector:4317" });
+    const [n] = notices(plain(), s({ telemetry: "nothing-listening", unservedTarget: "otel-collector:4317" }));
     expect(n!.text).toContain("send telemetry to otel-collector:4317, where nothing listens");
     expect(notices(plain(), s({ telemetry: "nothing-listening" }))[0]!.text).toContain("send telemetry to an address where nothing listens");
   });
-  it("waits in words, also when lines had numbers before", () => expect(titles(APP, SOURCES, { waiting: true })).toEqual(["Listening for telemetry"]));
+  it("does not announce a first listen again after the receiver actually got data", () => {
+    const receiver = s({ standIn: "otel:4317", telemetry: "none-seen" });
+    expect(titles(APP, { ...receiver, waiting: true })).toEqual(["Fleet is listening for telemetry"]);
+    expect(titles(APP, { ...receiver, waiting: false })).toEqual(["Fleet is collecting telemetry"]);
+    expect(titles(APP, { ...SOURCES, waiting: true })).toEqual(["Listening for telemetry"]);
+  });
   it("puts what makes the map wrong before what makes it poor", () => expect(titles(plain(), { engine: "denied", helper: "failed", clusters: [{ name: "minikube", context: "mini", state: "off" }], telemetry: "none-seen" })).toEqual(["Fleet's helper has stopped", "No permission to use Docker", "The cluster minikube is off"]));
   it("does not let one hide that the helper has stopped", () => expect(notices(APP, s({ helper: "failed" })).map((n) => n.stays)).toEqual([true]));
   it("does not speak of lines to a single container", () => expect(notices({ groups: [], edges: [], nodes: APP.nodes.slice(0, 1) }, s({ telemetry: "none-seen" }))).toEqual([]));
@@ -47,7 +52,7 @@ describe("notices", () => {
     expect(n!.text).toContain("Nothing has come yet");
   });
   it("does not mistake a one-service trace for logs alone", () => {
-    expect(titles(plain(), s({ telemetry: "receiving" }), { hasTraces: true })).toEqual([]);
+    expect(titles(plain(), s({ telemetry: "receiving", hasTraces: true }))).toEqual([]);
     expect(titles(plain(), s({ telemetry: "receiving" }), { hasTraces: false })).toEqual(["No traces yet"]);
   });
   it("reports sampling, loss and partial failures while other services are sending data", () => {
@@ -66,6 +71,8 @@ describe("notices", () => {
     expect(notices(APP, s({ telemetry: undefined, sampled: true, missed: true }))).toEqual([]);
     expect(titles(plain(), s({ telemetry: "off", sampled: true, missed: true }))).toEqual(["Telemetry is off"]);
     expect(notices(plain("declared"), s({ telemetry: "off" }))[0]!.text).not.toContain("No connection has been seen");
+    const detail = "A collector handover was interrupted.";
+    expect(notices(plain(), s({ telemetry: "off", telemetryDetail: detail }))[0]!.text).toContain(detail);
   });
   it("keeps the stand-in and missed-data notices visible alongside other source problems", () => {
     const clusters = ["a", "b", "c"].map((name) => ({ name, context: name, state: "off" as const }));

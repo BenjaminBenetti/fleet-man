@@ -132,6 +132,11 @@ export interface Sources {
   telemetry?: "receiving" | "nothing-listening" | "encrypted" | "none-seen" | "off";
   /** Where fleet itself takes the telemetry in, because nothing else listens there: "otel-collector:4317". */
   standIn?: string;
+  /** The verified destination where neither the collector nor Fleet can listen. */
+  unservedTarget?: string;
+  /** Older daemons don't distinguish a first listen from later silence. */
+  waiting?: boolean;
+  hasTraces?: boolean;
   sampled?: boolean;
   missed?: boolean;
   telemetryDetail?: string;

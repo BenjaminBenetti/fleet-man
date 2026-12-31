@@ -27,8 +27,6 @@ export interface DetailData {
   logs: readonly LogLine[];
   traces: readonly Trace[];
   sources?: Sources;
-  /** Where the apps send their telemetry: "otel-collector:4317". */
-  to?: string;
   loadingLogs?: boolean;
   pollingLogs?: boolean;
   logError?: string;

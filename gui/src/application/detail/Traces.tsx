@@ -101,11 +101,12 @@ function TraceRow({ t, longest }: { t: Trace; longest: number }) {
 
 /** Why there are no traces, and what would bring some. */
 export function NoTraces({ what, outside }: { what?: string; outside?: boolean }) {
-  const { sources, actions, to, halted } = useDetail();
+  const { sources, actions, halted } = useDetail();
+  const to = sources?.unservedTarget;
   if (halted) return <Nothing title="Traces paused">{halted.why}</Nothing>;
   const telemetry = sources?.telemetry ?? "none-seen";
   if (telemetry === "off") return <Nothing title="Telemetry is off" actions={actions.collectTelemetry && <Button size="sm" variant="primary" onClick={() => actions.collectTelemetry!(true)}>Turn on telemetry</Button>}>You turned it off for this instance, so no new traces are kept.</Nothing>;
-  if (sources?.standIn && telemetry !== "receiving") return <Nothing title={what ? `No traces of ${what} yet` : "No traces yet"}>Fleet is listening at {sources.standIn}, where your apps send them. They appear here with the next requests.</Nothing>;
+  if (sources?.standIn && (sources.waiting ?? telemetry !== "receiving")) return <Nothing title={what ? `No traces of ${what} yet` : "No traces yet"}>Fleet is listening at {sources.standIn}, where your apps send them. They appear here with the next requests.</Nothing>;
   if (telemetry === "nothing-listening") return <Nothing title={what ? `No traces have arrived from ${what}` : "No traces have arrived"}>Apps here send telemetry to {to ? `${to}, where` : "an address where"} nothing listens, and Fleet cannot listen there for them. Start a collector at that address to see traces here.</Nothing>;
   if (telemetry === "encrypted") return <Nothing title="No traces to read">Fleet cannot read encrypted telemetry. Check the traces in your collector.</Nothing>;
   if (telemetry === "receiving" && !what) return <Nothing title="No traces yet">Fleet is receiving telemetry. Traces will appear here when a service sends a request trace.</Nothing>;

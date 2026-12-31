@@ -26,16 +26,12 @@ export function clusterProgress(c: Cluster, busy?: Readonly<Record<string, strin
 interface NoticeOptions {
   busy?: Readonly<Record<string, string>>;
   remote?: boolean;
-  /** Fleet collects, and nothing has come yet. */
-  waiting?: boolean;
-  /** Where the apps send it. */
-  to?: string;
-  /** Traces of a single service need not have an edge on the map. */
+  /** Fallback probe for a daemon without the history flag. */
   hasTraces?: boolean;
 }
 
 /** The most important first. */
-export function notices(app: App, s: Sources, { busy, remote, waiting, to, hasTraces }: NoticeOptions = {}): Notice[] {
+export function notices(app: App, s: Sources, { busy, remote, hasTraces }: NoticeOptions = {}): Notice[] {
   const out: Notice[] = [];
   if (s.helper === "failed") out.push({ id: "helper", about: "helper", tone: "warning", title: "Fleet's helper has stopped", text: s.detail || "This is how it was then, nothing new comes in.", action: { id: "retry-helper", label: "Try again" }, stays: true });
   if (s.helper === "starting") out.push({ id: "helper-starting", about: "helper", tone: "info", title: "Fleet's helper is starting", text: "This is brought up to date once it is ready.", waiting: true, stays: true });
@@ -60,7 +56,7 @@ export function notices(app: App, s: Sources, { busy, remote, waiting, to, hasTr
     });
   }
   if (s.telemetry && s.helper === "ready") {
-    let state = aboutTelemetry(app, s, waiting, to, hasTraces);
+    let state = aboutTelemetry(app, s, s.hasTraces ?? hasTraces);
     if (s.telemetry !== "off") {
       const detail = [
         s.missed && "Fleet missed some calls or logs.",
@@ -97,24 +93,25 @@ export function notices(app: App, s: Sources, { busy, remote, waiting, to, hasTr
 
 const OFF: Notice["action"] = { id: "stop-collecting", label: "Turn off", tip: "Fleet stops collecting from this instance until you turn it on again" };
 
-function aboutTelemetry(app: App, { telemetry, standIn }: Sources, waiting?: boolean, to?: string, hasTraces?: boolean): Notice | undefined {
+function aboutTelemetry(app: App, { telemetry, standIn, waiting, unservedTarget: to, telemetryDetail }: Sources, hasTraces?: boolean): Notice | undefined {
   const several = app.nodes.length > 1;
   const seen = new Set(app.edges.filter((e) => !e.plumbing).map((e) => e.source));
   const lines = seen.has("sockets") ? "Solid lines show open connections only, without rates, times or traces." : seen.has("declared") ? "Dotted lines show Compose dependencies. No connection has been seen yet." : "No connection has been seen yet. A line appears when one container calls another.";
   if (telemetry === "off") {
     const shown = seen.has("sockets") ? lines : seen.has("declared") ? "Dotted lines show Compose dependencies." : "";
-    return { id: "off", about: "telemetry", tone: "neutral", title: "Telemetry is off", text: "You turned it off for this instance." + (shown ? " " + shown : ""), action: { id: "collect", label: "Turn on" } };
+    const text = ["You turned it off for this instance.", shown, telemetryDetail].filter(Boolean).join(" ");
+    return { id: "off" + (telemetryDetail ?? ""), about: "telemetry", tone: telemetryDetail ? "warning" : "neutral", title: "Telemetry is off", text, action: { id: "collect", label: "Turn on" } };
   }
   if (standIn) {
     // Fleet is part of the user's network now: that is said, and can be undone, also when all is well.
     const why = `Your apps send it to ${standIn}, where nothing else listens.`;
-    return waiting || telemetry === "none-seen" ? { id: "stand-in-waiting", about: "telemetry", tone: "info", waiting: true, title: "Fleet is listening for telemetry", text: `${why} Nothing has come yet.`, action: OFF }
+    return (waiting ?? telemetry === "none-seen") ? { id: "stand-in-waiting", about: "telemetry", tone: "info", waiting: true, title: "Fleet is listening for telemetry", text: `${why} Nothing has come yet.`, action: OFF }
       : { id: "stand-in", about: "telemetry", tone: "info", title: "Fleet is collecting telemetry", text: `${why} Fleet makes way when your own collector starts.`, action: OFF };
   }
   if (!several) return;
   if (waiting) return { id: "waiting", about: "telemetry", tone: "info", waiting: true, title: "Listening for telemetry", text: "Nothing has come yet. Apps that were just started can take a minute, and one without requests has nothing to send." };
   if (seen.has("traces")) return undefined;
-  const id = `telemetry-${telemetry}-${[...seen].sort().join("-")}`;
+  const id = `telemetry-${telemetry}-${[...seen].sort().join("-")}${to ?? ""}`;
   switch (telemetry) {
     case "receiving": return hasTraces ? undefined : { id, about: "telemetry", tone: "neutral", title: "No traces yet", text: lines };
     case "none-seen": return { id, about: "telemetry", tone: "neutral", title: "No telemetry seen", text: lines };

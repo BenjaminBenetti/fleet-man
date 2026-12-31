@@ -100,7 +100,8 @@ function Telemetry({ n }: { n: AppNode }) {
   if (n.telemetry) return to ? <>sent to <button type="button" className="link" data-av-opener={to.to} onClick={() => d.go({ selection: { type: "node", id: to.to } })}>{d.name(to.to)}</button></> : <>received</>;
   if (d.sources?.telemetry === "encrypted") return <span className="muted">none readable, encrypted telemetry seen</span>;
   if (d.sources?.telemetry !== "nothing-listening") return <span className="muted">none seen</span>;
-  return <span className="muted">No traces have arrived. Apps here send telemetry to {d.to ? `${d.to}, where` : "an address where"} nothing listens.</span>;
+  const address = d.sources.unservedTarget;
+  return <span className="muted">No traces have arrived. Apps here send telemetry to {address ? `${address}, where` : "an address where"} nothing listens.</span>;
 }
 
 /** Both kinds of address are on localhost inside the instance. */

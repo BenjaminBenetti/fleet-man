@@ -93,6 +93,18 @@ describe("WatchApplication", () => {
     expect(old.sources.standIn).toBeUndefined();
   });
 
+  it("keeps a verified first listen distinct from later silence and an older daemon", () => {
+    const stream = new ApplicationFrames();
+    const next = (s: Partial<Wire.AppSources>) => stream.receive(frame({ sources: { ...sources, ...s } }))!.sources;
+    expect(next({ telemetry: "none-seen", waiting: true, hasTraces: false, standIn: "otel:4317" }))
+      .toMatchObject({ waiting: true, hasTraces: false, standIn: "otel:4317" });
+    expect(next({ telemetry: "nothing-listening", waiting: false, hasTraces: true, unservedTarget: "collector:4318" }))
+      .toMatchObject({ waiting: false, hasTraces: true, unservedTarget: "collector:4318" });
+    expect(next({ unservedTarget: "password=not-for-display" }).unservedTarget).not.toContain("not-for-display");
+    expect(next({}).hasTraces).toBeUndefined();
+    expect(next({}).waiting).toBeUndefined();
+  });
+
   it("keeps distinct cluster contexts and explicit pod targets", () => {
     const cluster = { name: "local", context: "kind-dev", state: "on", detail: "", canStart: false, starting: false, actionToken: "local-v1" };
     const remote = { ...cluster, name: "remote", context: "work-other", state: "remote", actionToken: undefined };

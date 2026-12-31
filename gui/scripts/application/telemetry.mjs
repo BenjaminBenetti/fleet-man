@@ -31,7 +31,7 @@ function signals() {
   const node = (id, kind = "service") => ({
     id, name: id, group: "shop", kind, status: "running", ports: [], published: [], actions: ["stop"],
   });
-  const waiting = { telemetry: "none-seen", standIn: "collector:4317" };
+  const waiting = { telemetry: "none-seen", standIn: "collector:4317", waiting: true, hasTraces: false };
   let source = waiting, received;
   const snapshot = () => {
     const nodes = [node("web"), node("api"), node("db", "database"), node("collector", "collector")];
@@ -92,6 +92,9 @@ export async function checkTelemetry(p, { select, click, wait, key, active }) {
   assert.equal(await queries(), 0);
   await click(traces);
   await wait(".av-d-nothing:has-text('collector:4317')");
+  await update({ telemetry: "none-seen", standIn: "collector:4317", waiting: false });
+  await banner("Fleet is collecting telemetry");
+  assert.doesNotMatch(await panel.innerText(), /Nothing has come yet|cached address/);
   await update({ telemetry: "receiving", standIn: "collector:4317" }, "calls");
   await banner("Fleet is collecting telemetry");
   await wait(".av-dots i");
@@ -240,9 +243,15 @@ export async function checkTelemetry(p, { select, click, wait, key, active }) {
   }
   // The first trace need not involve another service. There is still just
   // an open socket, but the empty-state notice must go away.
-  await update({ telemetry: "receiving" }, "single");
+  await update({ telemetry: "nothing-listening", unservedTarget: "missing:4318" });
+  await banner("missing:4318");
+  await wait(".av-d-nothing:has-text('missing:4318')");
+  const probes = () => p.evaluate(() => fixture.calls.filter((v) => v.p?.method === "QueryApplicationTelemetry" && v.p.request.limit === 1).length);
+  const old = await probes();
+  await update({ telemetry: "receiving", hasTraces: true }, "single");
   await wait(".av-d-trace:has-text('GET /health')");
   await p.locator(".av-banner").waitFor({ state: "detached" });
+  assert.equal(await probes(), old);
   assert.equal(await p.locator(".av-dots i, .av-line.is-traces, .av-chip").count(), 0);
   await update({ telemetry: "receiving" }, "calls");
   await wait(".av-d-trace.is-failed");

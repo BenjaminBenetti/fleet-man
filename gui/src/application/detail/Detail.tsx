@@ -59,7 +59,7 @@ function useKept<T>(key: string, value: T | undefined, now: number): { value?: T
 
 export function Detail({
   selection, onSelect, onClose, among = ALONE, onHighlight, whole = "logs", onWhole,
-  actions = NO_ACTIONS, busy = IDLE, sources, to, traces = NONE,
+  actions = NO_ACTIONS, busy = IDLE, sources, traces = NONE,
   now = Date.now(), mode = "beside", expanded, onExpand, app, forwards, logs, halted, onLogs, loadingLogs, pollingLogs, logError, retryLogs, droppedLogs,
 }: DetailProps) {
   const [tab, setTab] = useState<Tab>("overview"), [traceTab, setTraceTab] = useState<TraceTab>("time"), [onMap, setOnMap] = useState(true);
@@ -211,7 +211,7 @@ export function Detail({
 
   const data: Data = {
     app, forwards, logs: lines, loadingLogs, pollingLogs, logError, retryLogs, droppedLogs, now, halted,
-    traces, sources, to, edges, highlight, actions: halted ? NO_ACTIONS : actions, busy, nodes, hue, name, go, places,
+    traces, sources, edges, highlight, actions: halted ? NO_ACTIONS : actions, busy, nodes, hue, name, go, places,
     ...(traceId && { loadingLogs: retained.loading, logError: retained.error, retryLogs: retained.retry, droppedLogs: undefined }),
   };
 

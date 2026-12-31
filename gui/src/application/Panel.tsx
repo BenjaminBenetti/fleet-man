@@ -156,7 +156,7 @@ export function Panel({ instances, at, onInstance, live, actions, visible, remot
 
   // A one-service trace has no edge. Check the history before saying there
   // are no traces, including when logs are the only signal coming in.
-  const probe = useHistory(telemetry === "receiving" && app.nodes.length > 1 && !standIn &&
+  const probe = useHistory(live.sources.hasTraces === undefined && telemetry === "receiving" && app.nodes.length > 1 && !standIn &&
     !app.edges.some((e) => e.source === "traces") ? { limit: 1 } : undefined);
   const hasTraces = probe.loading || !!probe.error || !!probe.traces.length;
   const told = useMemo(() => notices(app, live.sources, { busy: live.busy, hasTraces, remote }), [app, live.sources, live.busy, hasTraces, remote]);

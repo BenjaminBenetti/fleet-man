@@ -319,6 +319,9 @@ export interface AppSources {
   sampled: boolean;
   missed: boolean;
   telemetryDetail: string;
+  unservedTarget?: string;
+  waiting?: boolean;
+  hasTraces?: boolean;
 }
 
 export interface AppSpan {
@@ -332,6 +335,7 @@ export interface AppSpan {
   error: string;
   attributes: Record<string, string>;
   peer: string;
+  caller?: string;
 }
 
 export interface AppTrace {
@@ -1658,6 +1662,9 @@ export interface QueryApplicationTelemetryReply {
   traces: AppTrace[];
   lines: AppLogLine[];
   nextCursor: string;
+  totalTraces?: number;
+  failedTraces?: number;
+  matchingTraces?: number;
 }
 
 export interface QueryApplicationTelemetryRequest {
