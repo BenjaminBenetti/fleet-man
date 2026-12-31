@@ -88,7 +88,7 @@ func TestDockerWatch(t *testing.T) {
 		case "/v1.44/info":
 			fmt.Fprint(w, `{"ID":"test-engine"}`)
 		case "/v1.44/containers/" + me + "/json":
-			fmt.Fprintf(w, `{"Id":%q,"Config":{"Labels":{"com.docker.compose.project":"dev","com.docker.compose.service":"app"}}}`, me)
+			fmt.Fprintf(w, `{"Id":%q,"Config":{"Labels":{"com.docker.compose.project":"dev","com.docker.compose.service":"app","com.docker.compose.project.working_dir":"/workspace"}}}`, me)
 		case "/v1.44/events":
 			var f map[string][]string
 			if json.Unmarshal([]byte(q.Get("filters")), &f) != nil || !slices.Equal(f["type"], []string{"container", "network"}) || !slices.Contains(f["event"], "health_status") || !slices.Contains(f["event"], "die") || slices.Contains(f["event"], "exec_create") {
@@ -114,7 +114,7 @@ func TestDockerWatch(t *testing.T) {
 			}
 			fmt.Fprintf(w, `[{"Id":%q},{"Id":%q},{"Id":"../invalid"}`, me, foreign)
 			if phase != 4 {
-				fmt.Fprintf(w, `,{"Id":%q,"Labels":{"com.docker.compose.project":"dev"}}`, db)
+				fmt.Fprintf(w, `,{"Id":%q,"Labels":{"com.docker.compose.project":"dev","com.docker.compose.project.working_dir":"/workspace"}}`, db)
 			}
 			fmt.Fprint(w, "]")
 		case "/v1.44/containers/" + db + "/json":
