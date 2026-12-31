@@ -278,4 +278,23 @@ describe("log subscriptions", () => {
     w.requestLogs([]);
     expect(d.cancelled(d.log("worker"))).toBe(true);
   });
+
+  it("replaces a pending tail when a restart and its first lines arrive in the same batch", () => {
+    d.frame(picture);
+    w.requestLogs(["api", "worker"]);
+    const before = d.log("worker");
+    d.lines(d.log("api"), 10);
+    // The helper can already be following the new pod when the map catches up.
+    d.lines(before, 20);
+    d.lines(before, 21);
+    d.frame({ nodes: [{ ...node("worker"), restarts: 1 }] });
+    const fresh = d.log("worker");
+    expect(fresh).not.toBe(before);
+    d.lines(fresh, 20);
+    d.lines(fresh, 21);
+    // Repeated lines in the same stream must remain distinct.
+    d.lines(fresh, 21);
+    vi.advanceTimersByTime(60);
+    expect(w.get().logs.map((l) => l.time)).toEqual([10, 20, 21, 21]);
+  });
 });

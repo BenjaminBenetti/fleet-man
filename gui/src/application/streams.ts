@@ -213,9 +213,13 @@ export class ApplicationWatch {
       const n = nodes.get(id);
       if (want.has(id) && n && !this.restarted(f, n)) continue;
       this.following.delete(id);
+      this.replace.delete(id);
       f.stream.cancel();
       changed = true;
     }
+    // The helper may see a pod restart before the map does. Discard the old
+    // subscription's queued lines before a fresh tail reuses the same node ID.
+    if (changed) this.pending = this.pending.filter((l) => this.following.has(l.node));
     const tail = Math.min(500, Math.max(20, Math.floor(MAX_LINES / want.size)));
     for (const id of want) {
       if (this.following.has(id)) continue;
