@@ -29,6 +29,21 @@ describe("lastProblem", () => {
       expect(lastProblem([error, ...rows], "a")?.text).toEqual(text.join("\n"));
     }
   });
+  it("keeps the reason above blank lines in a Postgres startup diagnostic", () => {
+    const text = [
+      "Error: Database is uninitialized and superuser password is not specified.",
+      "       You must specify POSTGRES_PASSWORD to a non-empty value.",
+      "",
+      "       You may also use a different authentication method.",
+      "",
+      '       See PostgreSQL documentation about "trust":',
+      "       https://www.postgresql.org/docs/current/auth-trust.html",
+    ];
+    const rows = text.map((s) => line(s, { level: s ? "error" : "info" }));
+    expect(lastProblem(rows, "a")).toEqual({ ...rows[0], text: text.slice(0, 5).join("\n") });
+    // A tail that begins at the gap must still start with an error.
+    expect(lastProblem(rows.slice(4), "a")?.level).toBe("error");
+  });
   it("keeps the most recent run's warning ahead of an earlier run's error", () => {
     const current = line("Degraded", { level: "warn" });
     expect(lastProblem([error, current], "a")).toEqual(current);
