@@ -20,7 +20,8 @@ var (
 		"pass", "password", "passwd", "passphrase", "pwd", "requirepass",
 		"secret", "secrets", "token", "authorization", "cookie", "cookies",
 		"credential", "credentials", "apikey", "jwt", "otp", "cvv", "cvc",
-		"signature", "sessionid",
+		"signature", "sessionid", "auth", "passcode", "clientsecret",
+		"accesstoken", "refreshtoken", "authtoken", "privatekey", "signingkey",
 	}
 	camelRE    = regexp.MustCompile(`([a-z0-9])([A-Z])`)
 	acronymRE  = regexp.MustCompile(`([A-Z])([A-Z][a-z])`)
@@ -206,7 +207,7 @@ func maskPairs(text string, rule *regexp.Regexp) string {
 			}
 		default:
 			end := " \t\n,;&\"'}])"
-			if strings.HasSuffix(name, "authorization") || strings.HasSuffix(name, "cookie") || strings.HasSuffix(name, "cookies") {
+			if name == "auth" || strings.HasSuffix(name, "authorization") || strings.HasSuffix(name, "cookie") || strings.HasSuffix(name, "cookies") {
 				end = "\n\"'"
 			}
 			value = rest

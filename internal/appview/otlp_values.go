@@ -20,12 +20,16 @@ func privateAttribute(key string) bool {
 	}
 	key = strings.ToLower(key)
 	switch key {
-	case "authorization", "auth", "db.statement", "db.query.text", "db.connection_string", "db.redis.args", "db.mongodb.command",
-		"url.query", "url.fragment", "url.user", "url.password", "process.command", "process.command_line", "process.command_args",
-		"http.request.body", "http.response.body", "process.environment", "messaging.message.body", "http.request.headers", "http.response.headers", "exception.stacktrace":
+	case "authorization", "auth", "db.statement", "db.query.text", "db.query.parameter", "db.query.parameters",
+		"db.connection_string", "db.redis.args", "db.mongodb.command",
+		"url.query", "url.fragment", "url.user", "url.userinfo", "url.password", "http.query",
+		"process.command", "process.command_line", "process.command_args", "process.environment",
+		"http.request.body", "http.response.body", "http.request.header", "http.response.header",
+		"http.request.headers", "http.response.headers", "messaging.message.body", "exception.stacktrace":
 		return true
 	}
-	for _, prefix := range []string{"db.query.parameter.", "http.request.header.", "http.response.header.",
+	for _, prefix := range []string{"db.query.parameter.", "db.query.parameters.", "http.request.header.", "http.response.header.",
+		"http.request.headers.", "http.response.headers.",
 		"rpc.grpc.request.metadata.", "rpc.grpc.response.metadata.", "process.environment.", "env.", "otel.exporter."} {
 		if strings.HasPrefix(key, prefix) {
 			return true
@@ -34,16 +38,35 @@ func privateAttribute(key string) bool {
 	return false
 }
 
-var sqlLiteral = regexp.MustCompile("(?is)\\b(select|insert|update|delete|alter|create|exec|call)\\b.*['`\"]")
+var (
+	sqlLiteral = regexp.MustCompile("(?is)\\b(select|insert|update|delete|alter|create|exec|execute|call|replace\\s+into|merge\\s+into|grant|copy)\\b.*(?:['`\"]|\\$[a-z_0-9]*\\$)")
+	urlParams  = regexp.MustCompile(`(/[^\s?#"'<>]*)[?#][^\s"'<>]*`)
+	urlUser    = regexp.MustCompile(`://[^\s/"'<>@]*@`)
+)
+
+// Apply the same policy to span names, errors, OTLP and interactive
+// logs. Even unnamed fields can contain SQL literals, signed URLs or
+// credentials in the username position. Keep the host for peer lookup.
+func maskDetails(text string) string {
+	if strings.ContainsAny(text, "'`\"$") && sqlLiteral.MatchString(text) {
+		return hidden
+	}
+	if strings.Contains(text, "/") {
+		if strings.ContainsAny(text, "?#") {
+			text = urlParams.ReplaceAllString(text, "$1")
+		}
+		if strings.Contains(text, "@") {
+			text = urlUser.ReplaceAllString(text, "://")
+		}
+	}
+	return text
+}
 
 func telemetryText(s string) string {
 	if len(s) > 8192 {
 		s = s[:8192]
 	}
-	if strings.ContainsAny(s, "'`\"") && sqlLiteral.MatchString(s) {
-		return hidden
-	}
-	return display(s)
+	return shortText(maskDetails(maskText(s)))
 }
 
 func attributes(attrs []*common.KeyValue) map[string]string {
@@ -144,10 +167,7 @@ func logBody(r *logs.LogRecord) (string, uint32) {
 		cut = utf8.RuneCountInString(tail)
 		text = text[:maxLogChars*4]
 	}
-	if strings.ContainsAny(text, "'`\"") && sqlLiteral.MatchString(text) {
-		return hidden, 0
-	}
-	text = maskText(text)
+	text = maskDetails(maskText(text))
 	if n := utf8.RuneCountInString(text); n > maxLogChars {
 		cut += n - maxLogChars
 		i := 0

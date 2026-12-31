@@ -143,7 +143,7 @@ func (b *logBuffer) flush(stderr bool, source logSource, emit func(*fleetgrpc.Ap
 	if b.lastMarker != "" {
 		b.inKey = strings.EqualFold(b.lastMarker, "BEGIN")
 	}
-	text = maskValues(strings.TrimRight(text, " \t"))
+	text = maskDetails(maskValues(strings.TrimRight(text, " \t")))
 	if n := utf8.RuneCountInString(text); n > maxLogChars {
 		b.cut += uint64(n - maxLogChars)
 		i := 0
