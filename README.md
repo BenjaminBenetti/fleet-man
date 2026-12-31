@@ -442,10 +442,11 @@ not exposed.
 ### Application telemetry for agents
 
 An agent can inspect services inside an instance with five read-only tools.
-`fleet_app_summary` compares failed and successful requests by route.
+`fleet_app_summary` groups requests by root operation. A failed span counts
+even if the application recovered.
 `fleet_app_map` shows service IDs, health and connections. `fleet_app_traces`
-finds requests by service, route, time, error or duration. A trace ID links
-the spans in `fleet_app_trace` to the lines in `fleet_app_logs`.
+filters by service, route, time or error and can show the slowest first.
+A trace ID links the spans in `fleet_app_trace` to the lines in `fleet_app_logs`.
 
 Collection normally starts when someone opens
 [Application](docs/gui/application.md). For a fleet that needs history before

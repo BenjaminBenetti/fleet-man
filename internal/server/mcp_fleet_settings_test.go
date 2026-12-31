@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/BenjaminBenetti/fleet-man/internal/admiralskill"
 	"github.com/BenjaminBenetti/fleet-man/internal/fleet"
 	"github.com/BenjaminBenetti/fleet-man/internal/state"
 )
@@ -40,6 +41,16 @@ func everySetting(hostFolder string) map[string]any {
 		"coder_template":       "docker",
 		"coder_preset":         "large",
 		"coder_parameters":     []any{map[string]any{"name": "region", "value": "eu"}},
+	}
+}
+
+func TestMCPFleetSettingsSkillReference(t *testing.T) {
+	_, reference, _ := strings.Cut(string(admiralskill.Content()), "\n  fleet_edit ")
+	options, _, _ := strings.Cut(reference, "}}")
+	for name := range everySetting("/mnt/big") {
+		if !strings.Contains(options, name+"?") {
+			t.Errorf("fleet-admiral's fleet_edit reference is missing %s", name)
+		}
 	}
 }
 

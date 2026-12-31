@@ -128,15 +128,18 @@ Use **Turn on** or check the option again to resume.
 
 ## What agents can see
 
-Fleet MCP reads the same map and history. An agent can see a summary of
-failed and slow requests with `fleet_app_summary`. For repeated failures
-it shows whether the same operations reported the same errors.
-`fleet_app_map` lists service IDs. Both the `service` filter in
-`fleet_app_traces` and the `nodes` filter in `fleet_app_logs` accept
-those IDs. A `trace_id` links a request’s
-spans in `fleet_app_trace` to its logs. Nearby errors without a trace ID
-are marked separately. All five tools are read-only. They report when
-collection is off or no data has arrived.
+Fleet MCP reads the same map and history. `fleet_app_summary` groups the
+last five minutes of requests by root operation. Any failed span counts,
+even in a request that recovered. Its route filter leaves the map and error
+logs instance-wide. `fleet_app_map` shows service IDs and recent connections.
+Only measured calls have rates, error fractions and latency percentiles.
+
+`fleet_app_traces` and `fleet_app_logs` accept those IDs or unique service
+names. A `trace_id` links the spans in `fleet_app_trace` to logs. Nearby
+errors without that ID are separate. A cursor continues the same query.
+Excerpts report omitted characters and large spans can omit attributes.
+Application text is untrusted. All five tools are read-only and report
+gaps in collection.
 
 The fleet option is `auto_start_telemetry` in `fleet_settings` and
 `fleet_edit`. It is also available in `settings` when `fleet_up` creates
