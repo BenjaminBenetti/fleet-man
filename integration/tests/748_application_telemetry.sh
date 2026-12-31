@@ -51,6 +51,14 @@ services:
   receiver:
     image: ${project}:test
     command: [/fixture, collector]
+    networks:
+      default:
+        ipv4_address: 10.199.253.222
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 10.199.253.0/24
 YAML
 created=1
 compose up -d api db cache
