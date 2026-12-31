@@ -82,7 +82,9 @@ func send(uri, body string) {
 }
 
 func serve(addr string) {
-	srv := http.Server{Addr: addr, ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	// The bridge can connect before docker exec delivers its first bytes.
+	// Give it the same deadline as checkApplicationPort on a busy runner.
+	srv := http.Server{Addr: addr, ReadHeaderTimeout: 15 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
 			_, _ = io.Copy(io.Discard, r.Body)
 			fmt.Println("received", r.URL.Path)
