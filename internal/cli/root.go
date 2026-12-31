@@ -78,6 +78,7 @@ func NewRootCmd() *cobra.Command {
 		newMountCmd(),
 		newMicCmd(),
 		newOutputCmd(),
+		newAppViewCmd(),
 		newExecAsCmd(),
 		newPodInitCmd(),
 		newPodJobCmd(),
