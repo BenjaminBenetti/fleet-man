@@ -74,15 +74,16 @@ type container struct {
 }
 
 type clusterNode struct {
-	Name, ID string
-	IPs      []string
-	Running  bool
+	Name, ID, Driver string
+	IPs              []string
+	Running, Stopped bool
 }
 
 type kubeInput struct {
-	Nodes        []clusterNode
-	UnknownNodes bool     // no successful Docker listing
-	Contexts     []string // explicit user selection only
+	EngineID, SelfID, Workspace string
+	Nodes                       []clusterNode
+	UnknownNodes                bool     // no successful Docker listing
+	Contexts                    []string // explicit user selection only
 }
 
 // ClusterMemory is the last view of a local cluster whose node still exists.

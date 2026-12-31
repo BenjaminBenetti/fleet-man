@@ -146,8 +146,11 @@ func observe(parent context.Context, cfg Config, saved []byte, contexts []string
 					capture.update(cfg.Collect, docker)
 				}
 			case "cancel":
+				req := requests.active[cmd.ID]
 				requests.stop(cmd.ID)
-				continue
+				if req == nil || req.ready == nil {
+					continue
+				}
 			case "action", "logs":
 				if cmd.Action == "forget" && cmd.Op == "action" && last.Allows("forget", cmd.Target) && history.forget(cmd.Target) {
 					if err := send(Event{ID: cmd.ID, Done: true}); err != nil {
@@ -158,7 +161,9 @@ func observe(parent context.Context, cfg Config, saved []byte, contexts []string
 				if err := requests.begin(cmd, last, targets, send); err != nil {
 					return err
 				}
-				continue
+				if cmd.Action != "start-cluster" {
+					continue
+				}
 			default:
 				return errors.New("invalid application command")
 			}
@@ -166,7 +171,9 @@ func observe(parent context.Context, cfg Config, saved []byte, contexts []string
 			if err := requests.forward(response, send); err != nil {
 				return err
 			}
-			continue
+			if response.owner.ready == nil {
+				continue
+			}
 		}
 
 		// Do not report an empty engine (or discard cluster history) while
@@ -176,7 +183,10 @@ func observe(parent context.Context, cfg Config, saved []byte, contexts []string
 		}
 		available := docker.Engine == "own" || docker.Engine == "shared"
 		if !cfg.Host && cfg.Socket == "" {
-			in := kubeInput{Nodes: docker.Clusters, UnknownNodes: !available, Contexts: contexts}
+			in := kubeInput{Nodes: docker.Clusters, UnknownNodes: !available, Contexts: contexts, EngineID: docker.ID}
+			if docker.Engine == "shared" {
+				in.SelfID, in.Workspace = dockerSelfID(cfg), cfg.Workspace
+			}
 			if input == nil || !reflect.DeepEqual(*input, in) {
 				input = &in
 				select {
@@ -211,6 +221,7 @@ func observe(parent context.Context, cfg Config, saved []byte, contexts []string
 		} else {
 			routes = nil
 		}
+		requests.clusterProgress(v, docker.Clusters)
 		for _, file := range v.Sources.Files {
 			if file.CanStart {
 				path := filepath.Join(cfg.Workspace, file.Path)
@@ -247,6 +258,7 @@ type request struct {
 	cancel   context.CancelFunc
 	key      string
 	lastTime int64
+	ready    chan struct{} // local cluster start waits for the read-only watch
 }
 
 type response struct {
@@ -276,6 +288,8 @@ func (r *requests) begin(c Command, v *View, targets map[string]target, send fun
 	id := c.Target
 	if c.Op == "action" && c.Action == "start-file" {
 		id = fileTarget(id)
+	} else if c.Op == "action" && c.Action == "start-cluster" {
+		id = clusterTarget(id)
 	}
 	t := targets[id]
 	if !v.AllowsCommand(c) || c.Op == "logs" && t.Logs == nil || c.Op == "action" && t.Action == nil {
@@ -291,6 +305,9 @@ func (r *requests) begin(c Command, v *View, targets map[string]target, send fun
 func (r *requests) start(c Command, t target, after int64) {
 	ctx, cancel := context.WithCancel(r.ctx)
 	req := &request{cmd: c, cancel: cancel, key: t.Key, lastTime: after}
+	if c.Op == "action" && c.Action == "start-cluster" {
+		req.ready = make(chan struct{}, 1)
+	}
 	r.active[c.ID] = req
 	r.wg.Go(func() {
 		defer cancel()
@@ -304,6 +321,17 @@ func (r *requests) start(c Command, t target, after int64) {
 		var err error
 		if c.Op == "logs" {
 			err = streamLogs(ctx, t, c, after, reply)
+		} else if req.ready != nil {
+			boot, stop := context.WithTimeout(ctx, 4*time.Minute)
+			defer stop()
+			err = t.Action(boot, c.Action)
+			if err == nil {
+				select {
+				case <-req.ready:
+				case <-boot.Done():
+					err = errors.New("the cluster did not become ready, check its status in the instance")
+				}
+			}
 		} else {
 			err = t.Action(ctx, c.Action)
 		}

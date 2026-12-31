@@ -34,6 +34,10 @@ func (v *View) AllowsCommand(cmd Command) bool {
 	case "logs":
 		return v.Allows("logs", cmd.Target)
 	case "action":
+		if cmd.Action == "start-cluster" {
+			c := v.cluster(cmd.Target)
+			return c.GetCanStart() && !c.Starting && c.State == "off" && c.ActionToken != "" && c.ActionToken == cmd.ActionToken
+		}
 		if cmd.Action == "logs" || !v.Allows(cmd.Action, cmd.Target) {
 			return false
 		}
@@ -41,6 +45,17 @@ func (v *View) AllowsCommand(cmd Command) bool {
 		return token == cmd.ActionToken
 	}
 	return false
+}
+
+func (v *View) cluster(name string) *fleetgrpc.AppCluster {
+	if v != nil && v.Sources.GetHelper() == "ready" {
+		for _, c := range v.Sources.Clusters {
+			if c.Name == name {
+				return c
+			}
+		}
+	}
+	return nil
 }
 
 func NewView(sources *fleetgrpc.AppSources) *View {

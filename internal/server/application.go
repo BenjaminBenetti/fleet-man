@@ -52,7 +52,7 @@ func (s *service) WatchApplication(req *fleetgrpc.WatchApplicationRequest, strea
 
 func (s *service) ApplicationAction(ctx context.Context, req *fleetgrpc.ApplicationActionRequest) (*fleetgrpc.ApplicationActionReply, error) {
 	switch req.GetAction() {
-	case "start", "stop", "restart", "start-file", "forget":
+	case "start", "stop", "restart", "start-file", "forget", "start-cluster":
 	default:
 		return nil, status.Error(codes.InvalidArgument, "Unknown application action.")
 	}
