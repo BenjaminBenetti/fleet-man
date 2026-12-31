@@ -46,6 +46,7 @@ type dockerInspect struct {
 	HostConfig struct {
 		AutoRemove, PublishAllPorts bool
 		NetworkMode                 string
+		Memory                      int64
 		PortBindings                map[string][]dockerBinding
 		RestartPolicy               struct{ Name string }
 		LogConfig                   struct{ Type string }
@@ -99,7 +100,21 @@ func (s dockerState) failedCheck() (cause, reason string) {
 	return cause, reason
 }
 
-func (s dockerState) apply(n *fleetgrpc.AppNode, exit dockerExit) {
+func dockerMemory(bytes int64) string {
+	if bytes <= 0 {
+		return ""
+	}
+	for _, unit := range []string{"B", "KiB", "MiB", "GiB", "TiB"} {
+		if bytes%1024 != 0 || unit == "TiB" {
+			return fmt.Sprintf("%d %s", bytes, unit)
+		}
+		bytes /= 1024
+	}
+	return ""
+}
+
+func (i *dockerInspect) apply(n *fleetgrpc.AppNode, exit dockerExit) {
+	s := i.State
 	since := s.StartedAt
 	switch {
 	case s.Status == "paused" || s.Paused:
@@ -124,19 +139,23 @@ func (s dockerState) apply(n *fleetgrpc.AppNode, exit dockerExit) {
 		since = s.FinishedAt
 		code := s.ExitCode
 		n.ExitCode = &code
-		n.Reason = fmt.Sprintf("Exited with code %d.", code)
+		n.Reason = exitReason("", code)
 		switch {
 		case s.OOMKilled:
-			n.Status, n.Cause, n.Reason = "failing", "Out of memory", "The container ran out of memory."
+			n.Status, n.Cause = "failing", "Out of memory"
+			n.Reason = exitReason(oomReason(dockerMemory(i.HostConfig.Memory)), code)
 		case s.Status == "restarting" || s.Restarting:
-			n.Status, n.Cause = "failing", "Restarting"
-			n.Reason = fmt.Sprintf("Starting again after exit code %d.", code)
+			n.Status, n.Cause = "failing", "Crash loop"
+			n.Reason = exitReason(n.Cause, code)
 		case s.Status == "dead":
 			n.Status, n.Reason = "failing", "Docker could not remove the container."
 		case exit == dockerStopped || code == 0 || exit == exitUnobserved && (code == 130 || code == 137 || code == 143 || code == 255):
 			n.Status = "stopped"
 		default:
 			n.Status = "failing"
+		}
+		if n.Status == "failing" {
+			n.Reason = withRestarts(n.Reason, i.RestartCount)
 		}
 	}
 	if !since.IsZero() {
@@ -236,7 +255,7 @@ func (d *dockerAPI) describe(ctx context.Context, i *dockerInspect, scope docker
 		Name: maskText(strings.TrimPrefix(i.Name, "/")), Image: maskText(i.Config.Image),
 		Kind: id.Kind, Product: id.Product, Runtime: id.Runtime, Restarts: &restarts,
 	}
-	i.State.apply(n, exit)
+	i.apply(n, exit)
 	i.ports(n, scope.localPorts)
 	t := d.target(scope, i.ID, i.Config.Tty, i.State.Status, i.State.StartedAt)
 	if i.HostConfig.LogConfig.Type == "none" {
