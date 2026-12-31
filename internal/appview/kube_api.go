@@ -296,11 +296,15 @@ func (c kubeClient) watch(parent context.Context, endpoint kubeEndpoint, publish
 	var wg sync.WaitGroup
 	defer func() { cancel(); wg.Wait() }()
 	events := make(chan kubeEvent)
+	var namespace string
+	if endpoint.remote {
+		namespace = endpoint.route.Namespace
+	}
 	for kind, resource := range kubeResources {
 		// A pod's credentials may grant list and watch only in the
 		// selected namespace. Do not try a cluster-wide list first.
-		if ns := endpoint.route.Namespace; endpoint.remote && ns != "" {
-			resource = path.Join(path.Dir(resource), "namespaces", ns, path.Base(resource))
+		if namespace != "" {
+			resource = path.Join(path.Dir(resource), "namespaces", namespace, path.Base(resource))
 		}
 		wg.Go(func() {
 			c.resource(ctx, kind, resource, func(e kubeEvent) {
@@ -336,13 +340,16 @@ func (c kubeClient) watch(parent context.Context, endpoint kubeEndpoint, publish
 					}
 				}
 			} else {
+				if namespace != "" && e.Object.Metadata.Namespace != namespace {
+					continue
+				}
 				delete(objects, e.Object.Metadata.UID)
 				if e.Type != "DELETED" {
 					e.list = []*kubeObject{e.Object}
 				}
 			}
 			for _, o := range e.list {
-				if o != nil && o.visible() {
+				if o != nil && (namespace == "" || o.Metadata.Namespace == namespace) && o.visible() {
 					o.Kind = e.kind
 					objects[o.Metadata.UID] = o
 				}

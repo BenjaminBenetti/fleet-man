@@ -442,6 +442,9 @@ contexts:
 		items := ""
 		if r.URL.Path == "/api/v1/namespaces/shop/pods" {
 			items = `{"metadata":{"name":"web","namespace":"shop","uid":"web"},"spec":{"containers":[{"name":"main","image":"nginx"}]},"status":{"containerStatuses":[{"name":"main","state":{"running":{}},"ready":true}]}}`
+			// A proxy that drops the namespace must not widen the map
+			// or grant access to a pod in another namespace.
+			items += `,{"metadata":{"name":"other","namespace":"outside","uid":"other"}}`
 		}
 		io.WriteString(w, `{"metadata":{"resourceVersion":"1"},"items":[`+items+`]}`)
 	})
