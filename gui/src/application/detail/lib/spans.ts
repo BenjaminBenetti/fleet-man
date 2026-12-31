@@ -149,20 +149,26 @@ export function rowOf(rows: readonly Row[], id: string): number {
   return rows.findIndex((r) => r.type === "span" ? r.key === id : !r.open && r.nodes.some((n) => n.span.id === id));
 }
 
+/** A span's own time, excluding the union of its children, including
+ * overlapping work in the same service. */
+export function selfTime(n: SpanNode): number {
+  const from = n.span.start, to = from + n.span.duration;
+  let covered = 0, reach = from;
+  for (const c of n.children) {
+    const start = Math.max(c.span.start, reach), end = Math.min(c.span.start + c.span.duration, to);
+    if (end > start) { covered += end - start; reach = end; }
+  }
+  return Math.max(0, n.span.duration - covered);
+}
+
 /** The time each part of the application was busy itself, without waiting for
  * others; most first. Together it can be more than the trace took, because
  * parts work at the same time. */
 export function timeSpent(roots: readonly SpanNode[]): { node: string; ms: number }[] {
   const by = new Map<string, number>();
   for (const n of inOrder(roots)) {
-    const from = n.span.start, to = from + n.span.duration;
-    let covered = 0, reach = from;
-    for (const c of n.children) {
-      const start = Math.max(c.span.start, reach), end = Math.min(c.span.start + c.span.duration, to);
-      if (end > start) { covered += end - start; reach = end; }
-    }
     const who = seat(n.span);
-    by.set(who, (by.get(who) ?? 0) + n.span.duration - covered);
+    by.set(who, (by.get(who) ?? 0) + selfTime(n));
   }
   return [...by].map(([node, ms]) => ({ node, ms })).sort((a, b) => b.ms - a.ms);
 }

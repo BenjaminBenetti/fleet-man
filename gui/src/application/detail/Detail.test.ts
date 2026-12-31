@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, describe, expect, it, vi } from "vitest";
-import type { App, AppNode } from "../model";
+import type { App, AppNode, Sources, Trace } from "../model";
 import { Detail, type DetailProps } from "./Detail";
 
 // The UI store and host read these on import. Rendering the real controls
@@ -117,5 +117,52 @@ describe("Application details", () => {
     expect(log.indexOf("Previous run")).toBeLessThan(log.indexOf("Log lines"));
     const mixed = render({ selection: undefined, logs: [first, { ...next, previous: false }] });
     expect(mixed.split("Log lines")[0]).not.toContain("Previous run");
+  });
+});
+
+const receiving: Sources = { engine: "own", helper: "ready", telemetry: "receiving" };
+const trace: Trace = {
+  id: "cd".repeat(16), name: "POST /checkout", duration: 23, time: 123, error: true,
+  spans: [
+    { id: "a", node: "api", name: "checkout", start: 0, duration: 23, error: "500", kind: "server", attributes: {} },
+    { id: "b", node: "api", parent: "a", peer: "db", name: "UPDATE orders", start: 1, duration: 21, error: "lock timeout", kind: "client", attributes: {} },
+  ],
+};
+
+describe("Trace details", () => {
+  const selection = { type: "trace" as const, id: trace.id };
+  const logs = [{ node: "api", text: "conflict", level: "error" as const, time: 131, traceId: trace.id }];
+  const all = { selection: undefined, whole: "traces" as const };
+  it("shows the route and failure in the list and the actual failing step in the waterfall", () => {
+    const list = render({ ...all, traces: [trace] });
+    expect(list).toContain("POST /checkout");
+    expect(list).toContain("db: lock timeout");
+    expect(list).toContain("api → db");
+    expect(list).toContain("Slowest");
+    const html = render({ selection, traces: [trace], logs, onHighlight: noop });
+    expect(html).toContain("Failed in api, in its call to db: lock timeout");
+    expect(html).toContain("Show it");
+    expect(html).toContain("Steps of this trace");
+    expect(html).toContain("UPDATE orders");
+    expect(html).toContain("av-d-bar is-passed");
+    expect(html).toContain("av-d-bar is-failed");
+    expect(html).toContain("The map shows the way of this trace");
+    expect(html).toContain('class="av-d-count">1');
+  });
+  it("links only lines that name a trace and avoids an incomplete waterfall", () => {
+    const html = render({ selection: undefined, logs: [...logs, { ...logs[0]!, traceId: undefined }] });
+    expect(html.match(/class="av-d-line-trace"/g)).toHaveLength(1);
+    expect(render({ selection })).toContain("This trace is no longer kept");
+    expect(render({ selection, traces: [{ ...trace, moreSpans: true }] })).not.toContain("Steps of this trace");
+  });
+  it("distinguishes receiving without traces, listening, encrypted, missing and off", () => {
+    const empty = (sources: Partial<Sources>) => render({ ...all, sources: { ...receiving, ...sources }, actions: { collectTelemetry: noop } });
+    expect(empty({})).toContain("No traces yet");
+    expect(empty({ telemetry: "none-seen", standIn: "otel:4317" })).toContain("listening at otel:4317");
+    expect(empty({ telemetry: "encrypted" })).toContain("No traces to read");
+    expect(empty({ telemetry: "nothing-listening" })).toContain("nothing listens");
+    expect(empty({ telemetry: "none-seen" })).toContain("None have arrived");
+    expect(empty({ telemetry: "off" })).toContain("Turn on telemetry");
+    expect(empty({ telemetry: "off" })).not.toContain("Collect telemetry");
   });
 });

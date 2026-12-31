@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Span, Trace } from "../../model";
 import { APP, TRACES } from "../../../../test/application/shop";
-import { callsOn, cameIn, origin, rowOf, seat, spanTree, timeSpent, touched, tracePath, waterfallRows, wayTo } from "./spans";
+import { callsOn, cameIn, origin, rowOf, seat, selfTime, spanTree, timeSpent, touched, tracePath, waterfallRows, wayTo } from "./spans";
 
 const span = (id: string, parent: string | undefined, node: string, start: number, duration: number, more: Partial<Span> = {}): Span => ({ id, parent, node, name: `${node} work`, kind: "server", start, duration, attributes: {}, ...more });
 const trace = (spans: Span[]): Trace => ({ id: "t", name: "t", time: 1000, duration: 100, error: false, spans });
@@ -98,6 +98,10 @@ describe("timeSpent", () => {
   it("leaves out the time a span waited for others", () => {
     const tree = spanTree([span("a", undefined, "x", 0, 100), span("b", "a", "y", 10, 30), span("c", "a", "y", 20, 40), span("d", "a", "z", 90, 50)]);
     expect(timeSpent(tree)).toEqual([{ node: "y", ms: 70 }, { node: "z", ms: 50 }, { node: "x", ms: 40 }]);
+  });
+  it("excludes nested spans of the same service from a single step's own time", () => {
+    const tree = spanTree([span("a", undefined, "x", 0, 100), span("b", "a", "x", 10, 30), span("c", "a", "x", 20, 40)]);
+    expect(selfTime(tree[0]!)).toBe(50);
   });
   it("gives a database the time its callers waited for it", () => {
     expect(seat({ ...span("a", undefined, "api", 0, 1), kind: "client", peer: "db" })).toBe("db");

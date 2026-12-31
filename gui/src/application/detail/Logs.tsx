@@ -1,5 +1,5 @@
 // The log of one container or several together.
-import { ArrowDown, ChevronDown, Copy, Ellipsis, Plus, Unplug, WrapText, X } from "lucide-react";
+import { ArrowDown, ChevronDown, Copy, Ellipsis, Plus, Unplug, WrapText, Waypoints, X } from "lucide-react";
 import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { LogLine } from "../model";
 import { useDetail } from "./context";
@@ -20,7 +20,7 @@ export interface LogSettings {
 }
 export const LOG_SETTINGS: LogSettings = { level: "debug", query: "", wrap: true };
 
-const ROW = 18;
+const ROW = 18, FEW = 12;
 /** Longer lines are cut until they are asked for. */
 const MOST = 8;
 /** Cutting off less than this is not worth a click. */
@@ -31,20 +31,21 @@ const idOf = (l: LogLine): number => ids.get(l) ?? (ids.set(l, ++nextId), nextId
 
 interface LogsProps {
   of?: string;
-  shown: readonly string[];
-  available: readonly string[];
-  onPick: (ids?: Scope) => void;
+  traceId?: string;
+  shown?: readonly string[];
+  available?: readonly string[];
+  onPick?: (ids?: Scope) => void;
   remember: string;
-  frozen: boolean;
+  frozen?: boolean;
   settings: LogSettings;
   onSettings: (s: LogSettings) => void;
 }
 
-export function Logs({ of, shown, available, onPick, remember, frozen, settings, onSettings }: LogsProps) {
+export function Logs({ of, traceId, shown = [], available = [], onPick, remember, frozen, settings, onSettings }: LogsProps) {
   const d = useDetail();
   const list = useRef<ListHandle>(null);
   const before = d.places.logs.get(remember);
-  const [follow, setFollow] = useState(before?.follow ?? true);
+  const [follow, setFollow] = useState(before?.follow ?? !traceId);
   const [seen, setSeen] = useState(before?.seen ?? 0);
   useEffect(() => { d.places.logs.set(remember, { follow, seen }); }, [remember, follow, seen, d.places]);
   const newest = useRef(0);
@@ -53,16 +54,17 @@ export function Logs({ of, shown, available, onPick, remember, frozen, settings,
   const query = useDeferredValue(settings.query);
   const scope = JSON.stringify(shown);
   const inScope = useMemo(() => {
+    if (traceId) return d.logs.filter((l) => l.traceId === traceId);
     const selected = new Set<string>(JSON.parse(scope));
     return d.logs.filter((l) => selected.has(l.node));
-  }, [d.logs, scope]);
+  }, [d.logs, scope, traceId]);
   const lines = useMemo(() => filterLogs(inScope, { level: settings.level, query }), [inScope, settings.level, query]);
-  const several = shown.length > 1;
+  const several = !!traceId || shown.length > 1;
   // In backoff the entire log can belong to a terminated run. Label it
   // once above the lines so that a stack trace keeps its indentation.
   const previousOnly = !several && inScope.length > 0 && inScope.every((l) => l.previous);
   const n = shown.length === 1 ? d.nodes.get(shown[0]!) : undefined;
-  const live = !d.halted && !frozen && shown.some((id) => {
+  const live = !traceId && !d.halted && !frozen && shown.some((id) => {
     const node = d.nodes.get(id);
     return node && !isOff(stateOf(node));
   });
@@ -88,8 +90,12 @@ export function Logs({ of, shown, available, onPick, remember, frozen, settings,
     list.current?.show(lines.indexOf(target.current));
     target.current = undefined;
   }, [lines, query, settings.level]);
+  const toTrace = useCallback((l: LogLine) => {
+    if (l.traceId) d.go({ selection: { type: "trace", id: l.traceId } });
+  }, [d.go]);
   const menu = (l: LogLine): MenuItem[] => [
     { label: "Copy line", icon: <Copy size={14} />, run: () => void copyText(l.text).then(() => notify("success", "Line copied to clipboard")) },
+    { label: "Open its trace", icon: <Waypoints size={14} />, disabled: !l.traceId || !!traceId, tip: l.traceId ? undefined : "This line does not name a trace", run: () => toTrace(l) },
     { label: "Show the lines around it", disabled: !settings.query && settings.level === "debug", run: () => around(l) },
   ];
   // The rows are drawn once and kept: they reach the newest menu through this.
@@ -103,10 +109,10 @@ export function Logs({ of, shown, available, onPick, remember, frozen, settings,
     if (!settings.wrap) return (rowsOf(text, Infinity) > MOST + SPARE ? MOST + 1 : rowsOf(text, Infinity)) * ROW + 4;
     // The same steps as in the style sheet.
     const stacked = width < (several ? 620 : 420);
-    const beside = stacked ? 20 : (width < 620 ? 140 : 168) + (several ? 120 : 0);
+    const beside = stacked ? 20 : (width < 620 ? 140 : 168) + (several ? 120 : 0) + (l.traceId && !traceId ? 30 : 0);
     const rows = rowsOf(l.previous && !previousOnly ? `Previous run ${text}` : text, Math.floor((width - beside) / 7.2));
     return ROW * (rows > MOST + SPARE ? MOST + 1 : rows) + 4 + (stacked ? ROW : 0) + (l.cut ? ROW : 0);
-  }, [settings.wrap, several, previousOnly]);
+  }, [settings.wrap, several, previousOnly, traceId]);
 
   // The arrow keys go from line to line; Enter opens what can be done with one.
   const walk = (e: React.KeyboardEvent<HTMLElement>) => {
@@ -124,9 +130,9 @@ export function Logs({ of, shown, available, onPick, remember, frozen, settings,
   const filtered = lines.length !== inScope.length;
   return (
     <div className="av-d-logs">
-      <div className="av-d-tools">
+      {(!traceId || inScope.length > FEW || filtered) && <div className="av-d-tools">
         {!of && !several && shown[0] && <Who id={shown[0]} />}
-        {available.length > 1 && !frozen && !d.halted && (
+        {!traceId && onPick && available.length > 1 && !frozen && !d.halted && (
           <LogScope of={of} shown={shown} available={available} onPick={(ids) => { onPick(ids); setFollow(true); }} />
         )}
         {previousOnly && <span className="av-d-previous">Previous run</span>}
@@ -142,11 +148,11 @@ export function Logs({ of, shown, available, onPick, remember, frozen, settings,
           <span className="spacer" />
           <IconButton size="sm" tip={settings.wrap ? "Keep each line on one row" : "Wrap long lines"} active={settings.wrap} aria-pressed={settings.wrap} icon={<WrapText size={14} />} onClick={() => set({ wrap: !settings.wrap })} />
           <IconButton size="sm" tip="Copy these lines" icon={<Copy size={14} />} disabled={!lines.length} onClick={copy} />
-          {d.halted && !frozen && <span className="av-d-halted" data-tip={`Nothing new since then: ${d.halted.why}`}><Unplug size={13} aria-hidden /><span>Stopped at {clock(d.halted.at)}<span className="av-d-halted-why">, {d.halted.why}</span></span></span>}
+          {d.halted && !traceId && !frozen && <span className="av-d-halted" data-tip={`Nothing new since then: ${d.halted.why}`}><Unplug size={13} aria-hidden /><span>Stopped at {clock(d.halted.at)}<span className="av-d-halted-why">, {d.halted.why}</span></span></span>}
           {live && <label className="row muted av-d-follow">Follow <Toggle checked={following} onChange={(on) => (changeFollow(on), on && list.current?.toEnd())} label="Follow" /></label>}
         </div>
-      </div>
-      {!d.halted && !frozen && !!d.droppedLogs && (
+      </div>}
+      {!traceId && !d.halted && !frozen && !!d.droppedLogs && (
         <p className="av-d-log-warning" role="status">{count(d.droppedLogs, "line")} skipped because logs arrived too quickly.</p>
       )}
       {!d.halted && !frozen && d.logError && (
@@ -163,12 +169,13 @@ export function Logs({ of, shown, available, onPick, remember, frozen, settings,
         ) : d.halted ? <Nothing title="Logs paused">{d.halted.why}</Nothing>
           : d.loadingLogs ? <div className="av-d-nothing" role="status"><Spinner />Loading logs…</div>
           : d.logError ? null
+          : traceId ? <Nothing title="No line names this trace">Log lines are found by the trace id in them. Add the trace id to the log format of your services to see their lines here.</Nothing>
           : !shown.length ? <Nothing title="No logs available">No container here offers logs.</Nothing>
           : <Nothing title={live ? "No logs yet" : "No log lines"}>{several ? "These containers" : n?.name ?? "This container"} returned no lines.</Nothing>
       ) : (
         <div className="av-d-log-body">
           <VirtualList<LogLine> ref={list} label="Log lines" className={cx("av-d-log", !settings.wrap && "is-flat", several && "is-several")} items={lines} keyOf={idOf} estimate={estimate} follow={follow} onFollow={changeFollow} remember={remember} onKeyDown={walk}>
-            {(l) => <Line l={l} who={several} markPrevious={!!l.previous && !previousOnly} query={query} open={opened.has(l)} onOpen={open} onMenu={openLine} />}
+            {(l) => <Line l={l} who={several} markPrevious={!!l.previous && !previousOnly} query={query} open={opened.has(l)} onOpen={open} onTrace={l.traceId && !traceId ? toTrace : undefined} onMenu={openLine} />}
           </VirtualList>
           {live && !following && (
             <button type="button" className="av-d-paused" onClick={() => (setFollow(true), list.current?.toEnd())}>
@@ -178,14 +185,14 @@ export function Logs({ of, shown, available, onPick, remember, frozen, settings,
         </div>
       )}
       {frozen && <p className="av-d-end muted">Showing previously loaded lines.</p>}
-      {!d.halted && !frozen && n && isOff(stateOf(n)) && lines.length > 0 && <p className="av-d-end muted"><Mark state={stateOf(n)} size={11} /> {n.status === "completed" ? "Finished" : "Stopped"}{n.since ? ` ${lasting(n.since, d.now)} ago` : ""}.</p>}
+      {!traceId && !d.halted && !frozen && n && isOff(stateOf(n)) && lines.length > 0 && <p className="av-d-end muted"><Mark state={stateOf(n)} size={11} /> {n.status === "completed" ? "Finished" : "Stopped"}{n.since ? ` ${lasting(n.since, d.now)} ago` : ""}.</p>}
     </div>
   );
 }
 
-interface LineProps { l: LogLine; who: boolean; markPrevious: boolean; query: string; open: boolean; onOpen: (l: LogLine) => void; onMenu: (e: React.MouseEvent | HTMLElement, l: LogLine) => void }
+interface LineProps { l: LogLine; who: boolean; markPrevious: boolean; query: string; open: boolean; onOpen: (l: LogLine) => void; onTrace?: (l: LogLine) => void; onMenu: (e: React.MouseEvent | HTMLElement, l: LogLine) => void }
 
-const Line = memo(function Line({ l, who, markPrevious, query, open, onOpen, onMenu }: LineProps) {
+const Line = memo(function Line({ l, who, markPrevious, query, open, onOpen, onTrace, onMenu }: LineProps) {
   const { text } = l;
   const breaks = rowsOf(text, 160);
   const cut = !open && breaks > MOST + SPARE;
@@ -205,7 +212,8 @@ const Line = memo(function Line({ l, who, markPrevious, query, open, onOpen, onM
         {cut && <button type="button" className="link" onClick={() => onOpen(l)}>Show all {text.includes("\n") ? count(text.split("\n").length, "row") : count(text.length, "character")}</button>}
         {!!l.cut && <span className="av-d-cut">The line goes on for {count(l.cut, "character")} that are not kept here.</span>}
       </div>
-      <button type="button" className="av-d-line-more" tabIndex={-1} data-tip="What can be done with this line" aria-label={`${clock(l.time)} ${l.previous ? "Previous run. " : ""}${text.slice(0, 200)}. More`} aria-haspopup="menu" onClick={(e) => onMenu(e.currentTarget, l)}><Ellipsis size={13} /></button>
+      {onTrace && <button type="button" className="av-d-line-trace" data-av-opener={idOf(l)} data-tip="Open the trace of this line" aria-label="Open the trace of this line" onClick={() => onTrace(l)}><Waypoints size={13} /></button>}
+      <button type="button" data-av-opener={`menu-${idOf(l)}`} className="av-d-line-more" tabIndex={-1} data-tip="What can be done with this line" aria-label={`${clock(l.time)} ${l.previous ? "Previous run. " : ""}${text.slice(0, 200)}. More`} aria-haspopup="menu" onClick={(e) => onMenu(e.currentTarget, l)}><Ellipsis size={13} /></button>
     </div>
   );
 });
@@ -220,7 +228,7 @@ export function Text({ text, query = "" }: { text: string; query?: string }) {
 }
 
 /** Whose lines are shown, with a way to put more containers together. */
-function LogScope({ of, shown, available, onPick }: Pick<LogsProps, "of" | "shown" | "available" | "onPick">) {
+function LogScope({ of, shown, available, onPick }: Pick<LogsProps, "of"> & Required<Pick<LogsProps, "shown" | "available" | "onPick">>) {
   const d = useDetail();
   const readable = new Set(available);
   const can = d.app.nodes.filter((n) => readable.has(n.id));

@@ -138,7 +138,9 @@ export function VirtualList<T>({ items, keyOf, estimate, children, follow, onFol
         if (!root.current?.isConnected || !root.current.clientHeight) return;
         const { offsets: o, scroll: to, items: current } = latest.current;
         if (index < 0 || index >= o.length - 1) return;
-        const y = Math.max(0, (o[index]! + o[index + 1]! - root.current!.clientHeight) / 2);
+        // A long span inspector can exceed the viewport. Keep the heading
+        // and first attribute in view instead of centring a wall of text.
+        const y = Math.max(0, Math.min(o[index]!, (o[index]! + o[index + 1]! - root.current.clientHeight) / 2));
         to(y);
         const first = rowAt(o, root.current!.scrollTop);
         if (current[first] !== undefined) anchor.current = { key: keyOf(current[first]!), within: root.current!.scrollTop - o[first]! };
