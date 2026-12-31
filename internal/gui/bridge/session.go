@@ -25,9 +25,10 @@ type Session struct {
 
 	writeMu sync.Mutex
 
-	mu      sync.Mutex
-	calls   map[uint32]*Call
-	folders *folderStream // one idle reader, checked out for the duration of files.list
+	mu         sync.Mutex
+	calls      map[uint32]*Call
+	folders    *folderStream // one idle reader, checked out for the duration of files.list
+	clipboards map[clipboardTarget]*clipboardSlot
 }
 
 // Call is one running method call.

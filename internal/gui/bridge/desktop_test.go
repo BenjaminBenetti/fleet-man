@@ -45,6 +45,7 @@ func TestDesktopAuthorizationAndID(t *testing.T) {
 		{"id", "", http.StatusBadRequest},
 		{"id", "../other/socket", http.StatusBadRequest},
 		{"id", testDesktopID + "; ls", http.StatusBadRequest},
+		{"channel", "exec", http.StatusBadRequest},
 		{"instance", "", http.StatusBadRequest},
 		{"fleet", "", http.StatusBadRequest},
 		{"gen", "", http.StatusBadRequest},
@@ -64,12 +65,20 @@ type desktopStream = grpc.BidiStreamingServer[fleetgrpc.ExecIn, fleetgrpc.ExecOu
 
 func desktopViewer(t *testing.T, exec func(*fleetgrpc.ExecStart, desktopStream) error) *websocket.Conn {
 	t.Helper()
+	return desktopChannel(t, "", exec)
+}
+
+func desktopChannel(t *testing.T, channel string, exec func(*fleetgrpc.ExecStart, desktopStream) error) *websocket.Conn {
+	t.Helper()
 	d := startDaemon(t)
 	d.mu.Lock()
 	d.execStream = exec
 	d.mu.Unlock()
 	b, address := startBridge(t)
 	q := desktopQuery(b)
+	if channel != "" {
+		q.Set("channel", channel)
+	}
 	q.Set("path", "/tmp/ignored.sock") // a renderer can't select an arbitrary socket
 	ws, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(address, "http")+"/desktop?"+q.Encode(), nil)
 	if err != nil {
@@ -78,6 +87,43 @@ func desktopViewer(t *testing.T, exec func(*fleetgrpc.ExecStart, desktopStream) 
 	t.Cleanup(func() { _ = ws.Close() })
 	_ = ws.SetReadDeadline(time.Now().Add(10 * time.Second))
 	return ws
+}
+
+func TestDesktopPointerChannel(t *testing.T) {
+	input := []byte{0xff, 0xf9, 0, 11, 0, 1, 0, 0, 0, 0, 0xff, 0xff}
+	ws := desktopChannel(t, "pointer", func(start *fleetgrpc.ExecStart, s desktopStream) error {
+		if start.GetFleet() != "alpha" || start.GetInstance() != "box" || start.GetTty() || !start.GetQuiet() ||
+			!slices.Equal(start.GetArgv(), desktop.PointerArgs(testDesktopID)) {
+			t.Errorf("unexpected pointer Exec start: %v", start)
+		}
+		if err := s.Send(&fleetgrpc.ExecOut{Msg: &fleetgrpc.ExecOut_Stdout{Stdout: []byte{1}}}); err != nil {
+			return err
+		}
+		var got []byte
+		for len(got) < len(input) {
+			msg, err := s.Recv()
+			if err != nil {
+				return err
+			}
+			got = append(got, msg.GetStdin()...)
+		}
+		if !bytes.Equal(got, input) {
+			t.Errorf("pointer input changed in transit: %x", got)
+		}
+		return s.Send(&fleetgrpc.ExecOut{Msg: &fleetgrpc.ExecOut_Exit{Exit: &fleetgrpc.ExecExit{}}})
+	})
+	if kind, ready, err := ws.ReadMessage(); err != nil || kind != websocket.BinaryMessage || !bytes.Equal(ready, []byte{1}) {
+		t.Fatalf("pointer ready: %d, %x, %v", kind, ready, err)
+	}
+	for _, packet := range [][]byte{input[:6], input[6:]} {
+		if err := ws.WriteMessage(websocket.BinaryMessage, packet); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, _, err := ws.ReadMessage()
+	if !websocket.IsCloseError(err, websocket.CloseNormalClosure) || err.(*websocket.CloseError).Text != "Mouse released" {
+		t.Fatalf("pointer close: %v", err)
+	}
 }
 
 func TestDesktopExecBinaryAndDetach(t *testing.T) {
@@ -190,6 +236,10 @@ func TestDesktopClipboard(t *testing.T) {
 	d.execStream = func(start *fleetgrpc.ExecStart, s desktopStream) error {
 		if start.GetFleet() != "alpha" || start.GetInstance() != "box" || !start.GetQuiet() || start.GetTty() {
 			t.Errorf("unexpected clipboard target: %v", start)
+		}
+		if slices.Equal(start.GetArgv(), desktop.ClipboardStreamArgs(testDesktopID)) {
+			// A helper from the previous release rejects the stream command.
+			return s.Send(&fleetgrpc.ExecOut{Msg: &fleetgrpc.ExecOut_Exit{Exit: &fleetgrpc.ExecExit{Code: 1}}})
 		}
 		var in bytes.Buffer
 		for {
