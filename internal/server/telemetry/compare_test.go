@@ -154,6 +154,9 @@ func TestComparisonRequiresEvidence(t *testing.T) {
 			}
 			if r.failed {
 				attr["trace_id"], attr["start_time"], attr["duration_ms"] = "same", "same", "same"
+				attr["traceId"], attr["span-id"], attr["parentSpanId"] = "unknown", "unknown", "unknown"
+				attr["requestId"], attr["startTimeUnixNano"], attr["endTime"] = "unknown", "0", "0"
+				attr["trace-id"], attr["start_time_unix_nano"] = "unknown", "0"
 				attr["long"], attr["missing"] = strings.Repeat("x", 129), "…"
 			}
 			r.spans = []spanValues{{node: "app", attributes: attr}}

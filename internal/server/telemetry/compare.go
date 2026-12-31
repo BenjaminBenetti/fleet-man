@@ -192,13 +192,24 @@ func (f feature) comparable() bool {
 	if f.kind != "attribute" {
 		return true
 	}
+	// SDKs use both traceId and trace_id, and headers can use trace-id.
 	k := strings.ToLower(f.key)
-	for _, field := range []string{"request_id", "request.id", "request-id", "trace_id", "trace.id", "span_id", "span.id", "timestamp", "duration", "latency"} {
+	for _, field := range []string{
+		"request_id", "request.id", "request-id", "requestid",
+		"trace_id", "trace.id", "trace-id", "traceid",
+		"span_id", "span.id", "span-id", "spanid",
+		"timestamp", "timeunixnano", "time_unix_nano", "duration", "latency",
+	} {
 		if strings.Contains(k, field) {
 			return false
 		}
 	}
-	return k != "id" && k != "time" && !strings.HasSuffix(k, ".time") && !strings.HasSuffix(k, "_time")
+	for _, suffix := range []string{".time", "_time", "-time", "starttime", "endtime"} {
+		if strings.HasSuffix(k, suffix) {
+			return false
+		}
+	}
+	return k != "" && k != "id" && k != "time"
 }
 
 type frequency struct {
