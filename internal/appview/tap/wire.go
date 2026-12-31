@@ -24,6 +24,7 @@ type Record struct {
 	Destination netip.AddrPort
 	Node        string `json:",omitempty"`
 	Signal      string `json:",omitempty"` // HTTP path hint, not available mid-stream on gRPC
+	Ready       bool   `json:",omitempty"`
 	TLS         bool   `json:",omitempty"`
 	Missed      bool   `json:",omitempty"`
 	Body        []byte `json:"-"`

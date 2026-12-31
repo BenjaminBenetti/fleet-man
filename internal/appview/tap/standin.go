@@ -1,0 +1,137 @@
+package tap
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/netip"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"time"
+)
+
+// This process lives on the application's network with a missing Docker
+// alias. The passive tap copies the requests as usual. Acknowledgements are
+// local to the namespace and never depend on fleetd reading its pipe.
+func standIn(ctx context.Context, alias string, scope Scope, changes <-chan Scope, ready func()) error {
+	own := make(map[netip.Addr]bool)
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return err
+	}
+	for _, a := range addrs {
+		if ip, err := netip.ParsePrefix(a.String()); err == nil {
+			own[ip.Addr().Unmap()] = true
+		}
+	}
+	// Docker's embedded DNS, never a workspace resolver or search path.
+	resolver := &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, "127.0.0.11:53")
+	}}
+	ownsName := func() bool {
+		check, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
+		defer cancel()
+		ips, err := resolver.LookupNetIP(check, "ip", alias+".")
+		if err != nil || len(ips) == 0 {
+			return false
+		}
+		for _, ip := range ips {
+			if !own[ip.Unmap()] {
+				return false
+			}
+		}
+		return true
+	}
+	if !ownsName() {
+		return errors.New("alias unavailable")
+	}
+	var allowed atomic.Pointer[Scope]
+	allowed.Store(&scope)
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		peer, err := netip.ParseAddrPort(r.RemoteAddr)
+		if err != nil || allowed.Load().Sources[peer.Addr().Unmap()] == "" {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		receive(w, r)
+	})
+	var protocols http.Protocols
+	protocols.SetHTTP1(true)
+	protocols.SetUnencryptedHTTP2(true)
+	srv := &http.Server{Handler: h, ErrorLog: log.New(io.Discard, "", 0), Protocols: &protocols, ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout: 15 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: maxHeaders}
+	defer srv.Close()
+	failed := make(chan struct{}, len(scope.Ports))
+	for _, port := range scope.Ports {
+		ln, err := net.Listen("tcp", ":"+strconv.Itoa(int(port)))
+		if err != nil {
+			return errors.New("stand-in port unavailable")
+		}
+		go func() {
+			_ = srv.Serve(ln)
+			failed <- struct{}{}
+		}()
+	}
+	ready()
+	// Independent of Docker events, its parent and fleetd. One container
+	// name per (network,alias) prevents a second fleet claiming the alias.
+	check := time.NewTicker(40 * time.Millisecond)
+	defer check.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-failed:
+			return errors.New("stand-in stopped")
+		case next := <-changes:
+			allowed.Store(&next)
+		case <-check.C:
+			if !ownsName() {
+				return nil
+			}
+		}
+	}
+}
+
+func receive(w http.ResponseWriter, r *http.Request) {
+	grpc := r.ProtoMajor == 2 && strings.HasPrefix(r.Header.Get("Content-Type"), "application/grpc")
+	path := r.URL.Path
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	if grpc {
+		w.Header().Set("Content-Type", "application/grpc")
+		w.Header().Set("Trailer", "Grpc-Status")
+		switch path {
+		case "/opentelemetry.proto.collector.trace.v1.TraceService/Export",
+			"/opentelemetry.proto.collector.logs.v1.LogsService/Export":
+		default:
+			w.Header().Set("Grpc-Status", "12") // unimplemented
+			return
+		}
+	} else if !strings.HasSuffix(path, "/traces") && !strings.HasSuffix(path, "/logs") {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	n, err := io.Copy(io.Discard, io.LimitReader(r.Body, MaxBody+6))
+	if err != nil || n > MaxBody+5 {
+		w.WriteHeader(http.StatusRequestEntityTooLarge)
+		return
+	}
+	if grpc {
+		// An empty ExportResponse, in a gRPC envelope, with OK trailers.
+		_, _ = w.Write([]byte{0, 0, 0, 0, 0})
+		w.Header().Set("Grpc-Status", "0")
+	} else if strings.Contains(r.Header.Get("Content-Type"), "json") {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, "{}")
+	} else {
+		w.Header().Set("Content-Type", "application/x-protobuf")
+		w.WriteHeader(http.StatusOK)
+	}
+}

@@ -5,16 +5,24 @@ import (
 	"syscall"
 
 	"github.com/BenjaminBenetti/fleet-man/internal/appview"
+	"github.com/BenjaminBenetti/fleet-man/internal/appview/tap"
 	"github.com/spf13/cobra"
 )
 
 func newAppViewCmd() *cobra.Command {
-	return &cobra.Command{
+	view := &cobra.Command{
 		Use: "appview", Hidden: true, Args: cobra.NoArgs, SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return appview.RunHelper(cmd.Context(), appPipe(os.Stdin), appPipe(os.Stdout))
 		},
 	}
+	view.AddCommand(&cobra.Command{
+		Use: "tap", Hidden: true, Args: cobra.NoArgs, SilenceUsage: true, SilenceErrors: true,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return tap.Run(cmd.Context(), appPipe(os.Stdin), appPipe(os.Stdout))
+		},
+	})
+	return view
 }
 
 // Make inherited exec pipes pollable so a lease timeout can interrupt
