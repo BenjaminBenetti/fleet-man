@@ -7,3 +7,9 @@ package backend
 type PipeExecer interface {
 	PipeExecCommand(workspaceDir string, command []string) *Cmd
 }
+
+// TerminalExecer requests a remote terminal for an interactive command
+// when attaching a PTY to the local process alone is not enough.
+type TerminalExecer interface {
+	TerminalExecCommand(workspaceDir string, command []string) *Cmd
+}

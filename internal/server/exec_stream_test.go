@@ -3,7 +3,9 @@ package server
 import (
 	"bytes"
 	"context"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
@@ -16,6 +18,56 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
+
+// A local PTY alone isn't enough for "docker exec -it" in an Application
+// shell. Coder also needs to request a terminal on the workspace agent.
+func TestCoderTerminalForLocalAndRemoteAttach(t *testing.T) {
+	isolateFleetDir(t)
+	t.Setenv("SSH_AUTH_SOCK", "")
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "coder"), []byte("#!/bin/sh\necho \"$@\"\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	if err := state.Save(&state.State{Fleets: map[string]*fleet.Fleet{
+		"alpha": {Name: "alpha", Instances: []*fleet.Instance{
+			{Name: "i1", Backend: fleet.BackendCoder, WorkspaceDir: "/ws/alpha/i1", ContainerID: "other.dev", Status: fleet.StatusRunning},
+		}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	_, client, cleanup := newTestServer(t)
+	defer cleanup()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	argv := []string{"sh", "-c", "exec docker exec -it -- abc sh"}
+	for _, tty := range []bool{true, false} {
+		want := "ssh other.dev -- " + argv[2]
+		if tty {
+			want = "ssh -t other.dev -- " + argv[2]
+		}
+		local, err := client.ResolveExecCommand(ctx, &fleetgrpc.ResolveExecCommandRequest{
+			Fleet: "alpha", Instance: "i1", Argv: argv, Attach: tty,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Join(local.GetArgv(), " "); got != "coder "+want {
+			t.Errorf("local attach=%t: %q, want coder %s", tty, got, want)
+		}
+		stream, err := client.Exec(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := stream.Send(execStartFrame("alpha", "i1", argv, tty, nil)); err != nil {
+			t.Fatal(err)
+		}
+		stdout, stderr, exit := drainExec(t, stream)
+		if got := strings.TrimSpace(string(stdout)); got != want || exit.GetCode() != 0 {
+			t.Errorf("remote tty=%t: %q, stderr %q, want %q", tty, got, stderr, want)
+		}
+	}
+}
 
 // seedExecInstance writes one running instance to the isolated state dir.
 func seedExecInstance(t *testing.T) {

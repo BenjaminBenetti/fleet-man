@@ -230,6 +230,13 @@ func (coderBackend *CoderBackend) ExecCommandQuiet(workspaceDir string, command 
 	return backend.NewCmd(coderBackend.rawExec(workspaceDir, command), nil)
 }
 
+// TerminalExecCommand asks Coder for a remote PTY. Unlike a login shell,
+// a command such as "docker exec -it" does not get one by default.
+func (coderBackend *CoderBackend) TerminalExecCommand(workspaceDir string, command []string) *backend.Cmd {
+	target := coderBackend.resolveSSHTarget(coderBackend.resolveWorkspaceName(workspaceDir))
+	return backend.NewCmd(exec.Command("coder", sshArgs(target, command, "-t")...), nil)
+}
+
 // rawExec builds the underlying `coder ssh` *exec.Cmd shared by ExecCommand
 // and ExecCommandQuiet.
 func (coderBackend *CoderBackend) rawExec(workspaceDir string, command []string) *exec.Cmd {
@@ -575,8 +582,8 @@ func (coderBackend *CoderBackend) fetchWorkspaceStats(wsName string) (*backend.C
 // coder ssh concatenates everything after -- and passes it to the remote
 // shell, so "sh -c 'script'" must be collapsed to just "script" to
 // avoid double-shell wrapping.
-func sshArgs(wsName string, command []string) []string {
-	args := []string{"ssh"}
+func sshArgs(wsName string, command []string, flags ...string) []string {
+	args := append([]string{"ssh"}, flags...)
 	// Forward SSH agent when available on the host.
 	if os.Getenv("SSH_AUTH_SOCK") != "" {
 		args = append(args, "-A")

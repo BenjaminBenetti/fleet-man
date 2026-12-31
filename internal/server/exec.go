@@ -44,9 +44,8 @@ func resolveServerInstance(fleetName, instanceName string) (*fleet.Instance, err
 }
 
 // ResolveExecCommand returns the argv (+ env) the server would exec to run argv
-// inside the instance. Exec/ExecCommand/ExecCommandQuiet all build from the same
-// rawExec, so ExecCommand's argv is exactly what an interactive `Exec` would run
-// — the client execs it locally with inherited stdio.
+// inside the instance. An attach may need a terminal on the remote machine
+// as well as the client's inherited terminal.
 func (s *service) ResolveExecCommand(_ context.Context, req *fleetgrpc.ResolveExecCommandRequest) (*fleetgrpc.ResolveExecCommandReply, error) {
 	inst, err := resolveServerInstance(req.GetFleet(), req.GetInstance())
 	if err != nil {
@@ -57,7 +56,7 @@ func (s *service) ResolveExecCommand(_ context.Context, req *fleetgrpc.ResolveEx
 		s.kubePods.attached(req.GetFleet(), req.GetInstance())
 		ensureInstanceTmux(b)
 	}
-	cmd := b.ExecCommand(inst.WorkspaceDir, req.GetArgv()).Cmd
+	cmd := execCommandForTTY(b, inst, req.GetArgv(), req.GetAttach())
 	return &fleetgrpc.ResolveExecCommandReply{
 		Argv: cmd.Args,
 		Env:  envSliceToMap(cmd.Env),
