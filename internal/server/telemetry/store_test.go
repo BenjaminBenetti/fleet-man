@@ -723,19 +723,21 @@ func TestTraceListPagingAcrossLateRoots(t *testing.T) {
 }
 
 func TestProvisionalEdgesReleaseCapacity(t *testing.T) {
-	s := New(DefaultBytes, now)
-	for i := range maxEdges {
-		child := observed(fmt.Sprint(i), "response", "request", "app", "", 5, 2, false)
-		child.Span.Kind, child.Caller = "server", fmt.Sprintf("proxy-%d", i)
-		s.Add(appview.Batch{Spans: []appview.ObservedSpan{child}}, now)
-	}
-	for i := range maxEdges {
-		parent := observed(fmt.Sprint(i), "request", "", "client", "", 4, 3, false)
-		s.Add(appview.Batch{Spans: []appview.ObservedSpan{parent}}, now)
-	}
-	m := s.Summary(now.Add(time.Second))
-	if m.missed || len(m.edges) != 1 || m.edges[0].From != "client" || m.edges[0].GetRps() != maxEdges {
-		t.Fatalf("late corrections lost calls: %v, missed %v", m.edges, m.missed)
+	for _, peer := range []string{"", "app", "external/proxy.example"} {
+		s := New(DefaultBytes, now)
+		for i := range maxEdges {
+			child := observed(fmt.Sprint(i), "response", "request", "app", "", 5, 2, false)
+			child.Span.Kind, child.Caller = "server", fmt.Sprintf("proxy-%d", i)
+			s.Add(appview.Batch{Spans: []appview.ObservedSpan{child}}, now)
+		}
+		for i := range maxEdges {
+			parent := observed(fmt.Sprint(i), "request", "", "client", peer, 4, 3, false)
+			s.Add(appview.Batch{Spans: []appview.ObservedSpan{parent}}, now)
+		}
+		m := s.Summary(now.Add(time.Second))
+		if m.missed || len(m.edges) != 1 || m.edges[0].From != "client" || m.edges[0].GetRps() != maxEdges {
+			t.Errorf("peer=%q lost calls: %v, missed %v", peer, m.edges, m.missed)
+		}
 	}
 }
 
