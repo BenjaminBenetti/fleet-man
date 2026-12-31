@@ -1,0 +1,394 @@
+package appview
+
+import (
+	"cmp"
+	"fmt"
+	"maps"
+	"net/url"
+	"regexp"
+	"slices"
+	"time"
+
+	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
+	"google.golang.org/protobuf/proto"
+)
+
+// Decode only the fields the map uses. Environment, annotations and messages
+// (including commands from failed probes) must never reach the map or log.
+type kubeContainer struct {
+	Name, Image   string
+	Command, Args []string
+	Ports         []struct{ ContainerPort uint32 }
+}
+
+type kubePodSpec struct {
+	NodeName   string
+	Containers []kubeContainer
+}
+
+type kubeTemplate struct {
+	Metadata struct{ Labels kubeLabels }
+	Spec     kubePodSpec
+}
+
+type kubeLabels struct {
+	App string `json:"app.kubernetes.io/name"`
+}
+
+type kubeState struct {
+	Running    *struct{}
+	Waiting    *struct{ Reason string }
+	Terminated *struct {
+		ExitCode   int32
+		Reason     string
+		FinishedAt time.Time
+	}
+}
+
+type kubeContainerStatus struct {
+	Name             string
+	Ready            bool
+	RestartCount     uint32
+	State, LastState kubeState
+}
+
+type kubeObject struct {
+	Kind     string
+	Metadata struct {
+		Namespace, Name, UID                 string
+		Labels                               kubeLabels
+		CreationTimestamp, DeletionTimestamp time.Time
+		OwnerReferences                      []struct {
+			Controller bool
+			Kind, UID  string
+		}
+	}
+	Spec struct {
+		kubePodSpec
+		Replicas    *uint32
+		Suspend     bool
+		Template    kubeTemplate
+		JobTemplate struct {
+			Spec struct{ Template kubeTemplate }
+		}
+	}
+	Status struct {
+		Phase                                    string
+		ContainerStatuses, InitContainerStatuses []kubeContainerStatus
+		DesiredNumberScheduled                   uint32
+		LastSuccessfulTime                       time.Time
+		Conditions                               []struct {
+			Type, Status, Reason string
+			LastTransitionTime   time.Time
+		}
+	}
+}
+
+var kubeName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}$`)
+
+func (o *kubeObject) visible() bool {
+	switch o.Metadata.Namespace {
+	case "kube-system", "kube-public", "kube-node-lease", "local-path-storage", "kubernetes-dashboard":
+		return false
+	}
+	return o.Metadata.DeletionTimestamp.IsZero() && kubeName.MatchString(o.Metadata.Namespace) &&
+		kubeName.MatchString(o.Metadata.Name) && kubeName.MatchString(o.Metadata.UID) &&
+		maskText(o.Metadata.Name) == o.Metadata.Name && maskText(o.Metadata.Namespace) == o.Metadata.Namespace
+}
+
+// Kubernetes timestamps have second precision. Break ties for replicas
+// started together so the selected log stream stays on the same pod.
+func kubeNewest(a, b *kubeObject) int {
+	return cmp.Or(b.Metadata.CreationTimestamp.Compare(a.Metadata.CreationTimestamp), cmp.Compare(a.Metadata.UID, b.Metadata.UID))
+}
+
+func (o *kubeObject) owner() string {
+	for _, ref := range o.Metadata.OwnerReferences {
+		if ref.Controller && kubeResources[ref.Kind] != "" {
+			return ref.UID
+		}
+	}
+	return ""
+}
+
+// Follow controller UIDs, not pod name prefixes. Missing owners (e.g. a
+// Deployment deleted before its ReplicaSets) disappear with the workload.
+func (o *kubeObject) root(objects map[string]*kubeObject) *kubeObject {
+	for range 4 {
+		id := o.owner()
+		if id == "" {
+			return o
+		}
+		next := objects[id]
+		if next == nil || next.Metadata.Namespace != o.Metadata.Namespace {
+			return nil
+		}
+		o = next
+	}
+	return nil
+}
+
+type kubeWorkload struct {
+	*kubeObject
+	pods []*kubeObject
+	job  *kubeObject // newest run of a CronJob
+}
+
+func (c kubeClient) mapWorkloads(e kubeEndpoint, uid string, objects map[string]*kubeObject, stats map[string]kubeUsage) part {
+	roots := make(map[string]*kubeWorkload)
+	for _, o := range objects {
+		top := o.root(objects)
+		if top == nil {
+			continue
+		}
+		w := roots[top.Metadata.UID]
+		if w == nil {
+			w = &kubeWorkload{kubeObject: top}
+			roots[top.Metadata.UID] = w
+		}
+		switch o.Kind {
+		case "Pod":
+			w.pods = append(w.pods, o)
+		case "Job":
+			if w.job == nil || kubeNewest(o, w.job) < 0 {
+				w.job = o
+			}
+		}
+	}
+
+	p := part{Targets: make(map[string]target)}
+	groups := make(map[string]bool)
+	if uid == "" {
+		uid = url.PathEscape(e.context)
+	}
+	for _, id := range slices.Sorted(maps.Keys(roots)) {
+		w := roots[id]
+		ns := w.Metadata.Namespace
+		group := "kube/" + uid + "/" + ns
+		if !groups[group] {
+			groups[group] = true
+			p.Groups = append(p.Groups, &fleetgrpc.AppGroup{Id: group, Name: ns, Kind: "kubernetes", Where: maskText(e.name)})
+		}
+		n := &fleetgrpc.AppNode{Id: group + "/" + w.Kind + "/" + w.Metadata.Name, Group: group, Name: w.Metadata.Name}
+		p.Nodes = append(p.Nodes, n)
+		pod, container := w.fill(n, stats)
+		if pod == nil || !kubeName.MatchString(container.Name) || maskText(container.Name) != container.Name {
+			continue
+		}
+		if container.State.Running != nil || container.State.Terminated != nil || container.LastState.Terminated != nil {
+			n.Actions = append(n.Actions, "logs")
+			p.Targets[n.Id] = c.logTarget(pod, container.Name, container.RestartCount)
+		}
+		if container.State.Running != nil {
+			n.Actions = append(n.Actions, "shell")
+			n.Shell = &fleetgrpc.AppShell{Context: e.context, Namespace: ns, Pod: pod.Metadata.Name, Container: container.Name}
+		}
+	}
+	return p
+}
+
+func (w *kubeWorkload) identify(n *fleetgrpc.AppNode) string {
+	template := w.Spec.Template
+	switch w.Kind {
+	case "Pod":
+		template.Spec = w.Spec.kubePodSpec
+	case "CronJob":
+		template = w.Spec.JobTemplate.Spec.Template
+	}
+	n.Kind = "service"
+	if len(template.Spec.Containers) == 0 {
+		return ""
+	}
+	container := template.Spec.Containers[0]
+	n.Image = display(container.Image)
+	f := Facts{Image: container.Image, Kube: true, Argv: slices.Concat(container.Command, container.Args),
+		AppLabel: cmp.Or(template.Metadata.Labels.App, w.Metadata.Labels.App)}
+	for _, p := range container.Ports {
+		if port := p.ContainerPort; port > 0 && port <= 65535 {
+			n.Ports = append(n.Ports, port)
+			f.Ports = append(f.Ports, int(port))
+		}
+	}
+	r := identify(f)
+	n.Kind, n.Product, n.Runtime = r.Kind, r.Product, r.Runtime
+	return container.Name
+}
+
+// Make one node for a controller, even with no pods. Prefer the container
+// in trouble as the log target, otherwise a stable representative replica.
+func (w *kubeWorkload) fill(n *fleetgrpc.AppNode, stats map[string]kubeUsage) (*kubeObject, kubeContainerStatus) {
+	main := w.identify(n)
+	isJob := w.Kind == "Job" || w.Kind == "CronJob"
+	if isJob {
+		n.Kind = "job"
+	} else {
+		replicas := &fleetgrpc.AppReplicas{Want: 1}
+		if w.Spec.Replicas != nil {
+			replicas.Want = *w.Spec.Replicas
+		} else if w.Kind == "DaemonSet" {
+			replicas.Want = w.Status.DesiredNumberScheduled
+		}
+		n.Replicas = replicas
+		if replicas.Want == 0 {
+			n.Status, n.Reason = "stopped", "Scaled to zero"
+			return nil, kubeContainerStatus{}
+		}
+	}
+
+	var chosen *kubeObject
+	var worst kubeHealth
+	var restarts uint32
+	slices.SortFunc(w.pods, kubeNewest)
+	for _, pod := range w.pods {
+		if w.job != nil && pod.owner() != w.job.Metadata.UID {
+			continue
+		}
+		h := pod.health(main)
+		// A Job can keep failed attempts after a successful retry. Their
+		// logs and exit codes belong to an earlier run.
+		if chosen == nil || !isJob && h.rank() > worst.rank() {
+			chosen, worst = pod, h
+		}
+		if n.Replicas != nil && h.status == "running" {
+			n.Replicas.Ready++
+		}
+		restarts += h.restarts
+		usage := stats[pod.Metadata.UID]
+		if cpu := usage.CPU.UsageNanoCores; cpu != nil {
+			n.Cpu = proto.Float64(n.GetCpu() + float64(*cpu)/1e7)
+		}
+		if mem := usage.Memory.WorkingSetBytes; mem != nil {
+			n.Memory = proto.Uint64(n.GetMemory() + *mem)
+		}
+	}
+
+	if chosen != nil {
+		n.Restarts = &restarts
+		n.Status, n.Reason, n.Cause, n.ExitCode = worst.status, worst.reason, worst.cause, worst.exit
+		if !worst.at.IsZero() {
+			n.Since = proto.Int64(worst.at.UnixMilli())
+		}
+	} else {
+		n.Status = "starting"
+	}
+	if r := n.Replicas; r != nil && r.Ready < r.Want && (n.Status == "running" || n.Status == "starting") {
+		n.Status, n.Reason = "starting", fmt.Sprintf("%d of %d pods ready", r.Ready, r.Want)
+		for _, cond := range w.Status.Conditions {
+			if cond.Reason == "ProgressDeadlineExceeded" && cond.Status == "False" {
+				n.Status, n.Cause = "unhealthy", "Rollout stalled"
+			}
+		}
+	}
+	if isJob {
+		w.jobStatus(n)
+	}
+	return chosen, worst.container
+}
+
+func (w *kubeWorkload) jobStatus(n *fleetgrpc.AppNode) {
+	if w.job != nil {
+		for _, cond := range w.job.Status.Conditions {
+			if cond.Status == "True" {
+				switch cond.Type {
+				case "Complete":
+					n.Status, n.Reason, n.Cause, n.ExitCode = "completed", "", "", proto.Int32(0)
+				case "Failed":
+					if n.Status != "failing" {
+						n.Status, n.Reason = "failing", "Job failed"
+					}
+				}
+			}
+		}
+	} else if w.Kind == "CronJob" {
+		n.Status, n.Reason = "stopped", "Waiting for its next run"
+		if !w.Status.LastSuccessfulTime.IsZero() {
+			n.Status, n.Reason, n.Since = "completed", "", proto.Int64(w.Status.LastSuccessfulTime.UnixMilli())
+		}
+	}
+	if w.Spec.Suspend {
+		n.Status, n.Reason = "stopped", "Suspended"
+	}
+}
+
+type kubeHealth struct {
+	status, reason, cause string
+	exit                  *int32
+	at                    time.Time
+	container             kubeContainerStatus
+	restarts              uint32
+}
+
+func (h kubeHealth) rank() int {
+	switch h.status {
+	case "failing":
+		return 3
+	case "starting":
+		return 2
+	case "running":
+		return 1
+	}
+	return 0
+}
+
+func (o *kubeObject) health(main string) kubeHealth {
+	st := o.Status
+	h := kubeHealth{status: "starting", at: o.Metadata.CreationTimestamp}
+	ready := len(st.ContainerStatuses) > 0
+	for _, s := range st.ContainerStatuses {
+		ready = ready && s.Ready
+		if s.Name == main {
+			h.container = s
+		}
+	}
+	for _, cond := range st.Conditions {
+		if cond.Type == "Ready" {
+			ready = cond.Status == "True"
+			h.at = cond.LastTransitionTime
+		}
+		if cond.Type == "PodScheduled" && cond.Reason == "Unschedulable" {
+			h.status, h.reason, h.cause = "failing", "No suitable node", "Cannot schedule"
+		}
+	}
+	switch {
+	case st.Phase == "Succeeded":
+		h.status, h.exit = "completed", proto.Int32(0)
+		if t := h.container.State.Terminated; t != nil {
+			h.at = t.FinishedAt
+		}
+	case st.Phase == "Failed":
+		h.status, h.reason = "failing", "Pod failed"
+	case ready:
+		h.status = "running"
+	}
+
+	for _, s := range slices.Concat(st.InitContainerStatuses, st.ContainerStatuses) {
+		h.restarts += s.RestartCount
+		state := s.State
+		t := state.Terminated
+		if state.Waiting != nil {
+			switch state.Waiting.Reason {
+			case "CrashLoopBackOff":
+				h.reason, h.cause = "The container keeps restarting", "Crash loop"
+				t = s.LastState.Terminated
+			case "ContainerCreating", "PodInitializing", "":
+				continue
+			case "ImagePullBackOff", "ErrImagePull", "InvalidImageName":
+				h.reason, h.cause = "Kubernetes could not pull the image", "Image pull failed"
+			default:
+				h.reason, h.cause = "Kubernetes could not start the container", "Cannot start"
+			}
+		} else if t == nil || (t.ExitCode == 0 && t.Reason != "OOMKilled") {
+			continue
+		}
+		h.container, h.status = s, "failing"
+		if t != nil {
+			h.at, h.exit = t.FinishedAt, &t.ExitCode
+			if t.Reason == "OOMKilled" {
+				h.reason, h.cause = "Killed for using too much memory", "Out of memory"
+			} else if h.reason == "" {
+				h.reason = fmt.Sprintf("Exited with code %d", t.ExitCode)
+			}
+		}
+	}
+	return h
+}
