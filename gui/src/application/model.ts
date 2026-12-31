@@ -92,7 +92,16 @@ export interface Span {
   /** The node this client or producer span called, when fleet could tell. A database or a queue sends no spans of its own. */
   peer?: string;
 }
-export interface Trace { id: string; name: string; time: number; duration: number; error: boolean; spans: Span[] }
+export interface Trace {
+  id: string;
+  name: string;
+  time: number;
+  duration: number;
+  error: boolean;
+  spans: Span[];
+  /** A list page did not fit the whole trace. Fetch by id before opening it. */
+  moreSpans?: boolean;
+}
 
 export type Selection = { type: "node"; id: string } | { type: "edge"; id: string } | { type: "trace"; id: string } | undefined;
 
@@ -123,5 +132,8 @@ export interface Sources {
   telemetry?: "receiving" | "nothing-listening" | "encrypted" | "none-seen" | "off";
   /** Where fleet itself takes the telemetry in, because nothing else listens there: "otel-collector:4317". */
   standIn?: string;
+  sampled?: boolean;
+  missed?: boolean;
+  telemetryDetail?: string;
   helper: "ready" | "starting" | "failed";
 }

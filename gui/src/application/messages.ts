@@ -3,8 +3,8 @@
 // may replace the picture or escape into the next connection.
 import { workspacePath } from "../lib/files";
 import type * as Wire from "../api/proto.gen";
-import type { App, AppEdge, AppGroup, AppNode, Cluster, Kind, LogLine, ShellTarget, Sources, Status } from "./model";
-import { cleanApp, cleanLogs, cleanText } from "./shared/clean";
+import type { App, AppEdge, AppGroup, AppNode, Cluster, Kind, LogLine, ShellTarget, Sources, Span, Status, Trace } from "./model";
+import { cleanApp, cleanLogs, cleanText, cleanTraces } from "./shared/clean";
 import { KIND, STATE } from "./shared/words";
 
 export interface Snapshot {
@@ -48,11 +48,34 @@ function nodeOf(n: Wire.AppNode): AppNode {
     status: Object.hasOwn(STATE, n.status) ? n.status as Status : "unknown",
     reason: n.reason || undefined, cause: n.cause || undefined, exitCode: n.exitCode,
     image: n.image || undefined, ports: n.ports, published: n.published, forwardable: n.forwardable,
-    replicas: n.replicas, restarts: n.restarts, cpu: n.cpu,
+    replicas: n.replicas, restarts: n.restarts, cpu: n.cpu, telemetry: n.telemetry,
     memory: n.memory === undefined ? undefined : Number(n.memory),
     since: n.since === undefined ? undefined : Number(n.since),
     actions: n.actions, actionToken: n.actionToken || undefined, corrected: n.corrected, shell: shellOf(n.shell),
   };
+}
+
+const measured = (n?: number): number | undefined => n !== undefined && Number.isFinite(n) && n >= 0 ? n : undefined;
+
+/** An edge keeps its id while discovery replaces a declaration with a
+ * socket or a measured call, and when the measurement expires. */
+function edgeOf({ id, from, to, source, plumbing, rps, errors, p50, p95 }: Wire.AppEdge): AppEdge | undefined {
+  if (source !== "traces" && source !== "sockets" && source !== "declared") return;
+  const edge: AppEdge = { id, from, to, source };
+  if (plumbing) edge.plumbing = true;
+  if (source === "traces") {
+    edge.rps = measured(rps);
+    edge.errors = errors !== undefined && errors <= 1 ? measured(errors) : undefined;
+    edge.p50 = measured(p50);
+    edge.p95 = measured(p95);
+  }
+  return edge;
+}
+
+function telemetryOf(state: string): Sources["telemetry"] {
+  switch (state) {
+    case "receiving": case "nothing-listening": case "encrypted": case "none-seen": case "off": return state;
+  }
 }
 
 function sourcesOf(s: Wire.AppSources): Sources {
@@ -72,6 +95,8 @@ function sourcesOf(s: Wire.AppSources): Sources {
     engine: s.engine === "own" || s.engine === "shared" || s.engine === "denied" ? s.engine : "none",
     helper: s.helper === "ready" || s.helper === "starting" ? s.helper : "failed",
     detail: cleanText(s.detail), user: cleanText(s.user), socket: cleanText(s.socket),
+    telemetry: telemetryOf(s.telemetry), standIn: s.standIn ? cleanText(s.standIn) : undefined,
+    sampled: s.sampled, missed: s.missed, telemetryDetail: s.telemetryDetail ? cleanText(s.telemetryDetail) : undefined,
     otherContainers: s.otherContainers, finishedContainers: s.finishedContainers, clusters,
     files: s.files.map((f) => {
       const path = cleanText(f.path);
@@ -99,9 +124,10 @@ export class ApplicationFrames {
     for (const id of frame.removedEdges) this.edges.delete(id);
     for (const group of frame.groups) this.groups.set(group.id, groupOf(group));
     for (const node of frame.nodes) this.nodes.set(node.id, nodeOf(node));
-    for (const { id, from, to, source } of frame.edges) {
-      if (source === "declared") this.edges.set(id, { id, from, to, source });
-      else this.edges.delete(id);
+    for (const raw of frame.edges) {
+      const edge = edgeOf(raw);
+      if (edge) this.edges.set(edge.id, edge);
+      else this.edges.delete(raw.id);
     }
     if (frame.sources) this.sources = sourcesOf(frame.sources);
     if (frame.more) return;
@@ -115,9 +141,25 @@ export class ApplicationFrames {
   }
 }
 
-export function logLines(reply: Wire.ApplicationLogsReply): readonly LogLine[] {
-  return cleanLogs(reply.lines.map(({ time, node, level, text, cut, previous }) => ({
+export function logLines(reply: Wire.ApplicationLogsReply | Wire.QueryApplicationTelemetryReply): readonly LogLine[] {
+  return cleanLogs(reply.lines.map(({ time, node, level, text, cut, previous, traceId }) => ({
     time: Number(time), node, text, cut: cut || undefined, previous: previous || undefined,
+    traceId: traceId || undefined,
     level: level === "debug" || level === "warn" || level === "error" ? level : "info",
+  })));
+}
+
+function spanOf(s: Wire.AppSpan): Span {
+  const { id, node, name, kind, start, duration, attributes } = s;
+  return {
+    id, node, name, start, duration, attributes,
+    parent: s.parent || undefined, peer: s.peer || undefined, error: s.error || undefined,
+    kind: kind === "server" || kind === "client" || kind === "producer" || kind === "consumer" ? kind : "internal",
+  };
+}
+
+export function tracesOf(reply: Wire.QueryApplicationTelemetryReply): readonly Trace[] {
+  return cleanTraces(reply.traces.map(({ id, name, time, duration, error, spans, moreSpans }) => ({
+    id, name, time: Number(time), duration, error, spans: spans.map(spanOf), moreSpans,
   })));
 }
