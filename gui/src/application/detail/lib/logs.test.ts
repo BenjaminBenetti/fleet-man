@@ -71,7 +71,10 @@ describe("what a line shows", () => {
 describe("searchParts", () => {
   it("marks every hit", () => expect(searchParts("aXbxc", "x")).toEqual([{ text: "a", hit: false }, { text: "X", hit: true }, { text: "b", hit: false }, { text: "x", hit: true }, { text: "c", hit: false }]));
   it("is one piece without a search", () => expect(searchParts("abc", "  ")).toEqual([{ text: "abc", hit: false }]));
-  it("puts the text back together", () => expect(searchParts("İstanbul ist", "ist").map((p) => p.text).join("")).toBe("İstanbul ist"));
+  it("marks only the match when lowercasing changes the length of the text", () => {
+    expect(searchParts("İstanbul ist", "ist")).toEqual([{ text: "İstanbul ", hit: false }, { text: "ist", hit: true }]);
+    expect(searchParts("İxİ", "i")).toEqual([{ text: "İ", hit: true }, { text: "x", hit: false }, { text: "İ", hit: true }]);
+  });
 });
 
 describe("rowsOf", () => {

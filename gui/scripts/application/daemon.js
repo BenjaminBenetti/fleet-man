@@ -190,7 +190,7 @@
     visible: (visible) => listeners.forEach((fn) => fn({ visible })),
     stack() {
       for (const [id, method] of active) if (method === "ApplicationLogs") {
-        const text = "Request failed" + "\n at process()".repeat(15);
+        const text = "Request failed" + "\n at process()".repeat(14) + "\n at finalProcess()";
         send({ id, ev: { dropped: 0, lines: [{ node: "api", time: String(Date.now() + ++nextLine), level: "error", text }] } });
       }
     },

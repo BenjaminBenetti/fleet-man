@@ -197,9 +197,6 @@ const Line = memo(function Line({ l, who, markPrevious, query, open, onOpen, onT
   const { text } = l;
   const breaks = rowsOf(text, 160);
   const cut = !open && breaks > MOST + SPARE;
-  // What was searched for can be far down in a long line: begin a little before it.
-  const hit = cut && query ? text.toLowerCase().indexOf(query.toLowerCase()) : -1;
-  const shown = hit > 240 ? `… ${text.slice(hit - 60)}` : text;
   return (
     <div className={cx("av-d-line", `is-${l.level}`)} onContextMenu={(e) => onMenu(e, l)}>
       <time data-tip={new Date(l.time).toLocaleString()}>{clock(l.time)}<span>.{String(new Date(l.time).getMilliseconds()).padStart(3, "0")}</span></time>
@@ -208,7 +205,7 @@ const Line = memo(function Line({ l, who, markPrevious, query, open, onOpen, onT
       <div className="av-d-line-text selectable">
         <span className={cx(cut && "is-cut")}>
           {markPrevious && <><span className="av-d-previous">Previous run</span>{" "}</>}
-          <Text text={shown} query={query} />
+          <Text text={text} query={query} cut={cut} />
         </span>
         {cut && <button type="button" className="link" onClick={() => onOpen(l)}>Show all {text.includes("\n") ? count(text.split("\n").length, "row") : count(text.length, "character")}</button>}
         {!!l.cut && <span className="av-d-cut">The line goes on for {count(l.cut, "character")} that are not kept here.</span>}
@@ -220,8 +217,15 @@ const Line = memo(function Line({ l, who, markPrevious, query, open, onOpen, onT
 });
 
 /** A text with what the search found and what is hidden marked. */
-export function Text({ text, query = "" }: { text: string; query?: string }) {
-  return searchParts(text, query).map((p, i) => {
+export function Text({ text, query = "", cut }: { text: string; query?: string; cut?: boolean }) {
+  const parts = searchParts(text, query), before = parts[0];
+  // A stack can exceed the eight visible rows even with very few characters.
+  // Keep a little context on the same line as the first match in a narrow log.
+  if (cut && parts.length > 1 && before && !before.hit && rowsOf(before.text, 24) >= MOST) {
+    const at = Math.max(before.text.lastIndexOf("\n") + 1, before.text.length - 60);
+    before.text = `… ${before.text.slice(at)}`;
+  }
+  return parts.map((p, i) => {
     if (p.hit) return <mark key={i} className="av-d-hit">{p.text}</mark>;
     if (!p.text.includes(HIDDEN)) return p.text;
     return p.text.split(HIDDEN).flatMap((part, k) => (k ? [<span key={`${i}.${k}`} className="av-d-hidden" data-tip="Hidden: it looks like a secret">{HIDDEN}</span>, part] : [part]));

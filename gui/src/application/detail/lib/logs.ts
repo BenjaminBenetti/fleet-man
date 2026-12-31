@@ -48,13 +48,22 @@ export function searchParts(text: string, query: string): Part[] {
   const q = query.trim().toLowerCase();
   if (!q) return [{ text, hit: false }];
   const low = text.toLowerCase(), parts: Part[] = [];
-  // Letters whose lower case has another length would shift every hit.
-  if (low.length !== text.length) return [{ text, hit: low.includes(q) }];
+  // Lowercasing can expand a letter (İ → i + combining dot). Only then
+  // do search positions need translating back into the original line.
+  const offsets = low.length !== text.length ? [] as number[] : undefined;
+  if (offsets) {
+    for (let i = 0; i < text.length; i++) {
+      const size = text[i]!.toLowerCase().length;
+      for (let j = 0; j < size; j++) offsets.push(i);
+    }
+  }
   let from = 0;
-  for (let at = low.indexOf(q); at >= 0; at = low.indexOf(q, from)) {
-    if (at > from) parts.push({ text: text.slice(from, at), hit: false });
-    parts.push({ text: text.slice(at, at + q.length), hit: true });
-    from = at + q.length;
+  for (let at = low.indexOf(q); at >= 0; at = low.indexOf(q, at + q.length)) {
+    const start = offsets?.[at] ?? at;
+    const end = offsets ? offsets[at + q.length - 1]! + 1 : at + q.length;
+    if (start > from) parts.push({ text: text.slice(from, start), hit: false });
+    parts.push({ text: text.slice(start, end), hit: true });
+    from = end;
   }
   if (from < text.length) parts.push({ text: text.slice(from), hit: false });
   return parts;

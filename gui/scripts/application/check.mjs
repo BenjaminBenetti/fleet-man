@@ -141,6 +141,10 @@ try {
   await wait(".av-d-line");
   await p.evaluate(() => fixture.stack());
   const searchLog = p.locator("[aria-label='Search the log']");
+  await searchLog.fill(" finalProcess ");
+  const hit = p.locator(".av-d-line .is-cut mark").filter({ hasText: "finalProcess" });
+  await hit.waitFor({ state: "attached" });
+  assert.ok(await hit.evaluate((el) => el.getBoundingClientRect().bottom <= el.closest(".is-cut").getBoundingClientRect().bottom));
   await searchLog.fill("Request failed");
   await click(".av-d-line button:has-text('Show all 16 rows')");
   await searchLog.fill("line 8");
