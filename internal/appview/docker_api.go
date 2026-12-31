@@ -167,7 +167,9 @@ func (d *dockerAPI) ping(ctx context.Context) error {
 // The event stream may lag a network change, rename or restart. Resolve the
 // full id again before using it (Docker also accepts a name in its place).
 // Capture only the generation, never the inspection's environment or argv.
-func (d *dockerAPI) target(scope dockerScope, id string, tty bool, status string, started time.Time, stop *atomic.Bool) target {
+func (d *dockerAPI) target(scope dockerScope, source *dockerInspect, stop *atomic.Bool) target {
+	id, tty, pid := source.ID, source.Config.Tty, source.State.PID
+	status, started := source.State.Status, source.State.StartedAt
 	path := "/containers/" + id + "/"
 	current := func(ctx context.Context, action bool) (*dockerInspect, dockerScope) {
 		var i dockerInspect
@@ -193,7 +195,7 @@ func (d *dockerAPI) target(scope dockerScope, id string, tty bool, status string
 		Forward: func(ctx context.Context, port uint32, ready func(uint32)) error {
 			address := func() string {
 				i, now := current(ctx, true)
-				if i == nil {
+				if i == nil || i.State.PID != pid {
 					return ""
 				}
 				var ports fleetgrpc.AppNode
@@ -209,6 +211,10 @@ func (d *dockerAPI) target(scope dockerScope, id string, tty bool, status string
 					return errors.New("the sibling or port changed")
 				}
 				return scope.forwardSibling(ctx, addr, ready)
+			}
+			if scope.rootless {
+				c := container{ID: id, PID: pid}
+				return c.forwardRootless(ctx, scope.nsenter, address, ready)
 			}
 			return forwardDocker(ctx, address, ready)
 		},

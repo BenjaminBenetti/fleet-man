@@ -45,7 +45,7 @@ JSON
   for name in db cache api; do
     role=service
     if [ "${name}" = api ]; then role=api; fi
-    in_instance "${engine}" run -d --network "${project}" --network-alias "${name}" \
+    in_instance "${engine}" run -d --network "${project}" --network-alias "${name}" --expose 8080 \
       --name "${project}-${name}" --label "com.docker.compose.project=${project}" --label "com.docker.compose.service=${name}" \
       -e OTEL_EXPORTER_OTLP_ENDPOINT=http://receiver:4318 "${project}:test" /fixture "${role}"
   done

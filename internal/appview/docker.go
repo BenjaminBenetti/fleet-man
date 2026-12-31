@@ -170,6 +170,12 @@ func (d *dockerAPI) watch(ctx context.Context, cfg Config, scope *dockerScope, p
 	if err := d.get(ctx, "/info", &info); err != nil {
 		return err
 	}
+	if !v.scope.shared && slices.Contains(info.SecurityOptions, "name=rootless") {
+		v.scope.rootless = true
+		if !cfg.Host && cfg.Socket == "" && os.Geteuid() != 0 {
+			v.scope.nsenter, _ = exec.LookPath("nsenter")
+		}
+	}
 	v.update = engineUpdate{api: d, userns: slices.Contains(info.SecurityOptions, "name=userns"), ID: info.ID, Engine: "own", SelfProject: v.scope.project, SelfService: v.scope.service}
 	if v.scope.shared {
 		v.update.Engine = "shared"

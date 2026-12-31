@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -155,6 +156,29 @@ func TestApplicationTelemetryLifecycle(t *testing.T) {
 		time.Sleep(6 * time.Second) // past the last-viewer linger
 		fresh("collecting with the panel closed")
 		if os.Getenv("FLEET_TELEMETRY_PHASE") == "rootless" {
+			var cache *fleetgrpc.AppNode
+			view("private service", func(v *appview.View) bool {
+				cache = v.Nodes[group+"cache"]
+				return cache.GetStatus() == "running"
+			})
+			forwardCtx, closeForward := context.WithTimeout(ctx, 15*time.Second)
+			defer closeForward()
+			stream, err := client.ApplicationForward(forwardCtx, &fleetgrpc.ApplicationForwardRequest{
+				Fleet: fleet, Instance: instance, Node: cache.Id, Port: 8080, ActionToken: cache.ActionToken,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			port, err := stream.Recv()
+			if err != nil {
+				t.Fatal(err)
+			}
+			url := "http://127.0.0.1:" + strconv.Itoa(int(port.Port))
+			const get = `if command -v curl >/dev/null; then curl -fsS --max-time 5 "$1"; else wget -T 5 -O- "$1"; fi`
+			if out, err := exec.CommandContext(forwardCtx, os.Getenv("FLEET_BIN"), "exec", ref, "--", "sh", "-ec", get, "sh", url).CombinedOutput(); err != nil {
+				t.Fatalf("private port: %v: %s", err, out)
+			}
+			closeForward()
 			docker("run", "-d", "--network", project, "--network-alias", "receiver", "--name", project+"-receiver",
 				"--label", "com.docker.compose.project="+project, "--label", "com.docker.compose.service=receiver",
 				project+":test", "/fixture", "collector")

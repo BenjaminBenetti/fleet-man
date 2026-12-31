@@ -23,6 +23,12 @@ func newAppViewCmd() *cobra.Command {
 		},
 	})
 	view.AddCommand(&cobra.Command{
+		Use: "connect", Hidden: true, Args: cobra.ExactArgs(1), SilenceUsage: true, SilenceErrors: true,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return appview.ConnectPort(cmd.Context(), os.Stdin, args[0])
+		},
+	})
+	view.AddCommand(&cobra.Command{
 		Use: "sockets", Hidden: true, Args: cobra.NoArgs, SilenceUsage: true, SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return appview.RunSocketReader(appPipe(os.Stdin), appPipe(os.Stdout))

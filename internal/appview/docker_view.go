@@ -337,7 +337,7 @@ func (d *dockerAPI) describe(ctx context.Context, i *dockerInspect, scope docker
 	}
 	i.apply(n, exit, prev)
 	i.ports(n, scope)
-	t := d.target(scope, i.ID, i.Config.Tty, i.State.Status, i.State.StartedAt, stop)
+	t := d.target(scope, i, stop)
 	if len(n.Forwardable) > 0 {
 		n.Actions = append(n.Actions, "forward")
 		n.ActionToken = actionToken(i.ID, i.State.StartedAt.String(), i.forwardHost(scope))
