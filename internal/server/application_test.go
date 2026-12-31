@@ -479,9 +479,10 @@ func TestApplicationActionsAndSlowLogs(t *testing.T) {
 func TestApplicationHiddenSiblings(t *testing.T) {
 	const detail = "Fleet cannot verify the Compose project directory."
 	w := applicationWatch{
-		main:     appview.NewView(&fleetgrpc.AppSources{Engine: "none", Helper: "ready"}),
-		helper:   &applicationSource{},
-		siblings: appview.NewView(&fleetgrpc.AppSources{Engine: "shared", Detail: detail}),
+		applicationHistory: &applicationHistory{},
+		main:               appview.NewView(&fleetgrpc.AppSources{Engine: "none", Helper: "ready"}),
+		helper:             &applicationSource{},
+		siblings:           appview.NewView(&fleetgrpc.AppSources{Engine: "shared", Detail: detail}),
 	}
 	w.publishLocked()
 	if s := w.view.Sources; s.Detail != detail || s.Engine != "none" {
