@@ -248,3 +248,26 @@ func TestRepeatedValuesAmongUniqueLabels(t *testing.T) {
 		}
 	}
 }
+
+func TestFailureSymptomsDoNotHideRequestContext(t *testing.T) {
+	// No one label accounts for all the failures. Both failing cohorts
+	// report the same HTTP status and error type.
+	var rows []request
+	for i := range 100 {
+		a := map[string]string{"market": "US", "service.version": "1"}
+		if i < 20 {
+			a["market"] = "EU"
+		} else if i < 42 {
+			a["service.version"] = "2"
+		}
+		if i < 40 {
+			a["http.response.status_code"], a["error.type"] = "503", "unavailable"
+		}
+		rows = append(rows, request{id: fmt.Sprint(i), failed: i < 40, spans: []spanValues{{node: "api", attributes: a}}})
+	}
+	ds := differences(t.Context(), rows, 0)
+	if len(ds) != 2 || ds[0].Attribute != "market" || ds[0].Value != "EU" || ds[0].Affected != 20 || ds[0].Total != 20 ||
+		ds[1].Attribute != "service.version" || ds[1].Value != "2" || ds[1].Affected != 20 || ds[1].Total != 22 {
+		t.Fatalf("lost the two distinct associations: %v", ds)
+	}
+}

@@ -151,7 +151,8 @@ type frequency struct {
 type difference struct {
 	feature
 	frequency
-	score float64
+	score    float64
+	priority int
 }
 
 // On high-cardinality traces, discard single-use labels before allocating
@@ -235,10 +236,16 @@ func differences(ctx context.Context, rows []request, slowAt int64) []*fleetgrpc
 		// Phi rewards both separation and coverage of the affected group.
 		score := float64(n.affected*total-n.total*affected) /
 			math.Sqrt(float64(n.total*other)*float64(affected*(total-affected)))
-		best = append(best, difference{f, *n, score})
+		best = append(best, difference{f, *n, score, f.priority()})
 	}
 	slices.SortFunc(best, func(a, b difference) int {
-		return cmp.Or(cmp.Compare(b.score, a.score), cmp.Compare(a.priority(), b.priority()),
+		// A status and error type can echo every failure, hiding both
+		// leads when different subsets of requests fail. Keep them as
+		// fallbacks after the other supported associations.
+		if slowAt == 0 && a.priority != b.priority && (a.priority == symptom || b.priority == symptom) {
+			return cmp.Compare(a.priority, b.priority)
+		}
+		return cmp.Or(cmp.Compare(b.score, a.score), cmp.Compare(a.priority, b.priority),
 			cmp.Compare(a.key, b.key), cmp.Compare(a.value, b.value), cmp.Compare(a.node, b.node))
 	})
 	var out []*fleetgrpc.AppTraceDifference
@@ -276,18 +283,25 @@ next:
 	return ""
 }
 
+const symptom = 3
+
 // With identical rates prefer the request context over the symptom.
 func (f feature) priority() int {
-	switch {
-	case f.kind == "service":
+	switch f.kind {
+	case "service":
 		return 1
-	case f.kind == "peer":
+	case "peer":
 		return 2
-	case strings.Contains(f.key, "status") || strings.HasPrefix(f.key, "error."):
-		return 3
-	default:
-		return 0
 	}
+	k := strings.ToLower(f.key)
+	switch k {
+	case "status", "status_code", "statuscode", "error", "http.status_code", "http.response.status_code", "rpc.grpc.status_code", "otel.status_code":
+		return symptom
+	}
+	if strings.HasPrefix(k, "error.") || strings.HasPrefix(k, "exception.") {
+		return symptom
+	}
+	return 0
 }
 
 // Probability of at least this many affected requests in a random subset
