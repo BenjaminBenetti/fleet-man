@@ -153,10 +153,28 @@ func (d *dockerAPI) ping(ctx context.Context) error {
 	return nil
 }
 
-// The closures capture a full engine-issued id after checking visibility.
-// No caller-supplied name, command or arbitrary URL is accepted here.
-func (d *dockerAPI) target(id string, tty bool) target {
+// The event stream may lag a network change, rename or restart. Resolve the
+// full id again before using it (Docker also accepts a name in its place).
+// Capture only the generation, never the inspection's environment or argv.
+func (d *dockerAPI) target(scope dockerScope, id string, tty bool, status string, started time.Time) target {
 	path := "/containers/" + id + "/"
+	current := func(ctx context.Context, action bool) bool {
+		var i dockerInspect
+		if d.get(ctx, path+"json", &i) != nil || i.ID != id || action && (i.State.Status != status || !i.State.StartedAt.Equal(started)) {
+			return false
+		}
+		if !scope.shared {
+			return true
+		}
+		var me dockerInspect
+		if d.get(ctx, "/containers/"+scope.self+"/json", &me) != nil || me.ID != scope.self {
+			return false
+		}
+		now := scope
+		now.setSelf(&me)
+		c := dockerSummary{dockerMeta: i.dockerMeta, Names: []string{i.Name}, Labels: i.Config.Labels}
+		return now.includes(c) && !c.hidden()
+	}
 	return target{
 		Action: func(ctx context.Context, action string) error {
 			switch action {
@@ -166,6 +184,9 @@ func (d *dockerAPI) target(id string, tty bool) target {
 			}
 			ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 			defer cancel()
+			if !current(ctx, true) {
+				return errors.New("the container changed or is no longer available")
+			}
 			r, err := d.request(ctx, http.MethodPost, path+action)
 			if err != nil {
 				if errors.Is(err, os.ErrNotExist) {
@@ -177,6 +198,9 @@ func (d *dockerAPI) target(id string, tty bool) target {
 			return nil
 		},
 		Logs: func(ctx context.Context, tail uint32, follow bool, emit func(*fleetgrpc.AppLogLine)) error {
+			if !current(ctx, false) {
+				return errors.New("the container is no longer available")
+			}
 			q := url.Values{
 				"stdout": {"true"}, "stderr": {"true"}, "timestamps": {"true"},
 				"follow": {strconv.FormatBool(follow)}, "tail": {strconv.FormatUint(uint64(tail), 10)},
