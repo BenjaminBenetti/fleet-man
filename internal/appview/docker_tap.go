@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"time"
@@ -139,15 +140,54 @@ func (d *dockerAPI) removeTap(id, token string) {
 	}
 }
 
+func (d *dockerAPI) runTap(ctx context.Context, s tapSpec, userns bool, changes <-chan tap.Scope, h handover, emit func(tap.Record)) error {
+	session := &tapSession{changes: changes, handover: h, tapSpec: s, api: d}
+	err := session.launch(ctx, userns, emit)
+	if err == nil || ctx.Err() != nil || s.alias == "" || time.Since(session.renewed) >= tap.Lease {
+		return err
+	}
+	// The receiver can give up the alias on its own while this
+	// observer stalls or Docker is still starting the collector.
+	// Wait without holding a network endpoint. Only a fresh,
+	// scoped inventory can authorize a replacement.
+	if session.route == nil && time.Since(session.lost) < tap.Lease {
+		wait, cancel := context.WithDeadline(ctx, session.renewed.Add(tap.Lease))
+		session.route = session.approved(wait, session.lost.Add(tap.DrainLimit))
+		cancel()
+	}
+	// A frozen or killed relay can strand clients until their next DNS
+	// lookup. Replace it once, without the alias or a fresh deadline.
+	if session.route != nil && time.Until(session.route.Until) > time.Second {
+		// AutoRemove can still hold the reservation when attach ends.
+		until := time.Now().Add(2 * time.Second)
+		for ctx.Err() == nil {
+			err = session.launch(ctx, userns, emit)
+			if !errors.Is(err, errReserved) || time.Now().After(until) {
+				break
+			}
+			time.Sleep(40 * time.Millisecond)
+		}
+	}
+	return err
+}
+
 // Attach before starting. The request owns stdin (StdinOnce), so losing
 // either end also takes the helper down without another API request.
-func (d *dockerAPI) runTap(ctx context.Context, s tapSpec, userns bool, changes <-chan tap.Scope, emit func(tap.Record)) error {
+func (session *tapSession) launch(ctx context.Context, userns bool, emit func(tap.Record)) error {
+	d, s := session.api, session.tapSpec
 	var b [12]byte
 	if _, err := rand.Read(b[:]); err != nil {
 		return errTap
 	}
 	token := fmt.Sprintf("%x", b)
-	body, err := json.Marshal(s.config(token, userns))
+	config := s
+	if session.route != nil {
+		// Docker can finish a slow start after a concurrent Compose
+		// shutdown has already removed all other network members.
+		// Start isolated and join only if the handover is still live.
+		config.mode = "none"
+	}
+	body, err := json.Marshal(config.config(token, userns))
 	if err != nil {
 		return errTap
 	}
@@ -171,6 +211,7 @@ func (d *dockerAPI) runTap(ctx context.Context, s tapSpec, userns bool, changes 
 	if err != nil || len(made.ID) != 64 || !dockerID.MatchString(made.ID) {
 		return errTap
 	}
+	session.id, session.token = made.ID, token
 	defer d.removeTap(made.ID, token)
 	path := "/containers/" + made.ID
 	start, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -191,9 +232,7 @@ func (d *dockerAPI) runTap(ctx context.Context, s tapSpec, userns bool, changes 
 	closePipe := context.AfterFunc(ctx, func() {
 		defer close(closed)
 		_ = pipe.Close()
-		// A client may cache the stand-in address for tens of seconds.
-		// Release it at create, ahead of Docker's slower process cleanup,
-		// so the new collector can take the same address on start.
+		// Don't make Compose down wait for Docker's process cleanup.
 		if s.alias != "" {
 			d.releaseReceiver(s.mode, made.ID)
 		}
@@ -208,15 +247,22 @@ func (d *dockerAPI) runTap(ctx context.Context, s tapSpec, userns bool, changes 
 		return errTap
 	}
 	r.Body.Close()
+	if session.route != nil {
+		if d.leaveNetwork(start, "none", made.ID) != nil || !session.attachRelay(start) {
+			return errTap
+		}
+	}
 	cancel()
 	// A passive tap holds no network. Its own lease and AutoRemove
 	// suffice as soon as the process has started.
 	if s.alias == "" {
 		disarm()
 	}
-	return streamTap(ctx, pipe, s, changes, func() error {
-		return d.assignAlias(ctx, s, made.ID)
-	}, emit)
+	err = session.stream(ctx, pipe, emit)
+	if err != nil && session.route != nil && ctx.Err() == nil {
+		d.releaseReceiver(s.mode, made.ID)
+	}
+	return err
 }
 
 // Docker's non-TTY attach stream prefixes each write with an 8-byte
@@ -242,10 +288,26 @@ func (r *dockerStdout) Read(p []byte) (int, error) {
 	return n, err
 }
 
-func streamTap(ctx context.Context, pipe io.ReadWriteCloser, s tapSpec, changes <-chan tap.Scope, claim func() error, emit func(tap.Record)) error {
+// One session spans the optional change from receiver to relay. Only
+// the command writer changes its scope and approved route while attached.
+type tapSession struct {
+	tapSpec
+	handover
+	api           *dockerAPI
+	id, token     string
+	changes       <-chan tap.Scope
+	local         []netip.Addr
+	lost, renewed time.Time
+	route         *tap.Drain
+}
+
+func (session *tapSession) stream(ctx context.Context, pipe io.ReadWriteCloser, emit func(tap.Record)) error {
+	s := session.tapSpec
 	commands := json.NewEncoder(pipe)
 	counter := tap.NewCounter(&dockerStdout{r: bufio.NewReaderSize(pipe, 32<<10)})
-	if s.alias != "" {
+	open := tap.Control{Scope: &session.scope, Drain: session.route}
+	if s.alias != "" && session.route == nil {
+		open.Alias = s.alias
 		if commands.Encode(tap.Control{Probe: s.alias}) != nil {
 			return errTap
 		}
@@ -256,43 +318,118 @@ func streamTap(ctx context.Context, pipe io.ReadWriteCloser, s tapSpec, changes 
 		if !answer.Ready {
 			return errDNS
 		}
-		if err := claim(); err != nil {
+		if err := session.api.assignAlias(ctx, s, session.id); err != nil {
 			return err
 		}
+		current, paused := session.endpoint(ctx)
+		session.local = current.addresses()
+		if paused || current.NetworkID != s.mode || len(session.local) == 0 || !current.named(s.alias) {
+			return errTap
+		}
 	}
-	if err := commands.Encode(tap.Control{Scope: &s.scope, Alias: s.alias}); err != nil {
+	if err := commands.Encode(open); err != nil {
 		return errTap
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
+	withdrawn := make(chan time.Time, 1)
+	var pulse chan struct{}
+	if s.alias != "" {
+		pulse = make(chan struct{}, 1)
+	}
 	go func() {
 		defer close(done)
 		defer pipe.Close()
-		tick := time.NewTicker(tap.Lease / 3)
-		defer tick.Stop()
-		for {
-			var cmd tap.Control
-			select {
-			case <-ctx.Done():
-				return
-			case <-tick.C:
-				cmd.Ping = true
-			case cmd.Ack = <-counter.Acks:
-			case next := <-changes:
-				cmd.Scope = &next
-			}
-			if commands.Encode(cmd) != nil {
-				return
-			}
-		}
+		session.control(ctx, commands, counter.Acks, pulse, withdrawn)
 	}()
 	defer func() { cancel(); _ = pipe.Close(); <-done }()
+	retired := open.Drain != nil
 	for {
 		record, err := tap.Read(counter)
 		if err != nil {
 			return err
 		}
+		if pulse != nil {
+			select {
+			case pulse <- struct{}{}:
+			default:
+			}
+			if record.LostAlias != 0 && !retired {
+				session.lost = time.UnixMilli(record.LostAlias)
+				session.request()
+			}
+			if record.Drained {
+				return nil
+			}
+			if record.DrainUntil != 0 && !retired {
+				retired = true
+				end := time.UnixMilli(record.DrainUntil)
+				session.lost = end.Add(-tap.DrainLimit)
+				withdrawn <- end
+			}
+			if !record.Ready {
+				continue
+			}
+		}
 		emit(*record)
+	}
+}
+
+func (session *tapSession) control(ctx context.Context, commands *json.Encoder, acks <-chan uint64, pulse <-chan struct{}, withdrawn <-chan time.Time) {
+	session.renewed = time.Now()
+	tick := time.NewTicker(tap.Lease / 3)
+	defer tick.Stop()
+	var timeout <-chan time.Time
+	var watchdog *time.Timer
+	if pulse != nil {
+		watchdog = time.NewTimer(tap.Lease)
+		defer watchdog.Stop()
+		timeout = watchdog.C
+	}
+	woke := false
+	withdraw := session.withdraw
+	if session.route != nil {
+		withdraw = nil
+	}
+	for {
+		var cmd tap.Control
+		select {
+		case <-ctx.Done():
+			return
+		case ping := <-tick.C:
+			if time.Since(session.renewed) >= tap.Lease {
+				return
+			}
+			session.renewed = ping
+			cmd.Ping = true
+		case <-pulse:
+			watchdog.Reset(time.Second)
+			continue
+		case <-timeout:
+			if (session.route == nil && withdraw != nil) || woke || !session.wakeReceiver(ctx) {
+				return
+			}
+			woke = true
+			watchdog.Reset(time.Second)
+			continue
+		case cmd.Ack = <-acks:
+		case next := <-session.changes:
+			session.scope = next
+			cmd.Scope = &next
+		case <-withdraw:
+			cmd.Withdraw = true
+			withdraw = nil
+			watchdog.Reset(250 * time.Millisecond)
+		case until := <-withdrawn:
+			if !session.rejoin(ctx, until) {
+				return
+			}
+			watchdog.Reset(time.Second)
+			cmd.Drain = session.route
+		}
+		if commands.Encode(cmd) != nil {
+			return
+		}
 	}
 }
 
@@ -332,10 +469,12 @@ func (d *dockerAPI) assignAlias(ctx context.Context, s tapSpec, id string) error
 	if err := d.leaveNetwork(ctx, s.mode, id); err != nil {
 		return err
 	}
-	body, _ := json.Marshal(map[string]any{
-		"Container": id, "EndpointConfig": map[string]any{"Aliases": []string{s.alias}},
-	})
-	r, err := d.tapRequest(ctx, http.MethodPost, "/networks/"+url.PathEscape(s.mode)+"/connect", "application/json", bytes.NewReader(body))
+	return d.connectTap(ctx, s.mode, id, map[string]any{"Aliases": []string{s.alias}})
+}
+
+func (d *dockerAPI) connectTap(ctx context.Context, network, id string, endpoint map[string]any) error {
+	body, _ := json.Marshal(map[string]any{"Container": id, "EndpointConfig": endpoint})
+	r, err := d.tapRequest(ctx, http.MethodPost, "/networks/"+url.PathEscape(network)+"/connect", "application/json", bytes.NewReader(body))
 	if err != nil {
 		return err
 	}

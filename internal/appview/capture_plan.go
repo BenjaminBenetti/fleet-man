@@ -180,6 +180,16 @@ func (t socketTable) closed(n dockerNetwork, port uint16) bool {
 	return found
 }
 
+func (n dockerNetwork) addresses() []netip.Addr {
+	var ips []netip.Addr
+	for _, raw := range []string{n.IPAddress, n.GlobalIPv6Address} {
+		if ip, err := netip.ParseAddr(raw); err == nil && ip.IsGlobalUnicast() {
+			ips = append(ips, ip.Unmap())
+		}
+	}
+	return ips
+}
+
 // An existing name, even on a stopped container, belongs to the user.
 // Never take the address during an outage or race a collector's restart.
 // A Docker network alias cannot help with a host port, external DNS or IP.
@@ -213,10 +223,10 @@ func (p *capturePlan) receiver(cs []container, tables []socketTable, sender cont
 	if s.alias == "" {
 		s = tapSpec{mode: n.NetworkID, network: network, alias: e.host, scope: tap.Scope{Sources: make(map[netip.Addr]string)}, members: make(map[string]bool)}
 		for i, c := range cs {
-			if _, ok := c.Networks[network]; ok && isLive(c.Node) {
+			if peer, ok := c.Networks[network]; ok && peer.NetworkID == n.NetworkID && isLive(c.Node) {
 				s.members[c.ID] = true
-				for ip, owner := range p.owners {
-					if owner.index == i {
+				for _, ip := range peer.addresses() {
+					if owner, ok := p.owners[ip]; ok && owner.index == i {
 						s.scope.Sources[ip] = c.nodeID()
 					}
 				}

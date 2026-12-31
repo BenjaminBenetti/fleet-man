@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -49,13 +50,19 @@ func TestAliasProbeBeforeClaim(t *testing.T) {
 		client, server := net.Pipe()
 		_ = server.SetDeadline(time.Now().Add(3 * time.Second))
 		done := make(chan error, 1)
-		claimed := false
+		var claimed atomic.Bool
+		path := testDockerSocket(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/networks/net/disconnect" {
+				t.Error(r.URL.Path)
+			}
+			claimed.Store(true)
+			w.WriteHeader(http.StatusConflict)
+		})
+		session := tapSession{tapSpec: tapSpec{alias: "otel", mode: "net"}, api: newDockerAPI(path), id: "receiver"}
+		defer session.api.client.CloseIdleConnections()
 		go func() {
 			defer client.Close()
-			done <- streamTap(t.Context(), client, tapSpec{alias: "otel"}, nil, func() error {
-				claimed = true
-				return errReserved
-			}, nil)
+			done <- session.stream(t.Context(), client, nil)
 		}()
 		var cmd tap.Control
 		if err := json.NewDecoder(server).Decode(&cmd); err != nil || cmd.Probe != "otel" || cmd.Scope != nil || cmd.Alias != "" {
@@ -72,8 +79,8 @@ func TestAliasProbeBeforeClaim(t *testing.T) {
 		}
 		server.Close()
 		err := <-done
-		if claimed != missing || !missing && !errors.Is(err, errDNS) || missing && !errors.Is(err, errReserved) {
-			t.Fatalf("missing=%t claimed=%t err=%v", missing, claimed, err)
+		if claimed.Load() != missing || !missing && !errors.Is(err, errDNS) || missing && !errors.Is(err, errReserved) {
+			t.Fatalf("missing=%t claimed=%t err=%v", missing, claimed.Load(), err)
 		}
 	}
 }
@@ -128,7 +135,7 @@ func TestDockerTapStream(t *testing.T) {
 	got := make(chan tap.Record, 1)
 	done := make(chan error, 1)
 	go func() {
-		done <- streamTap(ctx, client, tapSpec{scope: scope}, nil, nil, func(r tap.Record) { got <- r })
+		done <- (&tapSession{tapSpec: tapSpec{scope: scope}}).stream(ctx, client, func(r tap.Record) { got <- r })
 	}()
 	decoder := json.NewDecoder(server)
 	var open tap.Control
@@ -169,6 +176,48 @@ func TestDockerTapStream(t *testing.T) {
 	case <-done:
 	case <-time.After(time.Second):
 		t.Fatal("still attached")
+	}
+}
+
+func TestRelayReopensWithoutAlias(t *testing.T) {
+	for _, completed := range []bool{true, false} {
+		client, server := net.Pipe()
+		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+		_ = server.SetDeadline(time.Now().Add(3 * time.Second))
+		route := &tap.Drain{
+			Alias:  "receiver",
+			Local:  []netip.Addr{netip.MustParseAddr("10.0.0.3")},
+			Target: []netip.Addr{netip.MustParseAddr("10.0.0.4")},
+			Until:  time.Now().Add(7 * time.Second),
+		}
+		s := tapSession{tapSpec: tapSpec{alias: route.Alias}, route: route}
+		done := make(chan error, 1)
+		go func() {
+			defer client.Close()
+			done <- s.stream(ctx, client, func(tap.Record) { t.Error("relay emitted telemetry") })
+		}()
+		var open tap.Control
+		if err := json.NewDecoder(server).Decode(&open); err != nil || open.Probe != "" ||
+			open.Alias != "" || open.Drain == nil || !open.Drain.Until.Equal(route.Until) ||
+			open.Drain.Alias != route.Alias || !slices.Equal(open.Drain.Target, route.Target) {
+			t.Errorf("unsafe relay restart: %+v (%v)", open, err)
+		}
+		var wire bytes.Buffer
+		if err := tap.Write(&wire, &tap.Record{Alive: !completed, Drained: completed}); err != nil {
+			t.Error(err)
+		}
+		var h [8]byte
+		h[0] = 1
+		binary.BigEndian.PutUint32(h[4:], uint32(wire.Len()))
+		if _, err := server.Write(append(h[:], wire.Bytes()...)); err != nil {
+			t.Error(err)
+		}
+		server.Close()
+		err := <-done
+		cancel()
+		if (err == nil) != completed {
+			t.Errorf("drained=%t: %v", completed, err)
+		}
 	}
 }
 
