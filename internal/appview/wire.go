@@ -38,15 +38,14 @@ type Command struct {
 }
 
 type Event struct {
-	Ready     int                             `json:"ready,omitempty"`
-	Workspace string                          `json:"workspace,omitempty"`
-	Pong      bool                            `json:"pong,omitempty"`
-	Frame     *fleetgrpc.ApplicationFrame     `json:"frame,omitempty"`
-	History   json.RawMessage                 `json:"history,omitempty"`
-	ID        uint64                          `json:"id,omitempty"`
-	Logs      *fleetgrpc.ApplicationLogsReply `json:"logs,omitempty"`
-	Done      bool                            `json:"done,omitempty"`
-	Error     string                          `json:"error,omitempty"`
+	Ready   int                             `json:"ready,omitempty"`
+	Pong    bool                            `json:"pong,omitempty"`
+	Frame   *fleetgrpc.ApplicationFrame     `json:"frame,omitempty"`
+	History json.RawMessage                 `json:"history,omitempty"`
+	ID      uint64                          `json:"id,omitempty"`
+	Logs    *fleetgrpc.ApplicationLogsReply `json:"logs,omitempty"`
+	Done    bool                            `json:"done,omitempty"`
+	Error   string                          `json:"error,omitempty"`
 }
 
 // A large history is transferred a piece at a time. Keep even these
@@ -153,7 +152,7 @@ func serveHelper(parent context.Context, input io.ReadCloser, output io.WriteClo
 		}
 		return nil
 	}
-	if err := send(Event{Ready: Protocol, Workspace: workspaceDir()}); err != nil {
+	if err := send(Event{Ready: Protocol}); err != nil {
 		return err
 	}
 	select {
@@ -165,7 +164,7 @@ func serveHelper(parent context.Context, input io.ReadCloser, output io.WriteClo
 		}
 		cfg := *open.Config
 		cfg.Host = false
-		if cfg.Socket == "" || cfg.Workspace == "" {
+		if cfg.Socket == "" {
 			cfg.Workspace = workspaceDir()
 		}
 		return observe(ctx, cfg, open.History, open.Contexts, commands, send)

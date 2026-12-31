@@ -113,12 +113,12 @@ func (w *applicationWatch) supervise() {
 		switch {
 		case result.denied != "":
 			triedRoot = true
-			launch.socket, launch.workspace = result.denied, result.workspace
+			launch.socket = result.denied
 			continue
 		case launch.socket != "" && !result.ready:
 			// The backend could not elevate. Keep the original user and
 			// report permission denied along with that user's other sources.
-			launch.socket, launch.workspace = "", ""
+			launch.socket = ""
 			continue
 		case result.ready:
 			if launch.socket != "" {
@@ -150,8 +150,8 @@ func (w *applicationWatch) supervise() {
 }
 
 type applicationExit struct {
-	ready             bool
-	workspace, denied string
+	ready  bool
+	denied string
 }
 
 // A home install and its reports are controlled by the session user.
@@ -184,10 +184,12 @@ func (s *applicationSource) serve(launch applicationLaunch, tryRoot bool) (out a
 	if reader.Read(&hello) != nil || hello.Ready != appview.Protocol {
 		return out
 	}
-	out.workspace = hello.Workspace
 	cfg := appview.Config{
 		ContainerID: s.w.inst.ContainerID, Private: s.w.inst.Backend == fleet.BackendKubernetes,
-		Socket: launch.socket, Workspace: launch.workspace,
+		Socket: launch.socket,
+	}
+	if launch.socket != "" && !cfg.Private {
+		cfg.Workspace = appview.WorkspaceMount(s.ctx, cfg.ContainerID, s.w.inst.WorkspaceDir)
 	}
 	open := appview.Command{Op: "open", Config: &cfg, History: s.load(), Contexts: s.w.selected()}
 	wg.Go(func() { s.write(conn, open) })
