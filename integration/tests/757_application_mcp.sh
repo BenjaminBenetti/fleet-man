@@ -108,6 +108,17 @@ done
 assert_contains "${logs}" "read order" "missing correlated OTLP log"
 assert_contains "${logs}" "order placed" "missing correlated console line"
 
+# Comparisons use all matching requests, even on a one-row failure page.
+in_instance docker exec "${project}-api" /fixture compare
+for _ in $(seq 1 30); do
+  summary=$(app summary '"route":"checkout"')
+  if [ "$(itest_json_field total_traces <<<"${summary}")" = 20 ]; then break; fi
+  sleep 1
+done
+assert_equals 5 "$(itest_json_field failed_traces <<<"${summary}")" "wrong checkout failure count"
+assert_contains "${summary}" "correlations" "missing evidence qualification"
+differences=$(itest_json_field requests.0.differences <<<"${summary}")
+
 # The same daemon and trace ID through the in-instance agent's stdio server.
 itest_control_test "${inst}" -S mcp.sock || fail "MCP bridge socket missing"
 # The bridge drains outstanding requests on EOF.
@@ -115,18 +126,32 @@ reply=$(
   printf '%s\n' \
     '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"itest","version":"1"}}}' \
     '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
-    "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"fleet_app_trace\",\"arguments\":{${target},\"trace_id\":\"${id}\"}}}" |
+    "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"fleet_app_trace\",\"arguments\":{${target},\"trace_id\":\"${id}\"}}}" \
+    "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"fleet_app_traces\",\"arguments\":{${target},\"route\":\"checkout\",\"limit\":1,\"errors_only\":true}}}" |
     in_instance /usr/bin/fleet mcp-bridge
 )
 check_masking "${reply}"
 python3 -c '
 import json, sys
-result = next(r["result"] for r in map(json.loads, sys.stdin) if r.get("id") == 2)
-trace = result["structuredContent"]
-assert json.loads(result["content"][0]["text"]) == trace, "inconsistent bridge copies"
+replies = {r["id"]:r["result"] for r in map(json.loads, sys.stdin) if r.get("id") in (2, 3)}
+for result in replies.values():
+    assert json.loads(result["content"][0]["text"]) == result["structuredContent"], "inconsistent bridge copies"
+trace = replies[2]["structuredContent"]
 assert trace["trace_id"] == sys.argv[1] and trace["spans"][0]["name"] == "read order"
 assert {l["text"].split()[0] for l in trace["trace_logs"]} == {"read", "order"}, "missing correlated logs"
-' "${id}" <<<"${reply}"
+page = replies[3]["structuredContent"]
+assert len(page["traces"]) == 1 and page["matching_traces"] == 5 and page["next_cursor"]
+diff = page["comparisons"][0]["differences"]
+assert diff == json.loads(sys.argv[2]), "summary and bridge evidence disagree"
+assert "correlations" in page["notice"]
+failed, slow = diff
+assert (failed["outcome"], failed["attribute"], failed["value"]) == ("failed", "region", "EU")
+assert (slow["outcome"], slow["attribute"], slow["value"], slow["slow_at_ms"]) == ("slow", "cache.hit", "false", 730)
+for d, others in ((failed, 15), (slow, 10)):
+    assert (d["affected"], d["total"], d["others_affected"], d["others_total"]) == (5, 5, 0, others)
+    assert int(d["affected_trace_id"], 16) % 4 == (1 if d == failed else 2)
+    assert int(d["other_trace_id"], 16) % 4 in ((0, 2, 3) if d == failed else (0, 3))
+' "${id}" "${differences}" <<<"${reply}"
 
 itest_stop_daemons 30
 in_instance true
