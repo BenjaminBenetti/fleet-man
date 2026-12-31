@@ -6,10 +6,12 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
 	"github.com/BenjaminBenetti/fleet-man/internal/appview"
+	"github.com/BenjaminBenetti/fleet-man/internal/server/telemetry"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"google.golang.org/protobuf/proto"
 )
@@ -166,49 +168,56 @@ func (s *service) mcpAppTraces(ctx context.Context, _ *mcp.CallToolRequest, in F
 	if strings.TrimSpace(in.Route) != "" {
 		req.GroupByRoot = proto.Bool(true)
 	}
-	// A trace preview can repeat long node IDs in the path and notable
-	// spans. Ask the store for a smaller page to keep its cursor exact.
-	for {
-		reply, err := s.QueryApplicationTelemetry(ctx, req)
-		if err != nil {
-			return nil, out, mcpAppErr(err)
-		}
-		out = FleetAppTracesOutput{mcpAppInfo: appInfo(reply.Sources)}
-		out.Telemetry.note(note)
-		if reply.GetTotalTraces() != 0 {
-			out.TotalTraces, out.FailedTraces = reply.TotalTraces, reply.FailedTraces
-			out.MatchingTraces, out.MatchingFailed = reply.MatchingTraces, reply.MatchingFailedTraces
-		} else if out.Telemetry.HasTraces {
-			out.Telemetry.note("No traces retained for this service and time range.")
-		}
-		for _, g := range reply.GetByRoot().GetGroups() {
-			if g.Comparison != nil {
-				out.Comparisons = append(out.Comparisons, appComparison(g))
-			}
-		}
-		if len(out.Comparisons) > 0 {
-			out.Notice += appComparisonNotice
-		}
-		out.Traces = make([]mcpAppTraceSample, 0, len(reply.Traces))
-		for _, tr := range reply.Traces {
-			out.Traces = append(out.Traces, appTraceSample(tr))
-		}
-		out.NextCursor = appCursor(anchor, reply.NextCursor)
-		if n := len(out.Traces); n > 1 && appSize(out) > appPageBytes {
-			req.Limit = uint32(n / 2)
-			continue
-		}
-		for len(out.Comparisons) > 0 && appSize(out) > appPageBytes {
-			out.ComparisonsOmitted = true
-			last := &out.Comparisons[len(out.Comparisons)-1]
-			if n := len(last.Differences); n > 1 {
-				last.Differences = last.Differences[:n-1]
-			} else {
-				out.Comparisons = out.Comparisons[:len(out.Comparisons)-1]
-			}
-		}
-		return nil, out, nil
+	var cursors telemetry.TraceCursors
+	reply, err := s.queryApplicationTelemetry(ctx, req, &cursors)
+	if err != nil {
+		return nil, out, mcpAppErr(err)
 	}
+	out = FleetAppTracesOutput{mcpAppInfo: appInfo(reply.Sources)}
+	out.Telemetry.note(note)
+	if reply.GetTotalTraces() != 0 {
+		out.TotalTraces, out.FailedTraces = reply.TotalTraces, reply.FailedTraces
+		out.MatchingTraces, out.MatchingFailed = reply.MatchingTraces, reply.MatchingFailedTraces
+	} else if out.Telemetry.HasTraces {
+		out.Telemetry.note("No traces retained for this service and time range.")
+	}
+	for _, g := range reply.GetByRoot().GetGroups() {
+		if g.Comparison != nil {
+			out.Comparisons = append(out.Comparisons, appComparison(g))
+		}
+	}
+	if len(out.Comparisons) > 0 {
+		out.Notice += appComparisonNotice
+	}
+	out.Traces = make([]mcpAppTraceSample, 0, len(reply.Traces))
+	for _, tr := range reply.Traces {
+		out.Traces = append(out.Traces, appTraceSample(tr))
+	}
+	out.NextCursor = appCursor(anchor, reply.NextCursor)
+	// Preview sizes depend on repeated node IDs, the service path and
+	// comparison evidence. Fit a prefix without querying a moving store
+	// again or rescoring the same operation on every attempt.
+	if traces := out.Traces; len(traces) > 1 && appSize(out) > appPageBytes {
+		keep := func(n int) {
+			out.Traces = traces[:n]
+			out.NextCursor = appCursor(anchor, cursors.After(n))
+		}
+		n := sort.Search(len(traces)-1, func(i int) bool {
+			keep(i + 1)
+			return appSize(out) > appPageBytes
+		})
+		keep(max(1, n))
+	}
+	for len(out.Comparisons) > 0 && appSize(out) > appPageBytes {
+		out.ComparisonsOmitted = true
+		last := &out.Comparisons[len(out.Comparisons)-1]
+		if n := len(last.Differences); n > 1 {
+			last.Differences = last.Differences[:n-1]
+		} else {
+			out.Comparisons = out.Comparisons[:len(out.Comparisons)-1]
+		}
+	}
+	return nil, out, nil
 }
 
 type FleetAppTraceInput struct {

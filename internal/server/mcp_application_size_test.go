@@ -192,3 +192,46 @@ func TestMCPApplicationComparisonSizes(t *testing.T) {
 		}
 	})
 }
+
+func TestRoutePageFitsOneSnapshot(t *testing.T) {
+	appTest(t, func(t *testing.T, a *testApplication) {
+		cs := mcpConnect(t, a.service)
+		frames, leave := a.watch(t)
+		defer leave()
+		<-frames
+		p := <-a.opens
+		p.hello(t)
+		snapshot := appSnapshot("own")
+		snapshot.Frame.Nodes = append(snapshot.Frame.Nodes, &fleetgrpc.AppNode{Id: "tax", Group: "g", Status: "running"})
+		p.send(t, snapshot)
+		<-frames
+		now := time.Now().Add(-time.Minute)
+		for i := range 30 {
+			failure := ""
+			if i%4 == 0 {
+				failure = "failed"
+				shopSpan(t, p, "tax", fmt.Sprintf("%032x", i+1), "0000000000000002", "0000000000000001", "tax", failure, now, 10)
+			}
+			shopSpan(t, p, "n", fmt.Sprintf("%032x", i+1), "0000000000000001", "", "POST /checkout "+strings.Repeat("a", 130), failure, now, 12)
+		}
+		args := map[string]any{"route": "checkout", "limit": 25}
+		var first FleetAppTracesOutput
+		appTool(t, cs, "traces", args, &first)
+		if first.NextCursor == "" || len(first.Traces) == 0 || len(first.Comparisons) != 1 {
+			t.Fatal("expected more than one page and a comparison")
+		}
+		args["cursor"] = first.NextCursor
+		var next FleetAppTracesOutput
+		appTool(t, cs, "traces", args, &next)
+		if len(next.Traces) == 0 || next.Traces[0].TraceID != fmt.Sprintf("%032x", 30-len(first.Traces)) {
+			t.Fatal("cursor does not follow the last visible trace")
+		}
+		// Fit a prefix of the original result. Repeatedly halving the
+		// query limit rescans the store and leaves space unused.
+		n := len(first.Traces)
+		first.Traces = append(first.Traces, next.Traces[0])
+		if n < 25 && appSize(first) <= appPageBytes {
+			t.Fatalf("shrank the query to %d rows when %d fit in %d bytes", n, n+1, appSize(first))
+		}
+	})
+}

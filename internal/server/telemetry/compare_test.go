@@ -332,3 +332,27 @@ func TestSlowComparisonBoundaries(t *testing.T) {
 		}
 	}
 }
+
+func TestShortenedRoutePageKeepsItsOriginalOrder(t *testing.T) {
+	s := New(DefaultBytes, now)
+	for i, id := range []string{"first", "second", "third"} {
+		sp := observed(id, "client", "root", "api", "db", 100, int64(10-i), false)
+		s.Add(appview.Batch{Spans: []appview.ObservedSpan{sp}}, now)
+	}
+	q := &fleetgrpc.QueryApplicationTelemetryRequest{GroupByRoot: proto.Bool(true), Slowest: true}
+	var cursors TraceCursors
+	out, err := s.QueryPage(t.Context(), q, &cursors)
+	if err != nil || len(out.Traces) != 3 || out.NextCursor != "" {
+		t.Fatalf("initial page: %v, %v", out, err)
+	}
+	// During formatting, a late root makes the last result the slowest.
+	s.Add(appview.Batch{Spans: []appview.ObservedSpan{
+		observed("third", "root", "", "web", "api", 90, 100, true),
+		observed("new", "root", "", "web", "api", 200, 1, false),
+	}}, now)
+	q.Cursor = cursors.After(1)
+	next := read(t, s, q)
+	if len(next.Traces) != 2 || next.Traces[0].Id != "second" || next.Traces[1].Id != "third" || !next.Traces[1].Error {
+		t.Fatal(next)
+	}
+}

@@ -82,6 +82,23 @@ type query struct {
 	nodes       map[string]bool
 	after       cursor
 	comparisons []comparison
+	cursors     *TraceCursors
+}
+
+// TraceCursors lets a caller shorten a trace list after formatting it.
+// Positions belong to this snapshot, even if late spans change the order.
+type TraceCursors struct {
+	keys []cursor
+	q    query
+	seed maphash.Seed
+}
+
+// After returns the cursor for the first n traces of a longer page.
+func (c *TraceCursors) After(n int) string {
+	if n < 1 || n > len(c.keys) {
+		return ""
+	}
+	return c.q.encode(c.seed, c.keys[n-1])
 }
 
 func newQuery(req *fleetgrpc.QueryApplicationTelemetryRequest) (query, error) {
@@ -197,6 +214,11 @@ func (h *selection) Pop() any {
 // before first open. No returned message aliases writable
 // state, including the peer of a client that might still gain a child.
 func (s *Store) Query(ctx context.Context, req *fleetgrpc.QueryApplicationTelemetryRequest) (*fleetgrpc.QueryApplicationTelemetryReply, error) {
+	return s.QueryPage(ctx, req, nil)
+}
+
+// QueryPage optionally records the position of each returned trace.
+func (s *Store) QueryPage(ctx context.Context, req *fleetgrpc.QueryApplicationTelemetryRequest, cursors *TraceCursors) (*fleetgrpc.QueryApplicationTelemetryReply, error) {
 	q, err := newQuery(req)
 	if err != nil {
 		return nil, err
@@ -206,6 +228,11 @@ func (s *Store) Query(ctx context.Context, req *fleetgrpc.QueryApplicationTeleme
 	}
 	if s == nil {
 		return &fleetgrpc.QueryApplicationTelemetryReply{}, ctx.Err()
+	}
+	if cursors != nil {
+		*cursors = TraceCursors{q: q, seed: s.cursorSeed}
+		cursors.q.req = proto.CloneOf(req)
+		q.cursors = cursors
 	}
 	s.mu.Lock()
 	out, err := s.page(ctx, &q)
@@ -338,6 +365,9 @@ func (s *Store) page(ctx context.Context, q *query) (*fleetgrpc.QueryApplication
 				break
 			}
 			out.Traces = append(out.Traces, t)
+			if q.cursors != nil {
+				q.cursors.keys = append(q.cursors.keys, best.key(e))
+			}
 			left -= size
 		}
 		last = e
