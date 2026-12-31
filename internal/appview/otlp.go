@@ -301,7 +301,7 @@ func (d *decoder) span(s *trace.Span) {
 	case "client", "producer":
 		span.Peer = d.routes.peer(d.node, span.Attributes)
 	case "server", "consumer":
-		item.Caller = d.routes.caller(d.node, span.Attributes)
+		item.Caller = d.routes.caller(d.node, kind, span.Attributes)
 	}
 	d.Spans = append(d.Spans, item)
 }

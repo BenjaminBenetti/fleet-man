@@ -117,8 +117,13 @@ func (r *Routes) peer(node string, a map[string]string) string {
 
 var callerKeys = []string{"client.address", "network.peer.address", "net.sock.peer.addr", "net.peer.ip", "http.client_ip"}
 
-func (r *Routes) caller(node string, a map[string]string) string {
+func (r *Routes) caller(node, kind string, a map[string]string) string {
 	var caller string
+	if kind == "consumer" {
+		// On messaging spans server.address identifies the broker.
+		// On request spans it identifies the server itself.
+		caller = r.resolve(node, peerHost(a["server.address"]))
+	}
 	for _, key := range callerKeys {
 		if peer := r.resolve(node, peerHost(a[key])); peer != "" {
 			if caller != "" && peer != caller {

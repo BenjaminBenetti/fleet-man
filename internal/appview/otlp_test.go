@@ -153,7 +153,7 @@ func TestRouteScope(t *testing.T) {
 		t.Fatal(got)
 	}
 	r = NewRoutes([]Route{{"left", "app", nil}, {"left", "a", []string{"10.0.0.2"}}, {"left", "b", []string{"10.0.0.3"}}})
-	if got := r.caller("app", map[string]string{"network.peer.address": "10.0.0.2", "client.address": "10.0.0.3"}); got != "" {
+	if got := r.caller("app", "server", map[string]string{"network.peer.address": "10.0.0.2", "client.address": "10.0.0.3"}); got != "" {
 		t.Fatal("conflicting callers", got)
 	}
 }
@@ -396,6 +396,31 @@ func TestTraceStateSamplingThreshold(t *testing.T) {
 		d.span(s)
 		if d.Sampled != want {
 			t.Errorf("tracestate %q: sampled=%v, want %v", state, d.Sampled, want)
+		}
+	}
+}
+
+func TestParentlessConsumerUsesScopedBroker(t *testing.T) {
+	routes := NewRoutes([]Route{
+		{"app", "worker", nil}, {"app", "broker", []string{"queue"}}, {"app", "proxy", []string{"10.0.0.4"}},
+		{"other", "unrelated", []string{"queue", "remote"}},
+	})
+	for _, tc := range []struct {
+		kind               trace.Span_SpanKind
+		broker, peer, want string
+	}{
+		{trace.Span_SPAN_KIND_CONSUMER, "queue", "", "broker"},
+		{trace.Span_SPAN_KIND_CONSUMER, "queue", "10.0.0.4", ""},
+		{trace.Span_SPAN_KIND_CONSUMER, "remote", "", ""},
+		{trace.Span_SPAN_KIND_SERVER, "queue", "", ""},
+	} {
+		s := otlpSpan()
+		s.Kind, s.ParentSpanId = tc.kind, nil
+		s.Attributes = []*common.KeyValue{field("server.address", tc.broker), field("network.peer.address", tc.peer)}
+		d := decoder{node: "worker", routes: routes}
+		d.span(s)
+		if got := d.Spans[0].Caller; got != tc.want {
+			t.Errorf("%+v: caller=%q", tc, got)
 		}
 	}
 }
