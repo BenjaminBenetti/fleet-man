@@ -280,6 +280,11 @@ describe("Trace history", () => {
     const page = render(list);
     expect(page).toContain("Load more");
     expect(page).toContain("1 trace shown");
+    query.mockImplementation((q) => q ? { ...result, traces: [trace], more: noop, counts: { total: 41, failed: 12, matching: 8 } } : result);
+    const filtered = render(list);
+    expect(filtered).toContain("8 of 41 traces");
+    expect(filtered).toContain('class="av-d-count">12');
+    expect(filtered).toContain("Load more");
   });
 
   it("loads the complete trace and combines stored and live copies of the same log only once", () => {

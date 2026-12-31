@@ -38,10 +38,13 @@ export function Traces({ of, settings, onSettings, remember, history }: {
   const n = of ? d.nodes.get(of) : undefined;
   const list = useRef<ListHandle>(null);
   const now = history.traces;
-  const held = useHeld(now, JSON.stringify([settings, history.fetching, d.sources?.telemetry === "off"]));
-  const here = held.value.length ? held.value : now;
+  const held = useHeld(history, JSON.stringify([settings, history.fetching, d.sources?.telemetry === "off"]));
+  const { traces: here, counts } = held.value.traces.length ? held.value : history;
   const fresh = useMemo(() => { if (here === now) return 0; const known = new Set(here.map((t) => t.id)); return now.filter((t) => !known.has(t.id)).length; }, [here, now]);
-  const failed = here.filter((t) => t.error).length;
+  const failed = counts?.failed ?? here.filter((t) => t.error).length;
+  const tally = counts
+    ? (counts.matching === counts.total ? "" : `${counts.matching.toLocaleString("en-US")} of `) + count(counts.total, "trace")
+    : count(here.length, "trace") + (history.more ? " shown" : "");
   const longest = useMemo(() => bounds(here.map((t) => t.duration), Infinity, 1).high, [here]);
   if (!here.length && !settings.query && settings.show === "newest" && !history.loading && !history.error) {
     return <NoTraces what={n?.name} outside={n?.kind === "external"} />;
@@ -54,7 +57,7 @@ export function Traces({ of, settings, onSettings, remember, history }: {
           { value: "errors", label: <>Failed{failed > 0 && <span className="av-d-count">{failed}</span>}</>, tip: "Requests in which something failed" },
         ]} />
         <Find value={settings.query} onValue={(query) => onSettings({ ...settings, query })} label="Filter by name or id" />
-        {!history.loading && !history.error && <span className="muted av-d-tally">{count(here.length, "trace")}{history.more && " shown"}</span>}
+        {!history.loading && !history.error && <span className="muted av-d-tally">{tally}</span>}
         {history.more && <Button size="sm" busy={history.fetching} onClick={history.more}>Load more</Button>}
       </div>
       {history.error && <div role="alert" className="av-d-log-warning">

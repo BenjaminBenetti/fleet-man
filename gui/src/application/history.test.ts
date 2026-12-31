@@ -33,6 +33,20 @@ afterEach(() => {
 });
 
 describe("retained application telemetry", () => {
+  it("keeps complete scope counts with the page, including zero and an old daemon's missing counts", async () => {
+    const history = new History(ref, { errorsOnly: true, nodes: ["api"] });
+    const stop = history.start();
+    await reply(0, { traces: [trace("a")], nextCursor: "more", totalTraces: 41, failedTraces: 12, matchingTraces: 8 });
+    expect(history.get().counts).toEqual({ total: 41, failed: 12, matching: 8 });
+    await vi.advanceTimersByTimeAsync(2000);
+    await reply(1, { totalTraces: 3, failedTraces: 0, matchingTraces: 0 });
+    expect(history.get().counts).toEqual({ total: 3, failed: 0, matching: 0 });
+    await vi.advanceTimersByTimeAsync(2000);
+    await reply(2, {});
+    expect(history.get().counts).toBeUndefined();
+    stop();
+  });
+
   it("explains missing history calls on a remote with a working map", async () => {
     const history = new History(ref, {});
     const stop = history.start();

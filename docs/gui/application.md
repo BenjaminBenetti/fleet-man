@@ -64,11 +64,15 @@ Fleet measured.
 
 Open **Traces** at the top for the application or on a service for just
 its requests. Filter by name or trace ID, or switch from **Newest** to
-**Slowest** or **Failed**. The counts cover the results shown. Use
-**Load more** for the next page. A recent trace can gain steps as each
-service sends its batch of spans.
+**Slowest** or **Failed**. The counts cover all retained traces for the
+application or selected service. Filtering shows how many match, and
+**Failed** still counts all failures in that scope. Older daemons that
+omit totals show the number loaded. Use **Load more** for the next page.
+A recent trace can gain steps as each service sends its batch of spans.
 
-Select a trace to see its path on the map. The timeline shows when each
+Select a trace to see its path on the map. If Fleet can verify who sent
+a request, it shows that caller even when only the receiving service
+recorded the call. The timeline shows when each
 step started and how long it took. The summary adds up each service’s
 time, excluding time in child steps. Steps can overlap, so the totals
 can exceed the time the request took.

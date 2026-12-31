@@ -22,10 +22,12 @@ export interface HistoryQuery {
 interface Page {
   traces: readonly Trace[];
   lines: readonly LogLine[];
+  /** Scope totals before paging. Only matching applies the current filters. */
+  counts?: { total: number; failed: number; matching: number };
   cursor?: string;
 }
 
-interface HistoryResult extends Pick<Page, "traces" | "lines"> {
+interface HistoryResult extends Omit<Page, "cursor"> {
   loading: boolean;
   fetching: boolean;
   error?: string;
@@ -83,7 +85,12 @@ export async function readPage(ref: ApplicationRef, query: HistoryQuery, signal:
         }
         return { traces: full, lines, cursor: next };
       }
-      if (!query.traceId) return { traces, lines, cursor: next };
+      if (!query.traceId) {
+        const { totalTraces: total, failedTraces: failed, matchingTraces: matching } = reply;
+        const counts = total !== undefined && failed !== undefined && matching !== undefined
+          ? { total, failed, matching } : undefined;
+        return { traces, lines, cursor: next, counts };
+      }
       const part = traces[0];
       if (!part) return { traces: [], lines };
       if (trace) {
@@ -180,7 +187,7 @@ export class History {
       const trace = traces[0];
       const recent = !trace || isRecent(trace);
       const again = this.live && (!single || (recent && ++this.lookups < 4));
-      this.update({ traces, lines: reuseLines(this.value.lines, page.lines), loading: !!single && !trace && again,
+      this.update({ traces, counts: page.counts, lines: reuseLines(this.value.lines, page.lines), loading: !!single && !trace && again,
         fetching: false, retry: this.retry, more: this.cursor ? this.more : undefined });
       if (again && !signal.aborted) this.timer = setTimeout(this.retry, 2_000);
     } catch (error) {

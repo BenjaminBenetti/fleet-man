@@ -61,6 +61,12 @@ function signals() {
         const matches = history.filter((t) => (!q.traceId || q.traceId === t.id) && (!q.errorsOnly || t.error)
           && (!q.text || t.name.toLowerCase().includes(q.text.toLowerCase()) || t.id.includes(q.text))
           && t.spans.some((s) => of(s.node) || of(s.peer)));
+        if (!q.traceId) {
+          const scope = history.filter((t) => t.spans.some((s) => of(s.node) || of(s.peer)));
+          reply.totalTraces = scope.length;
+          reply.failedTraces = scope.filter((t) => t.error).length;
+          reply.matchingTraces = matches.length;
+        }
         reply.traces = q.slowest ? matches : matches.reverse();
         // The older trace fills a whole page before its database step.
         // The list and the trace itself have independent cursors.
@@ -147,9 +153,12 @@ export async function checkTelemetry(p, { select, click, wait, key, active }) {
   await rows.first().filter({ hasText: "POST" }).waitFor();
   await view("Failed");
   await p.waitForFunction(() => document.querySelectorAll(".av-d-trace").length === 1);
+  assert.equal(await p.locator(".av-d-traces .av-d-tally").innerText(), "1 of 2 traces");
   const filter = p.locator('[aria-label="Filter by name or id"]');
   await filter.fill("nothing");
   await wait(".av-d-nothing:has-text('No trace matches')");
+  assert.equal(await p.locator(".av-d-traces .av-d-tally").innerText(), "0 of 2 traces");
+  assert.equal(await p.locator(".av-d-traces .av-d-count").textContent(), "1");
   await click(".av-d-nothing button");
   await click(".av-d-trace.is-failed");
   await wait(".av-d-why:has-text('write timed out')");
