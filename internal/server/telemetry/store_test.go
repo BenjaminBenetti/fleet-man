@@ -587,3 +587,56 @@ func TestLatencySamplesReleaseEvictedSpans(t *testing.T) {
 		}
 	}
 }
+
+func TestSmallQueryPages(t *testing.T) {
+	store := New(DefaultBytes, now)
+	for i := range 5 {
+		id := fmt.Sprint(i)
+		store.Add(appview.Batch{
+			Spans: []appview.ObservedSpan{observed("trace", id, "", "api", "", 123, 3, false)},
+			Logs:  []*fleetgrpc.AppLogLine{{Time: 123, Text: id}},
+		}, now)
+	}
+	for _, tc := range []struct {
+		budget, limit uint32
+		sizes         []int
+	}{{1, 4, []int{1, 1, 1, 1, 1}}, {0, 2, []int{2, 2, 1}}, {1 << 20, 0, []int{5}}} {
+		for _, kind := range []string{"traces", "logs"} {
+			req := &fleetgrpc.QueryApplicationTelemetryRequest{Kind: kind, PageBytes: &tc.budget, Limit: tc.limit}
+			if kind == "traces" {
+				req.TraceId = "trace"
+			}
+			var ids []string
+			for i, n := range tc.sizes {
+				page := read(t, store, req)
+				if (page.NextCursor == "") != (i == len(tc.sizes)-1) {
+					t.Fatalf("%s page %d, bad cursor %q", kind, i, page.NextCursor)
+				}
+				req.Cursor = page.NextCursor
+				var got []string
+				if kind == "traces" {
+					if len(page.Traces) != 1 || page.Traces[0].MoreSpans != (req.Cursor != "") {
+						t.Fatal("incorrect span pagination", page)
+					}
+					for _, span := range page.Traces[0].Spans {
+						got = append(got, span.Id)
+					}
+				} else {
+					for _, line := range page.Lines {
+						got = append(got, line.Text)
+					}
+				}
+				if len(got) != n {
+					t.Fatalf("page %d got %v, want %d rows", i, got, n)
+				}
+				ids = append(ids, got...)
+			}
+			if kind == "logs" {
+				slices.Reverse(ids)
+			}
+			if strings.Join(ids, "") != "01234" {
+				t.Fatalf("lost or duplicated %s: %v", kind, ids)
+			}
+		}
+	}
+}

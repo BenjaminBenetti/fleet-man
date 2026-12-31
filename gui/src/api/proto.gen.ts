@@ -1684,6 +1684,7 @@ export interface QueryApplicationTelemetryRequest {
   traceId: string;
   limit: number;
   cursor: string;
+  pageBytes?: number;
 }
 
 export interface RebuildInstanceRequest {

@@ -154,10 +154,14 @@ func (s *Store) Query(ctx context.Context, req *fleetgrpc.QueryApplicationTeleme
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	budget := pageBytes
+	if requested := req.GetPageBytes(); requested > 0 {
+		budget = int(min(requested, pageBytes))
+	}
 	if q.oneTrace() {
 		e := s.traces[strings.ToLower(req.TraceId)]
 		if e != nil && q.inScope(e) && q.matchTrace(e.trace) && (q.after.Sequence == 0 || q.after.Sequence == e.seq) {
-			t, _, next := e.page(pageBytes, q.after)
+			t, _, next := e.page(budget, req.Limit, q.after)
 			out.Traces = []*fleetgrpc.AppTrace{t}
 			out.NextCursor = next
 		}
@@ -210,7 +214,7 @@ func (s *Store) Query(ctx context.Context, req *fleetgrpc.QueryApplicationTeleme
 	}
 	matched := best.items
 	slices.SortFunc(matched, func(a, b *entry) int { return b.key(req.Slowest).compare(a.key(req.Slowest)) })
-	left := pageBytes
+	left := budget
 	var last *entry
 	for i, e := range matched {
 		if ctx.Err() != nil {
@@ -227,7 +231,7 @@ func (s *Store) Query(ctx context.Context, req *fleetgrpc.QueryApplicationTeleme
 			out.Lines = append(out.Lines, proto.CloneOf(e.log))
 			left -= size
 		} else {
-			t, size, _ := e.page(left, cursor{})
+			t, size, _ := e.page(left, 0, cursor{})
 			if i > 0 && (t.MoreSpans || size > left) {
 				break
 			}
@@ -248,7 +252,7 @@ func jsonSize(value any) int {
 	return len(b) + 192
 }
 
-func (e *entry) page(budget int, after cursor) (*fleetgrpc.AppTrace, int, string) {
+func (e *entry) page(budget int, limit uint32, after cursor) (*fleetgrpc.AppTrace, int, string) {
 	t := e.trace
 	out := &fleetgrpc.AppTrace{Id: t.id, Name: t.root.data.Name, Time: e.at / 1e6, Duration: float64(t.end-e.at) / 1e6, Error: t.failed}
 	size := jsonSize(out)
@@ -264,7 +268,7 @@ func (e *entry) page(budget int, after cursor) (*fleetgrpc.AppTrace, int, string
 		data := proto.CloneOf(s.data)
 		data.Start = float64(s.start-e.at) / 1e6
 		cost := jsonSize(data)
-		if size+cost > budget && last != nil {
+		if last != nil && (size+cost > budget || limit > 0 && uint32(len(out.Spans)) >= limit) {
 			out.MoreSpans = true
 			return out, size, cursor{Sequence: e.seq, Time: last.start, Span: last.data.Id}.encode()
 		}

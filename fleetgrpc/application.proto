@@ -192,8 +192,11 @@ message QueryApplicationTelemetryRequest {
   bool errors_only = 9;
   bool slowest = 10; // traces, longest first
   string trace_id = 11; // exact id, for either kind
-  uint32 limit = 12; // default 100, also limited by response size
+  uint32 limit = 12; // rows (default 100), or spans for a trace_id lookup (default all)
   string cursor = 13; // next_cursor from the same query
+  // Ask for smaller pages. Always return at least one matching row or
+  // span, even if it alone exceeds the requested byte budget.
+  optional uint32 page_bytes = 14;
 }
 
 message QueryApplicationTelemetryReply {

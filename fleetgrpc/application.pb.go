@@ -1519,20 +1519,23 @@ func (x *AppTrace) GetMoreSpans() bool {
 // Reads the instance's in-memory history without starting collection.
 // Results are newest first unless slowest is set.
 type QueryApplicationTelemetryRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Fleet         string                 `protobuf:"bytes,1,opt,name=fleet,proto3" json:"fleet,omitempty"`
-	Instance      string                 `protobuf:"bytes,2,opt,name=instance,proto3" json:"instance,omitempty"`
-	Kind          string                 `protobuf:"bytes,3,opt,name=kind,proto3" json:"kind,omitempty"`    // traces (default) or logs
-	Since         int64                  `protobuf:"varint,4,opt,name=since,proto3" json:"since,omitempty"` // inclusive Unix milliseconds, zero for no lower bound
-	Until         int64                  `protobuf:"varint,5,opt,name=until,proto3" json:"until,omitempty"` // exclusive Unix milliseconds, zero for no upper bound
-	Nodes         []string               `protobuf:"bytes,6,rep,name=nodes,proto3" json:"nodes,omitempty"`  // any of these AppNode ids, including span peers and callers
-	Text          string                 `protobuf:"bytes,7,opt,name=text,proto3" json:"text,omitempty"`    // case-insensitive substring
-	Level         string                 `protobuf:"bytes,8,opt,name=level,proto3" json:"level,omitempty"`  // minimum log level: debug, info, warn, error
-	ErrorsOnly    bool                   `protobuf:"varint,9,opt,name=errors_only,json=errorsOnly,proto3" json:"errors_only,omitempty"`
-	Slowest       bool                   `protobuf:"varint,10,opt,name=slowest,proto3" json:"slowest,omitempty"`               // traces, longest first
-	TraceId       string                 `protobuf:"bytes,11,opt,name=trace_id,json=traceId,proto3" json:"trace_id,omitempty"` // exact id, for either kind
-	Limit         uint32                 `protobuf:"varint,12,opt,name=limit,proto3" json:"limit,omitempty"`                   // default 100, also limited by response size
-	Cursor        string                 `protobuf:"bytes,13,opt,name=cursor,proto3" json:"cursor,omitempty"`                  // next_cursor from the same query
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	Fleet      string                 `protobuf:"bytes,1,opt,name=fleet,proto3" json:"fleet,omitempty"`
+	Instance   string                 `protobuf:"bytes,2,opt,name=instance,proto3" json:"instance,omitempty"`
+	Kind       string                 `protobuf:"bytes,3,opt,name=kind,proto3" json:"kind,omitempty"`    // traces (default) or logs
+	Since      int64                  `protobuf:"varint,4,opt,name=since,proto3" json:"since,omitempty"` // inclusive Unix milliseconds, zero for no lower bound
+	Until      int64                  `protobuf:"varint,5,opt,name=until,proto3" json:"until,omitempty"` // exclusive Unix milliseconds, zero for no upper bound
+	Nodes      []string               `protobuf:"bytes,6,rep,name=nodes,proto3" json:"nodes,omitempty"`  // any of these AppNode ids, including span peers and callers
+	Text       string                 `protobuf:"bytes,7,opt,name=text,proto3" json:"text,omitempty"`    // case-insensitive substring
+	Level      string                 `protobuf:"bytes,8,opt,name=level,proto3" json:"level,omitempty"`  // minimum log level: debug, info, warn, error
+	ErrorsOnly bool                   `protobuf:"varint,9,opt,name=errors_only,json=errorsOnly,proto3" json:"errors_only,omitempty"`
+	Slowest    bool                   `protobuf:"varint,10,opt,name=slowest,proto3" json:"slowest,omitempty"`               // traces, longest first
+	TraceId    string                 `protobuf:"bytes,11,opt,name=trace_id,json=traceId,proto3" json:"trace_id,omitempty"` // exact id, for either kind
+	Limit      uint32                 `protobuf:"varint,12,opt,name=limit,proto3" json:"limit,omitempty"`                   // rows (default 100), or spans for a trace_id lookup (default all)
+	Cursor     string                 `protobuf:"bytes,13,opt,name=cursor,proto3" json:"cursor,omitempty"`                  // next_cursor from the same query
+	// Ask for smaller pages. Always return at least one matching row or
+	// span, even if it alone exceeds the requested byte budget.
+	PageBytes     *uint32 `protobuf:"varint,14,opt,name=page_bytes,json=pageBytes,proto3,oneof" json:"page_bytes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1656,6 +1659,13 @@ func (x *QueryApplicationTelemetryRequest) GetCursor() string {
 		return x.Cursor
 	}
 	return ""
+}
+
+func (x *QueryApplicationTelemetryRequest) GetPageBytes() uint32 {
+	if x != nil && x.PageBytes != nil {
+		return *x.PageBytes
+	}
+	return 0
 }
 
 type QueryApplicationTelemetryReply struct {
@@ -2270,7 +2280,7 @@ const file_application_proto_rawDesc = "" +
 	"\x05error\x18\x05 \x01(\bR\x05error\x12(\n" +
 	"\x05spans\x18\x06 \x03(\v2\x12.fleetgrpc.AppSpanR\x05spans\x12\x1d\n" +
 	"\n" +
-	"more_spans\x18\a \x01(\bR\tmoreSpans\"\xd8\x02\n" +
+	"more_spans\x18\a \x01(\bR\tmoreSpans\"\x8b\x03\n" +
 	" QueryApplicationTelemetryRequest\x12\x14\n" +
 	"\x05fleet\x18\x01 \x01(\tR\x05fleet\x12\x1a\n" +
 	"\binstance\x18\x02 \x01(\tR\binstance\x12\x12\n" +
@@ -2286,7 +2296,10 @@ const file_application_proto_rawDesc = "" +
 	" \x01(\bR\aslowest\x12\x19\n" +
 	"\btrace_id\x18\v \x01(\tR\atraceId\x12\x14\n" +
 	"\x05limit\x18\f \x01(\rR\x05limit\x12\x16\n" +
-	"\x06cursor\x18\r \x01(\tR\x06cursor\"\x83\x03\n" +
+	"\x06cursor\x18\r \x01(\tR\x06cursor\x12\"\n" +
+	"\n" +
+	"page_bytes\x18\x0e \x01(\rH\x00R\tpageBytes\x88\x01\x01B\r\n" +
+	"\v_page_bytes\"\x83\x03\n" +
 	"\x1eQueryApplicationTelemetryReply\x12/\n" +
 	"\asources\x18\x01 \x01(\v2\x15.fleetgrpc.AppSourcesR\asources\x12+\n" +
 	"\x06traces\x18\x02 \x03(\v2\x13.fleetgrpc.AppTraceR\x06traces\x12+\n" +
@@ -2392,6 +2405,7 @@ func file_application_proto_init() {
 	file_application_proto_msgTypes[6].OneofWrappers = []any{}
 	file_application_proto_msgTypes[7].OneofWrappers = []any{}
 	file_application_proto_msgTypes[13].OneofWrappers = []any{}
+	file_application_proto_msgTypes[15].OneofWrappers = []any{}
 	file_application_proto_msgTypes[16].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
