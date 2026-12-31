@@ -25,7 +25,9 @@ func TestInstall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range append(files, "main.cjs", "preload.cjs", "renderer/index.html") {
+	for _, name := range append(files, "main.cjs", "preload.cjs", "renderer/index.html", "renderer/popout.html",
+		"third-party/noVNC/core/rfb.js", "third-party/noVNC/LICENSE.txt", "third-party/noVNC/docs/LICENSE.MPL-2.0",
+		"third-party/noVNC/vendor/pako/LICENSE") {
 		if _, err := os.Stat(filepath.Join(target, name)); err != nil {
 			t.Error(err)
 		}

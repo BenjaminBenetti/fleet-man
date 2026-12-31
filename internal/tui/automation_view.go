@@ -210,7 +210,7 @@ func (fleetPage *fleetPage) persistAutomationSettings(m *model, fleetName string
 	}
 	prev := f.Settings
 	f.Settings = newSettings
-	warnings, err := setFleetSettingsRemote(fleetName, newSettings)
+	warnings, err := setFleetSettingsRemote(fleetName, newSettings, nil)
 	if err != nil {
 		f.Settings = prev
 		return err

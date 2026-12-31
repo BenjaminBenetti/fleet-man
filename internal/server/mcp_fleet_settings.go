@@ -35,6 +35,7 @@ type mcpFleetSettingsInput struct {
 	GhMount            *bool                    `json:"gh_mount,omitempty" jsonschema:"share one GitHub CLI login (~/.config/gh) across the fleet's instances"`
 	HomeDir            *string                  `json:"home_dir,omitempty" jsonschema:"absolute home directory of the instances' user, where the shared logins are mounted, e.g. /home/node; empty for the default /home/vscode"`
 	MemoryLimitGB      *float64                 `json:"instance_memory_limit_gb,omitempty" jsonschema:"cap on each devcontainer and Kubernetes instance's memory in GB (a devcontainer's swap included; on Kubernetes the pod's limit, ahead of the cluster's memory_limit): a process past it is killed inside its instance instead of exhausting the host. 0 is no limit; otherwise from 0.5. Applies when an instance is created or rebuilt"`
+	Accelerator        *string                  `json:"accelerator,omitempty" jsonschema:"GPU on creation or rebuild. Empty for off, auto for one available Docker or Kubernetes GPU, nvidia or a specific render device ID such as renderD128 for Docker."`
 	PreferFleetLaunch  *bool                    `json:"prefer_fleet_launch,omitempty" jsonschema:"when the devcontainer.json configures both a browser initialUrl and a fleetLaunch page, the built-in browser opens the Fleet Launch page (true) or initialUrl (false)"`
 	LayoutPresets      []mcpLayoutPresetInput   `json:"layout_presets,omitempty" jsonschema:"session layout presets the TUI offers when a session is made, in order; replaces the list"`
 	CustomMounts       []mcpMount               `json:"custom_mounts,omitempty" jsonschema:"folders every instance gets at path: the fleet's .mnt folder on the daemon host, or host_folder, an absolute daemon-host folder bound as it is; replaces the list (fleet_mount_set changes one)"`
@@ -70,6 +71,7 @@ type mcpFleetSettings struct {
 	GhMount            bool                `json:"gh_mount"`
 	HomeDir            string              `json:"home_dir,omitempty" jsonschema:"empty: the default /home/vscode"`
 	MemoryLimitGB      float64             `json:"instance_memory_limit_gb,omitempty" jsonschema:"absent: no limit"`
+	Accelerator        string              `json:"accelerator,omitempty"`
 	PreferFleetLaunch  *bool               `json:"prefer_fleet_launch,omitempty" jsonschema:"absent until chosen: the TUI asks the first time both pages are configured"`
 	LayoutPresets      []mcpLayoutPreset   `json:"layout_presets"`
 	CustomMounts       []mcpMount          `json:"custom_mounts"`
@@ -119,6 +121,7 @@ func toMCPFleetSettings(s fleet.FleetSettings) mcpFleetSettings {
 		GhMount:            s.GhMount,
 		HomeDir:            s.HomeDir,
 		MemoryLimitGB:      s.InstanceMemoryLimitGB,
+		Accelerator:        s.Accelerator,
 		PreferFleetLaunch:  s.PreferFleetLaunch,
 		LayoutPresets:      []mcpLayoutPreset{},
 		CustomMounts:       toMCPMounts(s, nil).Mounts,
@@ -178,6 +181,9 @@ func applyFleetSettings(cur fleet.FleetSettings, in *mcpFleetSettingsInput) (fle
 	}
 	if in.MemoryLimitGB != nil {
 		cur.InstanceMemoryLimitGB = *in.MemoryLimitGB
+	}
+	if in.Accelerator != nil {
+		cur.Accelerator = *in.Accelerator
 	}
 	if in.LayoutPresets != nil {
 		cur.LayoutPresets = layoutPresetsFrom(cur.LayoutPresets, in.LayoutPresets)

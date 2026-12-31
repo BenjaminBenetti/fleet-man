@@ -1,6 +1,10 @@
-// What the command line asks of the window (`fleet gui plugin`).
+// What the command line asks of the window.
 import { bridge, errorText } from "../api/client";
 import { host, type Host } from "../api/host";
+import { desktopsOf, openDesktop } from "../actions/desktops";
+import { dockApi } from "../dock/dock";
+import { data } from "../store/data";
+import type { Ref } from "../lib/instance";
 import { openPane } from "./open";
 import { setPose, themeNamed } from "./pose";
 import { pluginInfo, pluginIsOn, plugins, problemText } from "./store";
@@ -58,7 +62,26 @@ async function shot(a: ShotAsk): Promise<{ path: string }> {
   }
 }
 
+/** The first Watch may reach a newly opened GUI after its window is ready.
+ * Only attach to the exact session on the requested daemon. */
+export async function openDesktopTarget(p: Ref & { id: string; kind: string; url: string }): Promise<void> {
+  const until = Date.now() + 15000;
+  do {
+    const conn = data().conn;
+    if (conn && (conn.endpoint.kind !== p.kind || (conn.endpoint.url ?? "") !== p.url)) {
+      throw new Error("The GUI is connected to another daemon. Switch to the same daemon as the TUI and try again.");
+    }
+    if (conn?.state === "connected" && dockApi()) {
+      const d = desktopsOf(p).find((s) => s.id === p.id);
+      if (d) return openDesktop(p, d);
+    }
+    await sleep(100);
+  } while (Date.now() < until);
+  throw new Error(`No running desktop with that ID was found on ${p.fleet}/${p.instance}.`);
+}
+
 const ASKS: Record<string, (p: never) => Promise<unknown>> = {
+  "desktop.open": openDesktopTarget,
   "plugin.open": async (p: PaneAsk) => void (await open(p)),
   "plugin.shot": shot,
 };

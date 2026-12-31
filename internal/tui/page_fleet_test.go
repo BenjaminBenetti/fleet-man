@@ -766,7 +766,7 @@ func TestEditInstanceRejectsNameWithSpaces(t *testing.T) {
 func stubFleetSettingsSave(t *testing.T) {
 	t.Helper()
 	orig := setFleetSettingsRemote
-	setFleetSettingsRemote = func(string, fleet.FleetSettings) ([]string, error) { return nil, nil }
+	setFleetSettingsRemote = func(string, fleet.FleetSettings, *fleet.FleetSettings) ([]string, error) { return nil, nil }
 	t.Cleanup(func() { setFleetSettingsRemote = orig })
 }
 
@@ -1562,7 +1562,7 @@ func TestEditFleetPFLSetFlagRevertedOnSaveFailure(t *testing.T) {
 
 	failNext := false
 	orig := setFleetSettingsRemote
-	setFleetSettingsRemote = func(string, fleet.FleetSettings) ([]string, error) {
+	setFleetSettingsRemote = func(string, fleet.FleetSettings, *fleet.FleetSettings) ([]string, error) {
 		if failNext {
 			return nil, errors.New("simulated save failure")
 		}
@@ -2453,7 +2453,7 @@ func TestEditFleetMountHostFolder(t *testing.T) {
 	var saved fleet.FleetSettings
 	fail := error(nil)
 	orig := setFleetSettingsRemote
-	setFleetSettingsRemote = func(_ string, s fleet.FleetSettings) ([]string, error) {
+	setFleetSettingsRemote = func(_ string, s fleet.FleetSettings, _ *fleet.FleetSettings) ([]string, error) {
 		if fail != nil {
 			return nil, fail
 		}
@@ -2548,7 +2548,7 @@ func newAddMountFixture(t *testing.T) *addMountFixture {
 	t.Setenv("HOME", t.TempDir())
 	fx := &addMountFixture{}
 	orig := setFleetSettingsRemote
-	setFleetSettingsRemote = func(_ string, s fleet.FleetSettings) ([]string, error) {
+	setFleetSettingsRemote = func(_ string, s fleet.FleetSettings, _ *fleet.FleetSettings) ([]string, error) {
 		fx.attempts++
 		if fx.fail != nil {
 			return nil, fx.fail

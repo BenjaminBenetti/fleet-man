@@ -16,6 +16,7 @@ const (
 	rowInstance
 	rowInstanceTag
 	rowSession
+	rowDesktop
 	rowNewSession
 	rowSettings
 	rowLeaveFocus
@@ -37,7 +38,9 @@ type row struct {
 	kind        rowKind
 	fleetName   string
 	instance    *fleet.Instance
-	sessionName string // set when kind == rowSession or rowNewSession
+	sessionName string // tmux session name or desktop display name
+	desktopID   string // only rowDesktop, immutable across renames
+	desktopEnv  string // only rowDesktop
 	groupID     string // set for grouped session rows
 	groupSize   int    // number of sessions in the group (for display)
 	tabCount    int    // tmux windows in a single-session row (for display)

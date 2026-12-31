@@ -23,6 +23,8 @@ export interface PanelParams {
   settings: { section?: string };
   /** A session group: `sessions` is only set for a session of its own. */
   group: Ref & { group: string; grouped: boolean };
+  /** The immutable id of a running desktop, independent of its label. */
+  desktop: Ref & { desktop: string };
   shell: Ref & { n: number; application?: ShellTarget; question?: ResolveWorkflowQuestionReply & { questionId: string; runId: string; workflow: string; stage: string; round: number } };
   local: { kind: string; arg?: string; title: string; n: number };
   logs: Ref;
@@ -174,7 +176,7 @@ export interface OpenOptions {
   size?: { width?: number; height?: number };
 }
 
-function mainGroup(browser?: DockviewGroupPanel): DockviewGroupPanel | undefined {
+export function mainGroup(browser?: DockviewGroupPanel): DockviewGroupPanel | undefined {
   if (!api) return undefined;
   // Never put a preview on top of the browser, even in a custom layout.
   const eligible = (g: DockviewGroupPanel) => isMain(g) && (!browser || (g !== browser && g.api.location.type === "grid"));
@@ -333,7 +335,7 @@ export function dockPanel(p: IDockviewPanel): void {
 // ---- layouts -------------------------------------------------------------------
 
 /** Panels that belong to the daemon the GUI is on. */
-const OF_DAEMON: PanelKind[] = ["group", "shell", "logs", "editor", "triggerLogs", "fleet", "automation", "workflow", "runs"];
+const OF_DAEMON: PanelKind[] = ["group", "desktop", "shell", "logs", "editor", "triggerLogs", "fleet", "automation", "workflow", "runs"];
 const ofDaemon = (kind: PanelKind, params: Record<string, unknown>) => OF_DAEMON.includes(kind) || (kind === "plugin" && !!params["fleet"]);
 
 /** The daemon whose arrangement the dock holds. */

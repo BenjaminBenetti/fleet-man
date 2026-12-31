@@ -23,6 +23,7 @@ func everySetting(hostFolder string) map[string]any {
 		"gh_mount":                 true,
 		"home_dir":                 "/home/node/",
 		"instance_memory_limit_gb": 12,
+		"accelerator":              "renderD128",
 		"prefer_fleet_launch":      true,
 		"layout_presets": []any{
 			map[string]any{"name": "dev", "pane_commands": []string{"npm run dev", ""}, "layout": "b25d,80x24,0,0{40x24,0,0,0,39x24,41,0[39x12,41,0,1,39x11,41,13,2]}"},
@@ -97,6 +98,9 @@ func TestMCPFleetEditSetsEverySetting(t *testing.T) {
 		!got.BuildkitServer || !got.DebCacheServer || !got.ImageCacheServer {
 		t.Errorf("toggles not all on: %+v", got)
 	}
+	if got.Accelerator != "renderD128" {
+		t.Errorf("accelerator = %q", got.Accelerator)
+	}
 	if got.HomeDir != "/home/node" {
 		t.Errorf("home_dir = %q", got.HomeDir)
 	}
@@ -115,7 +119,7 @@ func TestMCPFleetEditSetsEverySetting(t *testing.T) {
 	}
 
 	s := fleetSettingsOf(t, "alpha")
-	if len(s.Agents) != 1 || s.CustomMountHostFolders["/srv/big"] != big || s.CoderWorkspaceName != "web" {
+	if s.Accelerator != "renderD128" || len(s.Agents) != 1 || s.CustomMountHostFolders["/srv/big"] != big || s.CoderWorkspaceName != "web" {
 		t.Errorf("persisted settings %+v", s)
 	}
 	var read FleetSettingsOutput
@@ -137,11 +141,12 @@ func TestMCPFleetEditChangesOnlyWhatIsPassed(t *testing.T) {
 		"gh_mount":            false,
 		"prefer_fleet_launch": false,
 		"home_dir":            "",
+		"accelerator":         "",
 		"custom_mounts":       []any{},
 		"layout_presets":      []any{map[string]any{"name": "dev", "pane_commands": []string{"make watch", "htop"}}},
 	}}, &out)
 	got := out.Settings
-	if got.GhMount || got.PreferFleetLaunch == nil || *got.PreferFleetLaunch || got.HomeDir != "" || len(got.CustomMounts) != 0 {
+	if got.GhMount || got.PreferFleetLaunch == nil || *got.PreferFleetLaunch || got.HomeDir != "" || got.Accelerator != "" || len(got.CustomMounts) != 0 {
 		t.Errorf("passed settings not applied: %+v", got)
 	}
 	if !got.ClaudeCodeMount || !got.FleetMCP || !got.ImageCacheServer || got.CoderTemplate != "docker" || len(got.CoderParameters) != 1 {

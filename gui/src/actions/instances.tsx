@@ -76,7 +76,7 @@ export async function deleteInstances(refs: Ref[]): Promise<void> {
 async function destroy(r: Ref): Promise<void> {
   markOptimistic(r, "INSTANCE_STATUS_DELETING");
   void bridge().call("forward.removeAll", r).catch(() => undefined);
-  closePanels((kind, p) => ["group", "shell", "logs", "editor"].includes(kind) && p["fleet"] === r.fleet && p["instance"] === r.instance);
+  closePanels((kind, p) => ["group", "desktop", "shell", "logs", "editor"].includes(kind) && p["fleet"] === r.fleet && p["instance"] === r.instance);
   try {
     const res = await startJob("DestroyInstance", { fleet: r.fleet, instance: r.instance }, `Delete ${refKey(r)}`, r).done;
     notify(res.warnings.length ? "warning" : "success", withWarnings(`Removed ${refKey(r)}`, res.warnings));
@@ -95,9 +95,12 @@ export async function rebuildInstance(r: Ref): Promise<void> {
   if (retryable(i)) return openRecovery(r, recoveryError(i)!, "retry");
   const retry = retryRecord(i);
   if (!i.containerId && !retry) return notify("warning", "Instance has not finished provisioning; nothing to rebuild yet");
-  const body = retry
+  let body = retry
     ? `Retry the create of ${refKey(r)}? What the failed create left on the cluster is deleted, and the instance is created again from its checkout.`
     : `Rebuild ${refKey(r)}? This recreates the container from its devcontainer config. Your workspace — the git checkout and any uncommitted changes — is preserved.`;
+  if (!retry && data().runtime[refKey(r)]?.desktops?.length) {
+    body += "\n\nRebuilding ends all desktop sessions on this instance. Save your work to the workspace first.";
+  }
   if (await confirm({ title: "Rebuild instance", body, confirm: retry ? "Retry" : "Rebuild" })) await runRebuild(r);
 }
 

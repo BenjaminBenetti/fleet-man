@@ -1,13 +1,14 @@
 // Context menus, and the keys that run the same actions (the TUI's).
 import { editItem, itemKey } from "./automation";
-import { Boxes, ClipboardCopy, Code2, Copy, ExternalLink, FileText, FolderInput, FolderOpen, Globe, GitPullRequest, Hammer, Network, Palette, Pencil, Play, Plus, Rocket, Settings2, Square, SquareTerminal, Tag, Terminal, Trash2, Zap, Crosshair, Columns2, AppWindow, Upload } from "lucide-react";
+import { Boxes, ClipboardCopy, Code2, Copy, ExternalLink, FileText, FolderInput, FolderOpen, Globe, GitPullRequest, Hammer, Monitor, Network, Palette, Pencil, Play, Plus, Rocket, Settings2, Square, SquareTerminal, Tag, Terminal, Trash2, Zap, Crosshair, Columns2, AppWindow, Upload } from "lucide-react";
 import type { KeyboardEvent } from "react";
 import { copyText, host } from "../api/host";
-import type { Fleet } from "../api/proto.gen";
+import type { DesktopSession, Fleet } from "../api/proto.gen";
 import { openApplication, openAutomation, openFiles, openFleet, openWorkflow } from "../dock/open";
 import { makeActive } from "../dock/active";
 import { INSTANCE_COLORS, STATUS, colorVar, displayName, isBusy, isRunning, isStopped, parseRef, prTag, refKey, type Ref } from "../lib/instance";
 import { groupLabel, type SessionGroup } from "../lib/sessions";
+import { desktopLabel } from "../lib/desktops";
 import { currentInstance, data, instanceIn } from "../store/data";
 import { attempt, notify, setPrefs, ui, useUI, type Selection } from "../store/ui";
 import { newFleet } from "../dialogs/newFleet";
@@ -19,7 +20,8 @@ import {
   setColor, shipPr, showLogs, startInstance, stopInstance, tagInstance, toggleInstance,
 } from "./instances";
 import { deleteGroup, groupIsOpen, groupsOf, openSessionGroup, renameGroup } from "./sessions";
-import { closePanels, type OpenOptions } from "../dock/dock";
+import { deleteDesktop, desktopPanel, desktopsOf, openDesktop, renameDesktop } from "./desktops";
+import { closePanels, mainGroup, requestClose, type OpenOptions } from "../dock/dock";
 import { paneItems } from "../plugin/open";
 import { Dot } from "../ui/basic";
 
@@ -111,7 +113,9 @@ function colorItems(refs: Ref[], current: string): MenuItem[] {
 }
 
 function activePanel(): string | undefined {
-  return ui().activePanel;
+  // Right-clicking Explorer makes it active. Split the workspace the user
+  // was viewing, so the new session doesn't get half of the sidebar.
+  return mainGroup()?.activePanel?.id ?? ui().activePanel;
 }
 
 async function pickAndCopy(r: Ref): Promise<void> {
@@ -191,6 +195,10 @@ function sessionItems(r: Ref, at: OpenOptions): MenuItem[] {
         run: () => openSessionGroup(r, g, at),
       };
     }),
+    ...(running ? desktopsOf(r) : []).map((d) => ({
+      label: d.name, icon: <Monitor size={14} />, hint: desktopLabel(d),
+      tip: desktopPanel(r, d) ? "Moves it here" : undefined, run: () => openDesktop(r, d, at),
+    })),
     ...(isStopped(i) ? [{ label: "Start", icon: <Play size={14} />, run: () => void startInstance(r) }] : []),
     { separator: true },
     { label: "New session…", icon: <Plus size={14} />, ...(running ? {} : { disabled: true, tip: "The instance is not running" }), run: () => newSession(r, at) },
@@ -212,7 +220,19 @@ export function sessionMenu(r: Ref, g: SessionGroup): MenuItem[] {
   ];
 }
 
-
+export function desktopMenu(r: Ref, d: DesktopSession): MenuItem[] {
+  const panel = desktopPanel(r, d);
+  return [
+    { label: panel ? "Show" : "Open", icon: <Monitor size={14} />, hint: "Enter", run: () => openDesktop(r, d) },
+    { label: "Open to the right", icon: <Columns2 size={14} />, run: () => openDesktop(r, d, { beside: activePanel(), direction: "right" }) },
+    { label: "Open in a window", icon: <AppWindow size={14} />, run: () => openDesktop(r, d, { popout: true }) },
+    ...(panel ? [{ label: "Close the view (the desktop runs on)", run: () => void requestClose(panel.id) }] : []),
+    { separator: true },
+    { label: "Rename…", icon: <Pencil size={14} />, hint: "r", run: () => void renameDesktop(r, d) },
+    { separator: true },
+    { label: "Delete", icon: <Trash2 size={14} />, hint: "d", danger: true, run: () => void deleteDesktop(r, d) },
+  ];
+}
 
 /** Runs the TUI's key for the selected row. */
 export function treeKey(e: KeyboardEvent, sel: Selection | undefined): boolean {
@@ -220,6 +240,7 @@ export function treeKey(e: KeyboardEvent, sel: Selection | undefined): boolean {
   const r: Ref | undefined = sel && "instance" in sel ? { fleet: sel.fleet, instance: sel.instance } : undefined;
   const fleet = sel ? data().state?.fleets[sel.fleet] : undefined;
   const group = r && sel?.kind === "session" ? groupsOf(r).find((g) => g.id === sel.group) : undefined;
+  const desktop = r && sel?.kind === "desktop" ? desktopsOf(r).find((d) => d.id === sel.desktop) : undefined;
   if (sel?.kind === "automation" && itemKey(e, sel.fleet, sel.list, sel.name ?? "")) return true;
   switch (e.key) {
     case "n":
@@ -246,16 +267,20 @@ export function treeKey(e: KeyboardEvent, sel: Selection | undefined): boolean {
       return true;
     case "e":
       if (sel?.kind === "fleet") openFleet(sel.fleet);
+      else if (r && desktop) openDesktop(r, desktop);
+      else if (sel?.kind === "desktop") notify("warning", "That desktop session has ended");
       else if (r) editInstance(r);
       else notify("warning", "Select an instance to edit");
       return true;
     case "r":
       if (r && group) void renameGroup(r, group);
+      else if (r && desktop) void renameDesktop(r, desktop);
       else void refresh();
       return true;
     case "d":
     case "Delete":
       if (r && group) void deleteGroup(r, group);
+      else if (r && desktop) void deleteDesktop(r, desktop);
       else if (r && sel?.kind === "instance") void deleteInstances(targetsOf(r));
       else if (sel?.kind === "fleet" && fleet) void deleteFleet(fleet);
       return true;

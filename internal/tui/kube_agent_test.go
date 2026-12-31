@@ -79,7 +79,7 @@ func TestAgentOnAForgottenClusterAsksForATarget(t *testing.T) {
 	f := m.st.Fleets["alpha"]
 	f.Settings.Agents = []fleet.Agent{{Name: "k", Backend: gone.Backend, KubeCluster: gone.KubeCluster, Command: "claude"}}
 	var saves []fleet.FleetSettings
-	setFleetSettingsRemote = func(_ string, s fleet.FleetSettings) ([]string, error) {
+	setFleetSettingsRemote = func(_ string, s fleet.FleetSettings, _ *fleet.FleetSettings) ([]string, error) {
 		saves = append(saves, s)
 		return nil, nil
 	}

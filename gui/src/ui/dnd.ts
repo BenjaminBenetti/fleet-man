@@ -6,6 +6,7 @@ import type { Ref } from "../lib/instance";
 export type Payload =
   | { kind: "instance"; refs: Ref[] }
   | { kind: "session"; ref: Ref; group: string; grouped: boolean }
+  | { kind: "desktop"; ref: Ref; desktop: string }
   | { kind: "pane"; ref: Ref; key: string; session: string }
   | { kind: "order"; list: string; name: string }
   | { kind: "agent"; fleet: string; name: string }

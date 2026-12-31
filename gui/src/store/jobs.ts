@@ -1,9 +1,9 @@
 // The jobs this GUI started, with the progress and log their streams carry.
 // (Every client's jobs show on their instances' rows through ActiveJobs.)
 import { create } from "zustand";
-import { BridgeError, rpcStream, type DeepPartial, type Stream } from "../api/client";
-import type { JobDone, JobEvent, ServerStreamMethods } from "../api/proto.gen";
-import { stepLabel } from "../lib/instance";
+import { BridgeError, errorText, rpcStream, type DeepPartial, type Stream } from "../api/client";
+import type { DesktopEnvironment, DesktopSession, JobDone, JobEvent, ServerStreamMethods } from "../api/proto.gen";
+import { refKey, stepLabel, type Ref } from "../lib/instance";
 import { onSwitch } from "./data";
 
 export interface Job {
@@ -11,7 +11,8 @@ export interface Job {
   title: string;
   fleet: string;
   instance: string;
-  state: "running" | "done" | "failed" | "lost";
+  state: "running" | "done" | "failed" | "lost" | "canceled";
+  desktop?: boolean;
   step: string;
   percent?: number;
   log: { text: string; level: string }[];
@@ -31,8 +32,11 @@ type JobMethod = "CreateInstance" | "DestroyInstance" | "StartInstance" | "StopI
 const MAX_LOG = 2000;
 let seq = 0;
 
+// Limit history without evicting an install while other sessions start.
+const recentOrRunning = (job: Job, index: number) => index < 60 || job.state === "running";
+
 function patch(id: number, fn: (j: Job) => Partial<Job>): void {
-  useJobs.setState((s) => ({ jobs: s.jobs.map((j) => (j.id === id ? { ...j, ...fn(j) } : j)) }));
+  useJobs.setState((s) => ({ jobs: s.jobs.map((j) => (j.id === id ? { ...j, ...fn(j) } : j)).filter(recentOrRunning) }));
 }
 
 export interface RunningJob {
@@ -42,12 +46,53 @@ export interface RunningJob {
   done: Promise<JobDone>;
 }
 
-/** Starts a job. Nothing here cancels one: the daemon runs it to its end. */
-export function startJob<M extends JobMethod>(method: M, request: DeepPartial<ServerStreamMethods[M]["req"]>, title: string, ref: { fleet: string; instance: string }): RunningJob {
+function addJob(title: string, ref: Ref, desktop = false): number {
   const id = ++seq;
   useJobs.setState((s) => ({
-    jobs: [{ id, title, ...ref, state: "running" as const, step: "", log: [], startedAt: Date.now() }, ...s.jobs].slice(0, 60),
+    jobs: [{ id, title, fleet: ref.fleet, instance: ref.instance, desktop, state: "running" as const, step: "", log: [], startedAt: Date.now() }, ...s.jobs].filter(recentOrRunning),
   }));
+  return id;
+}
+
+/** Give an install that can take several minutes a home in Activity, even
+ * after the user puts the new-session dialog in the background. */
+export async function createDesktopJob(ref: Ref, environment: DesktopEnvironment, name: string, progress: (step: string, launching: boolean) => void, signal: AbortSignal): Promise<DesktopSession | undefined> {
+  const request = { fleet: ref.fleet, instance: ref.instance, environment: environment.id, name: name.trim() };
+  const title = (label: string) => `Create ${environment.name} desktop${label ? " " + label : ""} in ${refKey(ref)}`;
+  const id = addJob(title(request.name), ref, true);
+  let ready: DesktopSession | undefined;
+  let launching = false;
+  const stream = rpcStream("CreateDesktop", request, (event) => {
+    if (event.launching) launching = true;
+    if (event.step) {
+      progress(event.step, launching);
+      patch(id, (j) => ({ step: event.step, log: push(j.log, event.step, "step") }));
+    }
+    if (event.ready) ready = event.ready;
+  });
+  const cancel = () => { if (!launching && !ready) stream.cancel(); };
+  signal.addEventListener("abort", cancel);
+  try {
+    await stream.done;
+    if (!ready && !launching && signal.aborted) {
+      patch(id, () => ({ state: "canceled", endedAt: Date.now() }));
+      return;
+    }
+    if (!ready) throw new Error("The daemon ended the request before the desktop was ready");
+    const completed = title(ready.name);
+    patch(id, () => ({ state: "done", title: completed, endedAt: Date.now() }));
+    return ready;
+  } catch (e) {
+    patch(id, (j) => ({ state: "failed", endedAt: Date.now(), error: errorText(e), log: push(j.log, errorText(e), "LOG_LEVEL_ERROR") }));
+    throw e;
+  } finally {
+    signal.removeEventListener("abort", cancel);
+  }
+}
+
+/** Starts an instance job. The daemon runs it to its end. */
+export function startJob<M extends JobMethod>(method: M, request: DeepPartial<ServerStreamMethods[M]["req"]>, title: string, ref: Ref): RunningJob {
+  const id = addJob(title, ref);
   let accept!: () => void;
   let refuse!: (e: unknown) => void;
   const started = new Promise<void>((res, rej) => {

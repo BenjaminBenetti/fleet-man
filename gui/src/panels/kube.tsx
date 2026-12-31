@@ -282,6 +282,7 @@ function groupHint(key: string, st: KubeClusterStatus): string {
 
 function Capabilities({ st }: { st: KubeClusterStatus }) {
   const caps = st.capabilities;
+  const hasGPU = caps?.nodes.some((n) => n.gpuResources?.length);
   const checks = st.checks.filter((c) => !STORAGE_CHECKS.has(c.name));
   const passed = checks.filter((c) => c.result === "KUBE_CHECK_RESULT_PASS");
   const rest = checks.filter((c) => c.result !== "KUBE_CHECK_RESULT_PASS");
@@ -299,11 +300,12 @@ function Capabilities({ st }: { st: KubeClusterStatus }) {
         <details className="nodes">
           <summary>{plural(caps.nodes.length, "node")}</summary>
           <table className="table">
-            <thead><tr><th>Node</th><th>Arch</th><th>CPU</th><th>Memory</th><th>Volumes</th><th /></tr></thead>
+            <thead><tr><th>Node</th><th>Arch</th><th>CPU</th><th>Memory</th>{hasGPU && <th>GPU resources</th>}<th>Volumes</th><th /></tr></thead>
             <tbody>
               {caps.nodes.map((n) => (
                 <tr key={n.name}>
                   <td className="mono">{n.name}</td><td>{n.arch}</td><td>{n.allocatableCpu}</td><td>{n.allocatableMemory}</td>
+                  {hasGPU && <td>{n.gpuResources?.join(", ") || "—"}</td>}
                   <td>{n.attachLimit ? `${n.attached} / ${n.attachLimit}` : n.attached || ""}</td><td className="muted">{n.cordoned ? "cordoned" : n.excluded}</td>
                 </tr>
               ))}

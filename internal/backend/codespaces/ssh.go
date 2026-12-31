@@ -67,12 +67,14 @@ func parseSSHConfigHost(config, csName string) string {
 // ===========================================
 
 // nativeSSHArgs builds arguments for a native `ssh` command using the
-// generated OpenSSH config. allocPTY adds the -t flag for interactive
-// commands that need a pseudo-terminal (e.g. tmux).
+// generated OpenSSH config. Request a terminal for interactive commands
+// such as tmux and explicitly disable it for binary streams.
 func nativeSSHArgs(config *sshConfig, command []string, allocPTY bool) []string {
 	args := []string{"-F", config.configPath}
 	if allocPTY {
 		args = append(args, "-t")
+	} else {
+		args = append(args, "-T")
 	}
 	// Forward SSH agent when available on the host.
 	if os.Getenv("SSH_AUTH_SOCK") != "" {

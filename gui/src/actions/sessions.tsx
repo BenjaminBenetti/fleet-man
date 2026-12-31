@@ -1,7 +1,8 @@
 // Session actions, with the TUI's rules (internal/tui/sessions.go).
 import { bridge, errorText, rpc } from "../api/client";
 import type { GroupLayout, LayoutPreset } from "../api/proto.gen";
-import { closePanels, findPanel, openPanel, type OpenOptions } from "../dock/dock";
+import { closePanels, dockApi, findPanel, openPanel, type OpenOptions } from "../dock/dock";
+import { desktopsOf, openDesktop } from "./desktops";
 import { isRunning, type Ref } from "../lib/instance";
 import { groupOf, inGroup, nextSessionName, paneSession, randomHex, restoreSessions, rootSession, sanitize, sessionGroups, sessionNameProblem, type SessionGroup } from "../lib/sessions";
 import { currentInstance, data, savedLayouts } from "../store/data";
@@ -119,10 +120,12 @@ export function onCreated(fn: Created): () => void {
 }
 
 /** Creates a session, from a layout preset when one is given. Returns its group. */
-export async function createSession(r: Ref, typed: string, preset?: LayoutPreset): Promise<string> {
+export async function createSession(r: Ref, typed: string, preset?: LayoutPreset, onInstalling?: () => void): Promise<string> {
   const inst = currentInstance(r);
   if (!isRunning(inst)) throw new Error("Instance must be running to create sessions");
-  await ensureTmux(r);
+  const gen = data().conn?.gen;
+  await ensureTmux(r, onInstalling);
+  if (gen !== data().conn?.gen) throw new Error("That connection is gone");
   const groups = groupsOf(r);
   if (!preset) {
     const name = typed.trim() || nextSessionName(groups);
@@ -221,11 +224,16 @@ export function killSession(r: Ref, session: string): Promise<unknown> {
 
 // ---- cycle ---------------------------------------------------------------------------
 
-/** Moves the active panel to the instance's next or previous group. */
+/** Steps through the explorer's order, keeping desktop ids and tmux names
+ * separate even if a user gives a group the same name as a desktop id. */
 export function cycleGroups(r: Ref, current: string, step: 1 | -1): void {
-  const groups = groupsOf(r);
-  if (groups.length < 2) return;
-  const at = groups.findIndex((g) => g.id === current);
-  const next = groups[at < 0 ? (step > 0 ? 0 : groups.length - 1) : (at + step + groups.length) % groups.length];
-  if (next) openSessionGroup(r, next);
+  const active = ui().activePanel;
+  const desktop = !current && active ? dockApi()?.getPanel(active)?.params?.["desktop"] : undefined;
+  const sessions = [
+    ...groupsOf(r).map((g) => ({ here: g.id === current, open: () => openSessionGroup(r, g) })),
+    ...desktopsOf(r).map((d) => ({ here: d.id === desktop, open: () => openDesktop(r, d) })),
+  ];
+  if (sessions.length < 2) return;
+  const at = sessions.findIndex((s) => s.here);
+  sessions[at < 0 ? (step > 0 ? 0 : sessions.length - 1) : (at + step + sessions.length) % sessions.length]?.open();
 }

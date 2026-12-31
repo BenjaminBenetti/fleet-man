@@ -1,0 +1,87 @@
+syntax = "proto3";
+
+package fleetgrpc;
+
+option go_package = "github.com/BenjaminBenetti/fleet-man/fleetgrpc;fleetgrpc";
+
+// A desktop is a detached graphical session in an existing instance. The id
+// names a specific session across renames and viewer reconnects. Attachment
+// uses a non-TTY Exec stream to the instance's desktop helper, so no display
+// address, credentials or ports belong in client-visible state.
+message DesktopSession {
+  string id = 1;
+  string name = 2;
+  string environment = 3;
+  // Display label, for example "KDE Plasma" for "kde".
+  string environment_name = 4;
+}
+
+message DesktopEnvironment {
+  string id = 1;
+  string name = 2;
+  bool installed = 3;
+  // Empty when the environment can be launched or installed on demand.
+  string unavailable_reason = 4;
+  // Fleet can request the missing GPU at the next instance rebuild.
+  bool can_request_accelerator = 5;
+}
+
+message ListDesktopEnvironmentsRequest {
+  string fleet = 1;
+  string instance = 2;
+}
+
+message ListDesktopEnvironmentsReply {
+  repeated DesktopEnvironment environments = 1;
+  string distro = 2;
+}
+
+message CreateDesktopRequest {
+  string fleet = 1;
+  string instance = 2;
+  // A DesktopEnvironment.id offered for this instance.
+  string environment = 3;
+  // Leave empty to assign a name from the environment.
+  string name = 4;
+}
+
+message CreateDesktopEvent {
+  // Progress while preparing the instance or launching the environment.
+  string step = 1;
+  // The last event on success identifies the newly created session.
+  DesktopSession ready = 2;
+  // From this progress event on, the detached session can outlive the
+  // request. Clients may background it but should no longer offer Cancel.
+  bool launching = 3;
+}
+
+message RenameDesktopRequest {
+  string fleet = 1;
+  string instance = 2;
+  string id = 3;
+  string name = 4;
+}
+
+message RenameDesktopReply {}
+
+message StopDesktopRequest {
+  string fleet = 1;
+  string instance = 2;
+  string id = 3;
+}
+
+message StopDesktopReply {}
+
+// Accelerators available to Docker on the daemon host. Only these opaque
+// identifiers may be selected by clients, never a host device path.
+message Accelerator {
+  string id = 1;
+  string name = 2;
+}
+
+message ListAcceleratorsRequest {}
+
+message ListAcceleratorsReply {
+  repeated Accelerator devices = 1;
+  string unavailable_reason = 2;
+}

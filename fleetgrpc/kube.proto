@@ -545,6 +545,8 @@ message KubeNode {
   // ("cordoned", "node selector", "taint key=value:NoSchedule"); empty
   // when they can.
   string excluded = 8;
+  // Device-plugin GPU resources with positive allocatable capacity.
+  repeated string gpu_resources = 9;
 }
 
 // KubeQuotaHeadroom is one ResourceQuota resource.

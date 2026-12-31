@@ -1,16 +1,18 @@
 // What the palette searches: every command, and every action of every fleet,
 // instance, session and automation, taken from their menus.
-import { Anchor, Bot, SquareTerminal, Workflow as WorkflowIcon, Zap } from "lucide-react";
+import { Anchor, Bot, Monitor, SquareTerminal, Workflow as WorkflowIcon, Zap } from "lucide-react";
 import type { ReactNode } from "react";
 import type { Fleet, Instance } from "./api/proto.gen";
 import { switchTo } from "./actions/armada";
 import { editItem, itemMenu, type List } from "./actions/automation";
 import { openInstance } from "./actions/instances";
-import { fleetMenu, instanceMenu, sessionMenu } from "./actions/menus";
+import { desktopMenu, fleetMenu, instanceMenu, sessionMenu } from "./actions/menus";
+import { desktopsOf, openDesktop } from "./actions/desktops";
 import { groupsOf, openSessionGroup } from "./actions/sessions";
 import { commands, currentFleet, currentRef, type Command } from "./commands";
 import { displayName, isRunning, refKey, STATUS, type Ref } from "./lib/instance";
 import { groupLabel } from "./lib/sessions";
+import { desktopLabel } from "./lib/desktops";
 import { data } from "./store/data";
 import { Dot } from "./ui/basic";
 import type { MenuItem } from "./ui/overlay";
@@ -18,6 +20,7 @@ import type { MenuItem } from "./ui/overlay";
 /** Other words for what a menu calls it. */
 const ALSO: Record<string, string> = {
   "Open shell": "terminal session attach",
+  "New session…": "create terminal desktop environment kde gnome xfce hyprland mate lxqt cinnamon",
   "Plain shell": "terminal bash",
   "External terminal": "window",
   "Application": "app map containers docker compose kubernetes pods services logs",
@@ -36,7 +39,7 @@ const ALSO: Record<string, string> = {
   Delete: "remove destroy down",
   "Delete…": "remove",
   "Delete fleet": "remove destroy",
-  "Fleet settings": "edit options configure mounts agents",
+  "Fleet settings": "edit options configure mounts agents gpu accelerator",
   "Automation panel": "triggers agents workflows",
 };
 
@@ -92,7 +95,10 @@ function instanceCommand(f: Fleet, i: Instance): Command {
 function sessionCommands(f: Fleet, i: Instance): Command[] {
   const r = { fleet: f.name, instance: i.name };
   if (!isRunning(i)) return [];
-  return groupsOf(r).map((g) => ({ id: `go.${refKey(r)}/${g.id}`, title: `${displayName(i)} · ${groupLabel(g)}`, group: f.name, icon: <SquareTerminal size={14} />, words: `${wordsOf(f, i)} session`, run: () => openSessionGroup(r, g) }));
+  return [
+    ...groupsOf(r).map((g) => ({ id: `go.${refKey(r)}/${g.id}`, title: `${displayName(i)} · ${groupLabel(g)}`, group: f.name, icon: <SquareTerminal size={14} />, words: `${wordsOf(f, i)} session`, run: () => openSessionGroup(r, g) })),
+    ...desktopsOf(r).map((d) => ({ id: `go.desktop.${refKey(r)}/${d.id}`, title: `${displayName(i)} · ${d.name} · ${desktopLabel(d)}`, group: f.name, icon: <Monitor size={14} />, words: `${wordsOf(f, i)} desktop session`, run: () => openDesktop(r, d) })),
+  ];
 }
 
 function instanceActions(f: Fleet, i: Instance): Command[] {
@@ -102,6 +108,7 @@ function instanceActions(f: Fleet, i: Instance): Command[] {
   return [
     ...flatten(instanceMenu(r, [r]), { ...of, id: `instance.${refKey(r)}`, name }),
     ...(isRunning(i) ? groupsOf(r) : []).flatMap((g) => flatten(sessionMenu(r, g), { ...of, id: `session.${refKey(r)}/${g.id}`, name: `${name} · ${g.id}` }, ["Open", "Show"])),
+    ...(isRunning(i) ? desktopsOf(r) : []).flatMap((d) => flatten(desktopMenu(r, d), { ...of, id: `desktop.${refKey(r)}/${d.id}`, name: `${name} · ${d.name} · ${desktopLabel(d)}`, words: `${of.words} desktop session` }, ["Open", "Show"])),
   ];
 }
 
