@@ -25,7 +25,6 @@ export interface DetailData {
   app: App;
   forwards?: readonly ForwardedPort[];
   logs: readonly LogLine[];
-  traces: readonly Trace[];
   sources?: Sources;
   loadingLogs?: boolean;
   pollingLogs?: boolean;

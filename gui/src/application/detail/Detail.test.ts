@@ -28,7 +28,7 @@ const app: App = {
   edges: [{ id: "dependency", from: api.id, to: db.id, source: "declared" }],
 };
 const noop = () => {};
-function render(overrides: Partial<DetailProps> = {}) {
+function render({ traces, ...overrides }: Partial<DetailProps> & { traces?: readonly Trace[] } = {}) {
   const props: DetailProps = {
     app, logs: [], selection: { type: "node", id: api.id }, onSelect: noop, onClose: noop,
     actions: {
@@ -38,9 +38,13 @@ function render(overrides: Partial<DetailProps> = {}) {
       },
       start: noop, stop: noop, restart: noop, shell: noop, openPort: noop, forget: noop,
     },
-    ...overrides,
+    sources: traces ? receiving : undefined, ...overrides,
   };
-  return renderToStaticMarkup(createElement(Detail, props));
+  const result = traces && vi.spyOn(history, "useHistory").mockImplementation((q) => ({
+    traces: q && q.kind !== "logs" ? traces : [], lines: [], loading: false, fetching: false, retry: noop,
+  }));
+  try { return renderToStaticMarkup(createElement(Detail, props)); }
+  finally { result?.mockRestore(); }
 }
 
 describe("Application details", () => {
@@ -173,7 +177,7 @@ describe("Trace details", () => {
     expect(empty({ telemetry: "off" })).not.toContain("Collect telemetry");
     const off = { ...receiving, telemetry: "off" as const };
     expect(render({ selection, sources: off })).toContain("Telemetry is off");
-    expect(render({ ...all, sources: off, traces: [trace] })).not.toContain("POST /checkout");
+    expect(render({ ...all, sources: off, traces: [trace] })).toContain("POST /checkout");
   });
 });
 
@@ -301,7 +305,7 @@ describe("Trace context", () => {
   const lines = [line, { ...line, text: "other request", traceId: "other" }, { ...line, text: "after commit", time: 301 }];
   function context(tab: TraceTab, logs: Data["logs"]) {
     const value: Data = {
-      app, logs, traces: [request], now: 302, actions: {}, busy: {},
+      app, logs, now: 302, actions: {}, busy: {},
       nodes: new Map(app.nodes.map((n) => [n.id, n])), edges: new Map(),
       name: (id) => id, hue: () => "gray", go: noop, highlight: noop, places: { logs: new Map(), rows: new Map() },
     };

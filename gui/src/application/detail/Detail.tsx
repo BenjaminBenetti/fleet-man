@@ -22,9 +22,8 @@ import { Nothing, useKeptFocus } from "./parts";
 import { NoTraces, Traces, TRACE_SETTINGS, traceQuery } from "./Traces";
 import { TraceView, type TraceTab } from "./Waterfall";
 
-export interface DetailProps extends Omit<DetailData, "actions" | "busy" | "now" | "traces"> {
+export interface DetailProps extends Omit<DetailData, "actions" | "busy" | "now"> {
   /** No selection opens the logs or traces of the application. */
-  traces?: readonly Trace[];
   selection: Selection;
   onSelect: (s: Selection) => void;
   onClose: () => void;
@@ -45,7 +44,7 @@ export interface DetailProps extends Omit<DetailData, "actions" | "busy" | "now"
   onExpand?: (on: boolean) => void;
 }
 
-const NONE: readonly Trace[] = [], IDLE = {}, NO_ACTIONS: DetailActions = {}, ALONE: readonly string[] = [];
+const IDLE = {}, NO_ACTIONS: DetailActions = {}, ALONE: readonly string[] = [];
 const keyOf = (s: Selection) => (s ? `${s.type}:${s.id}` : "");
 
 /** What was selected stays to be read if it disappears from the map. */
@@ -59,7 +58,7 @@ function useKept<T>(key: string, value: T | undefined, now: number): { value?: T
 
 export function Detail({
   selection, onSelect, onClose, among = ALONE, onHighlight, whole = "logs", onWhole,
-  actions = NO_ACTIONS, busy = IDLE, sources, traces = NONE,
+  actions = NO_ACTIONS, busy = IDLE, sources,
   now = Date.now(), mode = "beside", expanded, onExpand, app, forwards, logs, halted, onLogs, loadingLogs, pollingLogs, logError, retryLogs, droppedLogs,
 }: DetailProps) {
   const [tab, setTab] = useState<Tab>("overview"), [traceTab, setTraceTab] = useState<TraceTab>("time"), [onMap, setOnMap] = useState(true);
@@ -102,8 +101,7 @@ export function Detail({
   const traceId = selection?.type === "trace" ? selection.id : undefined;
   const found = useHistory(traceId ? { traceId } : undefined);
   const retained = useHistory(traceId ? { kind: "logs", traceId } : undefined);
-  const kept = traceId ? found.traces.find((t) => t.id === traceId && !t.moreSpans)
-    ?? traces.find((t) => t.id === traceId && !t.moreSpans) : undefined;
+  const kept = traceId ? found.traces.find((t) => t.id === traceId && !t.moreSpans) : undefined;
   const broughtHere = traceId && brought.current?.id === traceId && !brought.current.moreSpans ? brought.current : undefined;
   const { value: trace } = useKept(key, kept ?? broughtHere, now);
   const failure = useMemo(() => trace?.error ? origin(spanTree(trace.spans)) : undefined, [trace]);
@@ -191,7 +189,7 @@ export function Detail({
   const lines = traceLogs ?? (frozen ? last.current!.logs : logs);
   const tabs: Tab[] = selection ? ["overview"] : ["logs"];
   if (hasLog) tabs.push("logs");
-  if ((!selection || n) && (sources?.telemetry || traces.length)) tabs.push("traces");
+  if ((!selection || n) && sources?.telemetry) tabs.push("traces");
   const what = selection ? tab : whole;
   const at = tabs.includes(what) ? what : tabs[0]!;
   const pick = (t: Tab) => selection ? setTab(t) : t !== "overview" && onWhole?.(t);
@@ -211,7 +209,7 @@ export function Detail({
 
   const data: Data = {
     app, forwards, logs: lines, loadingLogs, pollingLogs, logError, retryLogs, droppedLogs, now, halted,
-    traces, sources, edges, highlight, actions: halted ? NO_ACTIONS : actions, busy, nodes, hue, name, go, places,
+    sources, edges, highlight, actions: halted ? NO_ACTIONS : actions, busy, nodes, hue, name, go, places,
     ...(traceId && { loadingLogs: retained.loading, logError: retained.error, retryLogs: retained.retry, droppedLogs: undefined }),
   };
 

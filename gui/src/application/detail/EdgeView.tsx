@@ -22,7 +22,7 @@ export function EdgeView({ edge, gone, among, onPick, history }: {
 }) {
   const d = useDetail();
   const from = d.name(edge.from), to = d.name(edge.to);
-  const traces = d.traces.length ? d.traces : history.traces;
+  const traces = history.traces;
   const known = useMemo(() => edge.source === "traces" ? callsOn(edge, traces) : [], [edge.source, edge.from, edge.to, traces]);
   const list = useHeld(known, `${edge.id}:${edge.source}`), calls = list.value.length ? list.value : known;
   const fresh = calls === known ? 0 : known.filter((c) => c.time > (calls[0]?.time ?? 0)).length;

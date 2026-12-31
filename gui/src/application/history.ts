@@ -34,7 +34,7 @@ interface HistoryResult extends Pick<Page, "traces" | "lines"> {
 }
 
 const EMPTY: HistoryResult = { traces: [], lines: [], loading: false, fetching: false, retry() {} };
-const Context = createContext<{ ref: ApplicationRef; active: boolean } | undefined>(undefined);
+const Context = createContext<{ ref: ApplicationRef; active: boolean; live: boolean } | undefined>(undefined);
 export const HistoryProvider = Context.Provider;
 
 /** A Docker line can also be in the daemon's retained history. Keep the live
@@ -112,6 +112,7 @@ export class History {
   private older?: readonly Trace[];
   private lookups = 0;
   private active = false;
+  private live = true;
 
   constructor(private readonly ref: ApplicationRef, private readonly query: HistoryQuery) {}
 
@@ -125,8 +126,9 @@ export class History {
     for (const listener of this.listeners) listener();
   }
 
-  start = () => {
+  start = (live = true) => {
     this.active = true;
+    this.live = live;
     this.lookups = 0;
     if (this.query.text) {
       if (this.value === EMPTY) this.update({ loading: true });
@@ -177,10 +179,10 @@ export class History {
       // Give a fresh trace time to fill in, then leave the waterfall still.
       const trace = traces[0];
       const recent = !trace || isRecent(trace);
-      const again = !single || (recent && ++this.lookups < 4);
+      const again = this.live && (!single || (recent && ++this.lookups < 4));
       this.update({ traces, lines: reuseLines(this.value.lines, page.lines), loading: !!single && !trace && again,
         fetching: false, retry: this.retry, more: this.cursor ? this.more : undefined });
-      if (again) this.timer = setTimeout(this.retry, 2_000);
+      if (again && !signal.aborted) this.timer = setTimeout(this.retry, 2_000);
     } catch (error) {
       if (!signal.aborted) this.update({ error: applicationError(error, "Application telemetry"), loading: false, fetching: false,
         retry: cursor ? this.more : this.retry });
@@ -199,7 +201,7 @@ export function useHistory(query?: HistoryQuery): HistoryResult {
   const key = query && JSON.stringify(query);
   const ref = ctx?.ref;
   const history = useMemo(() => ref && key ? new History(ref, JSON.parse(key)) : undefined, [ref, key]);
-  useEffect(() => ctx?.active && history ? history.start() : undefined, [history, ctx?.active]);
+  useEffect(() => ctx?.active && history ? history.start(ctx.live) : undefined, [history, ctx?.active, ctx?.live]);
   const result = useSyncExternalStore(history?.subscribe ?? idle, history?.get ?? empty, empty);
   return history && ctx?.active && result === EMPTY ? FIRST : result;
 }

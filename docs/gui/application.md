@@ -89,7 +89,8 @@ Press `Esc` to leave a step, then again to return to the list or log.
 The first time you open Application for a running instance, Fleet starts
 collecting automatically. The daemon keeps collecting in the background
 after you close the panel. It keeps recent traces and logs in memory,
-dropping the oldest first. Restarting the daemon clears this history.
+dropping the oldest first. Stopping or replacing the instance or
+restarting the daemon clears this history.
 
 Fleet can read unencrypted OpenTelemetry exports on supported Docker
 networks in the instance. Services need to send traces for call numbers
@@ -99,17 +100,18 @@ data, the numbers describe only what Fleet saw.
 
 When a service sends to a missing collector, Fleet can sometimes listen
 at that address temporarily. The notice names the address and offers
-**Turn off**. Fleet makes way when your collector starts. Apps that cache
-the old address can miss exports during the switch. If Fleet cannot listen
-there, check the configured address and start your own collector.
+**Turn off**. Fleet makes way when your collector starts. If the handover
+is interrupted, the panel warns you about exports that may be lost.
+If Fleet cannot listen there, check the destination shown in the notice
+and start your own collector.
 
 In **What the map shows**, **Show connections that carry telemetry** reveals
 the lines to the collector. They are hidden initially. To stop collection
-for this instance, uncheck **Collect it from this instance**. This clears
-its telemetry history for every viewer. Fleet also stops observing open
-connections. Declared Compose dependencies remain visible. The choice
-survives an instance restart. Use **Turn on** or check the option again
-to resume.
+for this instance, uncheck **Collect it from this instance**. Fleet stops
+recording telemetry for all viewers. You can still open earlier traces
+and their logs. The map keeps showing current connections and declared
+Compose dependencies, with no live call measurements. The choice survives
+an instance restart. Use **Turn on** or check the option again to resume.
 
 ## Follow logs
 

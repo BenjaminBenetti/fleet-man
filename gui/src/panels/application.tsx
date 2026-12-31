@@ -63,7 +63,11 @@ export function ApplicationPanel({ api }: IDockviewPanelProps) {
   const telemetry = snapshot.sources.telemetry;
   const collect = useCallback((on: boolean) => void watch.setTelemetry(on).catch(failed), [watch]);
   const reading = watching && connected && watch.ready;
-  const history = useMemo(() => telemetry && telemetry !== "off" ? { ref: viewer, active: reading } : undefined, [viewer, reading, telemetry]);
+  // A daemon with the history flag retains its bounded store when collection
+  // stops. Older daemons clear it and don't support reading while off.
+  const readable = !!telemetry && (telemetry !== "off" || snapshot.sources.hasTraces !== undefined);
+  const history = useMemo(() => readable ? { ref: viewer, active: reading, live: telemetry !== "off" } : undefined,
+    [viewer, reading, readable, telemetry]);
   const token = (id: string) => snapshot.app.nodes.find((n) => n.id === id)?.actionToken;
   const act = (action: "start" | "stop" | "restart", id: string) => void watch.act(action, id, { actionToken: token(id) }).catch(failed);
   const actions: PanelActions = {

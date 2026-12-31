@@ -37,20 +37,13 @@ export function Traces({ of, settings, onSettings, remember, history }: {
   const d = useDetail();
   const n = of ? d.nodes.get(of) : undefined;
   const list = useRef<ListHandle>(null);
-  const now = useMemo(() => {
-    if (!d.traces.length) return history.traces;
-    const q = settings.query.trim().toLowerCase();
-    return d.traces.filter((t) => (!of || t.spans.some((s) => s.node === of || s.peer === of))
-      && (settings.show !== "errors" || t.error)
-      && (!q || [t.id, t.name, ...t.spans.flatMap((s) => [s.name, s.attributes["http.route"]])].some((s) => s?.toLowerCase().includes(q))))
-      .sort(settings.show === "slowest" ? (a, b) => b.duration - a.duration : (a, b) => b.time - a.time);
-  }, [d.traces, history.traces, of, settings]);
+  const now = history.traces;
   const held = useHeld(now, JSON.stringify([settings, history.fetching, d.sources?.telemetry === "off"]));
   const here = held.value.length ? held.value : now;
   const fresh = useMemo(() => { if (here === now) return 0; const known = new Set(here.map((t) => t.id)); return now.filter((t) => !known.has(t.id)).length; }, [here, now]);
   const failed = here.filter((t) => t.error).length;
   const longest = useMemo(() => bounds(here.map((t) => t.duration), Infinity, 1).high, [here]);
-  if (d.sources?.telemetry === "off" || (!here.length && !settings.query && settings.show === "newest" && !history.loading && !history.error)) {
+  if (!here.length && !settings.query && settings.show === "newest" && !history.loading && !history.error) {
     return <NoTraces what={n?.name} outside={n?.kind === "external"} />;
   }
   return (

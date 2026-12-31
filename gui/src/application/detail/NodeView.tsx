@@ -20,14 +20,14 @@ export function NodeView({ n, gone }: { n: AppNode; gone: boolean }) {
   const out = d.app.edges.filter((e) => e.from === n.id && !e.plumbing);
   const ask = !gone && !into.length && n.kind !== "external" && n.kind !== "process" && d.sources?.telemetry === "receiving";
   const history = useHistory(ask ? { nodes: [n.id] } : undefined);
-  const outside = useMemo(() => cameIn(n.id, d.traces.length ? d.traces : history.traces), [n.id, d.traces, history.traces]);
+  const outside = useMemo(() => cameIn(n.id, history.traces), [n.id, history.traces]);
   const asked = gone ? undefined : demand(into);
   const group = d.app.groups.find((g) => g.id === n.group);
   const kubernetes = group?.kind === "kubernetes", process = group?.kind === "instance" || n.kind === "process";
   const up = !gone && n.kind !== "external" && !isOff(stateOf(n));
   const numbers = asked || (up && (n.cpu !== undefined || n.memory !== undefined));
   const ago = n.status === "completed" || n.status === "stopped";
-  const observed = d.sources?.telemetry || d.traces.length || [...into, ...out].some((e) => e.source !== "declared");
+  const observed = d.sources?.telemetry || [...into, ...out].some((e) => e.source !== "declared");
   const dependencies = !gone && !!(observed || into.length || out.length);
   const last = useMemo(() => previewLog(n) && lastProblem(d.logs, n.id), [d.logs, n]);
   const forget = async () => {

@@ -38,7 +38,7 @@ function signals() {
     if (received) nodes[1].telemetry = true;
     if (received === "calls") nodes[0].telemetry = true;
     fixture.frame({ snapshot: true, sources: fixture.sources(source), nodes, groups: [{ id: "shop", name: "shop", kind: "compose" }],
-      edges: received === "calls" ? [
+      edges: received === "calls" && source.telemetry !== "off" ? [
         { ...peer, ...measured }, { id: "web-api", from: "web", to: "api", ...measured, errors: 0 },
         { id: "output", from: "api", to: "collector", source: "sockets", plumbing: true },
       ] : [peer] });
@@ -46,7 +46,10 @@ function signals() {
   fixture.signals = {
     snapshot,
     update(s, data) { source = s; received = data; snapshot(); },
-    turn(enabled) { this.update(enabled ? waiting : { telemetry: "off" }); },
+    turn(enabled) {
+      const on = received ? { ...waiting, telemetry: "receiving", waiting: false, hasTraces: true } : waiting;
+      this.update(enabled ? on : { telemetry: "off", waiting: false, hasTraces: !!received }, received);
+    },
     query(q) {
       const reply = { sources: fixture.sources(source), traces: [], lines: [], nextCursor: "" };
       if (!received) return reply;
@@ -222,8 +225,19 @@ export async function checkTelemetry(p, { select, click, wait, key, active }) {
   await click(".menu :text('Collect it from this instance')");
   await banner("Telemetry is off");
   assert.equal(await p.locator(".av-dots i, .av-line.is-traces").count(), 0);
+  await wait(".av-line.is-sockets");
+  await click(traces);
+  await wait(".av-d-trace.is-failed");
+  await click(".av-d-trace.is-failed");
+  await wait(".av-d-why:has-text('write timed out')");
+  await view("Logs");
+  await wait(".av-d-line:has-text('sending order')");
+  await key("Escape");
+  await key("Escape");
   await click(".av-banner button:has-text('Turn on')");
-  await banner("Fleet is listening");
+  await banner("Fleet is collecting telemetry");
+  // A fresh instance with no history yet still offers Turn on in Traces.
+  await update({ telemetry: "none-seen", waiting: true, hasTraces: false, standIn: "collector:4317" });
   await click(".av-banner button:has-text('Turn off')");
   await banner("Telemetry is off");
   await click(traces);

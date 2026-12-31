@@ -127,6 +127,23 @@ describe("retained application telemetry", () => {
     expect(calls).toHaveLength(3);
   });
 
+  it("reads retained traces and pages once while off, then resumes live updates", async () => {
+    const history = new History(ref, {});
+    const stop = history.start(false);
+    await reply(0, { traces: [trace("a")], nextCursor: "older" });
+    history.get().more!();
+    await reply(1, { traces: [trace("b")] });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(calls).toHaveLength(2);
+    expect(history.get().traces.map((t) => t.id)).toEqual(["a", "b"]);
+    stop();
+    const resume = history.start(true);
+    await reply(2, { traces: [trace("c"), trace("a")] });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(calls).toHaveLength(4);
+    resume();
+  });
+
   it("retrieves the trace when its console line preceded the span batch", async () => {
     const history = new History(ref, { traceId: "a" });
     const stop = history.start();
