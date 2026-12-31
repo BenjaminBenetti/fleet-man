@@ -116,6 +116,7 @@ type dockerScope struct {
 	networkOwner                      string
 	checkout                          string
 	otherCheckouts, otherWorkspaces   []string
+	projects                          map[composeOrigin]bool
 	networks                          map[string]dockerNetwork
 }
 
@@ -180,11 +181,23 @@ func (m dockerMount) checkout(workspace string) string {
 	return ""
 }
 
+// The name can come from -p. Require the same directory and files too,
+// including the order of overrides, before sharing checkout evidence.
+type composeOrigin struct{ name, dir, files string }
+
+func (c dockerSummary) origin() (composeOrigin, bool) {
+	l := c.Labels
+	o := composeOrigin{l[dockerComposeLabel+"project"], l[dockerComposeLabel+"project.working_dir"], l[dockerComposeLabel+"project.config_files"]}
+	return o, composeName.MatchString(o.name) && composeName.MatchString(l[dockerComposeLabel+"service"]) &&
+		filepath.IsAbs(o.dir) && filepath.Clean(o.dir) != "/" && o.files != "" && o.files != "-"
+}
+
 // Compose started inside a devcontainer records its internal path.
 // Two different checkouts can have exactly the same path there.
 func (s *dockerScope) checkWorkspace(all []dockerSummary) {
 	s.ambiguous = false
 	s.otherCheckouts, s.otherWorkspaces = nil, nil
+	s.projects = nil
 	if !s.shared || s.host || !filepath.IsAbs(s.workspace) {
 		return
 	}
@@ -206,6 +219,19 @@ func (s *dockerScope) checkWorkspace(all []dockerSummary) {
 			if dockerUnder(s.workspace, inside) {
 				s.ambiguous = true
 			}
+		}
+	}
+	// Often only one service binds files from the checkout. Attribute
+	// its peers only if no service points at a different checkout.
+	s.projects = make(map[composeOrigin]bool)
+	for _, c := range all {
+		key, ok := c.origin()
+		if !ok || c.ID == s.self || c.hidden() || c.Labels[tapLabel] != "" {
+			continue
+		}
+		local, foreign := s.checkoutEvidence(c)
+		if _, known := s.projects[key]; foreign || local && !known {
+			s.projects[key] = !foreign
 		}
 	}
 }
@@ -266,24 +292,29 @@ func (s dockerScope) includes(c dockerSummary) bool {
 	if s.host { // the daemon host may contribute Compose siblings only
 		return false
 	}
-	dir := c.Labels[dockerComposeLabel+"project.working_dir"]
-	inside, _ := dockerPathOwner(dir, s.workspace, s.otherWorkspaces)
-	host, foreign := dockerPathOwner(dir, s.checkout, s.otherCheckouts)
-	if foreign {
-		return false
+	if local, foreign := s.checkoutEvidence(c); local || foreign {
+		return local && !foreign
 	}
-	for _, m := range c.Mounts {
-		if m.Type == "bind" {
-			local, other := dockerPathOwner(m.Source, s.checkout, s.otherCheckouts)
-			if other {
-				return false
-			}
-			host = host || local
+	if key, ok := c.origin(); ok {
+		if local, known := s.projects[key]; known {
+			return local
 		}
 	}
 	// External networks are often shared by unrelated projects. A network
 	// establishes reachability for forwarding, never ownership.
-	return host || inside && !s.ambiguous
+	inside, _ := dockerPathOwner(c.Labels[dockerComposeLabel+"project.working_dir"], s.workspace, s.otherWorkspaces)
+	return inside && !s.ambiguous
+}
+
+func (s dockerScope) checkoutEvidence(c dockerSummary) (local, foreign bool) {
+	local, foreign = dockerPathOwner(c.Labels[dockerComposeLabel+"project.working_dir"], s.checkout, s.otherCheckouts)
+	for _, m := range c.Mounts {
+		if m.Type == "bind" {
+			mine, other := dockerPathOwner(m.Source, s.checkout, s.otherCheckouts)
+			local, foreign = local || mine, foreign || other
+		}
+	}
+	return local, foreign
 }
 
 func (c dockerSummary) hidden() bool {

@@ -58,6 +58,11 @@ func TestApplicationSharedEngine(t *testing.T) {
 				}
 			}
 			if !frame.More && v.Nodes[group+"api"].GetStatus() == "running" && v.Sources.GetTelemetry() == state {
+				for _, name := range []string{"db", "cache"} {
+					if got := v.Nodes[group+name].GetStatus(); got != "running" {
+						t.Fatalf("service %s without its own bind: got %q, want running", name, got)
+					}
+				}
 				break
 			}
 		}

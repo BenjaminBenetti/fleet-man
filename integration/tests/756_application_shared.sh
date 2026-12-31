@@ -32,16 +32,17 @@ arch=$(docker version --format '{{.Server.Arch}}')
 tar -C "${TEST_SCRATCH_DIR}" -cf - fixture | docker import - "${project}:test"
 
 # Both workspaces have the same in-container path. Bind one file from
-# each actual checkout so ownership can be established independently.
+# each actual checkout on api only. The other services of the same
+# Compose project have no binds of their own.
 # Different URL prefixes let the real collector attest to each sender.
 in_instance alpha sh -c 'cat >compose.yaml' <<YAML
 name: ${project}
 x-app: &app
   image: ${project}:test
-  volumes: ["${alpha_dir}/compose.yaml:/workspace.yaml:ro"]
 services:
   api:
     <<: *app
+    volumes: ["${alpha_dir}/compose.yaml:/workspace.yaml:ro"]
     command: [/fixture, api]
     environment: {OTEL_EXPORTER_OTLP_ENDPOINT: "http://receiver:4318/alpha"}
   db: {<<: *app, command: [/fixture, service]}
@@ -58,10 +59,10 @@ in_instance beta sh -c 'cat >compose.yaml' <<YAML
 name: ${project}-other
 x-app: &app
   image: ${project}:test
-  volumes: ["${beta_dir}/compose.yaml:/workspace.yaml:ro"]
 services:
   api:
     <<: *app
+    volumes: ["${beta_dir}/compose.yaml:/workspace.yaml:ro"]
     command: [/fixture, api]
     networks: [default, shared]
     environment: {OTEL_EXPORTER_OTLP_ENDPOINT: "http://receiver:4318/beta"}
