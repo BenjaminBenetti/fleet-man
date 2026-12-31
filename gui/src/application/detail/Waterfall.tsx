@@ -6,11 +6,10 @@ import type { Span, Trace } from "../model";
 import { useDetail } from "./context";
 import { copyText, cx, IconButton, notify } from "../shared/kit";
 import { Logs, LOG_SETTINGS, Text } from "./Logs";
-import { HIDDEN } from "../shared/secrets";
 import { origin, rowOf, seat, selfTime, spanTree, timeSpent, tracePath, waterfallRows, wayTo, type Row, type SpanNode } from "./lib/spans";
 import { ticks } from "./lib/stats";
 import { Failed } from "../shared/marks";
-import { clock, count, ms, sentence, tick } from "../shared/words";
+import { clock, count, ms, tick } from "../shared/words";
 import { moveFocus, Section, Swatch } from "./parts";
 import { VirtualList, type ListHandle } from "./VirtualList";
 
@@ -167,7 +166,7 @@ function SpanDetail({ node, trace }: { node: SpanNode; trace: Trace }) {
   const names = Object.keys(s.attributes);
   return (
     <div className="av-d-span-detail">
-      {s.error && <p className="av-d-why is-danger"><Failed /><span className="selectable">{sentence(s.error)}</span></p>}
+      {s.error && <p className="av-d-why is-danger"><Failed /><span className="selectable">{s.error}</span></p>}
       {node.orphan && <p className="av-d-why"><span>Fleet did not receive the parent step of this call.</span></p>}
       <p className="av-d-facts muted">
         <span><b>{d.name(s.node)}</b> {KIND[s.kind]}{s.peer && <> to <b>{d.name(s.peer)}</b></>}
@@ -184,7 +183,7 @@ function SpanDetail({ node, trace }: { node: SpanNode; trace: Trace }) {
               <div key={k}>
                 <dt className="truncate" data-tip={k}>{k}</dt>
                 <dd className="selectable"><Text text={value} /></dd>
-                {value !== HIDDEN && <IconButton size="sm" tip={`Copy ${k}`} icon={<Copy size={11} />} onClick={() => void copyText(value).then(() => notify("success", `${k} copied to clipboard`))} />}
+                <IconButton size="sm" tip={`Copy ${k}`} icon={<Copy size={11} />} onClick={() => void copyText(value).then(() => notify("success", `${k} copied to clipboard`))} />
               </div>
             );
           })}

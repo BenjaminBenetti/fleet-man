@@ -137,7 +137,7 @@ export const primaryPort = (n: AppNode) => n.published?.[0] ?? n.ports?.[0];
 
 /** The line under a name on the map. `port` stays when there is no room for all of it. */
 export function noteOf(n: AppNode, trouble?: Trouble): { text: string; port?: string; /** The whole sentence, for a closer look. */ full?: string } {
-  const s = stateOf(n), full = n.reason && sentence(n.reason);
+  const s = stateOf(n), full = n.reason;
   if (n.kind === "external") return { text: n.product ? `${nameOf(n.product)}, outside` : "Outside this instance", full };
   if (trouble === "called") {
     const text = causeOf(n, trouble);

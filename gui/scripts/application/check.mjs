@@ -34,7 +34,7 @@ const select = async (name) => {
 };
 const active = (...methods) => p.waitForFunction((m) => fixture.subscriptions().join() === m.join(), methods.sort());
 const body = () => p.locator(".av-panel").innerText();
-const clean = async () => assert.doesNotMatch(await body(), /redacted_value|telemetry|traces/i);
+const legacy = async () => assert.doesNotMatch(await body(), /telemetry|traces/i);
 const label = (id) => '[data-label="' + id + '"] .av-name';
 const mutations = () => p.evaluate(() => fixture.calls.filter((c) => c.p?.method === "ApplicationAction").map((c) => c.p.request));
 const sameMap = async () => {
@@ -55,7 +55,7 @@ try {
   await select("box");
   await sameMap();
   await active("WatchApplication");
-  await clean();
+  await legacy();
   // A split next to Inspector can leave just enough room for the counts
   // and too little for Find, especially with a remote context picker.
   await p.evaluate(() => fixture.frame({
@@ -92,15 +92,15 @@ try {
   await p.evaluate(() => fixture.frame({ sources: fixture.sources() }));
   await p.locator(".av-banner").waitFor({ state: "detached" });
   await shared(1);
-  await sharedNotice.filter({ hasText: "1 container belongs" }).waitFor();
+  await sharedNotice.filter({ hasText: "1 container is hidden" }).waitFor();
   await p.evaluate(() => fixture.frame({ sources: fixture.sources() }));
   await p.locator(".av-banner").waitFor({ state: "detached" });
   await sameMap();
   await click(label("api"));
   await active("ApplicationLogs", "WatchApplication");
   await wait(".av-d-acts");
-  await clean();
-  assert.ok((await p.locator(".av-d-why").innerText()).includes("Health check failing: GET /healthz returned 503"));
+  await legacy();
+  assert.ok((await p.locator(".av-d-why").innerText()).includes("health check failing: GET /healthz returned 503 password=qa-health-marker"));
   assert.match(await p.locator(".av-d-details").innerText(), /Unhealthy for\s+6 min/);
   assert.match(await p.locator(".av-d-details").innerText(), /shop \(compose.yaml\)/);
   assert.equal(await p.getByText("Open in browser", { exact: true }).count(), 1);
@@ -130,7 +130,9 @@ try {
   assert.equal(await p.evaluate(() => fixture.calls.filter((c) => c.m === "browser.open").length), 2);
   await click(".av-detail [role=radio]:has-text('Logs')");
   await wait(".av-d-line");
-  await clean();
+  await legacy();
+  await p.locator("[aria-label='Search the log']").fill("password=qa-log-marker");
+  await wait(".av-d-line mark:has-text('password=qa-log-marker')");
   await p.locator("[aria-label='Search the log']").fill("line 8");
   await key("Escape");
   assert.equal(await p.locator("[aria-label='Search the log']").inputValue(), "");
@@ -156,9 +158,9 @@ try {
   await searchLog.fill("");
   await p.evaluate(() => fixture.interruptLogs());
   await wait(".av-d-log-warning:has-text('2 lines skipped')");
-  await wait(".av-d-log-warning:has-text('Log read stopped')");
+  await wait(".av-d-log-warning:has-text('Log read stopped password=qa-stream-marker')");
   await active("WatchApplication");
-  await clean();
+  await legacy();
   await click(".av-d-log-warning button");
   await active("ApplicationLogs", "WatchApplication");
   await p.locator(".av-d-log-warning").first().waitFor({ state: "detached" });
@@ -280,13 +282,14 @@ try {
   assert.ok(await p.locator(".av-state").getByRole("button", { name: "Start", exact: true }).isEnabled());
   for (const [name, message] of [
     ["stopped", "is stopped"], ["starting", "is starting"], ["rebuild", "being rebuilt"], ["failed", "failed"],
-    ["new", "Getting ready"], ["empty", "Nothing is running"], ["denied", "No permission"],
+    ["new", "Getting ready"], ["empty", "No applications found"], ["denied", "Container access denied"],
     ["cluster", "cluster mini is off"], ["gone", "helper did not start"], ["old", "does not support"],
     ["files", "found in the workspace"],
   ]) {
     await select(name);
     await p.locator(".av-state").filter({ hasText: message }).waitFor();
-    await clean();
+    await legacy();
+    if (name === "gone") assert.match(await body(), /No space left password=qa-helper-marker/);
   }
   assert.equal(await p.locator(".av-files button:has-text('Start')").count(), 1);
   await click(".av-files button:has-text('Start')");
@@ -298,8 +301,8 @@ try {
   assert.equal((await mutations()).at(-1).target, "mini");
   assert.equal((await mutations()).at(-1).actionToken, "local");
   await p.evaluate(() => fixture.finishCluster(true));
-  await p.getByText(/Not enough memory/).first().waitFor();
-  await clean();
+  await p.getByText(/Not enough memory password=qa-cluster-marker/).first().waitFor();
+  await legacy();
   await wait(".av-state button:has-text('Start mini')");
   await select("kube");
   await wait(label("indexer"));
@@ -316,7 +319,7 @@ try {
   assert.match(await p.locator(".av-d-details").innerText(), /search \(minikube\)[\s\S]*Exit code\s+137/);
   await click(".av-detail [role=radio]:has-text('Logs')");
   await wait(".av-d-previous");
-  await clean();
+  await legacy();
   await click(".av-detail [role=radio]:has-text('Overview')");
   await click(".av-detail [aria-label='Change type']");
   await p.locator(".menu").getByText("Cache", { exact: true }).hover();
@@ -358,7 +361,7 @@ try {
   assert.match(await body(), /unknown/i);
   assert.equal(await p.locator(".av-p-whole, .av-detail [aria-label=Shell]").count(), 0);
   await select("remote");
-  await p.locator(".av-state").filter({ hasText: "No Docker" }).waitFor();
+  await p.locator(".av-state").filter({ hasText: "No applications found" }).waitFor();
   const contexts = () => p.evaluate(() => fixture.calls.filter((v) => v.p?.method === "WatchApplication").at(-1).p.request.contexts);
   assert.deepEqual(await contexts(), []);
   await click("[data-tip='Remote Kubernetes contexts']");
@@ -371,7 +374,7 @@ try {
   await click(".av-detail [data-tip=Close]");
   await click("[data-tip='Remote Kubernetes contexts']");
   await click(".menu :text('Staging')");
-  await p.locator(".av-state").filter({ hasText: "No Docker" }).waitFor();
+  await p.locator(".av-state").filter({ hasText: "No applications found" }).waitFor();
   assert.deepEqual(await contexts(), []);
   await p.evaluate(() => fixture.connected("error"));
   await p.locator(".av-state").filter({ hasText: "connection to Fleet is lost" }).waitFor();
@@ -433,7 +436,7 @@ try {
   await select("box");
   await sameMap();
   await active("WatchApplication");
-  await clean();
+  await legacy();
   await checkTelemetry(p, { select, click, wait, key, active });
   const requests = await p.evaluate(() => fixture.calls.filter((c) => c.p?.method?.includes("Application")).map((c) => c.p));
   for (const { method, request, target } of requests) {

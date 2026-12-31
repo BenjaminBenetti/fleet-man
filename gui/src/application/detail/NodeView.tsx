@@ -82,7 +82,7 @@ export function NodeView({ n, gone }: { n: AppNode; gone: boolean }) {
           n.restarts !== undefined && ["Restarts", n.restarts === 0 ? "none" : String(n.restarts)],
           n.exitCode !== undefined && ["Exit code", String(n.exitCode)],
           up && !!d.sources?.telemetry && (!!n.telemetry || !n.product) && ["Telemetry", <Telemetry key="t" n={n} />],
-          n.kind === "external" && !!n.reason && ["Address", <span key="a" className="mono">{n.reason.split(",")[0]}</span>],
+          n.kind === "external" && !!n.reason && ["Address", <span key="a" className="mono">{n.reason}</span>],
           !!n.since && n.kind !== "external" && !gone && [ago ? STATE[stateOf(n)].word : `${STATE[stateOf(n)].word} for`, <span key="s" data-tip={new Date(n.since).toLocaleString()}>{lasting(n.since, d.halted?.at ?? d.now)}{ago && " ago"}</span>],
         ]} />
         {n.kind === "external" && <p className="muted av-d-hint">Fleet sees only its connections. It cannot tell how it is or restart it.</p>}

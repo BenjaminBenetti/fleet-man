@@ -66,7 +66,7 @@
 .av-d-window { display: flex; gap: 1px; flex: none; }
 .av-d-why { max-height: min(25cqh, 98px); overflow: auto; display: flex; gap: 8px; flex: none; margin: 8px 12px 0; padding: 6px 10px; border-radius: 8px; background: var(--hover-soft); color: var(--text); line-height: 1.45; }
 .av-d-why > .av-mark { margin-top: 3px; }
-.av-d-why > span { min-width: 0; overflow-wrap: anywhere; }
+.av-d-why > span { min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 .av-d-why > .link { flex: none; align-self: flex-start; font-weight: 500; }
 .av-d-why.is-danger { background: var(--danger-soft); }
 .av-d-why.is-warning { background: var(--warning-soft); }
@@ -93,7 +93,6 @@
 .av-d-nothing { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: 6px; padding: 24px 20px; text-align: center; color: var(--muted); }
 .av-d-nothing p { max-width: 380px; overflow-wrap: anywhere; }
 .av-d-nothing .row { margin-top: 6px; color: var(--text); }
-.av-d-hidden { padding: 0 3px; border-radius: 4px; background: var(--hover-soft); color: var(--muted); letter-spacing: 0.06em; }
 .av-d-hit { background: color-mix(in srgb, var(--accent) 38%, transparent); color: inherit; border-radius: 2px; box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 38%, transparent); }
 .av-d-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; flex: none; padding: 8px 10px 8px 12px; border-bottom: 1px solid var(--av-rule); }
 .av-d-tools-end { display: flex; align-items: center; gap: 8px; flex: 1 1 360px; min-width: 0; }
@@ -297,7 +296,7 @@ button.av-d-chip:hover { border-color: var(--border-strong); }
 .av-d-attributes { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 1px 24px; }
 .av-d-attributes > div { display: grid; grid-template-columns: minmax(90px, 44%) minmax(0, 1fr) 22px; gap: 8px; align-items: baseline; min-height: 22px; }
 .av-d-attributes dt { color: var(--muted); font: 11.5px/18px var(--mono); direction: rtl; text-align: left; unicode-bidi: plaintext; }
-.av-d-attributes dd { font: 11.5px/18px var(--mono); overflow-wrap: anywhere; }
+.av-d-attributes dd { font: 11.5px/18px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .av-d-attributes .icon-btn { height: 18px; opacity: 0; }
 .av-d-attributes > div:hover .icon-btn, .av-d-attributes .icon-btn:focus-visible { opacity: 1; }
 .av-d-said { font: 11.5px/18px var(--mono); max-height: 180px; overflow: auto; }

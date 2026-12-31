@@ -2,7 +2,7 @@
 // The fake observer advances only when a test changes the available evidence.
 import assert from "node:assert/strict";
 
-function signals() {
+function signals(attributes) {
   const time = Date.now() - 2_000;
   const span = (id, node, parent, peer, start, duration, error) => ({
     id, node, parent, name: peer ? "call " + peer : "serve " + node,
@@ -16,12 +16,12 @@ function signals() {
         ...Array.from({ length: 24 }, (_, i) => ({
           ...span("step-" + i, "api", "3", "", 11 + i / 4, 0.2), kind: "internal", name: "validate field " + i,
         })),
-        span("4", "api", "3", "db", 20, 1200, "write timed out")] },
+        { ...span("4", "api", "3", "db", 20, 1200, "write timed out"), attributes }] },
     { id: "b".repeat(32), name: "GET /cart", time: String(time + 1500), duration: 16, error: false,
       spans: [span("5", "api", "", "", 0, 16), span("6", "api", "5", "db", 4, 6)] },
   ];
   const lines = [
-    { node: "api", time: String(time + 900), traceId: traces[0].id, text: "sending order", level: "info" },
+    { node: "api", time: String(time + 900), traceId: traces[0].id, text: "sending order password=qa-log-marker", level: "info" },
     { node: "web", time: String(time + 100), traceId: traces[0].id, text: "checkout", level: "info" },
   ];
   const single = { id: "c".repeat(32), name: "GET /health", time: String(time), duration: 2, error: false,
@@ -94,7 +94,12 @@ export async function checkTelemetry(p, { select, click, wait, key, active }) {
   const view = (name) => click('.av-detail [role=radio]:has-text("' + name + '")');
   const title = (text) => p.locator(".av-detail h2").filter({ hasText: text }).waitFor();
   const panel = p.locator(".av-panel");
-  await p.evaluate(signals);
+  const attributes = {
+    "http.route": "/order", "url.full": "https://me:qa-url-marker@db/Order?id=42&token=AbC#part",
+    "db.statement": "SELECT * FROM users WHERE password = 'qa-sql-marker' AND id = 123",
+    password: "qa-span-marker",
+  };
+  await p.evaluate(signals, attributes);
   await select("signals");
   await banner(/Fleet is listening for telemetry.*Nothing has come yet/s);
   assert.equal(await p.locator(".av-dots i, .av-line.is-traces, .av-chip").count(), 0);
@@ -141,9 +146,9 @@ export async function checkTelemetry(p, { select, click, wait, key, active }) {
   await motion(true);
   await click(".av-tools [role=radio]:has-text('3D')");
   await wait(".av-stage:not(.is-flat):not(.is-turning)");
-  await update({ telemetry: "receiving", sampled: true, missed: true, telemetryDetail: "A gap password=redacted_value" }, "calls");
+  await update({ telemetry: "receiving", sampled: true, missed: true, telemetryDetail: "A gap password=qa-gap-marker" }, "calls");
   await banner(/missed.*sampled.*gap/s);
-  assert.doesNotMatch(await panel.innerText(), /redacted_value/);
+  assert.match(await panel.innerText(), /A gap password=qa-gap-marker/);
   await update({ telemetry: "receiving" }, "calls");
   await p.locator(".av-banner").waitFor({ state: "detached" });
   await title("Traces of the application");
@@ -179,12 +184,18 @@ export async function checkTelemetry(p, { select, click, wait, key, active }) {
   assert.equal(await p.locator(".av-chip.is-failing:visible").count(), 1);
   await click(".av-d-why button");
   await wait(".av-d-span-detail:has-text('/order')");
+  for (const [name, value] of Object.entries(attributes)) {
+    const entry = p.locator(".av-d-attributes > div").filter({ has: p.getByText(name, { exact: true }) });
+    assert.equal(await entry.locator("dd").textContent(), value);
+    await entry.locator("button").click();
+    assert.equal(await p.evaluate(() => fixture.copied), value);
+  }
   await key("Escape");
   await p.locator(".av-d-span-detail").waitFor({ state: "detached" });
   await click("[data-tip='The map shows the way of this trace']");
   await wait("[data-tip='Show the way of this trace on the map']");
   await view("Logs");
-  await wait(".av-d-line:has-text('sending order')");
+  await wait(".av-d-line:has-text('sending order password=qa-log-marker')");
   await key("Escape");
   await title("Traces of the application");
   await key("Escape");
@@ -256,7 +267,7 @@ export async function checkTelemetry(p, { select, click, wait, key, active }) {
   assert.equal(await p.locator(".av-detail h2").innerText(), "Confirmed checkout");
   await wait(".av-d-why:has-text('write timed out')");
   await view("Logs");
-  await wait(".av-d-line:has-text('sending order')");
+  await wait(".av-d-line:has-text('sending order password=qa-log-marker')");
   await key("Escape");
   await key("Escape");
   await click(".av-banner button:has-text('Turn on')");
@@ -282,9 +293,10 @@ export async function checkTelemetry(p, { select, click, wait, key, active }) {
   }
   // The first trace need not involve another service. There is still just
   // an open socket, but the empty-state notice must go away.
-  await update({ telemetry: "nothing-listening", unservedTarget: "missing:4318" });
-  await banner("missing:4318");
-  await wait(".av-d-nothing:has-text('missing:4318')");
+  const target = "http://me:qa-export-marker@missing:4318/Logs?token=AbC#part";
+  await update({ telemetry: "nothing-listening", unservedTarget: target });
+  await banner(target);
+  await p.locator(".av-d-nothing").filter({ hasText: target }).waitFor();
   const probes = () => p.evaluate(() => fixture.calls.filter((v) => v.p?.method === "QueryApplicationTelemetry" && v.p.request.limit === 1).length);
   const old = await probes();
   await update({ telemetry: "receiving", hasTraces: true }, "single");

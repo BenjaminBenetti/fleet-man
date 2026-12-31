@@ -3,7 +3,6 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import * as history from "../history";
 import type { App, AppEdge, AppNode, Sources, Trace } from "../model";
-import { HIDDEN } from "../shared/secrets";
 import { DetailProvider, type Detail as Data } from "./context";
 import { Detail, type DetailProps } from "./Detail";
 import { traceQuery } from "./Traces";
@@ -170,11 +169,9 @@ describe("Trace details", () => {
     const sources: Sources = { ...receiving, telemetry: "off", hasTraces: true };
     expect(render({ ...all, traces, sources })).toContain("api → customers.test");
     expect(render({ selection, traces, sources })).toContain("in its call to customers.test");
-    for (const peer of ["external/user:secret@customers.test", "external/customers.test/secret", "removed/secret"]) {
-      const html = render({ selection, traces: [destination(peer)], sources });
-      expect(html).toContain("in its call to Removed");
-      expect(html).not.toContain("secret");
-    }
+    const address = "user:secret@customers.test/path?token=abc";
+    expect(render({ selection, traces: [destination("external/" + address)], sources })).toContain("in its call to " + address);
+    expect(render({ selection, traces: [destination("removed/old")], sources })).toContain("in its call to Removed");
   });
   it("distinguishes receiving without traces, listening, encrypted, missing and off", () => {
     const empty = (sources: Partial<Sources>) => render({ ...all, sources: { ...receiving, ...sources }, actions: { collectTelemetry: noop } });
@@ -323,7 +320,7 @@ describe("Trace history", () => {
 describe("Trace context", () => {
   const picked = "b";
   const request = {
-    ...trace, spans: [trace.spans[0]!, { ...trace.spans[1]!, attributes: { "db.operation": "UPDATE", password: HIDDEN } }],
+    ...trace, spans: [trace.spans[0]!, { ...trace.spans[1]!, attributes: { "db.operation": "UPDATE", password: "qa-password", "url.full": "http://user:qa-pass@db/?token=ABC", "db.statement": "SELECT 'qa-password'" } }],
   };
   const line = { node: "api", time: 134, level: "error" as const, traceId: trace.id, text: "lock conflict" };
   const lines = [line, { ...line, text: "other request", traceId: "other" }, { ...line, text: "after commit", time: 301 }];
@@ -336,13 +333,16 @@ describe("Trace context", () => {
     return renderToStaticMarkup(createElement(DetailProvider, { value },
       createElement(TraceView, { trace: request, tab, onMap: true, picked, asked: 1, onPick: noop })));
   }
-  it("shows only this step's logs and offers a copy button only for visible values", () => {
+  it("shows only this step's logs and offers a copy button for every attribute", () => {
     const html = context("time", lines);
     expect(html).toContain("lock conflict");
     expect(html).not.toMatch(/other request|after commit/);
     expect(html).toContain("Copy db.operation");
-    expect(html).toContain(HIDDEN);
-    expect(html).not.toContain("Copy password");
+    expect(html).toContain("lock timeout");
+    expect(html).toContain("qa-password");
+    expect(html).toContain("http://user:qa-pass@db/?token=ABC");
+    expect(html).toContain("SELECT &#x27;qa-password&#x27;");
+    for (const key of ["password", "url.full", "db.statement"]) expect(html).toContain("Copy " + key);
   });
   it("groups all logs naming the trace and explains a missing correlation", () => {
     const html = context("logs", lines);
