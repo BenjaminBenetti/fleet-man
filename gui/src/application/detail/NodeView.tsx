@@ -7,7 +7,7 @@ import { demand } from "../shared/demand";
 import { cameIn } from "./lib/spans";
 import { SOURCE_ICON } from "./EdgeView";
 import { Failed, NodeIcon } from "../shared/marks";
-import { clock, count, hasPage, isFailing, isOff, isPast, lasting, ms, rate, share, STATE, stateOf, whatIs } from "../shared/words";
+import { captureLimit, clock, count, hasPage, isFailing, isOff, isPast, lasting, ms, rate, share, STATE, stateOf, whatIs } from "../shared/words";
 import { useDetail } from "./context";
 import { lastProblem } from "./lib/logs";
 import { previewLog } from "./lib/scope";
@@ -98,6 +98,8 @@ export function NodeView({ n, gone }: { n: AppNode; gone: boolean }) {
 function Telemetry({ n }: { n: AppNode }) {
   const d = useDetail(), to = d.app.edges.find((e) => e.from === n.id && e.plumbing);
   if (d.sources?.telemetry === "off") return <span className="muted">off for this instance</span>;
+  const limit = captureLimit(d.sources);
+  if (limit) return <span className="muted">{limit}</span>;
   if (n.telemetry && !to && d.sources?.standIn) return <>sent to {d.sources.standIn}, taken in by Fleet</>;
   if (n.telemetry) return to ? <>sent to <button type="button" className="link" data-av-opener={to.to} onClick={() => d.go({ selection: { type: "node", id: to.to } })}>{d.name(to.to)}</button></> : <>received</>;
   if (d.sources?.telemetry === "encrypted") return <span className="muted">none readable, encrypted telemetry seen</span>;

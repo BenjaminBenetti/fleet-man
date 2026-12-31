@@ -9,7 +9,7 @@ import { origin, spanTree, touched } from "./lib/spans";
 import { bounds } from "./lib/stats";
 import { Find } from "../shared/Find";
 import { Failed } from "../shared/marks";
-import { clock, count, lasting, ms } from "../shared/words";
+import { captureLimit, clock, count, lasting, ms } from "../shared/words";
 import { moveFocus, Nothing, ReadWarning, useHeld } from "./parts";
 import { VirtualList, type ListHandle } from "./VirtualList";
 
@@ -98,6 +98,8 @@ export function NoTraces({ what, outside }: { what?: string; outside?: boolean }
   const { sources, actions, halted } = useDetail();
   const to = sources?.unservedTarget;
   if (halted) return <Nothing title="Traces paused">{halted.why}</Nothing>;
+  const limit = captureLimit(sources);
+  if (limit) return <Nothing title="Traces unavailable">{limit} Check your collector for traces.</Nothing>;
   const telemetry = sources?.telemetry ?? "none-seen";
   if (telemetry === "off") return <Nothing title="Telemetry is off" actions={actions.collectTelemetry && <Button size="sm" variant="primary" onClick={() => actions.collectTelemetry!(true)}>Turn on telemetry</Button>}>You turned it off for this instance, so no new traces are kept.</Nothing>;
   if (sources?.standIn && (sources.waiting ?? telemetry !== "receiving")) return <Nothing title={what ? `No traces of ${what} yet` : "No traces yet"}>Fleet is listening at {sources.standIn}, where your apps send them. They appear here with the next requests.</Nothing>;

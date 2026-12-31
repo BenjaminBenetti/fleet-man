@@ -259,7 +259,7 @@ func (w *captureWatch) update(enabled bool, engine engineUpdate) {
 		w.plan.detail = SharedTelemetryDetail
 		return
 	default:
-		w.plan.detail = "Telemetry needs an accessible Docker engine in the instance."
+		w.plan.detail = "Telemetry needs access to a container engine in the instance."
 		return
 	}
 	if w.api == nil {

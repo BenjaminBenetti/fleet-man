@@ -185,6 +185,11 @@ describe("Trace details", () => {
     expect(empty({ telemetry: "nothing-listening" })).toContain("nothing listens");
     expect(empty({ telemetry: "nothing-listening", unservedTarget: "missing:4317" })).toContain("missing:4317");
     expect(empty({ telemetry: "none-seen" })).toContain("None have arrived");
+    for (const engine of ["none", "denied", "shared"] as const) {
+      const html = empty({ engine, telemetry: "none-seen", telemetryDetail: "Capture needs a private engine." });
+      expect(html).toContain("Capture needs a private engine.");
+      expect(html).not.toContain("began listening");
+    }
     expect(empty({ telemetry: "off" })).toContain("Turn on telemetry");
     expect(empty({ telemetry: "off" })).not.toContain("Collect telemetry");
     const off = { ...receiving, telemetry: "off" as const };

@@ -1,5 +1,6 @@
 // Why something one expects on the map is not there, and what to do about it.
 import type { App, Cluster, Sources } from "../model";
+import { captureLimit } from "../shared/words";
 
 export type NoticeAction = "retry-helper" | "collect" | "stop-collecting";
 export interface Notice {
@@ -44,17 +45,14 @@ export function notices(app: App, s: Sources, { busy, remote, hasTraces }: Notic
     id: `engine-${s.detail}`, about: "engine", tone: "warning",
     title: s.engine === "none" ? "Container access unavailable" : "Container information is incomplete", text: s.detail,
   });
-  // A generic waiting notice promises lines on the next call. These
-  // providers cannot observe traffic. Keep the explicit off switch.
-  if (s.telemetry === "none-seen" && !s.standIn && (s.engine === "shared" || s.engine === "none")) {
-    s = { ...s, telemetry: undefined };
-  }
-  if (s.helper === "ready" && s.engine === "none" && !s.detail && app.nodes.length && app.nodes.every((n) => n.kind === "process")) out.push({
+  const limit = captureLimit(s);
+  const native = s.engine === "none" && !s.detail && app.nodes.length && app.nodes.every((n) => n.kind === "process");
+  if (s.helper === "ready" && native) out.push({
     id: "native", about: "engine", tone: "neutral", title: "Apps running directly in the instance",
     text: "Open a port or an instance shell. Logs, service controls and telemetry need containers.",
   });
-  const sharedLimit = "Fleet cannot isolate telemetry on this engine.";
-  if (s.engine === "shared" && !s.otherContainers && !s.telemetry) out.push({
+  const sharedLimit = limit || "Fleet cannot isolate telemetry on this engine.";
+  if (s.engine === "shared" && !s.otherContainers && (!s.telemetry || limit)) out.push({
     id: "shared", about: "engine", tone: "neutral", title: "Shared Docker engine", text: sharedLimit,
   });
   for (const c of s.clusters ?? []) {
@@ -77,13 +75,13 @@ export function notices(app: App, s: Sources, { busy, remote, hasTraces }: Notic
     });
   }
   if (s.telemetry && s.helper === "ready") {
-    let state = aboutTelemetry(app, s, s.hasTraces ?? hasTraces);
+    let state = limit ? undefined : aboutTelemetry(app, s, s.hasTraces ?? hasTraces);
     if (s.telemetry !== "off") {
       const detail = [
         s.missed && "Fleet missed some calls or logs.",
         s.sampled && (state || s.missed ? "Telemetry is sampled. Numbers include only the calls Fleet saw."
           : "Numbers include only the calls Fleet saw. Times may be based on a sample."),
-        s.telemetryDetail,
+        limit && !s.missed && !s.sampled && (native || s.engine === "shared") ? undefined : limit || s.telemetryDetail,
       ].filter(Boolean).join(" ");
       if (detail) {
         // Keep diagnostics even when some services are sending useful data.
@@ -103,7 +101,7 @@ export function notices(app: App, s: Sources, { busy, remote, hasTraces }: Notic
   }
   if (s.engine === "shared" && s.otherContainers) out.push({
     id: "shared", about: "engine", tone: "neutral", title: "Shared Docker engine",
-    text: `${s.otherContainers} ${s.otherContainers === 1 ? "container belongs" : "containers belong"} elsewhere and ${s.otherContainers === 1 ? "is" : "are"} hidden.${s.telemetry ? "" : " " + sharedLimit}`,
+    text: `${s.otherContainers} ${s.otherContainers === 1 ? "container is" : "containers are"} hidden. Fleet shows only containers it can match to this instance.${s.telemetry && !limit ? "" : " " + sharedLimit}`,
   });
   if (s.finishedContainers) out.push({
     id: "finished", about: "engine", tone: "neutral", title: "Finished containers",

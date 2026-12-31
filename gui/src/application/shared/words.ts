@@ -1,7 +1,7 @@
 // What the panel says, in one place: the states, what things are, counts and
 // numbers. The map, the list, the details and screen readers all use these.
 import type { Tone } from "../../lib/instance";
-import type { App, AppNode, EdgeSource, Kind, Status } from "../model";
+import type { App, AppNode, EdgeSource, Kind, Sources, Status } from "../model";
 import { nameOf } from "./products";
 
 // ---- states ------------------------------------------------------------------------
@@ -17,6 +17,14 @@ export const stateOf = (n: AppNode): State => (Object.hasOwn(STATE, n.status) ? 
 export const isUp = (s: State): boolean => s === "running";
 /** Whether its program runs at all, well or not. */
 export const isOff = (s: State): boolean => s === "stopped" || s === "completed" || s === "absent";
+
+/** An empty history does not mean Fleet can hear the next request. */
+export function captureLimit(s?: Sources): string | undefined {
+  if (s?.telemetry !== "none-seen" || s.standIn || s.engine === "own") return;
+  return s.telemetryDetail || (s.engine === "shared"
+    ? "Fleet cannot isolate telemetry on this shared engine."
+    : "Telemetry needs access to a container engine in the instance.");
+}
 
 /** What wants a look, the worst first. One that is stopped wants one only when
  * something still calls it, or when it ended with an error. */

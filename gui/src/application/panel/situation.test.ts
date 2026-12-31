@@ -112,17 +112,21 @@ it("explains shared engine limits even when no unrelated containers are running"
       expect.objectContaining({ about: "engine", text: expect.stringMatching(/isolate.*telemetry/i) }),
     );
   }
+  const hidden = notices(APP, live({ engine: "shared", otherContainers: 3 }).sources);
+  expect(hidden.find((n) => n.id === "shared")?.text).toContain("3 containers are hidden");
 });
 
 it("does not promise traffic lines on an engine where collection is unavailable", () => {
   const listener = APP.nodes.find((n) => n.kind === "process")!;
   const native = { ...APP, nodes: [listener, { ...listener, id: "process/8081" }], edges: [] };
   const shared = { ...APP, edges: [] };
-  for (const [engine, app] of [["none", native], ["shared", shared]] as const) {
+  for (const [engine, app] of [["none", native], ["denied", native], ["shared", shared]] as const) {
     const current = live({ engine, telemetry: "none-seen" });
     const info = notices(app, current.sources);
     expect(info.map((n) => n.text).join(" ")).toMatch(/telemetry/i);
     expect(info.map((n) => n.text).join(" ")).not.toContain("A line appears");
+    const missed = notices(app, { ...current.sources, missed: true, telemetryDetail: "The network changed." });
+    expect(missed[0]?.text).toMatch(/missed.*network changed/);
     expect(notices(app, { ...current.sources, telemetry: "off" })).toContainEqual(expect.objectContaining({ id: "off" }));
   }
 });
