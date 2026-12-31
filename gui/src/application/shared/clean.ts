@@ -39,7 +39,7 @@ export const cleanApp = once<App>((a) => {
 });
 
 export const cleanLogs = all(once<LogLine>((l) => {
-  const text = plain(l.text, CUT).trimEnd(), cut = (l.cut ?? 0) + Math.max(0, l.text.length - CUT);
+  const text = plain(l.text, CUT), cut = (l.cut ?? 0) + Math.max(0, l.text.length - CUT);
   return text === l.text && cut === (l.cut ?? 0) ? l : { ...l, text, ...(cut > 0 && { cut }) };
 }));
 

@@ -85,7 +85,8 @@ func TestDecodeOTLP(t *testing.T) {
 		}
 
 		kv := &common.AnyValue{Value: &common.AnyValue_KvlistValue{KvlistValue: &common.KeyValueList{Values: []*common.KeyValue{
-			field("accessToken", "SECRET"), field("key", "visible"),
+			field("accessToken", "SECRET"), field("url", "https://db/path?id=12&token=AbC"),
+			field("sql", "SELECT * FROM users WHERE password <> 'AbC'"),
 		}}}}
 		l := &logs.LogsData{ResourceLogs: []*logs.ResourceLogs{{ScopeLogs: []*logs.ScopeLogs{{LogRecords: []*logs.LogRecord{
 			{TimeUnixNano: s.StartTimeUnixNano, TraceId: s.TraceId, SeverityNumber: logs.SeverityNumber_SEVERITY_NUMBER_WARN, Body: kv},
@@ -96,7 +97,8 @@ func TestDecodeOTLP(t *testing.T) {
 			t.Fatal("lost log")
 		}
 		first, last := b.Logs[0], b.Logs[1]
-		if first.TraceId != a.TraceID || first.Level != "warn" || first.Time != 1234567890123 || first.Text != `{"accessToken":"SECRET","key":"visible"}` {
+		if first.TraceId != a.TraceID || first.Level != "warn" || first.Time != 1234567890123 ||
+			first.Text != `{"accessToken":"SECRET","sql":"SELECT * FROM users WHERE password <> 'AbC'","url":"https://db/path?id=12&token=AbC"}` {
 			t.Errorf("log: %v", first)
 		}
 		if last.Level != "error" || last.Cut != 2 || !utf8.ValidString(last.Text) || last.Time != 1234567890124 {
@@ -327,6 +329,7 @@ func TestApplicationText(t *testing.T) {
 		"sql: INSERT INTO table VALUES($tag$" + marker + "$tag$)",
 		"REPLACE INTO accounts VALUES ('" + marker + "')",
 		"credential: auth=" + marker,
+		" password=" + marker + " \t",
 		"failed to open user:" + marker + "@tcp(db:3306)/app",
 		"paid with 4242 4242 4242 4242",
 		"docker run --env ANY=value --rm",

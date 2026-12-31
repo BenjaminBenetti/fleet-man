@@ -62,7 +62,7 @@ func TestPlainContainerLogs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := strings.Join(lines, "\n"), "debug DEBUG �\ninfo -----BEGIN RSA PRIVATE KEY-----\ninfo MIIE\ninfo -----END RSA PRIVATE KEY-----\nerror fatal: missing config\nwarn {\"level\":40,\"msg\":\"slow\"}"; got != want {
+	if got, want := strings.Join(lines, "\n"), "debug DEBUG � \ninfo -----BEGIN RSA PRIVATE KEY-----\ninfo MIIE\ninfo -----END RSA PRIVATE KEY-----\nerror fatal: missing config\nwarn {\"level\":40,\"msg\":\"slow\"}"; got != want {
 		t.Errorf("logs = %q, want %q", got, want)
 	}
 }

@@ -58,7 +58,7 @@ describe("causes", () => {
   const cause = (reason: string | undefined, more: Partial<AppNode> = {}) => causeOf({ id: "x", name: "x", kind: "service", status: "failing", reason, ...more }, "failing");
   it.each([
     [node("search/indexer").reason, "Out of memory"], [node("storefront/api").reason, "Health check 503"], ["crash loop: exit code 1, 8 restarts", "Exit code 1"], ["readiness probe failing: timeout after 1 s", "Probe timed out"],
-    ['readiness probe failing: Get "http://10.244.1.17:8080/readyz": context deadline exceeded', "Probe timed out"], ["image pull failed: manifest unknown", "Image not found"], ["no space left", "No space left"], ["something nobody has thought of before happened", "Failing"], [undefined, "Failing"],
+    ['readiness probe failing: Get "http://10.244.1.17:8080/readyz": context deadline exceeded', "Probe timed out"], ["image pull failed: manifest unknown", "Image not found"], ["no space left", "no space left"], ["password=AbC", "password=AbC"], ["something nobody has thought of before happened", "Failing"], [undefined, "Failing"],
   ])("%s is %s", (reason, words) => { expect(cause(reason)).toBe(words); expect(words.split(" ").length).toBeLessThanOrEqual(3); });
   it("takes the daemon's word first", () => expect(cause("x", { cause: "Disk full" })).toBe("Disk full"));
 });

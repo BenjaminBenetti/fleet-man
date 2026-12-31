@@ -126,7 +126,7 @@ func (b *logBuffer) flush(source logSource, emit func(*fleetgrpc.AppLogLine)) bo
 		}
 		at = time.Now()
 	}
-	text = strings.TrimRight(plainText(text), " \t")
+	text = plainText(text)
 	previous := source.previous || at.Before(source.started)
 	if b.previous != previous {
 		b.levels = logLevels{}

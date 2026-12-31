@@ -121,7 +121,7 @@ export function causeOf(n: AppNode, trouble?: Trouble): string {
   if (n.cause) return n.cause;
   if (trouble === "ended") return `Exit code ${n.exitCode}`;
   for (const [is, words] of CAUSES) { const m = is.exec(r); if (m) return words.replace("$1", m[1] ?? ""); }
-  return r && r.length <= 24 && r.split(/\s+/).length <= 3 ? sentence(r) : STATE[s].word;
+  return r && r.length <= 24 && r.split(/\s+/).length <= 3 ? r : STATE[s].word;
 }
 const CAUSES: [RegExp, string][] = [
   [/^starting again, (try \d+)/i, "Restarting, $1"], [/^starting again/i, "Starting again"],

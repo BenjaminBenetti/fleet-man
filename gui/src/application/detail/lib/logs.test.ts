@@ -23,9 +23,10 @@ describe("lastProblem", () => {
     for (const text of [
       ["[79] api@shop ERROR: invalid value", "[79] api@shop STATEMENT:  SELECT 'password=secret'"],
       ["panic: offline", "", "goroutine 1 [running]:", "main.main()", "\t/tmp/app.go:34 +0x338"],
+      ["panic: password=abc  ", " \t", "goroutine 1 [running]:", "main.main()  "],
       ["[79] ERROR: column does not exist", "[79] HINT: check the spelling", "[79] STATEMENT: SELECT 'example'"],
     ]) {
-      const rows = text.map((s) => line(s, { level: s ? "error" : "info" }));
+      const rows = text.map((s) => line(s, { level: s.trim() ? "error" : "info" }));
       expect(lastProblem([error, ...rows], "a")?.text).toEqual(text.join("\n"));
     }
   });
@@ -98,7 +99,9 @@ describe("filterLogs", () => {
 });
 
 describe("what a line shows", () => {
-  it("is without colour codes and the space at its end", () => expect(cleanLogs([line("\x1b[32mok\x1b[0m \r\n")])[0]!.text).toBe("ok"));
+  it("removes colour codes and keeps the application's spacing", () => {
+    expect(cleanLogs([line("\x1b[32mpassword=abc\x1b[0m \r\n")])[0]!.text).toBe("password=abc \n");
+  });
 });
 
 describe("searchParts", () => {

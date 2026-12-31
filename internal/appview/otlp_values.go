@@ -89,8 +89,7 @@ func valueText(v *common.AnyValue, depth int) string {
 				m[display(kv.Key)] = valueText(kv.Value, depth+1)
 			}
 		}
-		b, _ := json.Marshal(m)
-		return display(string(b))
+		return structuredText(m)
 	case *common.AnyValue_ArrayValue:
 		var values []string
 		for _, value := range x.ArrayValue.GetValues() {
@@ -99,10 +98,19 @@ func valueText(v *common.AnyValue, depth int) string {
 			}
 			values = append(values, valueText(value, depth+1))
 		}
-		b, _ := json.Marshal(values)
-		return display(string(b))
+		return structuredText(values)
 	}
 	return ""
+}
+
+// The panel renders this JSON as text. Keep URL separators and SQL
+// comparisons readable in structured values too.
+func structuredText(value any) string {
+	var b strings.Builder
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(value)
+	return display(strings.TrimSuffix(b.String(), "\n"))
 }
 
 func logBody(r *logs.LogRecord) (string, uint32) {
