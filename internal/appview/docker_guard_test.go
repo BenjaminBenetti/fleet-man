@@ -66,6 +66,67 @@ func TestGuardCreation(t *testing.T) {
 	}
 }
 
+func TestCreateTapMissingReply(t *testing.T) {
+	const token = "00112233445566778899aabb"
+	name := tapPrefix + "receive-" + strings.Repeat("a", 24)
+	id := strings.Repeat("b", 64)
+	for _, mode := range []string{"lost", "truncated", "conflict", "replaced", "started"} {
+		t.Run(mode, func(t *testing.T) {
+			var removed, seen atomic.Bool
+			path := testDockerSocket(t, func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/containers/create":
+					if mode == "conflict" {
+						w.WriteHeader(http.StatusConflict)
+						return
+					}
+					if mode == "lost" {
+						conn, _, err := w.(http.Hijacker).Hijack()
+						if err != nil {
+							t.Error(err)
+							return
+						}
+						conn.Close()
+						return
+					}
+					fmt.Fprint(w, `{"Id":"`)
+				case "/_ping":
+					if mode == "conflict" {
+						t.Error("attempted cleanup of a conflicting reservation")
+					}
+				case "/containers/" + name + "/json":
+					if !seen.Swap(true) {
+						http.NotFound(w, r) // create still in flight
+						return
+					}
+					label, state := token, "created"
+					if mode == "replaced" {
+						label = "other"
+					}
+					if mode == "started" {
+						state = "running"
+					}
+					fmt.Fprintf(w, `{"ID":%q,"Name":%q,"Config":{"Labels":{%q:%q}},"HostConfig":{"AutoRemove":true},"State":{"Status":%q}}`,
+						id, "/"+name, tapLabel, label, state)
+				case "/containers/" + id:
+					if r.Method != "DELETE" || r.URL.RawQuery != "" {
+						t.Error("expected removal without force")
+					}
+					removed.Store(true)
+				default:
+					t.Error(r.RequestURI)
+				}
+			})
+			d := newDockerAPI(path)
+			defer d.client.CloseIdleConnections()
+			got, err := d.createTap(t.Context(), name, token, []byte("{}"))
+			if err == nil || got != "" || removed.Load() != (mode == "lost" || mode == "truncated") {
+				t.Fatalf("id=%q err=%v removed=%t", got, err, removed.Load())
+			}
+		})
+	}
+}
+
 func TestIndependentReceiverGuard(t *testing.T) {
 	id, app := strings.Repeat("a", 64), strings.Repeat("b", 64)
 	for _, action := range []string{"kill", "reload", "unrelated", "replaced"} {
