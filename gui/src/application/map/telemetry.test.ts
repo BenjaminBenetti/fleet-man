@@ -6,7 +6,7 @@ import { shownLines } from "./density";
 import { fails } from "./Ground";
 import { Key } from "./Key";
 import { List } from "./List";
-import { lineOf, litBy, lookAt } from "./look";
+import { lineOf, litBy, lookAt, pickedEdges } from "./look";
 import { forMap, prepare } from "./prepare";
 import { lineNote } from "./Tags";
 
@@ -104,5 +104,18 @@ test("the map key explains all line styles and never makes up a failure percenta
   expect(withTraffic).toContain("Dots move");
   expect(withTraffic).toContain("Was connected");
   expect(withTraffic).toContain("declared in Compose");
+  expect(withTraffic).toContain("Carries telemetry");
+  expect(key(forMap(shop, false))).not.toContain("Carries telemetry");
   expect(key({ ...shop, edges: [] })).not.toMatch(/\d+% fail/);
+});
+
+test("a shared path opens this request's failed hop ahead of a busier failing connection", () => {
+  const scene = prepare({
+    ...shop,
+    edges: [...shop.edges, { id: "backup", from: "web", to: "db", source: "traces", rps: 30, errors: 0.25 }],
+  });
+  const picked = [lineOf(scene, "query")!, lineOf(scene, "backup")!];
+  expect(pickedEdges(picked).map((e) => e.id)).toEqual(["backup", "query"]);
+  const path = { nodes: ["api", "db"], edges: ["query"], wrong: { edge: "query" } };
+  expect(pickedEdges(picked, path).map((e) => e.id)).toEqual(["query", "backup"]);
 });

@@ -12,7 +12,7 @@ import type { Lit } from "./Ground";
 import { Key } from "./Key";
 import { hasGaps, settle, tidy } from "./layout";
 import { List, rowId } from "./List";
-import { lineOf, litBy, lookAt, type Look } from "./look";
+import { lineOf, litBy, lookAt, pickedEdges, type Look } from "./look";
 import { restore, type MapMemory } from "./memory";
 import { forMap, prepare, type Item, type Line } from "./prepare";
 import { Router, routingKey } from "./routing";
@@ -226,10 +226,9 @@ export const AppMap = memo(function AppMap({ app, view, query = "", selection, o
   // ---- picking ---------------------------------------------------------------------------
   const pick = useCallback((i: Item) => (i.node ? onSelect({ type: "node", id: i.node.id }) : collapse(i.group)), [onSelect, collapse]);
   const pickLine = useCallback((picked: readonly Line[]) => {
-    // The one that fails first, then the busiest: it is what one clicked for.
-    const edges = picked.flatMap((l) => l.edges).sort((a, b) => Number(isFailing(b)) - Number(isFailing(a)) || (b.rps ?? 0) - (a.rps ?? 0));
+    const edges = pickedEdges(picked, path);
     onSelect({ type: "edge", id: edges[0]!.id }, edges.length > 1 ? edges.map((e) => e.id) : undefined);
-  }, [onSelect]);
+  }, [onSelect, path]);
   const nothing = useCallback(() => onSelect(undefined), [onSelect]);
   const say = useCallback((i: Item) => (i.node ? describe(i.node, app) : `${i.name}, a collapsed group. ${countOf(i.members!)}. Opens on Enter`), [app]);
   const sayNode = useCallback((n: AppNode) => describe(n, app), [app]);

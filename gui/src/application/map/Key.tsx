@@ -51,6 +51,7 @@ export function Key({ scene, onClose }: { scene: Scene; onClose: () => void }) {
         <span><Sample name="is-sockets" />Open connection, call rate unknown</span>
         <span><Sample name="is-sockets is-past" />Was connected, one side does not run now</span>
         <span><Sample name="is-declared" />Points to a dependency declared in Compose</span>
+        {scene.lines.some((l) => l.plumbing) && <span><Sample name="is-sockets is-plumbing" />Carries telemetry to a collector</span>}
         <span><i className="av-chip is-failing">{error === undefined ? "%" : share(error)} fail</i>Share of the calls that fail</span>
       </section>
       <section>

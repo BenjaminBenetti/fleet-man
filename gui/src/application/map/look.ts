@@ -1,6 +1,7 @@
 // What the reader looks at: what that lights up, and what has to be in view.
 import type { Highlight } from "../shared/highlight";
-import type { Selection } from "../model";
+import type { AppEdge, Selection } from "../model";
+import { isFailing } from "../shared/words";
 import type { Lit } from "./Ground";
 import type { Line, Scene } from "./prepare";
 
@@ -14,12 +15,28 @@ export interface Look {
 }
 export const lineOf = (scene: Scene, edge: string | undefined): Line | undefined => (edge === undefined ? undefined : scene.lines.find((l) => l.edges.some((e) => e.id === edge)));
 
+/** A shared stretch may stand for many connections. Prefer the failed hop
+ * of the request in view, then the rest of its route. On the ordinary map
+ * put the failing connections first, then the busiest. */
+export function pickedEdges(lines: readonly Line[], path?: Highlight): AppEdge[] {
+  const route = new Set(path?.edges);
+  const priority = (e: AppEdge) => e.id === path?.wrong?.edge ? 4 : (route.has(e.id) ? 2 : 0) + Number(isFailing(e));
+  return lines.flatMap((l) => l.edges).sort((a, b) => priority(b) - priority(a) || (b.rps ?? 0) - (a.rps ?? 0));
+}
+
 export function litBy(scene: Scene, chosen: Chosen | undefined, path: Highlight | undefined, plumbing: boolean): Lit | undefined {
   if (path) {
-    const line = new Map(path.edges.flatMap((id) => { const l = lineOf(scene, id); return l ? [[id, l.id] as const] : []; }));
+    const edges = new Set(path.edges), lines = new Set<string>(), notes = new Map<string, string>();
+    let wrong: string | undefined;
+    for (const l of scene.lines) for (const e of l.edges) if (edges.has(e.id)) {
+      lines.add(l.id);
+      if (e.id === path.wrong?.edge) wrong = l.id;
+      const note = path.notes?.[e.id];
+      if (typeof note === "string" && (!notes.has(l.id) || e.id === path.wrong?.edge)) notes.set(l.id, note);
+    }
     return {
-      items: new Set(path.nodes.flatMap((id) => scene.itemOf.get(id) ?? [])), lines: new Set(line.values()),
-      way: { notes: new Map([...line].flatMap(([id, l]) => (path.notes?.[id] ? [[l, path.notes[id]] as const] : []))), line: line.get(path.wrong?.edge ?? ""), item: scene.itemOf.get(path.wrong?.node ?? "") },
+      items: new Set(path.nodes.flatMap((id) => scene.itemOf.get(id) ?? [])), lines,
+      way: { notes, line: wrong, item: path.wrong?.node === undefined ? undefined : scene.itemOf.get(path.wrong.node) },
     };
   }
   if (chosen?.item) {
@@ -37,7 +54,7 @@ export function lookAt(scene: Scene, selection: Selection, chosen: Chosen | unde
     const wrong = line(lit?.way?.line), at = chosen?.item ? [chosen.item] : wrong ? [wrong.from, wrong.to] : lit?.way?.item ? [lit.way.item] : [];
     return { must: at, near: new Map([...(lit?.items ?? [])].map((id) => [id, 1])) };
   }
-  if (chosen?.item) return { must: [chosen.item], near: new Map([...(lit?.items ?? [])].filter((id) => id !== chosen.item).map((id) => [id, scene.lines.some((l) => (l.from === id || l.to === id) && lit!.lines.has(l.id) && (l.errors ?? 0) >= 0.01) ? 1.5 : 1])) };
+  if (chosen?.item) return { must: [chosen.item], near: new Map([...(lit?.items ?? [])].filter((id) => id !== chosen.item).map((id) => [id, scene.lines.some((l) => (l.from === id || l.to === id) && lit!.lines.has(l.id) && isFailing(l)) ? 1.5 : 1])) };
   const l = line(chosen?.line);
   if (l) return { must: [l.from, l.to], near: new Map() };
   // The logs or the traces of everything: as much as there is room for.
