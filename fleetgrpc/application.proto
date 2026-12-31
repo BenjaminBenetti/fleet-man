@@ -106,6 +106,9 @@ message AppSources {
   bool sampled = 12; // known sampling, counts are what arrived
   bool missed = 13; // some data was missed during collection
   string telemetry_detail = 14; // e.g. an unsupported source
+  optional string unserved_target = 15; // one known destination without a listener, host:port only
+  optional bool waiting = 16; // Fleet is listening and has not received any OTLP data yet
+  optional bool has_traces = 17; // at least one trace has arrived in this in-memory session
 }
 
 message AppCluster {
@@ -158,6 +161,7 @@ message AppSpan {
   string error = 8;
   map<string, string> attributes = 9;
   string peer = 10; // target AppNode.id for a client or producer, if known
+  optional string caller = 11; // verified calling AppNode.id for a server with no observed parent
 }
 
 message AppTrace {
@@ -180,7 +184,7 @@ message QueryApplicationTelemetryRequest {
   string kind = 3; // traces (default) or logs
   int64 since = 4; // inclusive Unix milliseconds, zero for no lower bound
   int64 until = 5; // exclusive Unix milliseconds, zero for no upper bound
-  repeated string nodes = 6; // any of these AppNode ids, including span peers
+  repeated string nodes = 6; // any of these AppNode ids, including span peers and callers
   string text = 7; // case-insensitive substring
   string level = 8; // minimum log level: debug, info, warn, error
   bool errors_only = 9;
@@ -195,6 +199,11 @@ message QueryApplicationTelemetryReply {
   repeated AppTrace traces = 2;
   repeated AppLogLine lines = 3;
   string next_cursor = 4; // empty at the end
+  // Trace lists only. Counts cover the full time and node scope, before
+  // pagination. Only matching_traces applies text and errors_only.
+  optional uint32 total_traces = 5;
+  optional uint32 failed_traces = 6;
+  optional uint32 matching_traces = 7;
 }
 
 message SetApplicationTelemetryRequest {
