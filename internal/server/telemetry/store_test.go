@@ -145,6 +145,38 @@ func TestByteEvictionAndEdgeWindow(t *testing.T) {
 	}
 }
 
+func TestPauseKeepsHistoryWithoutReplayingMeasurements(t *testing.T) {
+	s := New(DefaultBytes, now)
+	old := observed("old", "rpc", "", "api", "external/proxy.example", 1000, 12, false)
+	s.Add(appview.Batch{Spans: []appview.ObservedSpan{old}, Sampled: true, Missed: true}, now)
+	s.Encrypted(now)
+	src := &fleetgrpc.AppSources{Helper: "ready", StandIn: "otel:4317", UnservedTarget: proto.String("localhost:4317")}
+	s.Pause().Off(src)
+	s.UpdateSources(now, src)
+	if src.Telemetry != "off" || !src.GetHasTraces() || src.StandIn != "" || src.UnservedTarget != nil || !src.Missed || !src.Sampled {
+		t.Fatal("lost history flags or stale state", src)
+	}
+	if m := s.Summary(now); len(m.edges) != 0 || len(m.active) != 0 || m.encrypted {
+		t.Fatal("reported old activity", m)
+	}
+	restarted := now.Add(30 * time.Second)
+	s.Resume(restarted)
+	child := observed("old", "child", "rpc", "db", "", 1003, 6, false)
+	child.Span.Kind = "server"
+	s.Add(appview.Batch{Spans: []appview.ObservedSpan{child}}, restarted)
+	if len(s.Summary(restarted).edges) != 0 {
+		t.Fatal("late server replayed an old client call")
+	}
+	later := restarted.Add(10 * time.Second)
+	s.Add(appview.Batch{Spans: []appview.ObservedSpan{observed("new", "rpc", "", "api", "db", 3000, 4, true)}}, later)
+	if edges := s.Summary(later).edges; len(edges) != 1 || edges[0].GetRps() != .1 || edges[0].GetP95() != 4 {
+		t.Fatal("mixed rate windows", edges)
+	}
+	if r := read(t, s, &fleetgrpc.QueryApplicationTelemetryRequest{}); len(r.Traces) != 2 || len(r.Traces[1].Spans) != 2 {
+		t.Fatal("lost old history or late child", r)
+	}
+}
+
 func TestDelayedSnapshot(t *testing.T) {
 	s := New(DefaultBytes, now)
 	tick := now.Add(seconds * time.Second)

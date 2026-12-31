@@ -163,7 +163,12 @@ func newCaptureWatch(ctx context.Context, wg *sync.WaitGroup) *captureWatch {
 }
 
 func (w *captureWatch) update(enabled bool, engine engineUpdate) {
-	if !enabled || engine.Engine != "own" || w.api != engine.api {
+	previous := w.plan.owners
+	switched := engine.Engine != "own" || w.api != engine.api
+	if switched {
+		previous = nil
+	}
+	if switched || !enabled && w.plan.specs != nil {
 		for key, job := range w.jobs {
 			job.cancel()
 			delete(w.jobs, key)
@@ -178,6 +183,11 @@ func (w *captureWatch) update(enabled bool, engine engineUpdate) {
 		w.console = newConsole()
 	}
 	if !enabled {
+		if engine.Engine == "own" && engine.api != nil {
+			w.api = engine.api
+			now := time.Now()
+			w.plan, _ = socketPlan(engine.Containers, readTables("/proc", engine.Containers, now), previous, now)
+		}
 		return
 	}
 	switch engine.Engine {
@@ -208,7 +218,7 @@ func (w *captureWatch) update(enabled bool, engine engineUpdate) {
 	}
 	now := time.Now()
 	tables := readTables("/proc", engine.Containers, now)
-	w.plan = captureFor(engine.Containers, tables, w.drivers, w.plan.owners, now)
+	w.plan = captureFor(engine.Containers, tables, w.drivers, previous, now)
 	w.reconcile(engine)
 }
 
@@ -403,7 +413,6 @@ func (w *captureWatch) valid(r tap.Record) bool {
 
 func (w *captureWatch) apply(v *View, engine engineUpdate) {
 	p := &w.plan
-	v.sockets(p.links)
 	s := v.Sources
 	s.Telemetry = "none-seen"
 	s.Sampled = p.sampled

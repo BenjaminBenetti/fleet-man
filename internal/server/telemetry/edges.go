@@ -56,6 +56,9 @@ func (s *statistics) clear(sp *span) {
 }
 
 func (s *statistics) set(sp *span, from, to string, failed bool) {
+	if sp.epoch < 0 {
+		return // the other end of this call arrived before collection stopped
+	}
 	k := pair{from, to}
 	if k == sp.call && sp.failed == failed {
 		return
@@ -202,7 +205,43 @@ func (s *Store) UpdateSources(now time.Time, sources *fleetgrpc.AppSources) {
 	s.activity(now).applySources(sources)
 }
 
+// Pause keeps the searchable history and the quality flags for that
+// history. A late parent may still complete a trace after re-enabling, but
+// it must not bring an old call back into the new rate window.
+func (s *Store) Pause() Summary {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, e := range s.traces {
+		for _, sp := range e.trace.spans {
+			sp.call, sp.epoch = pair{}, -1
+		}
+	}
+	clear(s.seen)
+	s.encrypted = time.Time{}
+	s.missed = s.missed || s.stats.missed
+	s.stats = statistics{edges: make(map[pair]*series)}
+	return Summary{received: s.received, hasTraces: s.hasTraces, missed: s.missed, sampled: s.sampled}
+}
+
+// Resume begins a fresh rate window, including quiet time before the first
+// new call and excluding the interval when collection was disabled.
+func (s *Store) Resume(now time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.stats.start = now
+}
+
+func (m Summary) Off(s *fleetgrpc.AppSources) {
+	s.Telemetry, s.StandIn, s.TelemetryDetail = "off", "", ""
+	s.UnservedTarget, s.Waiting, s.HasTraces = nil, proto.Bool(false), proto.Bool(m.hasTraces)
+	s.Sampled, s.Missed = m.sampled, m.missed
+}
+
 func (m Summary) applySources(s *fleetgrpc.AppSources) {
+	if s.Telemetry == "off" {
+		m.Off(s)
+		return
+	}
 	s.HasTraces = proto.Bool(m.hasTraces)
 	s.Waiting = proto.Bool(s.GetWaiting() && s.Helper == "ready" && s.StandIn != "" && !m.received && !m.encrypted)
 	s.Sampled = s.Sampled || m.sampled

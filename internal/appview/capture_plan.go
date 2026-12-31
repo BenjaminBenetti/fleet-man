@@ -41,16 +41,29 @@ func (u *unserved) note(host string, ports ...uint16) {
 	}
 }
 
-func captureFor(cs []container, tables []socketTable, drivers map[string]string, prev ownership, now time.Time) capturePlan {
-	p := capturePlan{specs: make(map[string]tapSpec), owners: prev.observe(cs, now), routes: []Route{}}
+// Socket discovery needs only the current inventory and verified process
+// tables. It neither starts a tap nor infers a line from an old trace.
+func socketPlan(cs []container, tables []socketTable, prev ownership, now time.Time) (capturePlan, map[string]bool) {
 	joined := make(map[string]bool)
+	for _, c := range cs {
+		if id, ok := strings.CutPrefix(c.Mode, "container:"); ok && isLive(c.Node) {
+			joined[id] = true
+		}
+	}
+	owners := prev.observe(cs, now)
+	return capturePlan{owners: owners, links: owners.connections(cs, tables, joined)}, joined
+}
+
+func captureFor(cs []container, tables []socketTable, drivers map[string]string, prev ownership, now time.Time) capturePlan {
+	p, joined := socketPlan(cs, tables, prev, now)
+	p.specs = make(map[string]tapSpec)
+	p.routes = []Route{}
 	peers := make(map[string][]int)
 	for i, c := range cs {
 		if !isLive(c.Node) {
 			continue
 		}
 		if id, ok := strings.CutPrefix(c.Mode, "container:"); ok {
-			joined[id] = true
 			peers[id] = append(peers[id], i)
 			continue
 		}
@@ -72,7 +85,6 @@ func captureFor(cs []container, tables []socketTable, drivers map[string]string,
 			p.routes = append(p.routes, Route{Network: n.NetworkID, Node: c.nodeID(), Hosts: valid})
 		}
 	}
-	p.links = p.owners.connections(cs, tables, joined)
 	for i, c := range cs {
 		if !isLive(c.Node) || strings.HasPrefix(c.Mode, "container:") {
 			continue

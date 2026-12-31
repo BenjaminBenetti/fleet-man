@@ -211,6 +211,9 @@ func observe(parent context.Context, cfg Config, saved []byte, contexts []string
 			discovered = ws.files
 		}
 		v.setSources(d, kube, discovered)
+		if !cfg.Host {
+			v.sockets(capture.plan.links)
+		}
 		if !cfg.Host && cfg.Collect {
 			capture.apply(v, docker)
 			if !reflect.DeepEqual(routes, capture.plan.routes) {
