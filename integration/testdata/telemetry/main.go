@@ -15,21 +15,27 @@ import (
 func main() {
 	switch os.Args[1] {
 	case "api":
+		// Two instances can have identical project, container and service
+		// names. Identify their exports independently of that metadata.
+		sender := ""
+		if len(os.Args) > 2 {
+			sender = " " + os.Args[2]
+		}
 		for {
 			time.Sleep(300 * time.Millisecond)
 			if !get("http://db:8080") || !get("http://cache:8080") {
 				continue
 			}
 			now := time.Now().UnixNano()
-			fmt.Printf("order placed trace_id=%032x token=qa-console-secret\n", now)
+			fmt.Printf("order placed%s trace_id=%032x token=qa-console-secret\n", sender, now)
 			endpoint := os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT")
 			send(endpoint+"/v1/traces", fmt.Sprintf(`{"resourceSpans":[{"scopeSpans":[{"spans":[{
-"traceId":"%032x","spanId":"%016x","name":"read order","kind":3,"startTimeUnixNano":"%d","endTimeUnixNano":"%d",
+"traceId":"%032x","spanId":"%016x","name":"read order%s","kind":3,"startTimeUnixNano":"%d","endTimeUnixNano":"%d",
 "attributes":[{"key":"server.address","value":{"stringValue":"db"}},{"key":"authorization","value":{"stringValue":"qa-trace-secret"}}]
-}]}]}]}`, now, now, now-12_000_000, now))
+}]}]}]}`, now, now, sender, now-12_000_000, now))
 			send(endpoint+"/v1/logs", fmt.Sprintf(`{"resourceLogs":[{"scopeLogs":[{"logRecords":[{
-"traceId":"%032x","spanId":"%016x","timeUnixNano":"%d","severityNumber":13,"body":{"stringValue":"read order password=qa-log-secret"}
-}]}]}]}`, now, now, now))
+"traceId":"%032x","spanId":"%016x","timeUnixNano":"%d","severityNumber":13,"body":{"stringValue":"read order%s password=qa-log-secret"}
+}]}]}]}`, now, now, now, sender))
 		}
 	case "service":
 		serve(":8080")
