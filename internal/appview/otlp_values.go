@@ -39,9 +39,10 @@ func privateAttribute(key string) bool {
 }
 
 var (
-	sqlLiteral = regexp.MustCompile("(?is)\\b(select|insert|update|delete|alter|create|exec|execute|call|replace\\s+into|merge\\s+into|grant|copy)\\b.*(?:['`\"]|\\$[a-z_0-9]*\\$)")
+	sqlLiteral = regexp.MustCompile("(?is)\\b(select|insert|update|delete|alter|create|exec|execute|call|replace\\s+into|merge\\s+into|grant|copy|pragma)\\b.*(?:['`\"]|\\$[a-z_0-9]*\\$)")
 	urlParams  = regexp.MustCompile(`(/[^\s?#"'<>]*)[?#][^\s"'<>]*`)
-	urlUser    = regexp.MustCompile(`://[^\s/"'<>@]*@`)
+	urlUser    = regexp.MustCompile(`(\\?/\\?/)[^\s/"'<>@]*@`)
+	mysqlUser  = regexp.MustCompile(`(?i)[^\s:/@"'<>]*:[^\s"'<>]*@(tcp|unix)\(`)
 )
 
 // Apply the same policy to span names, errors, OTLP and interactive
@@ -55,9 +56,10 @@ func maskDetails(text string) string {
 		if strings.ContainsAny(text, "?#") {
 			text = urlParams.ReplaceAllString(text, "$1")
 		}
-		if strings.Contains(text, "@") {
-			text = urlUser.ReplaceAllString(text, "://")
-		}
+	}
+	if strings.Contains(text, "@") {
+		text = urlUser.ReplaceAllString(text, "$1")
+		text = mysqlUser.ReplaceAllString(text, hidden+"@$1(")
 	}
 	return text
 }

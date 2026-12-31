@@ -439,3 +439,32 @@ func TestHeaderlessExportWithMalformedFirstSpan(t *testing.T) {
 		}
 	}
 }
+
+func TestTelemetryEscapedAndFlattenedCredentials(t *testing.T) {
+	const marker = "unlisted-canary"
+	for _, msg := range []string{
+		"GET //" + marker + ":pass@db/endpoint",
+		`{"message":"GET https:\/\/` + marker + `:pass@db\/endpoint"}`,
+		"failed to open user:" + marker + "@tcp(db:3306)/app",
+		"PRAGMA key='" + marker + "'",
+		"db.query.parameter.0=" + marker,
+		"http.request.header.X-Custom=" + marker,
+		"messaging.message.body=" + marker,
+		"authz=" + marker,
+		`{"password":
+ "` + marker + `"}`,
+		`{"\u0070ass\u0077ord":"` + marker + `"}`,
+	} {
+		body, _ := logBody(&logs.LogRecord{Body: field("", msg).Value})
+		if strings.Contains(body, marker) || strings.Contains(telemetryText(msg), marker) {
+			t.Errorf("log or error leaked %q", msg)
+		}
+		if err := readLogStream(t.Context(), strings.NewReader(msg+"\n"), logSource{}, func(line *fleetgrpc.AppLogLine) {
+			if strings.Contains(line.Text, marker) {
+				t.Errorf("container output leaked %q", msg)
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
