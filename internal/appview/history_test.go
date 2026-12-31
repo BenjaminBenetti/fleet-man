@@ -474,7 +474,8 @@ func TestComposeScaleAndReplicaHealth(t *testing.T) {
 	}
 	b := serviceContainer("", "app", a.Started)
 	b.Number, b.Node.Status = "2", "stopped"
-	if n, _ := replicas([]container{a, b}, 2); n.Status != "unhealthy" || n.Replicas.GetReady() != 1 {
+	a.Node.Since, b.Node.Since = proto.Int64(10), proto.Int64(20)
+	if n, _ := replicas([]container{a, b}, 2); n.Status != "unhealthy" || n.Replicas.GetReady() != 1 || n.GetSince() != 20 {
 		t.Errorf("one replica is stopped: %v", n)
 	}
 	b.Node.Status = "running"
@@ -555,5 +556,22 @@ services:
 	}
 	if got := len(services["many"].Ports); got != maxNodePorts {
 		t.Errorf("unbounded range: %d ports", got)
+	}
+}
+
+func TestComposeSinceWhenMissing(t *testing.T) {
+	dir, now := t.TempDir(), time.Now()
+	api := serviceContainer(writeCompose(t, dir, shop), "app", now)
+	e := engineUpdate{ID: "docker", Engine: "own", Containers: []container{api}}
+	var h History
+	at := func(d time.Duration, name string) int64 {
+		return named(t, h.dockerPart(Config{Workspace: dir}, e, true, now.Add(d)), name).GetSince()
+	}
+	if at(0, "admin") != now.UnixMilli() || at(time.Hour, "admin") != now.UnixMilli() {
+		t.Fatal("never-started profile lost its first observation")
+	}
+	e.Containers = nil
+	if at(time.Hour, "app") != now.Add(time.Hour).UnixMilli() || at(2*time.Hour, "app") != now.Add(time.Hour).UnixMilli() {
+		t.Fatal("removed service lost its stop time")
 	}
 }

@@ -102,3 +102,20 @@ func TestAllowedActions(t *testing.T) {
 		t.Fatal("allowed action on stale map")
 	}
 }
+
+func TestStateTimes(t *testing.T) {
+	prev := NewView(nil)
+	for i, state := range []string{"starting", "starting", "running", "stopped", "stopped"} {
+		v := NewView(nil)
+		n := &fleetgrpc.AppNode{Id: "a", Status: state}
+		if state == "running" {
+			n.Since = proto.Int64(5)
+		}
+		v.include(part{Nodes: []*fleetgrpc.AppNode{n}})
+		v.stateTimes(prev, int64(100+i))
+		if got, want := v.Nodes["a"].GetSince(), []int64{100, 100, 5, 103, 103}[i]; got != want {
+			t.Errorf("step %d since %d, want %d", i, got, want)
+		}
+		prev = v
+	}
+}

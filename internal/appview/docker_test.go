@@ -33,7 +33,7 @@ func TestDockerFailedCheckDetail(t *testing.T) {
 			t.Fatal(err)
 		}
 		n := new(fleetgrpc.AppNode)
-		(&dockerInspect{State: s}).apply(n, exitUnobserved)
+		(&dockerInspect{State: s}).apply(n, exitUnobserved, container{})
 		want := "Health check failing"
 		if tc.reason != "" {
 			want += ": " + tc.reason
@@ -74,7 +74,7 @@ func TestDockerStatus(t *testing.T) {
 		if tc.kill {
 			exit = dockerStopped
 		}
-		(&dockerInspect{State: s}).apply(n, exit)
+		(&dockerInspect{State: s}).apply(n, exit, container{})
 		if n.Status != tc.want || tc.oom && n.Cause != "Out of memory" {
 			t.Errorf("%+v: got %s (%s)", tc, n.Status, n.Cause)
 		}
@@ -354,4 +354,30 @@ func TestDockerRestartDetails(t *testing.T) {
 			t.Errorf("got %v, want %q", n, tc.reason)
 		}
 	}
+}
+
+func TestDockerHealthTransitionTime(t *testing.T) {
+	const started = "2026-01-01T00:00:00Z"
+	start, _ := time.Parse(time.RFC3339, started)
+	var prev container
+	check := func(state string, streak int, checks string, want time.Duration) {
+		t.Helper()
+		var i dockerInspect
+		err := json.Unmarshal(fmt.Appendf(nil, `{"Config":{"Healthcheck":{"Retries":2,"Interval":5000000000}},"State":{
+			"Status":"running","StartedAt":%q,"Health":{"Status":%q,"FailingStreak":%d,"Log":%s}}}`,
+			started, state, streak, checks), &i)
+		if err != nil {
+			t.Fatal(err)
+		}
+		prev = (&dockerAPI{}).describe(t.Context(), &i, dockerScope{}, prev, exitUnobserved)
+		if got := prev.Node.GetSince(); got != start.Add(want).UnixMilli() {
+			t.Errorf("%s, streak %d: got %v, want %v", state, streak, time.UnixMilli(got), start.Add(want))
+		}
+	}
+	check("unhealthy", 3, `[{"ExitCode":1,"End":"2026-01-01T00:00:06Z"},{"ExitCode":1,"End":"2026-01-01T00:00:12Z"},{"ExitCode":1,"End":"2026-01-01T00:00:18Z"}]`, 12*time.Second)
+	check("unhealthy", 6, `[{"ExitCode":1,"End":"2026-01-01T00:00:36Z"}]`, 12*time.Second)
+	check("healthy", 0, `[{"ExitCode":0,"End":"2026-01-01T00:00:42Z"}]`, 42*time.Second)
+	check("healthy", 0, `[{"ExitCode":0,"End":"2026-01-01T00:00:48Z"}]`, 42*time.Second)
+	prev = container{}
+	check("unhealthy", 6, `[{"ExitCode":1,"End":"2026-01-01T00:00:36Z"}]`, 16*time.Second)
 }
