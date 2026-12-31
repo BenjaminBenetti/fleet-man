@@ -464,7 +464,7 @@ func (session *tapSession) control(ctx context.Context, commands *json.Encoder, 
 			withdraw = nil
 			watchdog.Reset(250 * time.Millisecond)
 		case until := <-withdrawn:
-			if !session.rejoin(ctx, until) {
+			if !session.rejoin(ctx, until, func() error { return commands.Encode(tap.Control{Detached: true}) }) {
 				return
 			}
 			watchdog.Reset(time.Second)

@@ -29,12 +29,14 @@ func (s *tapSession) endpoint(ctx context.Context) (n dockerNetwork, paused bool
 // shut down its HTTP servers, release the name and give the real collector
 // first claim on the address. Never displace another endpoint or substitute
 // a new address if the original one is no longer available.
-func (s *tapSession) rejoin(ctx context.Context, until time.Time) bool {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+func (s *tapSession) rejoin(ctx context.Context, until time.Time, detached func() error) bool {
+	ctx, cancel := context.WithTimeout(ctx, tap.Lease/3)
 	defer cancel()
 	old, paused := s.endpoint(ctx)
-	if paused || old.NetworkID != s.mode || !old.named(s.alias) || len(s.local) == 0 ||
-		!slices.Equal(old.addresses(), s.local) || s.api.leaveNetwork(ctx, s.mode, s.id) != nil {
+	if paused || old.NetworkID != s.mode || !old.named(s.alias) || len(s.local) == 0 || !slices.Equal(old.addresses(), s.local) {
+		return false
+	}
+	if s.api.leaveNetwork(ctx, s.mode, s.id) != nil || detached() != nil {
 		return false
 	}
 	// Keep the approval if this helper expires while Docker reconnects

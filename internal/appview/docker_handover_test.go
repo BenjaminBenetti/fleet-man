@@ -137,7 +137,12 @@ func TestReceiverRejoin(t *testing.T) {
 			}
 			s.target <- dst
 			end := time.Now().Add(time.Second)
-			joined := s.rejoin(t.Context(), end)
+			joined := s.rejoin(t.Context(), end, func() error {
+				if !disconnected.Load() || connected.Load() {
+					t.Error("announced release before Docker confirmed removal")
+				}
+				return nil
+			})
 			if mode == "ok" {
 				if got := s.route; !joined || got == nil || !got.Until.Equal(end) || !slices.Equal(got.Target, dst) || !connected.Load() {
 					t.Fatal(got)

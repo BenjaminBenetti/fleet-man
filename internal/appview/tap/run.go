@@ -24,6 +24,7 @@ type Control struct {
 	Ack      uint64     `json:",omitempty"`
 	Ping     bool       `json:",omitempty"`
 	Withdraw bool       `json:",omitempty"`
+	Detached bool       `json:",omitempty"`
 	Drain    *Drain     `json:",omitempty"`
 }
 
@@ -69,6 +70,7 @@ func Run(parent context.Context, input io.ReadCloser, output io.WriteCloser) err
 	open := make(chan Control, 1)
 	changes := make(chan Scope, 1)
 	withdraw := make(chan struct{}, 1)
+	detached := make(chan struct{}, 1)
 	drain := make(chan *Drain, 1)
 	wg.Go(func() {
 		defer cancel()
@@ -110,6 +112,13 @@ func Run(parent context.Context, input io.ReadCloser, output io.WriteCloser) err
 				select {
 				case withdraw <- struct{}{}:
 				default:
+				}
+			}
+			if cmd.Detached {
+				select {
+				case detached <- struct{}{}:
+				default:
+					return
 				}
 			}
 			if cmd.Drain != nil {
@@ -164,7 +173,7 @@ func Run(parent context.Context, input io.ReadCloser, output io.WriteCloser) err
 				}
 			}
 		})
-		r := receiver{emit: q.Push, changes: changes, withdraw: withdraw, drain: drain}
+		r := receiver{emit: q.Push, changes: changes, withdraw: withdraw, detached: detached, drain: drain}
 		if config.Drain != nil {
 			return r.forward(ctx, config.Drain, *config.Scope)
 		}
