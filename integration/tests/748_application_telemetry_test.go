@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"os/exec"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -173,11 +172,7 @@ func TestApplicationTelemetryLifecycle(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			url := "http://127.0.0.1:" + strconv.Itoa(int(port.Port))
-			const get = `if command -v curl >/dev/null; then curl -fsS --max-time 5 "$1"; else wget -T 5 -O- "$1"; fi`
-			if out, err := exec.CommandContext(forwardCtx, os.Getenv("FLEET_BIN"), "exec", ref, "--", "sh", "-ec", get, "sh", url).CombinedOutput(); err != nil {
-				t.Fatalf("private port: %v: %s", err, out)
-			}
+			checkApplicationPort(t, client, fleet, instance, int(port.Port))
 			closeForward()
 			docker("run", "-d", "--network", project, "--network-alias", "receiver", "--name", project+"-receiver",
 				"--label", "com.docker.compose.project="+project, "--label", "com.docker.compose.service=receiver",

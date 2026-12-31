@@ -1,9 +1,11 @@
 package integration_test
 
 import (
+	"bufio"
 	"context"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"slices"
 	"strings"
@@ -13,6 +15,7 @@ import (
 	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
 	"github.com/BenjaminBenetti/fleet-man/internal/appview"
 	"github.com/BenjaminBenetti/fleet-man/internal/fleetclient"
+	"github.com/BenjaminBenetti/fleet-man/internal/portforward"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -97,6 +100,7 @@ func TestApplicationNative(t *testing.T) {
 		t.Fatalf("native telemetry: %v", view.Sources)
 	}
 	t.Log("60 native listeners without an engine")
+	checkApplicationPort(t, client, fleet, instance, 18000)
 	leave()
 	if ns != "" {
 		if c := view.Sources.Clusters[0]; c.Context != "qa" || c.State != "remote" {
@@ -115,5 +119,31 @@ func TestApplicationNative(t *testing.T) {
 	_, err = client.SetApplicationTelemetry(ctx, &fleetgrpc.SetApplicationTelemetryRequest{Fleet: fleet, Instance: instance, Enabled: false})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A forward is useful only if the desktop can reach the instance listener.
+// Try the same port-forward stream as the panel, including the outer hop
+// for a service that Fleet relays to a temporary port.
+func checkApplicationPort(t *testing.T, client fleetgrpc.FleetServiceClient, fleet, instance string, port int) {
+	t.Helper()
+	dial := portforward.NewGRPCTarget(client, fleet, instance, port, portforward.TargetOptions{})
+	conn, err := dial()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	timer := time.AfterFunc(15*time.Second, func() { _ = conn.Close() })
+	defer timer.Stop()
+	if _, err = io.WriteString(conn, "GET / HTTP/1.0\r\nHost: localhost\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatalf("HTTP through port %d: %v", port, err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("HTTP through port %d: %s", port, resp.Status)
 	}
 }
