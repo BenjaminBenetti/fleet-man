@@ -424,3 +424,18 @@ func TestParentlessConsumerUsesScopedBroker(t *testing.T) {
 		}
 	}
 }
+
+func TestHeaderlessExportWithMalformedFirstSpan(t *testing.T) {
+	good := otlpSpan()
+	for _, bad := range []*trace.Span{
+		{TraceId: good.TraceId, SpanId: good.SpanId, Name: "missing clock"},
+		{Name: "missing identity"},
+		{TraceState: "other=state"},
+	} {
+		data := &trace.TracesData{ResourceSpans: []*trace.ResourceSpans{{ScopeSpans: []*trace.ScopeSpans{{Spans: []*trace.Span{bad, good}}}}}}
+		b := DecodeOTLP(&tap.Record{Node: "api", Body: otlpData(t, data, false)}, nil, time.Now())
+		if !b.Missed || len(b.Spans) != 1 || len(b.Logs) != 0 || b.Spans[0].Span.Name != good.Name {
+			t.Errorf("first record %v led to %d traces, %d logs, missed=%v", bad, len(b.Spans), len(b.Logs), b.Missed)
+		}
+	}
+}

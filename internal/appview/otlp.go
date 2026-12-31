@@ -116,19 +116,19 @@ func records(b []byte, depth int, fn func([]byte) error) error {
 // Header compression state is unavailable on a connection joined midway.
 // Span clocks, log timestamps and severity numbers have distinct wire
 // types. A log without any of them can still have a body or event name.
-func signalOf(b []byte) string {
+func signalOf(b []byte) (string, bool) {
 	var hasName, metric, log bool
 	for len(b) > 0 {
 		n, t, l := protowire.ConsumeTag(b)
 		if l < 0 {
-			return ""
+			return "", false
 		}
 		b = b[l:]
 		if (n == 1 || n == 11) && t == protowire.Fixed64Type || n == 2 && t == protowire.VarintType {
-			return "logs"
+			return "logs", true
 		}
 		if (n == 7 || n == 8) && t == protowire.Fixed64Type {
-			return "traces"
+			return "traces", true
 		}
 		if t == protowire.BytesType {
 			switch n {
@@ -144,28 +144,43 @@ func signalOf(b []byte) string {
 		}
 		l = protowire.ConsumeFieldValue(n, t, b)
 		if l < 0 {
-			return ""
+			return "", false
 		}
 		b = b[l:]
 	}
 	if hasName && metric {
-		return "metrics"
+		return "metrics", false
 	}
 	if !hasName && log {
-		return "logs"
+		return "logs", false
 	}
-	return ""
+	return "", false
 }
 
 func (d *decoder) binary(b []byte, signal string) error {
+	if signal == "" {
+		// A damaged first span can resemble a gauge or a log. Prefer
+		// a definite wire type anywhere in this request over that guess.
+		// Normally the first record suffices. The decode pass below
+		// reports envelope errors and counts every record against the cap.
+		left := maxRecords
+		_ = records(b, 0, func(item []byte) error {
+			guess, definite := signalOf(item)
+			if definite || signal == "" {
+				signal = guess
+			}
+			left--
+			if definite || left == 0 {
+				return io.EOF
+			}
+			return nil
+		})
+	}
 	count := 0
 	return records(b, 0, func(item []byte) error {
 		count++
 		if count > maxRecords {
 			return errInvalidExport
-		}
-		if signal == "" {
-			signal = signalOf(item)
 		}
 		switch signal {
 		case "traces":
