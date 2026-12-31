@@ -65,6 +65,13 @@ describe("notices", () => {
   it("does not claim a collector or show outdated diagnostics when telemetry is unavailable", () => {
     expect(notices(APP, s({ telemetry: undefined, sampled: true, missed: true }))).toEqual([]);
     expect(titles(plain(), s({ telemetry: "off", sampled: true, missed: true }))).toEqual(["Telemetry is off"]);
+    expect(notices(plain("declared"), s({ telemetry: "off" }))[0]!.text).not.toContain("No connection has been seen");
+  });
+  it("keeps the stand-in and missed-data notices visible alongside other source problems", () => {
+    const clusters = ["a", "b", "c"].map((name) => ({ name, context: name, state: "off" as const }));
+    for (const extra of [{ missed: true }, { standIn: "otel:4318" }]) {
+      expect(notices(APP, s({ clusters, ...extra }))[0]!.about).toBe("telemetry");
+    }
   });
   it("gives another case another id, so hiding one does not hide the next", () => {
     const ids = (["none-seen", "nothing-listening", "encrypted", "receiving", "off"] as const).map((telemetry) => notices(plain(), s({ telemetry }))[0]!.id);

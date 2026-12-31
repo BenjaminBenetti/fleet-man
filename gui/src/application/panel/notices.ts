@@ -55,12 +55,12 @@ export function notices(app: App, s: Sources, { busy, waiting, to, hasTraces }: 
     });
   }
   if (s.telemetry && s.helper === "ready") {
-    const state = aboutTelemetry(app, s, waiting, to, hasTraces);
-    if (state) out.push(state);
+    let state = aboutTelemetry(app, s, waiting, to, hasTraces);
     if (s.telemetry !== "off") {
       const detail = [
-        s.missed && "Fleet missed some data. Calls or logs may be missing.",
-        s.sampled && "Telemetry is sampled. Numbers include only the calls Fleet saw.",
+        s.missed && "Fleet missed some calls or logs.",
+        s.sampled && (state || s.missed ? "Telemetry is sampled. Numbers include only the calls Fleet saw."
+          : "Numbers include only the calls Fleet saw. Times may be based on a sample."),
         s.telemetryDetail,
       ].filter(Boolean).join(" ");
       if (detail) {
@@ -70,10 +70,14 @@ export function notices(app: App, s: Sources, { busy, waiting, to, hasTraces }: 
           state.text += " " + detail;
           state.id += "-" + id;
           if (s.missed) state.tone = "warning";
-        } else out.push({ id: "telemetry-" + id, about: "telemetry", tone: s.missed ? "warning" : "info",
-          title: s.missed ? "Incomplete telemetry" : s.sampled ? "Sampled telemetry" : "Telemetry", text: detail });
+        } else state = { id: "telemetry-" + id, about: "telemetry", tone: s.missed ? "warning" : "info",
+          title: s.missed ? "Incomplete telemetry" : s.sampled ? "Sampled telemetry" : "Telemetry", text: detail };
       }
     }
+    // A stand-in affects the instance's network. Always disclose it, even
+    // if several clusters are off and the panel can show only two notices.
+    if (state && (s.standIn || s.missed)) out.unshift(state);
+    else if (state) out.push(state);
   }
   if (s.engine === "shared" && s.otherContainers) out.push({
     id: "shared", about: "engine", tone: "neutral", title: "Shared Docker engine",
@@ -91,8 +95,11 @@ const OFF: Notice["action"] = { id: "stop-collecting", label: "Turn off", tip: "
 function aboutTelemetry(app: App, { telemetry, standIn }: Sources, waiting?: boolean, to?: string, hasTraces?: boolean): Notice | undefined {
   const several = app.nodes.length > 1;
   const seen = new Set(app.edges.filter((e) => !e.plumbing).map((e) => e.source));
-  const lines = seen.has("sockets") ? "Lines show open connections only, without rates, times and traces." : seen.has("declared") ? "Dotted lines are only declared in compose files. No connection has been seen yet." : "No connection has been seen yet. A line appears when one container calls another.";
-  if (telemetry === "off") return { id: "off", about: "telemetry", tone: "neutral", title: "Telemetry is off", text: "You turned it off for this instance." + (several ? " " + lines : ""), action: { id: "collect", label: "Turn on" } };
+  const lines = seen.has("sockets") ? "Solid lines show open connections only, without rates, times or traces." : seen.has("declared") ? "Dotted lines show Compose dependencies. No connection has been seen yet." : "No connection has been seen yet. A line appears when one container calls another.";
+  if (telemetry === "off") {
+    const shown = seen.has("sockets") ? lines : seen.has("declared") ? "Dotted lines show Compose dependencies." : "";
+    return { id: "off", about: "telemetry", tone: "neutral", title: "Telemetry is off", text: "You turned it off for this instance." + (shown ? " " + shown : ""), action: { id: "collect", label: "Turn on" } };
+  }
   if (standIn) {
     // Fleet is part of the user's network now: that is said, and can be undone, also when all is well.
     const why = `Your apps send it to ${standIn}, where nothing else listens.`;
