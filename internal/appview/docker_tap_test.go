@@ -14,6 +14,7 @@ import (
 	"slices"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/BenjaminBenetti/fleet-man/internal/appview/tap"
@@ -179,6 +180,54 @@ func TestDockerTapStream(t *testing.T) {
 	}
 }
 
+func dockerTapRecord(t *testing.T, record tap.Record) []byte {
+	t.Helper()
+	var wire bytes.Buffer
+	if err := tap.Write(&wire, &record); err != nil {
+		t.Fatal(err)
+	}
+	var h [8]byte
+	h[0] = 1
+	binary.BigEndian.PutUint32(h[4:], uint32(wire.Len()))
+	return append(h[:], wire.Bytes()...)
+}
+
+type closedTapInput struct {
+	*io.PipeReader
+	writes int
+}
+
+func (p *closedTapInput) Write(b []byte) (int, error) {
+	p.writes++
+	if p.writes > 1 {
+		return 0, io.ErrClosedPipe
+	}
+	return len(b), nil
+}
+
+func TestReceiverReadsLastRecordAfterWriteFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r, w := io.Pipe()
+		defer w.Close()
+		pipe := &closedTapInput{PipeReader: r}
+		changes := make(chan tap.Scope, 1)
+		changes <- tap.Scope{}
+		s := tapSession{tapSpec: tapSpec{alias: "receiver"}, route: &tap.Drain{}, changes: changes}
+		done := make(chan error, 1)
+		go func() { done <- s.stream(t.Context(), pipe, nil) }()
+		synctest.Wait()
+		if pipe.writes != 2 {
+			t.Fatal("did not reach the failed command")
+		}
+		if _, err := w.Write(dockerTapRecord(t, tap.Record{Drained: true})); err != nil {
+			t.Fatal("lost the final record", err)
+		}
+		if err := <-done; err != nil {
+			t.Fatal("treated an orderly exit as a killed relay", err)
+		}
+	})
+}
+
 func TestRelayReopensWithoutAlias(t *testing.T) {
 	for _, completed := range []bool{true, false} {
 		client, server := net.Pipe()
@@ -202,14 +251,7 @@ func TestRelayReopensWithoutAlias(t *testing.T) {
 			open.Drain.Alias != route.Alias || !slices.Equal(open.Drain.Target, route.Target) {
 			t.Errorf("unsafe relay restart: %+v (%v)", open, err)
 		}
-		var wire bytes.Buffer
-		if err := tap.Write(&wire, &tap.Record{Alive: !completed, Drained: completed}); err != nil {
-			t.Error(err)
-		}
-		var h [8]byte
-		h[0] = 1
-		binary.BigEndian.PutUint32(h[4:], uint32(wire.Len()))
-		if _, err := server.Write(append(h[:], wire.Bytes()...)); err != nil {
+		if _, err := server.Write(dockerTapRecord(t, tap.Record{Alive: !completed, Drained: completed})); err != nil {
 			t.Error(err)
 		}
 		server.Close()

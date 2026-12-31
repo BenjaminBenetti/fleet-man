@@ -77,7 +77,7 @@ func (a receiver) forward(ctx context.Context, route *Drain, scope Scope) error 
 	a.emit(Record{Drained: true})
 	select {
 	case <-ctx.Done():
-	case <-time.After(150 * time.Millisecond):
+	case <-time.After(ReceiverHeartbeat):
 	}
 	return err
 }
