@@ -605,3 +605,26 @@ func TestComparisonAdjustedProbabilityBoundary(t *testing.T) {
 		}
 	}
 }
+
+func TestComparisonRepeatedFailures(t *testing.T) {
+	s := New(DefaultBytes, now)
+	for i := range 512 {
+		var batch appview.Batch
+		for j := range 12 {
+			span := observed(fmt.Sprint(i), fmt.Sprint(j), "", "api", "", int64(i), 10, true)
+			span.Span.Error = fmt.Sprintf("attempt %d", j)
+			batch.Spans = append(batch.Spans, span)
+		}
+		s.Add(batch, now)
+	}
+	q := &fleetgrpc.QueryApplicationTelemetryRequest{GroupByRoot: proto.Bool(true), Limit: 1}
+	n := testing.AllocsPerRun(3, func() {
+		g := read(t, s, q).ByRoot.Groups[0]
+		if g.Failed != 512 || !g.GetSameErrors() || g.Comparison != nil {
+			t.Fatal("all requests failed with the same set of errors")
+		}
+	})
+	if n >= 512 {
+		t.Fatalf("%.0f allocations for a single repeated error set", n)
+	}
+}

@@ -3,7 +3,6 @@ package telemetry
 import (
 	"cmp"
 	"context"
-	"maps"
 	"slices"
 
 	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
@@ -31,14 +30,39 @@ type traceGroup struct {
 // There is no need to compare more once two failures disagree.
 type spanError struct{ node, peer, name, message string }
 
-func reportedErrors(t *trace) map[spanError]bool {
-	out := make(map[spanError]bool)
-	for _, sp := range t.spans {
-		if s := sp.data; s.Error != "" {
-			out[spanError{s.Node, s.Peer, s.Name, s.Error}] = true
+func (g *traceGroup) sameErrors() bool {
+	// Reuse the first failure's set. Mark each error with the last
+	// trace that reported it so retries count only once.
+	seen := make(map[spanError]int)
+	failed := 0
+	for _, row := range g.rows {
+		t := row.e.trace
+		if !t.failed {
+			continue
+		}
+		failed++
+		distinct := 0
+		for _, sp := range t.spans {
+			s := sp.data
+			if s.Error == "" {
+				continue
+			}
+			key := spanError{s.Node, s.Peer, s.Name, s.Error}
+			last := seen[key]
+			if last == failed {
+				continue
+			}
+			if last == 0 && failed > 1 {
+				return false
+			}
+			seen[key] = failed
+			distinct++
+		}
+		if distinct != len(seen) {
+			return false
 		}
 	}
-	return out
+	return true
 }
 
 func (t *trace) operation() traceRoot {
@@ -146,14 +170,7 @@ func (g *traceGroup) message() *fleetgrpc.AppTraceGroup {
 	}
 	if g.failed > 1 {
 		// Inspect error sets only for operations that will be shown.
-		same := true
-		want := reportedErrors(g.failure.trace)
-		for _, row := range g.rows {
-			if t := row.e.trace; t.failed && row.e != g.failure && !maps.Equal(want, reportedErrors(t)) {
-				same = false
-				break
-			}
-		}
+		same := g.sameErrors()
 		r.SameErrors = &same
 	}
 	if g.slow != nil {
