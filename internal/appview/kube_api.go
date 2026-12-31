@@ -131,18 +131,35 @@ func (c kubeClient) read(ctx context.Context, path string, into any) error {
 	return json.NewDecoder(io.LimitReader(body, 32<<20)).Decode(into)
 }
 
-func (c kubeClient) logTarget(pod *kubeObject, name string, restarts uint32) target {
+func (c kubeClient) logTarget(pod *kubeObject, container kubeContainerStatus) target {
 	path := "/api/v1/namespaces/" + url.PathEscape(pod.Metadata.Namespace) + "/pods/" + url.PathEscape(pod.Metadata.Name) + "/log"
+	waiting := container.State.Waiting != nil
+	previous := container.RestartCount > 0 || container.LastState.Terminated != nil
 	return target{
-		Key: fmt.Sprintf("%s/%s/%d", pod.Metadata.UID, name, restarts),
+		Key: fmt.Sprintf("%s/%s/%d", pod.Metadata.UID, container.Name, container.RestartCount),
 		Logs: func(ctx context.Context, tail uint32, follow bool, emit func(*fleetgrpc.AppLogLine)) error {
-			query := fmt.Sprintf("?timestamps=true&container=%s&tailLines=%d&follow=%t", url.QueryEscape(name), tail, follow)
-			body, err := c.get(ctx, path+query)
-			if err != nil {
-				return errors.New("cannot read the pod log")
+			query := fmt.Sprintf("?timestamps=true&container=%s&tailLines=%d", url.QueryEscape(container.Name), tail)
+			read := func(ctx context.Context, flags string, old bool) error {
+				body, err := c.get(ctx, path+query+flags)
+				if err != nil {
+					return errors.New("cannot read the pod log")
+				}
+				defer body.Close()
+				return readLogStream(ctx, body, logSource{kube: true, previous: old}, emit)
 			}
-			defer body.Close()
-			return readLogStream(ctx, body, false, emit)
+			if previous {
+				// The kubelet may have collected the previous run. Never
+				// let it block access to the current log or follow it.
+				prior, cancel := context.WithTimeout(ctx, 5*time.Second)
+				err := read(prior, "&previous=true&follow=false", true)
+				cancel()
+				// During backoff the default endpoint returns that same
+				// terminated run. The watch will reconnect on restart.
+				if waiting && err == nil {
+					return nil
+				}
+			}
+			return read(ctx, fmt.Sprintf("&follow=%t", follow), waiting)
 		},
 	}
 }

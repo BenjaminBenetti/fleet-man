@@ -325,3 +325,62 @@ contexts:
 		t.Fatal("trusted a reserved address without a running endpoint")
 	}
 }
+
+func TestKubePreviousLogs(t *testing.T) {
+	for _, tc := range []struct {
+		name, state string
+		absent      bool
+	}{
+		{"running", `{"running":{}}`, false},
+		{"exited", `{"terminated":{"exitCode":23}}`, false},
+		{"backoff", `{"waiting":{"reason":"CrashLoopBackOff"}}`, false},
+		{"rotated", `{"running":{}}`, true},
+		{"collected", `{"terminated":{"exitCode":23}}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			backoff := tc.name == "backoff"
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				q := r.URL.Query()
+				prev := q.Get("previous") == "true"
+				if r.Method != "GET" || q.Get("tailLines") != "8" || q.Get("follow") != strconv.FormatBool(!prev) || q.Get("container") != "app" || q.Get("timestamps") != "true" {
+					t.Errorf("invalid query: %s", r.URL)
+				}
+				switch {
+				case prev && tc.name == "collected":
+					io.WriteString(w, "unable to retrieve container logs for containerd://private")
+				case prev && tc.absent:
+					http.Error(w, "private", http.StatusBadRequest)
+				case prev || backoff:
+					io.WriteString(w, "2026-01-01T00:00:00Z old token=private\n")
+				default:
+					io.WriteString(w, "2026-01-01T00:00:01Z current\n")
+				}
+			}))
+			defer server.Close()
+			tr := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				return (&net.Dialer{}).DialContext(ctx, "tcp", server.Listener.Addr().String())
+			}}
+			defer tr.CloseIdleConnections()
+			c := kubeClient{&http.Client{Transport: tr}}
+			var pod kubeObject
+			if err := json.Unmarshal([]byte(`{"kind":"Pod","metadata":{"name":"api","namespace":"dev","uid":"p"},"spec":{"containers":[{"name":"app"}]},"status":{"containerStatuses":[{"name":"app","restartCount":1,"lastState":{"terminated":{"exitCode":23}},"state":`+tc.state+`}]}}`), &pod); err != nil {
+				t.Fatal(err)
+			}
+			v := c.mapWorkloads(kubeEndpoint{}, "cluster", map[string]*kubeObject{"p": &pod}, nil)
+			var lines []*fleetgrpc.AppLogLine
+			err := v.Targets[v.Nodes[0].Id].Logs(t.Context(), 8, true, func(l *fleetgrpc.AppLogLine) { lines = append(lines, l) })
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !tc.absent {
+				if len(lines) == 0 || !lines[0].Previous || lines[0].Text != "old token="+hidden {
+					t.Fatalf("previous: %v", lines)
+				}
+				lines = lines[1:]
+			}
+			if backoff && len(lines) != 0 || !backoff && (len(lines) != 1 || lines[0].Previous || lines[0].Text != "current") {
+				t.Fatalf("current: %v", lines)
+			}
+		})
+	}
+}

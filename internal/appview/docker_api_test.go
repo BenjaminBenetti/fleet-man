@@ -137,7 +137,7 @@ func TestDockerWatch(t *testing.T) {
 			if q.Get("timestamps") != "true" || q.Get("tail") != "25" || q.Get("stdout") != "true" || q.Get("stderr") != "true" || q.Get("follow") != "false" {
 				t.Errorf("logs query=%v", q)
 			}
-			line := "2026-12-31T00:00:03Z warning password=do-not-show\n"
+			line := "2026-12-30T23:59:59Z older\n2026-12-31T00:00:03Z warning password=do-not-show\n"
 			if phase != 1 {
 				header := []byte{1, 0, 0, 0, 0, 0, 0, 0}
 				binary.BigEndian.PutUint32(header[4:], uint32(len(line)))
@@ -179,7 +179,7 @@ func TestDockerWatch(t *testing.T) {
 		t.Helper()
 		var lines []*fleetgrpc.AppLogLine
 		err := c.Target.Logs(t.Context(), 25, false, func(l *fleetgrpc.AppLogLine) { lines = append(lines, l) })
-		if err != nil || len(lines) != 1 || !strings.Contains(lines[0].Text, "password") || strings.Contains(lines[0].Text, "do-not-show") {
+		if err != nil || len(lines) != 2 || !lines[0].Previous || lines[1].Previous || !strings.Contains(lines[1].Text, "password") || strings.Contains(lines[1].Text, "do-not-show") {
 			t.Fatalf("logs %v: %v", lines, err)
 		}
 	}
