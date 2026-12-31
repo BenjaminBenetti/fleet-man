@@ -1,0 +1,187 @@
+// Browser checks for the built renderer. Run after npm run build, with
+// Playwright and Chromium installed separately (no Electron or Docker needed).
+// node scripts/application/check.mjs [absolute path to the playwright module]
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+
+const { chromium } = createRequire(import.meta.url)(process.argv[2] || "playwright");
+const b = await chromium.launch({ args: ["--disable-dev-shm-usage"] });
+const c = await b.newContext({ viewport: { width: 1280, height: 800 } });
+c.setDefaultTimeout(5000);
+const errors = [];
+c.on("page", (p) => p.on("pageerror", (e) => errors.push(e.message)));
+const base = new URL("../../dist/renderer/", import.meta.url);
+await c.addInitScript({ path: fileURLToPath(new URL("daemon.js", import.meta.url)) });
+await c.route("**/*", async (r) => {
+  const u = new URL(r.request().url());
+  if (u.origin !== "http://localhost") { errors.push(u.origin); return r.abort(); }
+  const path = u.pathname === "/" ? "index.html" : u.pathname.slice(1);
+  if (!/^[\w/-]+\.[\w]+$/.test(path)) return r.fulfill({ status: 404 });
+  return r.fulfill({ path: fileURLToPath(new URL(path, base)) });
+});
+const p = await c.newPage();
+const wait = (selector) => p.locator(selector).first().waitFor();
+const click = (selector) => p.locator(selector).first().click();
+const key = (k) => p.keyboard.press(k);
+const select = async (name) => {
+  await click(".av-p-at");
+  await p.locator(".av-p-choice").filter({ hasText: new RegExp("^" + name + "$") }).click();
+  await p.locator(".av-p-at").filter({ hasText: name }).waitFor();
+};
+const active = (...methods) => p.waitForFunction((m) => fixture.subscriptions().join() === m.join(), methods.sort());
+const body = () => p.locator(".av-panel").innerText();
+const clean = async () => assert.doesNotMatch(await body(), /redacted_value|telemetry|traces/i);
+const label = (id) => '[data-label="' + id + '"] .av-name';
+const mutations = () => p.evaluate(() => fixture.calls.filter((c) => c.p?.method === "ApplicationAction").map((c) => c.p.request));
+const sameMap = async () => {
+  await wait(".av-block");
+  assert.equal(await p.locator(".av-block").count(), 6);
+  assert.equal(await p.locator(".av-hit").count(), 1);
+};
+try {
+  await readFile(new URL("index.html", base));
+  await p.goto("http://localhost/");
+  await wait(".tab");
+  await key("Control+Shift+P");
+  await p.keyboard.type("Application");
+  await key("Enter");
+  await wait(".av-state");
+  assert.match(await body(), /No instance chosen/);
+  await p.locator(".tab[data-tip=Application]").dblclick();
+  await select("box");
+  await sameMap();
+  await active("WatchApplication");
+  await clean();
+  await click(label("api"));
+  await active("ApplicationLogs", "WatchApplication");
+  await wait(".av-d-acts");
+  await clean();
+  assert.equal(await p.getByText("Open in browser", { exact: true }).count(), 1);
+  await click(".av-detail [role=radio]:has-text('Logs')");
+  await wait(".av-d-line");
+  await clean();
+  await p.locator("[aria-label='Search the log']").fill("line 8");
+  await key("Escape");
+  assert.equal(await p.locator("[aria-label='Search the log']").inputValue(), "");
+  await p.evaluate(() => fixture.visible(false));
+  await active();
+  await p.evaluate(() => fixture.visible(true));
+  await active("ApplicationLogs", "WatchApplication");
+  await p.evaluate(() => fixture.frame({ sources: fixture.sources({ helper: "failed", detail: "stopped" }) }));
+  await wait(".av-map.is-stale");
+  await active("WatchApplication");
+  assert.equal(await p.locator(".av-d-acts, .av-banner [data-tip='Hide this']").count(), 0);
+  await click(".av-banner button");
+  await active("ApplicationLogs", "WatchApplication");
+  await wait(".av-d-line");
+  await p.evaluate(() => fixture.frame({ removedNodes: ["api"] }));
+  await active("WatchApplication");
+  await wait(".av-d-end");
+  assert.match(await body(), /Removed/);
+  assert.equal(await p.locator(".av-d-acts").count(), 0);
+  await click(".av-detail [data-tip=Close]");
+  await p.evaluate(() => fixture.drop());
+  await wait(".av-map.is-stale");
+  assert.match(await body(), /connection to Fleet is lost/);
+  await click(".av-banner button");
+  await sameMap();
+  await click(label("db"));
+  await click(".av-detail [aria-label=Stop]");
+  await wait("[role=dialog]");
+  assert.match(await p.locator("[role=dialog]").innerText(), /api depends/);
+  await key("Escape");
+  assert.deepEqual(await mutations(), []);
+  await click(".av-detail [aria-label=Stop]");
+  await click("[role=dialog] button:has-text('Stop')");
+  await wait(".av-detail [aria-label=Start]");
+  await click(".av-detail [aria-label=Start]");
+  await wait(".av-detail [aria-label=Stop]");
+  assert.deepEqual((await mutations()).map((m) => m.action), ["stop", "start"]);
+  await click(".av-detail [data-tip=Close]");
+  await p.locator(label("db")).focus();
+  await key("l");
+  await wait(".av-d-ends");
+  assert.match(await body(), /Compose dependency/);
+  await key("Escape");
+  await p.locator(label("api")).focus();
+  await key("c");
+  await p.waitForFunction(() => document.querySelectorAll(".av-block").length === 1);
+  await select("worker");
+  await wait(label("other"));
+  await select("box");
+  await p.waitForFunction(() => document.querySelectorAll(".av-block").length === 1);
+  await p.waitForFunction(() => Object.values(fixture.prefs.applicationMaps || {}).some((m) => m.collapsed.includes("shop")));
+  await click(".tab:has-text('Dashboard')");
+  await active();
+  await p.waitForTimeout(600);
+  await p.reload();
+  await wait(".tab[data-tip=Application]");
+  await active();
+  await click(".tab[data-tip=Application]");
+  await wait(".av-block");
+  assert.equal(await p.locator(".av-block").count(), 1);
+  await click(".av-name");
+  await p.waitForFunction(() => document.querySelectorAll(".av-block").length === 6);
+  await click(".av-p-whole");
+  await wait(".av-d-line");
+  await active(...Array(5).fill("ApplicationLogs"), "WatchApplication");
+  await click(".av-detail [data-tip='Use the whole panel']");
+  await p.locator(".av-beside [inert]").waitFor({ state: "attached" });
+  await click(".av-detail [data-tip='Show the map again']");
+  await click(".av-detail [data-tip=Close]");
+  await active("WatchApplication");
+  for (const [name, message] of [
+    ["stopped", "is stopped"], ["rebuild", "being rebuilt"], ["failed", "is failed"],
+    ["new", "Getting ready"], ["empty", "Nothing is running"], ["denied", "No permission"],
+    ["cluster", "cluster mini is off"], ["gone", "helper did not start"], ["old", "does not support"],
+    ["files", "found in the workspace"],
+  ]) {
+    await select(name);
+    await p.locator(".av-state").filter({ hasText: message }).waitFor();
+    await clean();
+  }
+  assert.equal(await p.locator(".av-files button:has-text('Start')").count(), 1);
+  await click(".av-files button:has-text('Start')");
+  await sameMap();
+  assert.equal((await mutations()).at(-1).target, "compose.yaml");
+  await select("quiet");
+  await wait(label("new-value"));
+  await click(label("new-value"));
+  assert.match(await body(), /unknown/i);
+  assert.equal(await p.locator(".av-p-whole, .av-detail [aria-label=Shell]").count(), 0);
+  await select("remote");
+  await p.locator(".av-state").filter({ hasText: "No Docker" }).waitFor();
+  const contexts = () => p.evaluate(() => fixture.calls.filter((v) => v.p?.method === "WatchApplication").at(-1).p.request.contexts);
+  assert.deepEqual(await contexts(), []);
+  await click("[data-tip='Remote Kubernetes contexts']");
+  await click(".menu :text('Staging')");
+  await wait(label("pod"));
+  assert.deepEqual(await contexts(), ["staging"]);
+  await select("box");
+  await sameMap();
+  await p.locator(".tab[data-tip=Application]").click({ button: "right" });
+  const popup = p.waitForEvent("popup");
+  await click(".menu :text('Move to a window')");
+  const q = await popup;
+  await q.setViewportSize({ width: 320, height: 700 });
+  await q.locator(".av-row").first().waitFor();
+  await q.locator(".av-row").first().click();
+  await q.locator(".av-detail.is-cover").waitFor();
+  await q.keyboard.press("Escape");
+  await q.locator(".av-p-at").click();
+  await q.locator(".av-p-choice").first().waitFor();
+  await q.keyboard.press("Escape");
+  await q.locator("[data-tip='Back to the main window']").click();
+  await sameMap();
+  await active("WatchApplication");
+  await clean();
+  assert.deepEqual(errors, []);
+  console.log("Application browser checks passed");
+} catch (error) {
+  console.error((await p.locator("body").innerText()).slice(0, 1200), errors);
+  throw error;
+} finally {
+  await b.close();
+}
