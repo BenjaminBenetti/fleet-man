@@ -171,6 +171,9 @@ func (d *dockerAPI) watch(ctx context.Context, cfg Config, scope *dockerScope, p
 		}
 	}
 	v := dockerView{api: d, guard: cfg.guard, scope: *scope, exits: make(map[string]dockerExit)}
+	// A lost event stream doesn't resolve a disputed checkout. Carry
+	// the last listing's evidence into the first list after reconnect.
+	defer func() { scope.projects = v.scope.projects }()
 	if cfg.Host && v.scope.project == "" {
 		publish(engineUpdate{})
 		return nil

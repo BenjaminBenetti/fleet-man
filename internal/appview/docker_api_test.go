@@ -778,6 +778,40 @@ func TestDockerDuplicateWorkspace(t *testing.T) {
 	}
 }
 
+func TestDockerReconnectDuringSharedProjectTeardown(t *testing.T) {
+	me, peer, db := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)
+	var lists, inspections atomic.Int32
+	socket := testDockerSocket(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/_ping":
+		case "/info":
+			fmt.Fprint(w, `{"ID":"shared"}`)
+		case "/events":
+			http.NotFound(w, r) // force listing again on a fresh connection
+		case "/containers/" + me + "/json":
+			fmt.Fprintf(w, `{"Id":%q,"Mounts":[{"Type":"bind","Source":"/one","Destination":"/src"}]}`, me)
+		case "/containers/json":
+			fmt.Fprintf(w, `[{"Id":%q},{"Id":%q,"Labels":{
+				"com.docker.compose.project":"other","com.docker.compose.service":"db",
+				"com.docker.compose.project.working_dir":"/src","com.docker.compose.project.config_files":"/src/compose.yaml"}}`, me, db)
+			if lists.Add(1) == 1 {
+				fmt.Fprintf(w, `,{"Id":%q,"Labels":{"devcontainer.local_folder":"/two"},"Mounts":[{"Type":"bind","Source":"/two","Destination":"/src"}]}`, peer)
+			}
+			fmt.Fprint(w, "]")
+		default:
+			inspections.Add(1)
+			http.NotFound(w, r)
+		}
+	})
+	next := testDockerWatch(t, Config{ContainerID: me, Socket: socket, Workspace: "/src"})
+	for _, wantOther := range []uint32{2, 1} {
+		u := next()
+		if u.Other != wantOther || !u.ambiguous || inspections.Load() != 0 {
+			t.Fatalf("adopted a disputed project on reconnect: %d hidden, %d inspected", u.Other, inspections.Load())
+		}
+	}
+}
+
 func TestDockerWithoutCgroups(t *testing.T) {
 	id := strings.Repeat("b", 64)
 	var queried atomic.Bool
