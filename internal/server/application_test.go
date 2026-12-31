@@ -466,6 +466,14 @@ func TestApplicationSiblings(t *testing.T) {
 		defer stop()
 		next := appview.NewView(nil)
 		next.Apply(<-frames)
+		if len(next.Nodes) != 0 {
+			t.Fatal("siblings visible before the engine was identified")
+		}
+		select {
+		case <-frames:
+			t.Fatal("host published provisional ids")
+		default:
+		}
 		p := <-a.opens
 		p.hello(t)
 		p.send(t, appSnapshot("own"))
