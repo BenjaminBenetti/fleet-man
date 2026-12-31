@@ -2,6 +2,7 @@ package appview
 
 import (
 	"bufio"
+	"context"
 	"io"
 	"os"
 	"path/filepath"
@@ -15,6 +16,32 @@ import (
 const dockerComposeLabel = "com.docker.compose."
 
 var dockerID = regexp.MustCompile("^[0-9a-f]{12,64}$")
+
+// WorkspaceMount resolves the recorded checkout on the daemon's engine.
+// A privileged retry must never walk a directory chosen by the user helper.
+func WorkspaceMount(ctx context.Context, id, checkout string) string {
+	if !dockerID.MatchString(id) || !filepath.IsAbs(checkout) {
+		return ""
+	}
+	socket := dockerSocket()
+	if socket == "" {
+		return ""
+	}
+	api := newDockerAPI(socket)
+	defer api.client.CloseIdleConnections()
+	var me dockerMeta
+	if api.ping(ctx) != nil || api.get(ctx, "/containers/"+id+"/json", &me) != nil ||
+		!dockerID.MatchString(me.ID) || !strings.HasPrefix(me.ID, id) {
+		return ""
+	}
+	for _, m := range me.Mounts {
+		if m.Type == "bind" && filepath.Clean(m.Source) == filepath.Clean(checkout) &&
+			filepath.IsAbs(m.Destination) && filepath.Clean(m.Destination) != "/" {
+			return filepath.Clean(m.Destination)
+		}
+	}
+	return ""
+}
 
 // The devcontainer backend supplies the actual id. The hostname mount
 // can belong to a sibling in network_mode: service:..., so use it only
