@@ -170,7 +170,8 @@ function SpanDetail({ node, trace }: { node: SpanNode; trace: Trace }) {
       {s.error && <p className="av-d-why is-danger"><Failed /><span className="selectable">{sentence(s.error)}</span></p>}
       {node.orphan && <p className="av-d-why"><span>Fleet did not receive the parent step of this call.</span></p>}
       <p className="av-d-facts muted">
-        <span><b>{d.name(s.node)}</b> {KIND[s.kind]}{s.peer && <> to <b>{d.name(s.peer)}</b></>}</span>
+        <span><b>{d.name(s.node)}</b> {KIND[s.kind]}{s.peer && <> to <b>{d.name(s.peer)}</b></>}
+          {s.caller && (!s.parent || node.orphan) && <> from <b>{d.name(s.caller)}</b></>}</span>
         <span>started after {ms(s.start)}</span>
         <span>took {ms(s.duration)}{node.children.length > 0 && own < s.duration * 0.98 && `, ${ms(own)} of it by itself`}</span>
         {who && <button type="button" data-av-opener={s.id} className="link" onClick={() => d.go({ selection: { type: "node", id: who.id }, tab: "overview" })}>Open {who.name}</button>}

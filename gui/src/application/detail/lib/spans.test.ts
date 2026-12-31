@@ -139,6 +139,29 @@ describe("a trace on the map", () => {
 });
 
 describe("callsOn", () => {
+  it("links verified callers to root and orphan steps without adding a span or an outside request", () => {
+    const link = { id: "x>y", from: "x", to: "y", source: "traces" as const };
+    const app = { nodes: [], groups: [], edges: [link] };
+    for (const kind of ["server", "consumer"] as const) for (const parent of [undefined, "missing"]) {
+      const step = span("root", parent, "y", 1, 5, { kind, caller: "x", error: "timeout" });
+      const t = trace([step]);
+      expect(callsOn(link, [t])).toEqual([{ trace: t, span: step, time: 1001, duration: 5, error: "timeout" }]);
+      expect(touched(t)).toEqual(["x", "y"]);
+      expect(cameIn("y", [t])).toBe(0);
+      expect(tracePath(t, app)).toEqual({ nodes: ["x", "y"], edges: ["x>y"], notes: { "x>y": "5.0 ms" }, wrong: { edge: "x>y" } });
+      expect(spanTree(t.spans)).toHaveLength(1);
+    }
+  });
+  it("gives an observed parent precedence over a provisional caller, including a same-service parent", () => {
+    const link = { id: "x>y", from: "x", to: "y", source: "traces" as const };
+    for (const parent of ["y", "z"]) {
+      const t = trace([span("a", undefined, parent, 0, 7), span("b", "a", "y", 1, 2, { caller: "x" })]);
+      expect(callsOn(link, [t])).toEqual([]);
+      expect(touched(t)).not.toContain("x");
+      expect(tracePath(t, { nodes: [], groups: [], edges: [link] }).nodes).not.toContain("x");
+      expect(callsOn({ ...link, from: "z" }, [t])).toHaveLength(parent === "z" ? 1 : 0);
+    }
+  });
   it("counts a call once, whether its caller or the called one told of it", () => {
     const checkouts = TRACES.filter((t) => t.name === "POST /checkout").length;
     expect(callsOn(edge("storefront/orders>payments/payments-api"), TRACES)).toHaveLength(checkouts);

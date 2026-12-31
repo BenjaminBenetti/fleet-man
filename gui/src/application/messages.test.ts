@@ -143,7 +143,9 @@ it("decodes links to traces and cleans span data before it can be shown or copie
     traces: [{
       id, time, name: "GET /?password=private", error: true, duration: 5.125, moreSpans: true,
       spans: [{ id: "01", parent: "", name: "sql", node: "web", kind: "client", peer: "db", start: 0.125,
-        duration: 4.75, error: "token=private", attributes: { "db.password": "private", "db.system": "postgresql" } }],
+        duration: 4.75, error: "token=private", attributes: { "db.password": "private", "db.system": "postgresql" } },
+      { id: "02", parent: "", name: "request", node: "web", kind: "server", caller: "gateway",
+        peer: "", start: 0, duration: 5.125, error: "", attributes: {} }],
     }],
     lines: [{ time, node: "web", level: "error", text: "query failed", cut: 0, previous: false, traceId: id }],
     nextCursor: "",
@@ -152,6 +154,7 @@ it("decodes links to traces and cleans span data before it can be shown or copie
   expect(logLines(reply)[0]!.traceId).toBe(trace!.id);
   expect(trace).toMatchObject({ id, time: Number(time), error: true, duration: 5.125, moreSpans: true });
   expect(trace!.spans[0]).toMatchObject({ parent: undefined, peer: "db", start: 0.125, duration: 4.75, attributes: { "db.system": "postgresql" } });
+  expect(trace!.spans[1]?.caller).toBe("gateway");
   expect(JSON.stringify(trace)).not.toContain("private");
 });
 

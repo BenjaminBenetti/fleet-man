@@ -156,6 +156,7 @@ function spanOf(s: Wire.AppSpan): Span {
   return {
     id, node, name, start, duration, attributes,
     parent: s.parent || undefined, peer: s.peer || undefined, error: s.error || undefined,
+    caller: (kind === "server" || kind === "consumer") && s.caller && s.caller !== node ? s.caller : undefined,
     kind: kind === "server" || kind === "client" || kind === "producer" || kind === "consumer" ? kind : "internal",
   };
 }

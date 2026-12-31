@@ -91,6 +91,8 @@ export interface Span {
   start: number /* ms after the trace began */; duration: number; error?: string; attributes: Record<string, string>;
   /** The node this client or producer span called, when fleet could tell. A database or a queue sends no spans of its own. */
   peer?: string;
+  /** Verified caller of a server or consumer step with no observed parent. */
+  caller?: string;
 }
 export interface Trace {
   id: string;

@@ -121,7 +121,7 @@ function shapesOf(roots: readonly SpanNode[]): ReadonlyMap<SpanNode, number> {
   if (known) return known;
   const out = new Map<SpanNode, number>(), numbers = new Map<string, number>();
   for (const n of fromBelow(roots)) {
-    const key = JSON.stringify([n.span.node, n.span.peer, n.span.kind, n.span.name, n.children.map((c) => out.get(c))]);
+    const key = JSON.stringify([n.span.node, n.span.peer, n.span.caller, n.span.kind, n.span.name, n.children.map((c) => out.get(c))]);
     let number = numbers.get(key);
     if (number === undefined) numbers.set(key, (number = numbers.size));
     out.set(n, number);
@@ -188,7 +188,7 @@ export function origin(roots: readonly SpanNode[]): Span | undefined {
 /** The way of a trace over the map: where it went, how long that took, and
  * where it went wrong. */
 export function tracePath(trace: Trace, app: App): Highlight {
-  const nodes = new Set<string>(), edges = new Set<string>();
+  const edges = new Set<string>();
   const by = new Map(trace.spans.map((s) => [s.id, s]));
   const lines = new Map<string, Map<string, AppEdge>>();
   for (const e of app.edges) {
@@ -199,10 +199,6 @@ export function tracePath(trace: Trace, app: App): Highlight {
   // A worker may be drawn as calling the queue it takes messages from.
   const between = (from: string, to: string) => lines.get(from)?.get(to) ?? lines.get(to)?.get(from);
   const totals = new Map<string, { count: number; duration: number }>();
-  for (const s of trace.spans) {
-    nodes.add(s.node);
-    if (s.peer) nodes.add(s.peer);
-  }
   visitCalls(trace, by, (from, to, span) => {
     const edge = between(from, to);
     if (!edge) return;
@@ -216,11 +212,12 @@ export function tracePath(trace: Trace, app: App): Highlight {
   const notes = Object.fromEntries([...totals].map(([id, total]) => [
     id, `${total.count > 1 ? `${total.count} × · ` : ""}${ms(total.duration)}`,
   ]));
-  const first = origin(spanTree(trace.spans)), parent = first?.parent && by.get(first.parent);
+  const first = origin(spanTree(trace.spans)), parent = first?.parent ? by.get(first.parent) : undefined;
   const edge = first?.peer ? between(first.node, first.peer)
-    : first && parent && parent.node !== first.node ? between(parent.peer || parent.node, first.node) ?? between(parent.node, first.node) : undefined;
+    : first && parent && parent.node !== first.node ? between(parent.peer || parent.node, first.node) ?? between(parent.node, first.node)
+    : first?.caller && !parent ? between(first.caller, first.node) : undefined;
   const wrong = edge && edges.has(edge.id) ? { edge: edge.id } : first && { node: first.node };
-  return { nodes: [...nodes], edges: [...edges], notes, ...(wrong && { wrong }) };
+  return { nodes: parts(trace.spans, by), edges: [...edges], notes, ...(wrong && { wrong }) };
 }
 
 /** The daemon counts a matching client and server as one call. The client
@@ -236,6 +233,8 @@ function visitCalls(trace: Trace, by: ReadonlyMap<string, Span>, visit: (from: s
   for (const s of trace.spans) {
     if (s.peer && s.peer !== s.node) visit(s.node, s.peer, s, s.error || failed.get(s.id));
     const parent = s.parent ? by.get(s.parent) : undefined;
+    // A real parent can arrive on a later page, even on the same node.
+    if (!parent && s.caller) visit(s.caller, s.node, s, s.error);
     if (!parent || parent.node === s.node || parent.peer === s.node) continue;
     // Producers can call a queue between the sender and its consumer.
     if (parent.kind === "producer" && parent.peer) visit(parent.peer, s.node, s, s.error);
@@ -243,11 +242,21 @@ function visitCalls(trace: Trace, by: ReadonlyMap<string, Span>, visit: (from: s
   }
 }
 
+function parts(spans: readonly Span[], by: ReadonlyMap<string, Span>) {
+  const nodes = new Set<string>();
+  for (const s of spans) {
+    if (s.caller && (!s.parent || !by.has(s.parent))) nodes.add(s.caller);
+    nodes.add(s.node);
+    if (s.peer) nodes.add(s.peer);
+  }
+  return [...nodes];
+}
+
 /** The parts a trace went through, in the order it reached them. */
-export const touched = (trace: Trace): string[] => [...new Set([...trace.spans].sort((a, b) => a.start - b.start).flatMap((s) => (s.peer ? [s.node, s.peer] : [s.node])))];
+export const touched = (trace: Trace): string[] => parts([...trace.spans].sort((a, b) => a.start - b.start), new Map(trace.spans.map((s) => [s.id, s])));
 
 /** Requests that came in from outside: the first call of a trace, answered by `node`. */
-export const cameIn = (node: string, traces: readonly Trace[]): number => traces.reduce((n, t) => n + +t.spans.some((s) => !s.parent && s.node === node && s.kind === "server"), 0);
+export const cameIn = (node: string, traces: readonly Trace[]): number => traces.reduce((n, t) => n + +t.spans.some((s) => !s.parent && !s.caller && s.node === node && s.kind === "server"), 0);
 
 /** One call along a line of the map. */
 export interface Call { trace: Trace; span: Span; time: number; duration: number; error?: string }
