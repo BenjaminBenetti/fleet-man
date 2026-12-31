@@ -378,3 +378,44 @@ services:
 		t.Error(n)
 	}
 }
+
+func TestComposeRemembersStoppedWorker(t *testing.T) {
+	now := time.Now()
+	file := writeCompose(t, t.TempDir(), "services: {consumer: {image: build}, worker: {image: build}}")
+	c := serviceContainer(file, "consumer", now.Add(-time.Minute))
+	c.Node.Kind = "worker"
+	e := engineUpdate{ID: "docker", Engine: "own", Containers: []container{c}}
+	var h History
+	h.dockerPart(Config{}, e, true, now)
+	// A new helper sees no live PID for the same run.
+	c.Node.Kind, c.Node.Status = "service", "stopped"
+	view := h.dockerPart(Config{}, e, true, now)
+	if n := named(t, view, "consumer"); n.Kind != "worker" {
+		t.Errorf("lost worker on helper restart: %v", n)
+	}
+	if n := named(t, view, "worker"); n.Kind != "service" {
+		t.Errorf("guessed from a declaration: %v", n)
+	}
+	e.Containers = nil
+	if n := named(t, h.dockerPart(Config{}, e, true, now), "consumer"); n.Kind != "worker" {
+		t.Errorf("lost worker on down: %v", n)
+	}
+	c.Started = now.Add(time.Hour)
+	e.Containers = []container{c}
+	if n := named(t, h.dockerPart(Config{}, e, true, c.Started), "consumer"); n.Kind != "service" {
+		t.Errorf("reused a previous run: %v", n)
+	}
+}
+
+func TestWorkerRequiresAllReplicasToBePortless(t *testing.T) {
+	a := serviceContainer("", "app", time.Now())
+	b := serviceContainer("", "app", a.Started)
+	a.Node.Kind, b.Number = "worker", "2"
+	if n, _ := replicas([]container{a, b}, 2); n.Kind != "service" {
+		t.Fatalf("one replica is listening or unknown: %v", n)
+	}
+	b.Node.Kind = "worker"
+	if n, _ := replicas([]container{a, b}, 2); n.Kind != "worker" {
+		t.Fatal(n)
+	}
+}
