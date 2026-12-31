@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
 	"sync"
 	"time"
 
@@ -38,6 +39,14 @@ func (s *applicationSource) accept(e appview.Event) error {
 	if err := s.ctx.Err(); err != nil {
 		return err
 	}
+	// JSON permits null elements in repeated messages. Reject the
+	// update before these reach the shared map or a viewer.
+	f := e.Frame
+	if slices.Contains(f.GetNodes(), nil) || slices.Contains(f.GetGroups(), nil) ||
+		slices.Contains(f.GetEdges(), nil) || slices.Contains(f.GetSources().GetFiles(), nil) ||
+		slices.Contains(f.GetSources().GetClusters(), nil) || slices.Contains(e.Logs.GetLines(), nil) {
+		return errors.New("invalid application message")
+	}
 	if e.ID != 0 {
 		s.deliver(e)
 		return nil
@@ -52,7 +61,6 @@ func (s *applicationSource) accept(e appview.Event) error {
 	if len(e.History) != 0 {
 		s.save(e.History)
 	}
-	f := e.Frame
 	if f == nil {
 		return nil
 	}
