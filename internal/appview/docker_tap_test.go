@@ -1,0 +1,115 @@
+package appview
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"net/netip"
+	"testing"
+	"time"
+
+	"github.com/BenjaminBenetti/fleet-man/internal/appview/tap"
+)
+
+func TestTapIsolation(t *testing.T) {
+	host := tapSpec{mode: "host"}
+	alias := tapSpec{mode: "network", alias: "otel"}
+	if alias.name("a") != alias.name("b") || host.name("a") == host.name("b") {
+		t.Fatal("stand-ins must share a reservation, capture taps must not")
+	}
+	for _, tc := range []struct {
+		spec  tapSpec
+		remap bool
+	}{{host, true}, {alias, false}} {
+		conf := tc.spec.config("token", tc.remap)
+		hc := conf["HostConfig"].(map[string]any)
+		if conf["Image"] != "" || hc["AutoRemove"] != true || hc["LogConfig"].(map[string]string)["Type"] != "none" ||
+			hc["CapDrop"].([]string)[0] != "ALL" || (hc["UsernsMode"] == "host") != tc.remap || hc["PortBindings"] != nil || hc["Binds"] != nil {
+			t.Fatal(conf)
+		}
+		if tc.spec.alias == "" {
+			if hc["CapAdd"].([]string)[0] != "NET_RAW" || conf["NetworkingConfig"] != nil {
+				t.Fatal(conf)
+			}
+		} else if hc["CapAdd"] != nil || conf["NetworkingConfig"] == nil {
+			t.Fatal(conf)
+		}
+	}
+}
+
+func TestTapCleanupRequiresOwnership(t *testing.T) {
+	path := testDockerSocket(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			t.Error("tried to delete another fleet's helper")
+		}
+		_, _ = io.WriteString(w, `{"Id":"abc","Config":{"Labels":{"io.fleet.application.tap":"other"}}}`)
+	})
+	d := newDockerAPI(path)
+	defer d.client.CloseIdleConnections()
+	d.removeTap("abc", "ours")
+}
+
+func TestDockerTapStream(t *testing.T) {
+	client, server := net.Pipe()
+	defer client.Close()
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	_ = server.SetDeadline(time.Now().Add(3 * time.Second))
+	scope := tap.Scope{Sources: map[netip.Addr]string{netip.MustParseAddr("10.0.0.2"): "api"}, Ports: []uint16{4317}}
+	body := bytes.Repeat([]byte{42}, 123456)
+	got := make(chan tap.Record, 1)
+	done := make(chan error, 1)
+	go func() { done <- streamTap(ctx, client, tapSpec{scope: scope}, nil, func(r tap.Record) { got <- r }) }()
+	decoder := json.NewDecoder(server)
+	var open tap.Control
+	if err := decoder.Decode(&open); err != nil || open.Scope == nil || !scope.Equal(*open.Scope) {
+		t.Fatal(open, err)
+	}
+	var wire bytes.Buffer
+	if err := tap.Write(&wire, &tap.Record{Node: "api", Body: body}); err != nil {
+		t.Fatal(err)
+	}
+	sent := 0
+	for wire.Len() > 0 {
+		p := wire.Next(16384)
+		var h [8]byte
+		h[0] = 1
+		binary.BigEndian.PutUint32(h[4:], uint32(len(p)))
+		if _, err := server.Write(append(h[:], p...)); err != nil {
+			t.Fatal(err)
+		}
+		sent += len(p)
+		if len(p) == 16384 {
+			var cmd tap.Control
+			if err := decoder.Decode(&cmd); err != nil || cmd.Ack != uint64(sent) {
+				t.Fatal(cmd, err)
+			}
+		}
+	}
+	select {
+	case r := <-got:
+		if !bytes.Equal(r.Body, body) {
+			t.Fatal("partial record")
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("still attached")
+	}
+}
+
+func TestTapRejectsStderr(t *testing.T) {
+	r := dockerStdout{r: bytes.NewReader([]byte{2, 0, 0, 0, 0, 0, 0, 1, 'x'})}
+	if data, err := io.ReadAll(&r); err == nil || len(data) != 0 {
+		t.Fatal("unexpected stderr")
+	}
+}
