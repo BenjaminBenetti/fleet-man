@@ -21,6 +21,7 @@ import (
 )
 
 var errDockerEvents = errors.New("Docker events disconnected")
+var errDockerScope = errors.New("Fleet could not tell which containers belong to this instance.")
 
 const dockerSamplePeriod = 4 * time.Second
 
@@ -43,7 +44,7 @@ func watchDocker(ctx context.Context, config Config, publish func(engineUpdate))
 		err := os.ErrNotExist
 		if filepath.IsAbs(socket) {
 			if scope.self == "" && !config.Private {
-				publish(engineUpdate{Engine: "none", Detail: "Fleet could not tell which Docker containers belong to this instance."})
+				publish(engineUpdate{Engine: "none", Detail: errDockerScope.Error()})
 				return
 			}
 			api := newDockerAPI(socket)
@@ -70,6 +71,8 @@ func watchDocker(ctx context.Context, config Config, publish func(engineUpdate))
 				if u, err := user.Current(); err == nil {
 					update.User = maskText(u.Username)
 				}
+			case errors.Is(err, errDockerScope):
+				update.Detail = errDockerScope.Error()
 			case socket != "":
 				update.Detail = "Docker is not responding."
 			case os.Getenv("DOCKER_HOST") != "" || os.Getenv("DOCKER_CONTEXT") != "":
@@ -158,6 +161,20 @@ func (d *dockerAPI) watch(ctx context.Context, cfg Config, scope *dockerScope, p
 	if cfg.Host && v.scope.project == "" {
 		publish(engineUpdate{})
 		return nil
+	}
+	sidecar := false
+	if cfg.Private && !v.scope.shared {
+		path, err := filepath.EvalSymlinks(d.socket)
+		sidecar = err == nil && path == "/opt/fleet/docker/docker.sock"
+	}
+	if !v.scope.shared && !sidecar {
+		// A filtered host socket can return 404 for the instance.
+		// Only a local peer can establish a private engine. Enforce it
+		// on subsequent connections too, including a replaced socket.
+		d.localOnly.Store(true)
+		if !d.local.Load() {
+			return errDockerScope
+		}
 	}
 	if !cfg.Host && cfg.Socket == "" {
 		_, err := exec.LookPath("docker")

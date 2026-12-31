@@ -542,3 +542,30 @@ func TestWorkspaceMount(t *testing.T) {
 		}
 	}
 }
+
+func TestDockerUnverifiedPeer(t *testing.T) {
+	// A socket relay outside the PID namespace may hide our own
+	// container. A 404 alone must never make its engine private.
+	var listed atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/_ping" {
+			return
+		}
+		if r.URL.Path == "/info" || r.URL.Path == "/containers/json" {
+			listed.Store(true)
+			fmt.Fprint(w, "{}")
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer server.Close()
+	d := newDockerAPI("/outside")
+	d.client.Transport = &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "tcp", server.Listener.Addr().String())
+	}}
+	defer d.client.CloseIdleConnections()
+	scope := dockerScope{self: strings.Repeat("f", 64)}
+	if err := d.watch(t.Context(), Config{}, &scope, func(engineUpdate) {}); err == nil || listed.Load() {
+		t.Fatal("trusted a socket with no local peer and no instance")
+	}
+}
