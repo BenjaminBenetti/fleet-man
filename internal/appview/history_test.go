@@ -341,15 +341,16 @@ func TestSharedDevcontainerReadsSiblingDeclarations(t *testing.T) {
 
 func TestComposeProxyNeedsProjectDependency(t *testing.T) {
 	now := time.Now()
-	file := writeCompose(t, t.TempDir(), `
+	const project = `
 services:
   api: {}
   edge: {image: nginx, depends_on: [api]}
   site: {image: httpd, depends_on: {api: {condition: service_started}}}
-  front: {image: caddy}
+  front: {image: caddy, depends_on: [api]}
   gateway: {image: nginx}
   data: {image: redis, depends_on: [api]}
-`)
+`
+	file := writeCompose(t, t.TempDir(), project)
 	c := serviceContainer(file, "front", now)
 	c.Node.Kind, c.Node.Product, c.Depends = "web", "caddy", "api:service_started:false"
 	standalone := serviceContainer(file, "gateway", now)
@@ -370,6 +371,7 @@ services:
 		t.Error(n)
 	}
 	e.Containers = nil
+	writeCompose(t, filepath.Dir(file), strings.Replace(project, "caddy, depends_on: [api]", "caddy", 1))
 	view = h.dockerPart(Config{}, e, true, now)
 	if n := named(t, view, "front"); n.Kind != "web" || n.Status != "stopped" {
 		t.Errorf("kept an obsolete dependency from the old container: %v", n)
@@ -443,5 +445,61 @@ func TestComposeScaleAndReplicaHealth(t *testing.T) {
 	b.Node.Status = "running"
 	if n, _ := replicas([]container{a, b}, 1); n.Status != "running" || n.Replicas.GetReady() != 2 || n.Replicas.GetWant() != 2 {
 		t.Errorf("healthy after scale up: %v", n)
+	}
+}
+
+func TestComposeEditsReplaceDependencies(t *testing.T) {
+	now := time.Now()
+	dir := t.TempDir()
+	file := writeCompose(t, dir, "services: {site: {depends_on: [cache]}, db: {}, cache: {}}")
+	site := serviceContainer(file, "site", now)
+	site.Node.Kind, site.Node.Product = "web", "nginx"
+	site.Depends = "db:service_completed_successfully:false"
+	e := engineUpdate{ID: "id", Engine: "own", Containers: []container{site}}
+	var h History
+	v := h.dockerPart(Config{}, e, true, now)
+	if len(v.Edges) != 1 || v.Edges[0].To != "compose/shop/cache" || named(t, v, "db").Kind == "job" {
+		t.Errorf("stale dependencies after edit: %v, %v", v.Edges, v.Nodes)
+	}
+	writeCompose(t, dir, "services: {site: {}, db: {}, cache: {}}")
+	v = h.dockerPart(Config{}, e, true, now)
+	if len(v.Edges) != 0 || named(t, v, "site").Kind != "web" {
+		t.Errorf("removed dependency survived: %v", v.Edges)
+	}
+	// Labels are still useful with no readable declarations.
+	e.Containers = append(e.Containers, serviceContainer(file, "db", now))
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	v = h.dockerPart(Config{}, e, true, now)
+	if len(v.Edges) != 1 || named(t, v, "site").Kind != "proxy" || named(t, v, "db").Kind != "job" {
+		t.Errorf("lost label-only dependencies: %v, %v", v.Edges, v.Nodes)
+	}
+}
+
+func TestComposeEditsReidentifyRemovedServices(t *testing.T) {
+	for _, editWhileRunning := range []bool{false, true} {
+		dir, now := t.TempDir(), time.Now()
+		file := writeCompose(t, dir, "services: {store: {image: redis}}")
+		c := serviceContainer(file, "store", now)
+		c.Node.Image, c.Node.Kind, c.Node.Product = "redis", "cache", "redis"
+		e := engineUpdate{ID: "docker", Engine: "own", Containers: []container{c}}
+		var h History
+		h.dockerPart(Config{}, e, true, now)
+		if !editWhileRunning {
+			e.Containers = nil
+			h.dockerPart(Config{}, e, true, now)
+		}
+		writeCompose(t, dir, "services: {store: {image: postgres:16}}")
+		if editWhileRunning {
+			if n := named(t, h.dockerPart(Config{}, e, true, now), "store"); n.Image != "redis" || n.Product != "redis" {
+				t.Fatalf("declaration changed a live product: %v", n)
+			}
+		}
+		e.Containers = nil
+		n := named(t, h.dockerPart(Config{}, e, true, now), "store")
+		if n.Status != "stopped" || n.Image != "postgres:16" || n.Kind != "database" || n.Product != "postgresql" {
+			t.Errorf("edit while running %v: %v", editWhileRunning, n)
+		}
 	}
 }
