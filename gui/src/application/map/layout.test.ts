@@ -234,3 +234,14 @@ test("a search finds names, kinds, products and images, the best first", () => {
   expect(names("api")![0]).toBe("api");
   expect(names("postgres")).toEqual(expect.arrayContaining(["postgres", "ledger-db"]));
 });
+
+test("a turn keeps every ground path attached to the block at each end", () => {
+  for (const from of [viewOf(HOME), viewOf(FLAT)]) for (const to of [viewOf({ yaw: 25, pitch: 40 }), viewOf(FLAT)]) {
+    const [a, b, c, d] = to.groundFrom(from);
+    for (const n of world(plain()).nodes) {
+      const p = from.at(n.x, n.y), q = to.at(n.x, n.y);
+      expect(a * p.x + c * p.y).toBeCloseTo(q.x, 8);
+      expect(b * p.x + d * p.y).toBeCloseTo(q.y, 8);
+    }
+  }
+});

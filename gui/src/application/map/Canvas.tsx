@@ -64,14 +64,17 @@ const FACTS = 120;
 /** Nothing moves after this long without a sign of the reader. */
 const REST = 45_000;
 const REDUCED = "(prefers-reduced-motion: reduce)";
+/** Beyond this, a separate opacity animation for every path on hover can
+ * stall a turn. Their colours change immediately instead. */
+const FADE_LIMIT = 60;
 
 type Viewport = { x: number; y: number; zoom: number };
 
 function Inner({ draw, scene, world, lines, routes, selected, lit, look, quiet, still, stale, camera, onCamera, onAngle, describe, onItem, onLine, onNothing, onCollapse, onPoint, pointed, ref }: CanvasProps & { ref?: Ref<CanvasHandle> }) {
   const flow = useReactFlow(), prefix = `av${useId().replace(/\W/g, "")}`;
   const stage = useRef<HTMLDivElement>(null);
-  const [angle, setAngle] = useState<Angle>(camera ?? HOME), [turning, setTurning] = useState(false), [step, setStep] = useState(zoomStep(camera?.zoom ?? 1)), [current, setCurrent] = useState<string>();
-  const view = useMemo(() => viewOf(angle), [angle]), few = world.nodes.length <= FEW && !world.beside;
+  const [angle, setAngle] = useState<Angle>(camera ?? HOME), [turnFrom, setTurnFrom] = useState<View>(), [step, setStep] = useState(zoomStep(camera?.zoom ?? 1)), [current, setCurrent] = useState<string>();
+  const turning = !!turnFrom, view = useMemo(() => viewOf(angle), [angle]), few = world.nodes.length <= FEW && !world.beside;
   const now = useRef({ view, world, routes, look, few, onItem, auto: camera?.auto ?? true, size: { w: 0, h: 0 }, /** Where the reader was before the details opened. */ before: undefined as (Viewport & { auto: boolean }) | undefined });
   Object.assign(now.current, { view, world, routes, look, few, onItem });
 
@@ -161,7 +164,7 @@ function Inner({ draw, scene, world, lines, routes, selected, lit, look, quiet, 
     void flow.setViewport({ zoom: v.zoom, x: size.w / 2 - p.x * v.zoom, y: size.h / 2 - p.y * v.zoom });
   }, [flow]);
   const settled = useCallback(() => {
-    setTurning(false);
+    setTurnFrom(undefined);
     onAngle({ yaw: now.current.view.yaw, pitch: now.current.view.pitch });
     if (now.current.auto) fit(200);
     else tell();
@@ -179,7 +182,7 @@ function Inner({ draw, scene, world, lines, routes, selected, lit, look, quiet, 
     const from = { yaw: now.current.view.yaw, pitch: now.current.view.pitch }, win = stage.current!.ownerDocument.defaultView!, begun = win.performance.now();
     cancelTurn();
     if (win.matchMedia(REDUCED).matches) { turn(to); settled(); return; }
-    setTurning(true);
+    setTurnFrom(now.current.view);
     const tick = (t: number) => {
       const k = Math.min(1, Math.max(0, (t - begun) / 420)), e = 1 - (1 - k) ** 3;
       turn({ yaw: from.yaw + (to.yaw - from.yaw) * e, pitch: from.pitch + (to.pitch - from.pitch) * e });
@@ -203,7 +206,7 @@ function Inner({ draw, scene, world, lines, routes, selected, lit, look, quiet, 
     if (!d) return;
     const dx = e.clientX - d.x, dy = e.clientY - d.y;
     if (!d.moved && Math.hypot(dx, dy) < 4) return;
-    if (!d.moved) { cancelTurn(); setTurning(true); }
+    if (!d.moved) { cancelTurn(); setTurnFrom(now.current.view); }
     d.moved = true;
     d.next = limited({ yaw: d.from.yaw - dx * 0.3, pitch: d.from.pitch + dy * 0.3 });
     const win = e.currentTarget.ownerDocument.defaultView!;
@@ -352,10 +355,10 @@ function Inner({ draw, scene, world, lines, routes, selected, lit, look, quiet, 
   // Where lines have joined up, a click means all of them.
   const pickLine = useCallback((l: Line, e: MouseEvent) => {
     if (e.detail > 1) return;
-    const r = stage.current!.getBoundingClientRect(), v = flow.getViewport(), at = view.ground((e.clientX - r.left - v.x) / v.zoom, (e.clientY - r.top - v.y) / v.zoom);
+    const r = stage.current!.getBoundingClientRect(), v = flow.getViewport(), at = now.current.view.ground((e.clientX - r.left - v.x) / v.zoom, (e.clientY - r.top - v.y) / v.zoom);
     const here = (id: string) => routes.get(id)?.cells.some((c) => Math.hypot(c.x - at.x, c.y - at.y) < STEP * 0.75);
     onLine(here(l.id) ? [l, ...lines.filter((o) => o.id !== l.id && o.to === l.to && here(o.id))] : [l]);
-  }, [flow, view, routes, lines, onLine]);
+  }, [flow, routes, lines, onLine]);
   const pointLine = useCallback((line: string | undefined) => onPoint(line ? { line } : NONE), [onPoint]);
   // The second click of a double click is meant for what the first one was.
   const pick = useCallback((i: Item, e: MouseEvent) => {
@@ -382,7 +385,9 @@ function Inner({ draw, scene, world, lines, routes, selected, lit, look, quiet, 
           <svg className="av-ground" width="1" height="1">
             <Plates world={world} scene={scene} view={view} />
             <Shadows world={drawing} view={view} lit={light} />
-            <Lines world={world} lines={lines} routes={routes} shared={shared} view={view} lit={quiet && !lit?.way ? undefined : light} onPoint={pointLine} onPick={pickLine} />
+          </svg>
+          <svg className={cx("av-routes", lines.length > FADE_LIMIT && "is-dense")} width="1" height="1" style={{ transform: turnFrom ? `matrix(${view.groundFrom(turnFrom).join(",")},0,0)` : undefined }}>
+            <Lines world={world} lines={lines} routes={routes} shared={shared} view={turnFrom ?? view} lit={quiet && !lit?.way ? undefined : light} onPoint={pointLine} onPick={pickLine} />
           </svg>
           {moving && <Dots lines={lines} routes={routes} view={view} lit={lit} away={turning} hold={hold} />}
           <svg className="av-blocks" width="1" height="1"><Blocks world={drawing} view={view} prefix={prefix} selected={selected?.item} lit={light} onPoint={point} onPick={pick} /></svg>

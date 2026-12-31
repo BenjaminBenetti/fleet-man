@@ -17,8 +17,10 @@
 .av-hint { position: absolute; left: 50%; bottom: 12px; translate: -50% 0; max-width: calc(100% - 24px); width: max-content; margin: 0; padding: 5px 12px; border: 1px solid var(--border); border-radius: 12px; text-align: center; background: color-mix(in srgb, var(--card) 92%, transparent); color: var(--text); font-size: 12px; pointer-events: none; }
 
 /* The ground */
-.av-ground, .av-blocks, .av-dots, .av-tags { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
-.av-ground { z-index: 1; }
+.av-ground, .av-routes, .av-blocks, .av-dots, .av-tags { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+.av-ground, .av-routes { z-index: 1; }
+.av-routes { transform-origin: 0 0; }
+.av-stage.is-turning .av-routes { will-change: transform; }
 .av-dots { z-index: 2; }
 .av-blocks { z-index: 3; }
 .av-tags { z-index: 4; }
@@ -38,7 +40,6 @@
 
 /* Lines */
 .av-line { fill: none; stroke-linecap: round; stroke-linejoin: round; color: var(--av-line); }
-.av-stage:not(.is-still) .av-line { transition: opacity 0.15s; }
 /* A short edge where two lines cross that have nothing to do with each other. */
 .av-bed { fill: none; stroke: var(--av-plate); }
 .av-bed.is-street { stroke: var(--av-ground); }
@@ -59,7 +60,7 @@
 .av-line.is-quiet { opacity: 0.4; }
 .av-line.is-faded { opacity: 0.16; }
 @keyframes av-in { from { opacity: 0; } }
-.av-stage:not(.is-turning, .is-still) .av-line { animation: av-in 0.35s; }
+.av-stage:not(.is-still) .av-routes:not(.is-dense) .av-line { transition: opacity 0.15s; animation: av-in 0.35s; }
 
 /* The requests on their way */
 /* They have the line's own colour: a colour of their own would look like a state. */
