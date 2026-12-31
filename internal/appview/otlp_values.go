@@ -226,10 +226,14 @@ func logBody(r *logs.LogRecord) (string, uint32) {
 	}
 	text := v.StringValue
 	var cut int
-	if len(text) > maxLogChars*4 {
-		tail := text[maxLogChars*4:]
-		cut = utf8.RuneCountInString(tail)
-		text = text[:maxLogChars*4]
+	if n := maxLogChars * utf8.UTFMax; len(text) > n {
+		// A partial rune on each side of the byte limit would be
+		// counted repeatedly as invalid UTF-8.
+		for n > 0 && !utf8.RuneStart(text[n]) {
+			n--
+		}
+		cut = utf8.RuneCountInString(text[n:])
+		text = text[:n]
 	}
 	text = maskDetails(maskText(text))
 	if n := utf8.RuneCountInString(text); n > maxLogChars {

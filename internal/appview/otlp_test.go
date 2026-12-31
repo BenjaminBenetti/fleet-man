@@ -105,6 +105,17 @@ func TestDecodeOTLP(t *testing.T) {
 	}
 }
 
+func TestOTLPLogCutCountsCharacters(t *testing.T) {
+	// The first byte limit falls inside a three- or four-byte rune.
+	for _, text := range []string{strings.Repeat("★", 30000), "x" + strings.Repeat("🍎", maxLogChars+1)} {
+		body, cut := logBody(&logs.LogRecord{Body: field("", text).Value})
+		want := utf8.RuneCountInString(text) - maxLogChars
+		if int(cut) != want || utf8.RuneCountInString(body) != maxLogChars || !strings.HasPrefix(text, body) {
+			t.Errorf("kept %d characters and reported %d omitted, want %d omitted", utf8.RuneCountInString(body), cut, want)
+		}
+	}
+}
+
 func TestOTLPJSON(t *testing.T) {
 	const id = "0123456789abcdef0123456789abcdef"
 	const body = `{"resourceSpans":[{"scopeSpans":[{"spans":[{
