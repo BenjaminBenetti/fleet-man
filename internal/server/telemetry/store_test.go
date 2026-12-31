@@ -668,3 +668,46 @@ func TestTraceListPagingAcrossLateRoots(t *testing.T) {
 		}
 	}
 }
+
+func TestProvisionalEdgesReleaseCapacity(t *testing.T) {
+	s := New(DefaultBytes, now)
+	for i := range maxEdges {
+		child := observed(fmt.Sprint(i), "response", "request", "app", "", 5, 2, false)
+		child.Span.Kind, child.Caller = "server", fmt.Sprintf("proxy-%d", i)
+		s.Add(appview.Batch{Spans: []appview.ObservedSpan{child}}, now)
+	}
+	for i := range maxEdges {
+		parent := observed(fmt.Sprint(i), "request", "", "client", "", 4, 3, false)
+		s.Add(appview.Batch{Spans: []appview.ObservedSpan{parent}}, now)
+	}
+	m := s.Summary(now.Add(time.Second))
+	if m.missed || len(m.edges) != 1 || m.edges[0].From != "client" || m.edges[0].GetRps() != maxEdges {
+		t.Fatalf("late corrections lost calls: %v, missed %v", m.edges, m.missed)
+	}
+}
+
+func TestExternalBrokerDeliveryBeforeProducer(t *testing.T) {
+	broker := appview.ExternalPrefix + "broker.example"
+	s := New(DefaultBytes, now)
+	send := observed("1", "send", "", "api", broker, 1, 2, false)
+	send.Span.Kind = "producer"
+	receive := observed("1", "receive", "send", "worker", "", 5, 3, false)
+	receive.Span.Kind = "consumer"
+	s.Add(appview.Batch{Spans: []appview.ObservedSpan{send, receive}}, now)
+	m := s.Summary(now.Add(time.Second))
+	if len(m.edges) != 2 {
+		t.Fatal(m.edges)
+	}
+	if m.edges[0].From != broker {
+		slices.Reverse(m.edges)
+	}
+	for range 2 {
+		v := appview.NewView(&fleetgrpc.AppSources{})
+		v.Nodes["api"], v.Nodes["worker"] = &fleetgrpc.AppNode{Id: "api"}, &fleetgrpc.AppNode{Id: "worker"}
+		m.Apply(v)
+		if len(v.Edges) != 2 || v.Nodes[broker] == nil {
+			t.Errorf("missing external broker or delivery: %v", v.Edges)
+		}
+		slices.Reverse(m.edges)
+	}
+}
