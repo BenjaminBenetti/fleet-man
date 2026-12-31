@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/BenjaminBenetti/fleet-man/internal/appview"
+	"github.com/BenjaminBenetti/fleet-man/internal/control"
 	"github.com/BenjaminBenetti/fleet-man/internal/fleet"
 	"github.com/BenjaminBenetti/fleet-man/internal/state"
 )
@@ -55,7 +56,7 @@ func localApplication(ctx context.Context, inst *fleet.Instance, fleetName strin
 	}
 	defer listener.Close()
 	b := applicationBackend(start, inst)
-	cmd := b.ExecCommandQuiet(inst.WorkspaceDir, append(argv, "sh", "attach", name)).Cmd
+	cmd := b.ExecCommandQuiet(inst.WorkspaceDir, append(argv, "sh", "attach", control.ContainerMountDir, name)).Cmd
 	cmd.Stdin = bytes.NewReader(key[:])
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }

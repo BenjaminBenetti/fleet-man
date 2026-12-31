@@ -43,7 +43,7 @@ case " $* " in
   *) exit 2 ;;
 esac
 case " $* " in
-  *" attach "*)
+  *" attach `+control.ContainerMountDir+` "*)
     [ ! -e "$HOME/old" ] || exit 1
     for name do :; done
     /bin/cat > "$HOME/key"

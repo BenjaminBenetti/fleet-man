@@ -11,7 +11,6 @@ import (
 
 	"github.com/BenjaminBenetti/fleet-man/internal/appview"
 	"github.com/BenjaminBenetti/fleet-man/internal/appview/tap"
-	"github.com/BenjaminBenetti/fleet-man/internal/control"
 	"github.com/spf13/cobra"
 )
 
@@ -23,9 +22,9 @@ func newAppViewCmd() *cobra.Command {
 		},
 	}
 	view.AddCommand(&cobra.Command{
-		Use: "attach", Hidden: true, Args: cobra.ExactArgs(1), SilenceUsage: true, SilenceErrors: true,
+		Use: "attach <dir> <name>", Hidden: true, Args: cobra.ExactArgs(2), SilenceUsage: true, SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return appview.RunAttached(cmd.Context(), control.ContainerMountDir, args[0], cmd.InOrStdin())
+			return appview.RunAttached(cmd.Context(), args[0], args[1], cmd.InOrStdin())
 		},
 	})
 	view.AddCommand(&cobra.Command{
