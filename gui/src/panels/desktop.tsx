@@ -1,10 +1,12 @@
 import type { IDockviewPanelProps } from "dockview-react";
-import { ClipboardCopy, ClipboardPaste, Fullscreen, Keyboard, Minimize, Monitor, RotateCw } from "lucide-react";
+import { ClipboardCopy, ClipboardPaste, Fullscreen, Keyboard, Minimize, Monitor, Mouse, RotateCw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { newSession } from "../actions/instances";
-import { bridge, BridgeError } from "../api/client";
+import { bridge } from "../api/client";
 import { host } from "../api/host";
-import { attachDesktop, desktopURL, clipboardProblem, type Display } from "../desktop/viewer";
+import { desktopClipboard } from "../desktop/clipboard";
+import { bindPointer } from "../desktop/pointer";
+import { attachDesktop, desktopURL, type Display } from "../desktop/viewer";
 import "../desktop/window";
 import "../desktop/desktop.css";
 import type { PanelParams } from "../dock/dock";
@@ -20,6 +22,7 @@ export function DesktopPanel({ api, params }: IDockviewPanelProps<PanelParams["d
   const running = isRunning(inst);
   const gen = useData((s) => s.bridgeUp && s.conn?.state === "connected" ? s.conn.gen : undefined);
   const session = useData((s) => s.runtime[refKey(params)]?.desktops?.find((d) => d.id === desktop));
+  const nativeScroll = session?.environment === "hyprland";
   const root = useRef<HTMLDivElement>(null);
   const screen = useRef<HTMLDivElement>(null);
   const keyboard = useRef<HTMLButtonElement>(null);
@@ -27,11 +30,13 @@ export function DesktopPanel({ api, params }: IDockviewPanelProps<PanelParams["d
   const [display, setDisplay] = useState<Display>({ state: "opening" });
   const [retry, setRetry] = useState(0);
   const [captured, setCaptured] = useState(false);
+  const [locked, setLocked] = useState(false);
+  const pointer = useRef<ReturnType<typeof bindPointer> | undefined>(undefined);
   const [fullscreen, setFullscreen] = useState(false);
-  const clipboard = useRef("");
+  const selection = useRef({ text: "" });
+  const clipboard = useRef<ReturnType<typeof desktopClipboard> | undefined>(undefined);
   const [transferring, setTransferring] = useState<"get" | "set">();
   const client = display.state === "ready" ? display.client : undefined;
-  const active = useRef(client);
 
   // Dockview can move the same element into a different window or keep it
   // mounted behind another tab. Only stream while the screen is visible.
@@ -50,7 +55,7 @@ export function DesktopPanel({ api, params }: IDockviewPanelProps<PanelParams["d
   }, [api]);
 
   useEffect(() => {
-    clipboard.current = "";
+    selection.current = { text: "" };
     setCaptured(false);
     const el = screen.current;
     if (!running || gen === undefined || !doc || el?.ownerDocument !== doc) {
@@ -60,15 +65,16 @@ export function DesktopPanel({ api, params }: IDockviewPanelProps<PanelParams["d
     const url = desktopURL(host.init.ws, { fleet, instance }, desktop, gen);
     return attachDesktop(el, url, {
       display: setDisplay,
-      clipboard: (text) => { clipboard.current = text; },
-      release: () => keyboard.current?.focus(),
+      clipboard: (text) => { selection.current = { text }; },
+      release: () => {
+        pointer.current?.release();
+        keyboard.current?.focus();
+      },
     });
   }, [doc, running, fleet, instance, desktop, gen, retry]);
 
   useEffect(() => {
-    setTransferring(undefined);
     if (!client) return;
-    active.current = client;
     let timer: ReturnType<typeof setTimeout>;
     const focus = () => {
       clearTimeout(timer);
@@ -76,10 +82,9 @@ export function DesktopPanel({ api, params }: IDockviewPanelProps<PanelParams["d
         if (api.isActive && !hasDialog() && !ui().palette) client.focus({ preventScroll: true });
       }, 0);
     };
-    const sub = api.onDidActiveChange((e) => e.isActive && focus());
+    const sub = api.onDidActiveChange((e) => e.isActive ? focus() : pointer.current?.release());
     focus();
     return () => {
-      active.current = undefined;
       sub.dispose();
       clearTimeout(timer);
     };
@@ -119,49 +124,41 @@ export function DesktopPanel({ api, params }: IDockviewPanelProps<PanelParams["d
     if (doc && !client && doc.fullscreenElement === root.current) void doc.exitFullscreen().catch(() => undefined);
   }, [client, doc]);
 
-  // Copy only on explicit action, so a remote application can neither read
-  // nor replace this computer's clipboard in the background.
-  const transfer = async (direction: "set" | "get") => {
-    if (!client || gen === undefined || transferring) return;
-    const current = () => active.current === client && screen.current?.isConnected && screen.current.ownerDocument === doc;
-    const local = doc?.defaultView?.fleetHost ?? host;
-    setTransferring(direction);
-    try {
-      const text = direction === "set" ? await local.readClipboard() : "";
-      if (!current()) return;
-      if (direction === "set") {
-        if (!text) return notify("info", "Copy some text on this computer first");
-        const problem = clipboardProblem(text);
-        if (problem) return notify("error", problem);
+  useEffect(() => {
+    setTransferring(undefined);
+    setLocked(false);
+    const el = screen.current;
+    if (!client || gen === undefined || !doc || el?.ownerDocument !== doc) return;
+    const active = () => api.isActive && api.isVisible && !hasDialog() && !ui().palette;
+    const mouse = bindPointer(el, desktopURL(host.init.ws, { fleet, instance }, desktop, gen), {
+      active, nativeScroll, changed: setLocked, error: (message) => notify("error", message),
+    });
+    pointer.current = mouse;
+    const capture = (e: KeyboardEvent) => {
+      if (e.isTrusted && e.code === "KeyM" && e.ctrlKey && e.altKey && !e.metaKey && !e.shiftKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!e.repeat) mouse.toggle();
       }
-      // A Wayland desktop may have a separate clipboard inside the nested
-      // compositor. Use the viewer only when the session explicitly asks.
-      const result = await bridge().call<{ text?: string; rfb?: boolean }>("desktop.clipboard", {
+    };
+    el.addEventListener("keydown", capture, true);
+    const controls = desktopClipboard(el, {
+      local: doc.defaultView?.fleetHost ?? host,
+      client, selection, active, notify, busy: setTransferring,
+      request: (direction, text) => bridge().call("desktop.clipboard", {
         fleet, instance, id: desktop, gen, direction, text,
-      });
-      if (!current()) return;
-      if (direction === "set") {
-        if (result.rfb) {
-          client.clipboardPasteFrom(text);
-          clipboard.current = text;
-        }
-        notify("success", "Text sent. Paste it inside the desktop.");
-      } else {
-        const remote = result.rfb ? clipboard.current : result.text;
-        if (!remote) return notify("info", "Copy some text inside the desktop first");
-        const problem = clipboardProblem(remote);
-        if (problem) return notify("error", problem);
-        await local.writeClipboard(remote);
-        if (!current()) return;
-        notify("success", "Text copied to this computer");
-      }
-      client.focus({ preventScroll: true });
-    } catch (e) {
-      if (current()) notify("error", e instanceof BridgeError ? e.message : "Could not transfer clipboard text");
-    } finally {
-      if (current()) setTransferring(undefined);
-    }
-  };
+      }),
+    });
+    clipboard.current = controls;
+    return () => {
+      el.removeEventListener("keydown", capture, true);
+      mouse.dispose();
+      pointer.current = undefined;
+      controls.dispose();
+      clipboard.current = undefined;
+    };
+  }, [api, client, doc, fleet, instance, desktop, gen, nativeScroll]);
+
   const toggleFullscreen = async () => {
     try {
       if (fullscreen) await doc?.exitFullscreen();
@@ -197,22 +194,28 @@ export function DesktopPanel({ api, params }: IDockviewPanelProps<PanelParams["d
 
   return (
     <div className="desktop-view" ref={root}>
-      {client && (
-        <div className="desktop-tools" role="toolbar" aria-label="Desktop controls">
-          <span className="truncate">{session ? desktopLabel(session) : "Desktop"}</span>
-          <div className="spacer" />
-          {captured && <span className="desktop-release"><Kbd>Ctrl+Alt+G</Kbd> Release keys</span>}
-          <IconButton ref={keyboard} size="sm" active={captured} aria-pressed={captured} tip={captured ? "Release keyboard · Ctrl+Alt+G" : "Send keys to the desktop"}
-            icon={<Keyboard size={15} />} onMouseDown={(e) => e.preventDefault()} onClick={() => captured ? keyboard.current?.focus() : client.focus()} />
-          <IconButton size="sm" tip="Send clipboard text to desktop" icon={<ClipboardPaste size={14} />}
-            busy={transferring === "set"} disabled={!!transferring} onClick={() => void transfer("set")} />
-          <IconButton size="sm" tip="Copy desktop clipboard text to this computer" icon={<ClipboardCopy size={14} />}
-            busy={transferring === "get"} disabled={!!transferring} onClick={() => void transfer("get")} />
-          <IconButton size="sm" tip={fullscreen ? "Exit full screen" : "Full screen"} icon={fullscreen ? <Minimize size={14} /> : <Fullscreen size={14} />} onClick={() => void toggleFullscreen()} />
-        </div>
-      )}
+      {/* Reserve the toolbar before noVNC takes its first measurement. */}
+      <div className="desktop-tools" style={{ visibility: client ? "visible" : "hidden" }} role="toolbar" aria-label="Desktop controls">
+        <span className="truncate">{session ? desktopLabel(session) : "Desktop"}</span>
+        <div className="spacer" />
+        {locked ? <span className="desktop-release desktop-mouse"><Kbd>Esc</Kbd><span>Release mouse</span></span>
+          : captured && <span className="desktop-release"><Kbd>Ctrl+Alt+G</Kbd> Release keys</span>}
+        <IconButton ref={keyboard} size="sm" active={captured} aria-pressed={captured} tip={captured ? "Release keyboard · Ctrl+Alt+G" : "Send keys to the desktop"}
+          icon={<Keyboard size={15} />} onMouseDown={(e) => e.preventDefault()} onClick={() => captured ? keyboard.current?.focus() : client?.focus()} />
+        <IconButton size="sm" active={locked} aria-pressed={locked} tip={locked ? "Release mouse · Esc" : "Capture mouse for 3D apps · Ctrl+Alt+M"}
+          icon={<Mouse size={15} />} onMouseDown={(e) => e.preventDefault()} onClick={() => {
+            client?.focus({ preventScroll: true });
+            pointer.current?.toggle();
+          }} />
+        <IconButton size="sm" tip="Send clipboard text to desktop" icon={<ClipboardPaste size={14} />}
+          busy={transferring === "set"} disabled={!!transferring} onClick={() => void clipboard.current?.transfer("set")} />
+        <IconButton size="sm" tip="Copy desktop clipboard text to this computer" icon={<ClipboardCopy size={14} />}
+          busy={transferring === "get"} disabled={!!transferring} onClick={() => void clipboard.current?.transfer("get")} />
+        <IconButton size="sm" tip={fullscreen ? "Exit full screen" : "Full screen"} icon={fullscreen ? <Minimize size={14} /> : <Fullscreen size={14} />} onClick={() => void toggleFullscreen()} />
+      </div>
       <div className="desktop-screen" ref={screen} role="application" aria-label={`Desktop ${session?.name || name}`}
-        aria-keyshortcuts="Control+Alt+G" onFocus={() => setCaptured(true)} onBlur={() => setCaptured(false)} />
+        aria-keyshortcuts="Control+Alt+G Control+Alt+M Escape Control+C Control+X Control+V Control+Shift+C Control+Shift+V Meta+C Meta+X Meta+V Meta+Shift+C Meta+Shift+V"
+        onFocus={() => setCaptured(true)} onBlur={() => setCaptured(false)} />
       {shown()}
     </div>
   );

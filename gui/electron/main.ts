@@ -449,7 +449,8 @@ void app.whenReady().then(() => {
   protocol.handle("fleet-gui", serveRenderer);
   session.defaultSession.setPermissionRequestHandler((_wc, permission, done, details) =>
     done(
-      (ours(details.requestingUrl) && (permission === "notifications" || permission === "clipboard-sanitized-write" || permission === "clipboard-read" || permission === "fullscreen")) ||
+      (ours(details.requestingUrl) && (permission === "notifications" || permission === "clipboard-sanitized-write" || permission === "clipboard-read" || permission === "fullscreen" ||
+        (permission === "pointerLock" && details.isMainFrame))) ||
         (editor(details.requestingUrl) && (permission === "clipboard-sanitized-write" || permission === "clipboard-read" || permission === "fullscreen")),
     ),
   );

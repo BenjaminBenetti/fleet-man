@@ -56,6 +56,37 @@ function keyboard(screen: HTMLElement, release: () => void): () => void {
   };
 }
 
+// noVNC 1.7 redirects drags through a document-wide overlay. If the panel
+// loses focus mid-drag, release through that same overlay at the last known
+// position so both the guest and noVNC clear their held buttons.
+function watchDrag(screen: HTMLElement) {
+  const doc = screen.ownerDocument as Document & { captureElement?: Element };
+  const win = doc.defaultView!;
+  let last: MouseEvent | undefined;
+  const track = (e: MouseEvent) => { last = e.buttons ? e : undefined; };
+  const clear = () => {
+    const event = last;
+    last = undefined;
+    if (!event || doc.captureElement !== event.target) return;
+    doc.getElementById("noVNC_mouse_capture_elem")?.dispatchEvent(new win.MouseEvent("mouseup", {
+      clientX: event.clientX, clientY: event.clientY, bubbles: true, cancelable: true,
+    }));
+  };
+  screen.addEventListener("mousedown", track, true);
+  screen.addEventListener("mousemove", track, true);
+  screen.addEventListener("mouseup", track, true);
+  screen.addEventListener("focusout", clear);
+  win.addEventListener("blur", clear);
+  return () => {
+    clear();
+    screen.removeEventListener("mousedown", track, true);
+    screen.removeEventListener("mousemove", track, true);
+    screen.removeEventListener("mouseup", track, true);
+    screen.removeEventListener("focusout", clear);
+    win.removeEventListener("blur", clear);
+  };
+}
+
 /** Attach to an existing desktop. A lost viewer can retry, but never creates
  * or stops the session. Hidden or closed panels dispose of the entire viewer. */
 export function attachDesktop(screen: HTMLElement, url: string, events: {
@@ -71,15 +102,15 @@ export function attachDesktop(screen: HTMLElement, url: string, events: {
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   const connect = async () => {
+    const stopDrag = watchDrag(screen);
     let socket: WebSocket | undefined;
     let rfb: RFB | undefined;
-    let sizing: ResizeObserver | undefined;
     let reason = "";
     let ended = false;
     let done = false;
     const stop = () => {
       done = true;
-      sizing?.disconnect();
+      stopDrag();
       rfb?.disconnect();
       socket?.close();
     };
@@ -106,23 +137,34 @@ export function attachDesktop(screen: HTMLElement, url: string, events: {
         reason = e.reason;
         ended = e.code === 1000;
       });
-      // Let a narrow split scale the last useful screen locally. Asking the
-      // desktop to reflow to a thumbnail can move windows off screen. Observe
-      // before noVNC so this applies before it sends the resize request.
-      const resize = () => {
-        const fit = screen.clientWidth >= 640 && screen.clientHeight >= 360;
-        if (rfb && rfb.resizeSession !== fit) rfb.resizeSession = fit;
-      };
-      sizing = new win.ResizeObserver(resize);
-      sizing.observe(screen);
-      const client = new Client(screen, socket, { shared: true });
+      // noVNC 1.7 compares getBoundingClientRect() with the integer guest
+      // size before flooring its request, then checks again on each reply.
+      // Fractional splits and Electron zoom would resize forever. Use the
+      // same whole CSS pixels as noVNC's own resize observer.
+      const Base = Client as new (...args: ConstructorParameters<typeof Client>) =>
+        RFB & { _requestRemoteResize(): void };
+      class PanelClient extends Base {
+        _screenSize() {
+          return { w: screen.clientWidth, h: screen.clientHeight };
+        }
+
+        _requestRemoteResize() {
+          // A reply or timer can request a resize before the observer sees
+          // a hidden panel. Keep anything below Xvnc's minimum local.
+          const { w, h } = this._screenSize();
+          if (w >= 32 && h >= 32) super._requestRemoteResize();
+        }
+      }
+      const client = new PanelClient(screen, socket, { shared: true });
       rfb = client;
       client.background = "var(--term-bg)";
-      client.showDotCursor = true;
+      // Nested compositors draw the pointer themselves and send an empty
+      // cursor. Honor it as well as the real cursor shapes sent by Xvnc.
+      client.showDotCursor = false;
       // Scale while the desktop catches up with a resize, and if its
       // compositor has a fixed resolution.
       client.scaleViewport = true;
-      resize();
+      client.resizeSession = true;
       client.addEventListener("connect", () => {
         if (disposed || done) return;
         clearTimeout(timer);
