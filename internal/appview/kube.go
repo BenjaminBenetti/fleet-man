@@ -53,6 +53,7 @@ type kubeEndpoint struct {
 	name, context, server string
 	route                 kubeContext
 	hasNode, remote       bool
+	remoteShell           bool
 	detail                string
 }
 

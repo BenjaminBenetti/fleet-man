@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -266,10 +267,26 @@ func (c kubeClient) uid(ctx context.Context) (string, error) {
 	return ns.Metadata.UID, err
 }
 
+// Permission to list a namespace and read pod logs does not grant pods/exec.
+// Check once per selected remote watch, never while listing contexts or
+// through the read-only proxy. A failed check must not hide the map.
+func (e kubeEndpoint) canExec(ctx context.Context) bool {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	scope := "--all-namespaces"
+	if e.route.Namespace != "" {
+		scope = "--namespace=" + e.route.Namespace
+	}
+	return e.kubectl(ctx, "auth", "can-i", "create", "pods", "--subresource=exec", "--quiet", scope).Run() == nil
+}
+
 func (c kubeClient) watch(parent context.Context, endpoint kubeEndpoint, publish func(kubeResult)) {
 	uid, err := c.uid(parent)
 	if err != nil {
 		return
+	}
+	if endpoint.remote {
+		endpoint.remoteShell = endpoint.canExec(parent)
 	}
 	ctx, cancel := context.WithCancel(parent)
 	var wg sync.WaitGroup
@@ -349,10 +366,13 @@ func (c kubeClient) watch(parent context.Context, endpoint kubeEndpoint, publish
 		v := kubeResult{part: c.mapWorkloads(endpoint, uid, objects, stats), uid: uid, online: true}
 		if endpoint.remote {
 			v.detail = "Remote clusters are read-only. Fleet cannot control workloads, forward ports or collect telemetry there."
+			if !endpoint.remoteShell {
+				v.detail += " Fleet could not confirm permission to open a shell."
+			}
 		}
 		for _, blocked := range denied {
 			if blocked {
-				v.detail = "Some workloads could not be read"
+				v.detail = strings.TrimSpace(v.detail + " Some workloads could not be read.")
 				break
 			}
 		}

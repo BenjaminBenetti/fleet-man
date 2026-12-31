@@ -203,7 +203,7 @@ func (c kubeClient) mapWorkloads(e kubeEndpoint, uid string, objects map[string]
 			t.workload = p.Targets[n.Id].workload
 			p.Targets[n.Id] = t
 		}
-		if container.State.Running != nil {
+		if container.State.Running != nil && (!e.remote || e.remoteShell) {
 			n.Actions = append(n.Actions, "shell")
 			n.Shell = &fleetgrpc.AppShell{Context: e.context, Namespace: ns, Pod: pod.Metadata.Name, Container: container.Name}
 			if local {

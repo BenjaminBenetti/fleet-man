@@ -452,4 +452,16 @@ contexts:
 	if !strings.Contains(v.detail, "read-only") || v.Targets[v.Nodes[0].Id].Action != nil {
 		t.Error("remote cluster must be marked read-only")
 	}
+	if v.Nodes[0].Shell != nil || !strings.Contains(v.detail, "shell") {
+		t.Error("offered pods/exec to an account with no shell permission")
+	}
+	writeKubeFile(t, filepath.Join(dir, "kubectl"), `#!/bin/sh
+test "$*" = "--context=dev auth can-i create pods --subresource=exec --quiet --namespace=shop"
+`)
+	allowed, done := context.WithTimeout(t.Context(), 5*time.Second)
+	defer done()
+	client.watch(allowed, e[1], func(result kubeResult) { v = result; done() })
+	if len(v.Nodes) != 1 || v.Nodes[0].GetShell().GetNamespace() != "shop" || strings.Contains(v.detail, "shell") {
+		t.Error("did not offer a shell for an authorized account")
+	}
 }
