@@ -221,7 +221,7 @@ func (s *Store) addSpan(item appview.ObservedSpan, now time.Time) {
 	// us who sent the call. Charge the caller to the history budget too.
 	p.Caller = nil
 	if (p.Kind == "server" || p.Kind == "consumer") && item.Caller != "" && item.Caller != p.Node &&
-		(p.Parent == "" || t.spans[p.Parent] == nil) {
+		(p.Parent == "" || p.Parent != p.Id && t.spans[p.Parent] == nil) {
 		p.Caller = proto.String(item.Caller)
 	}
 	cost := 512 + proto.Size(p) + 96*len(p.Attributes)
@@ -234,6 +234,15 @@ func (s *Store) addSpan(item appview.ObservedSpan, now time.Time) {
 	if r := t.root; r == nil || r.data.Parent != "" && p.Parent == "" ||
 		(r.data.Parent == "") == (p.Parent == "") && item.Start < r.start {
 		t.root = child
+	}
+	// Even a same-node parent supersedes the provisional callers. Free
+	// those slots before charging the parent's own peer to the edge cap.
+	waiting := t.waiting[p.Id]
+	for _, other := range waiting {
+		if other.data.Caller != nil {
+			other.data.Caller = nil
+			s.stats.clear(other)
+		}
 	}
 	if p.Peer != "" {
 		s.stats.set(child, p.Node, p.Peer, child.failed)
@@ -251,7 +260,7 @@ func (s *Store) addSpan(item appview.ObservedSpan, now time.Time) {
 	if p.Caller != nil {
 		s.stats.set(child, p.GetCaller(), p.Node, child.failed)
 	}
-	for _, other := range t.waiting[p.Id] {
+	for _, other := range waiting {
 		s.link(child, other)
 	}
 	delete(t.waiting, p.Id)
@@ -262,11 +271,6 @@ func (s *Store) addSpan(item appview.ObservedSpan, now time.Time) {
 // an address, and may be the only evidence that the call failed.
 func (s *Store) link(parent, child *span) {
 	p, c := parent.data, child.data
-	if c.Caller != nil {
-		// Even a same-node parent supersedes a provisional network hop.
-		c.Caller = nil
-		s.stats.clear(child)
-	}
 	if p.Kind == "producer" && c.Kind == "consumer" {
 		// Each delivery has its own duration and outcome. The producer
 		// may fan out, retry or even consume via the same broker. Never
@@ -279,9 +283,6 @@ func (s *Store) link(parent, child *span) {
 	}
 	switch {
 	case p.Kind == "client" || p.Kind == "producer" && (p.Peer == "" || p.Peer == c.Node):
-		if child.call.to == c.Node {
-			s.stats.clear(child)
-		}
 		p.Peer = c.Node
 		s.stats.set(parent, p.Node, c.Node, parent.failed || child.failed)
 	case p.Kind == "producer":
