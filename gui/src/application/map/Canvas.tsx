@@ -5,21 +5,23 @@ import { useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, us
 import { cx } from "../shared/kit";
 import { isFailing, rate, share } from "../shared/words";
 import { Blocks } from "./Blocks";
-import { body, extent, fitWorld, labelBox, reach, roomFor, titleBox, TOOLS } from "./boxes";
+import { bodyBox, extent, fitWorld, labelBox, reach, roomFor, titleBox, TOOLS } from "./boxes";
 import { farness, FLAT, HOME, isFlat, limited, revealed, type, viewOf, ZOOM, zoomOf, zoomStep, type Camera } from "./camera";
-import { placeChips, type Wish } from "./chips";
+import { chipGrid, placeChips, type Wish } from "./chips";
 import { FEW } from "./density";
 import { Flow } from "./flow";
-import { around, type Angle, type Box, type View } from "./geometry";
+import { type Angle, type Box, type View } from "./geometry";
 import { fails, Lines, Plates, Shadows, type Lit } from "./Ground";
 import type { Look } from "./look";
 import type { Item, Line, Scene } from "./prepare";
-import { STEP, type Route } from "./routing";
+import { sharedCells, STEP, type Route } from "./routing";
 import { Chips, Labels, lineNote, Titles } from "./Tags";
 import type { World } from "./world";
 
 export interface CanvasHandle { fit: () => void; flat: (on: boolean) => void; show: (items: readonly string[]) => void; /** Moves the keyboard to a block. */ focus: (item?: string) => void }
 export interface CanvasProps {
+  /** A large map sizes its viewport before inserting the blocks. */
+  draw: boolean;
   scene: Scene; world: World; lines: readonly Line[]; routes: ReadonlyMap<string, Route>;
   selected?: { item?: string; line?: string };
   /** What the selection, a trace or a search lights up. */
@@ -65,13 +67,13 @@ const REDUCED = "(prefers-reduced-motion: reduce)";
 
 type Viewport = { x: number; y: number; zoom: number };
 
-function Inner({ scene, world, lines, routes, selected, lit, look, quiet, still, stale, camera, onCamera, onAngle, describe, onItem, onLine, onNothing, onCollapse, onPoint, pointed, ref }: CanvasProps & { ref?: Ref<CanvasHandle> }) {
+function Inner({ draw, scene, world, lines, routes, selected, lit, look, quiet, still, stale, camera, onCamera, onAngle, describe, onItem, onLine, onNothing, onCollapse, onPoint, pointed, ref }: CanvasProps & { ref?: Ref<CanvasHandle> }) {
   const flow = useReactFlow(), prefix = `av${useId().replace(/\W/g, "")}`;
   const stage = useRef<HTMLDivElement>(null);
   const [angle, setAngle] = useState<Angle>(camera ?? HOME), [turning, setTurning] = useState(false), [step, setStep] = useState(zoomStep(camera?.zoom ?? 1)), [current, setCurrent] = useState<string>();
   const view = useMemo(() => viewOf(angle), [angle]), few = world.nodes.length <= FEW && !world.beside;
-  const now = useRef({ view, world, routes, look, few, auto: camera?.auto ?? true, size: { w: 0, h: 0 }, /** Where the reader was before the details opened. */ before: undefined as (Viewport & { auto: boolean }) | undefined });
-  Object.assign(now.current, { view, world, routes, look, few });
+  const now = useRef({ view, world, routes, look, few, onItem, auto: camera?.auto ?? true, size: { w: 0, h: 0 }, /** Where the reader was before the details opened. */ before: undefined as (Viewport & { auto: boolean }) | undefined });
+  Object.assign(now.current, { view, world, routes, look, few, onItem });
 
   /** `before` is what to come back to: the details are not a place on the map. */
   const tell = useCallback(() => {
@@ -228,7 +230,7 @@ function Inner({ scene, world, lines, routes, selected, lit, look, quiet, still,
     pref.addEventListener("change", read);
     return () => pref.removeEventListener("change", read);
   }, []);
-  const moving = !reduced && lines.some((l) => l.source === "traces" && (l.rps ?? 0) > 0);
+  const moving = routes.size > 0 && !reduced && lines.some((l) => l.source === "traces" && (l.rps ?? 0) > 0);
   useEffect(() => {
     if (!moving || still) return;
     const el = stage.current!, win = el.ownerDocument.defaultView!;
@@ -325,8 +327,8 @@ function Inner({ scene, world, lines, routes, selected, lit, look, quiet, still,
   // Pointing at a line of the selection narrows it down; elsewhere it shows what a click would.
   const light = lit && !lit.soft ? lit : pointsTo;
   // What is written on the lines, where there is room for it.
-  const chips = useMemo(() => {
-    if (turning) return [];
+  const wishes = useMemo(() => {
+    if (turning || !routes.size) return [];
     const wishes: Wish[] = [], way = lit?.way, own = selected?.item && lit && !way && lit.lines.size <= 9;
     for (const l of lines) {
       const bad = isFailing(l), time = way?.notes.get(l.id), part = bad ? `${share(l.errors!)} fail` : "";
@@ -335,11 +337,16 @@ function Inner({ scene, world, lines, routes, selected, lit, look, quiet, still,
       else if (own && lit.lines.has(l.id) && l.source === "traces" && l.rps !== undefined) wishes.push({ id: l.id, text: [rate(l.rps), part].filter(Boolean).join(" · "), weight: bad ? 30 : 20 });
       else if (bad && !way && (!light || light.lines.has(l.id))) wishes.push({ id: l.id, text: part, weight: 10 + (l.errors ?? 0) });
     }
-    if (!wishes.length) return [];
-    const taken = world.nodes.flatMap((n) => [labelBox(n, world, view, zoom), around(body(n, view))]);
+    return wishes;
+  }, [turning, !!routes.size, lines, lit, light, pointed.line, selected]);
+  const shared = useMemo(() => sharedCells(routes.values()), [routes]);
+  const grid = useMemo(() => wishes.length ? chipGrid(routes, view, shared) : undefined, [!!wishes.length, routes, view, shared]);
+  const chips = useMemo(() => {
+    if (!grid) return [];
+    const taken = world.nodes.flatMap((n) => [labelBox(n, world, view, zoom), bodyBox(n, view)]);
     for (const p of world.plates) { const t = titleBox(p, world.nodes, view, zoom); if (t) taken.push(t); }
-    return placeChips(wishes, routes, view, zoom, taken);
-  }, [turning, lines, routes, world, view, zoom, lit, light, pointed.line, selected]);
+    return placeChips(wishes, routes, view, zoom, taken, grid);
+  }, [wishes, grid, routes, world, view, zoom]);
   const wrong = useCallback((id: string) => (lit?.way ? lit.way.line === id : lines.some((l) => l.id === id && isFailing(l))), [lit, lines]);
   const point = useCallback((item: string | undefined) => onPoint(item ? { item } : NONE), [onPoint]);
   // Where lines have joined up, a click means all of them.
@@ -352,8 +359,15 @@ function Inner({ scene, world, lines, routes, selected, lit, look, quiet, still,
   const pointLine = useCallback((line: string | undefined) => onPoint(line ? { line } : NONE), [onPoint]);
   // The second click of a double click is meant for what the first one was.
   const pick = useCallback((i: Item, e: MouseEvent) => {
-    if (e.detail < 2) { setCurrent(i.id); onItem(i); }
-  }, [onItem]);
+    const item = now.current.world.at.get(i.id)?.item;
+    if (item && e.detail < 2) { setCurrent(i.id); now.current.onItem(item); }
+  }, []);
+
+  // A newer reading of CPU, memory or traffic leaves the solids and their
+  // shadows alone. The labels and the click handler use the latest readings.
+  const forms = useMemo(() => JSON.stringify(world.nodes.map(({ item: i, x, y }) =>
+    [i.id, x, y, i.name, i.form, i.state, i.trouble, i.slices, i.cubes, i.node?.product, i.node?.runtime])), [world]);
+  const drawing = useMemo(() => world, [forms]);
 
   return (
     <div ref={stage} tabIndex={-1} className={cx("av-stage", turning && "is-turning", hold && "is-still", stale && "is-stale", isFlat(angle) && "is-flat")} data-far={far} role="group"
@@ -364,20 +378,20 @@ function Inner({ scene, world, lines, routes, selected, lit, look, quiet, still,
       <ReactFlow nodes={[]} edges={[]} defaultViewport={camera && !camera.auto ? { x: camera.x, y: camera.y, zoom: camera.zoom } : undefined} minZoom={ZOOM.least} maxZoom={ZOOM.most} panOnDrag={[0, 1]} selectionKeyCode={null} deleteKeyCode={null} multiSelectionKeyCode={null} panActivationKeyCode={null} disableKeyboardA11y zoomOnDoubleClick={false}
         nodesFocusable={false} edgesFocusable={false} proOptions={{ hideAttribution: true }} onPaneClick={(e) => { if (e.detail < 2) onNothing(); }}
         onMove={(_e, v) => { const s = zoomStep(v.zoom); if (s !== step) setStep(s); }} onMoveEnd={(e) => { if (e) { taken(); tell(); } }}>
-        <ViewportPortal>
+        {draw && <ViewportPortal>
           <svg className="av-ground" width="1" height="1">
             <Plates world={world} scene={scene} view={view} />
-            <Shadows world={world} view={view} lit={light} />
-            <Lines world={world} lines={lines} routes={routes} view={view} lit={quiet && !lit?.way ? undefined : light} onPoint={pointLine} onPick={pickLine} />
+            <Shadows world={drawing} view={view} lit={light} />
+            <Lines world={world} lines={lines} routes={routes} shared={shared} view={view} lit={quiet && !lit?.way ? undefined : light} onPoint={pointLine} onPick={pickLine} />
           </svg>
           {moving && <Dots lines={lines} routes={routes} view={view} lit={lit} away={turning} hold={hold} />}
-          <svg className="av-blocks" width="1" height="1"><Blocks world={world} view={view} prefix={prefix} selected={selected?.item} lit={light} onPoint={point} onPick={pick} /></svg>
+          <svg className="av-blocks" width="1" height="1"><Blocks world={drawing} view={view} prefix={prefix} selected={selected?.item} lit={light} onPoint={point} onPick={pick} /></svg>
           <div className="av-tags">
             <Titles world={world} scene={scene} view={view} step={step} onCollapse={onCollapse} />
             <Labels world={world} view={view} step={step} few={few} selected={selected?.item} current={stop} lit={light} near={pointed.item ? new Set([pointed.item]) : undefined} describe={describe} onPoint={point} onPick={pick} onFocus={setCurrent} />
             <Chips chips={chips} bad={wrong} />
           </div>
-        </ViewportPortal>
+        </ViewportPortal>}
       </ReactFlow>
     </div>
   );

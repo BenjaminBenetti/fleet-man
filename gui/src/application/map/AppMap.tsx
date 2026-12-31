@@ -15,7 +15,7 @@ import { List, rowId } from "./List";
 import { lineOf, litBy, lookAt, type Look } from "./look";
 import { restore, type MapMemory } from "./memory";
 import { forMap, prepare, type Item, type Line } from "./prepare";
-import { Router } from "./routing";
+import { Router, routingKey } from "./routing";
 import { search } from "./search";
 import { layout, type Places } from "./world";
 import "./style.css";
@@ -182,15 +182,46 @@ export const AppMap = memo(function AppMap({ app, view, query = "", selection, o
   const own = scene.lines, carpet = own.length > MOST_LINES;
   const busy = useMemo(() => !!world && isBusy(scene, world, plumbing), [scene, world, plumbing]), quiet = carpet || (all ? all === "pointed" : busy);
   const lines = useMemo(() => shownLines(own, quiet, pointed, lit?.lines), [own, quiet, lit, quiet && pointed]);
-  const router = useRef<Router>(undefined), [more, setMore] = useState(0);
+  const router = useRef<Router>(undefined);
   router.current ??= new Router();
-  // Many lines come a few at a time, so that the window answers in between.
-  const routes = useMemo(() => new Map(world ? router.current!.route(world, lines, SLICE).map((r) => [r.id, r]) : []), [world, lines, more]);
-  useEffect(() => {
-    if (!world || !router.current!.left) return;
-    const t = setTimeout(() => setMore((n) => n + 1), 0);
-    return () => clearTimeout(t);
-  }, [routes, world]);
+  // Give the browser a turn between sizing the viewport, laying out a
+  // large set of blocks and allocating the first routing grid.
+  const [pass, setPass] = useState<"viewport" | "blocks" | "lines">("viewport");
+  const phase = world && world.nodes.length >= 40 ? pass : "lines";
+  useLayoutEffect(() => {
+    if (!world) { setPass("viewport"); return; }
+    if (phase === "lines") { setPass("lines"); return; }
+    const win = root.current!.ownerDocument.defaultView!;
+    const timer = win.setTimeout(() => setPass(phase === "viewport" ? "blocks" : "lines"), 0);
+    return () => win.clearTimeout(timer);
+  }, [!!world, phase]);
+  const roads = useMemo(() => world && phase === "lines" && routingKey(world, lines), [world, lines, phase]);
+  const lanes = useMemo(() => lines.map((l) => Number(isFailing(l))).join(""), [lines]);
+  const first = useMemo(() => ({
+    lanes,
+    routes: new Map(world && roads ? router.current!.route(world, lines, SLICE).map((r) => [r.id, r]) : []),
+  }), [roads]);
+  const [progress, setProgress] = useState<typeof first & { first: typeof first }>();
+  const { routes, lanes: drawnLanes } = progress?.first === first ? progress : first;
+  // Show a fresh failure rate immediately. If a line now needs a separate
+  // lane, route it in the next task. Batch new lines so we needn't redraw
+  // every crossing and label as each individual path arrives.
+  useLayoutEffect(() => {
+    const work = router.current!;
+    if (!world || !roads || (!work.left && lanes === drawnLanes)) return;
+    const win = root.current!.ownerDocument.defaultView!;
+    let drawn = routes.size;
+    const next = () => {
+      const paths = work.route(world, lines, SLICE);
+      if (!work.left || paths.length >= drawn + 24) {
+        drawn = paths.length;
+        setProgress({ first, lanes, routes: new Map(paths.map((r) => [r.id, r])) });
+      }
+      if (work.left) timer = win.setTimeout(next, 0);
+    };
+    let timer = win.setTimeout(next, 0);
+    return () => win.clearTimeout(timer);
+  }, [first, lanes]);
 
   // ---- picking ---------------------------------------------------------------------------
   const pick = useCallback((i: Item) => (i.node ? onSelect({ type: "node", id: i.node.id }) : collapse(i.group)), [onSelect, collapse]);
@@ -239,7 +270,7 @@ export const AppMap = memo(function AppMap({ app, view, query = "", selection, o
       ) : world && (
         <>
           <div className="av-field">
-            <Canvas ref={canvas} scene={scene} world={world} lines={lines} routes={routes} selected={selected} lit={lit} look={look} quiet={quiet} still={!visible || stale} stale={stale} camera={memory.current.camera} onCamera={onCamera} onAngle={setAngle} describe={say}
+            <Canvas ref={canvas} draw={phase !== "viewport"} scene={scene} world={world} lines={lines} routes={routes} selected={selected} lit={lit} look={look} quiet={quiet} still={!visible || stale} stale={stale} camera={memory.current.camera} onCamera={onCamera} onAngle={setAngle} describe={say}
               onItem={pick} onLine={pickLine} onNothing={nothing} onCollapse={collapse} onPoint={setPointed} pointed={pointed} />
             <div className="av-tools" role="toolbar" aria-label="The map">
               <Segmented value={isFlat(angle) ? "flat" : "3d"} onChange={(v) => canvas.current?.flat(v === "flat")} options={[{ value: "3d", label: "3D", tip: "Tilted\nTurn it by dragging with the right button, or with Shift" }, { value: "flat", label: "Flat", tip: "From straight above" }]} />

@@ -5,15 +5,15 @@ import { broken, dense, every, flat60, groups, plain } from "../../../test/appli
 import { flaws } from "../../../test/application/flaws";
 import { APP as SHOP } from "../../../test/application/shop";
 import { dotsFor } from "./flow";
-import { isBusy, shownLines } from "./density";
-import { around, HALF, meet } from "./geometry";
+import { isBusy, MOST_LINES, shownLines } from "./density";
+import { HALF, meet } from "./geometry";
 import { settle, tidy } from "./layout";
 import { prepare } from "./prepare";
 import { isFailing } from "../shared/words";
-import { crossings, hitOrder, lengthOf, pieces, Router, STEP, trace, type Route } from "./routing";
+import { crossings, hitOrder, lengthOf, pieces, Router, routingKey, STEP, trace, type Route } from "./routing";
 import { layout } from "./world";
-import { body, extent, labelBox, titleBox } from "./boxes";
-import { chipBox, placeChips } from "./chips";
+import { bodyBox, extent, labelBox, titleBox } from "./boxes";
+import { chipBox, chipGrid, placeChips } from "./chips";
 
 const home = viewOf(HOME);
 test("a route buried between two other paths gets the first click on their shared stretch", () => {
@@ -87,7 +87,7 @@ describe("lines that fail", () => {
   });
   test("have their share on a stretch of their own, and on nothing else", () => {
     for (const zoom of [0.5, 0.72, 1]) {
-      const taken = [...world.nodes.flatMap((n) => [around(body(n, home)), labelBox(n, world, home, zoom)]), ...world.plates.map((p) => titleBox(p, world.nodes, home, zoom)!)];
+      const taken = [...world.nodes.flatMap((n) => [bodyBox(n, home), labelBox(n, world, home, zoom)]), ...world.plates.map((p) => titleBox(p, world.nodes, home, zoom)!)];
       const chips = placeChips([...failing].map((id) => ({ id, text: "13% fail", weight: 1 })), new Map(routes.map((r) => [r.id, r])), home, zoom, taken), boxes = chips.map((c) => { const { width, height } = chipBox(c.text, zoom); return { x: c.x - width / 2, y: c.y - height / 2, width, height }; });
       expect(chips.length).toBeGreaterThanOrEqual(2);
       boxes.forEach((b, i) => { for (const o of [...taken, ...boxes.slice(0, i)]) expect(meet(b, o)).toBe(false); });
@@ -223,4 +223,34 @@ test("an observed connection never inherits a number, even on a collapsed map", 
   expect(line.rps).toBe(10);
   expect(line.p95).toBeUndefined();
   expect(line.errors).toBeUndefined();
+});
+
+test("a 60-container map can show all 200 connections and reuse their geometry through new measurements", () => {
+  const app = flat60();
+  app.edges = Array.from({ length: 200 }, (_, i) => ({
+    id: String(i), source: "traces", rps: i + 1, errors: i % 10 === 0 ? 0.2 : 0,
+    from: app.nodes[i % 60]!.id, to: app.nodes[(i + 1 + Math.floor(i / 60) * 7) % 60]!.id,
+  }));
+  const { world, lines, routes, places, router } = routed(app);
+  expect(isBusy(prepare(app), world, false)).toBe(true);
+  expect(shownLines(lines, true, {})).toHaveLength(20);
+  expect(shownLines(lines, false, {})).toHaveLength(200);
+  expect(routes.length).toBeLessThanOrEqual(MOST_LINES);
+  expect(routes).toHaveLength(200);
+  const updated = prepare({ ...app, nodes: app.nodes.map((n) => ({ ...n, cpu: 50 })), edges: app.edges.map((e) => ({ ...e, rps: e.rps! * 1.1, p95: 41 })) });
+  const next = layout(updated, settle(updated, places));
+  expect(routingKey(world, lines)).toBe(routingKey(next, updated.lines));
+  expect(router.route(next, updated.lines).every((route, i) => route.points === routes[i]!.points)).toBe(true);
+  const paths = new Map(routes.map((r) => [r.id, r])), grid = chipGrid(paths, home);
+  // Compare the spatial index against a direct count across tile boundaries.
+  for (const r of routes.slice(0, 5)) {
+    const p = r.cells[Math.floor(r.cells.length / 2)]!, at = home.at(p.x, p.y);
+    const b = { x: at.x - 63, y: at.y - 14, width: 126, height: 28 };
+    let expected = 0;
+    for (const other of routes) if (other !== r) for (const cell of other.cells) {
+      const q = home.at(cell.x, cell.y);
+      if (q.x > b.x && q.x < b.x + b.width && q.y > b.y && q.y < b.y + b.height) expected++;
+    }
+    expect(grid.over(b, r.id)).toBe(expected);
+  }
 });

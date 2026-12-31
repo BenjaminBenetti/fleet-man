@@ -2,7 +2,7 @@
 // lines and the words on them keep clear of, and what a panel has to show.
 import { causeOf, gist, noteOf } from "../shared/words";
 import { FAR, fitted, labelWidth, type } from "./camera";
-import { around, HALF, hull, type Box, type P, type View } from "./geometry";
+import { around, HALF, type Box, type P, type View } from "./geometry";
 import type { Item } from "./prepare";
 import { STRIP } from "./grid";
 import { solidOf } from "./shapes";
@@ -34,15 +34,17 @@ export function labelBox({ item, x, y }: Placed, world: World, view: View, zoom:
   return world.beside ? { x: p.x + ASIDE, y: p.y - ASIDE_UP - height / 2, width, height } : { x: p.x - width / 2, y: p.y + labelTop(view), width, height };
 }
 
-/** The outline of a block. */
-export function body({ item, x, y }: Placed, view: View): P[] {
-  const s = solidOf(item, view.pitch);
-  return hull(s.foot.flatMap((p) => [view.at(x + p.x, y + p.y), view.at(x + p.x, y + p.y, s.height)]));
+/** A parallel projection shifts the top of the block straight up from
+ * its footprint. Get the bounds directly, without sorting all its corners. */
+export function bodyBox({ item, x, y }: Placed, view: View): Box {
+  const s = solidOf(item, view.pitch), top = view.at(0, 0, s.height).y;
+  const foot = around(s.foot.map((p) => view.at(x + p.x, y + p.y)));
+  return { ...foot, y: foot.y + top, height: foot.height - top };
 }
 
 /** A block with its ring, its flag and its label. */
 export function reach(n: Placed, world: World, view: View, zoom: number): Box {
-  const b = around(body(n, view)), l = labelBox(n, world, view, zoom), x = Math.min(b.x - 12, l.x), y = Math.min(b.y - 14, l.y);
+  const b = bodyBox(n, view), l = labelBox(n, world, view, zoom), x = Math.min(b.x - 12, l.x), y = Math.min(b.y - 14, l.y);
   return { x, y, width: Math.max(b.x + b.width + 14, l.x + l.width) - x, height: Math.max(b.y + b.height + 8, l.y + l.height) - y };
 }
 
@@ -55,7 +57,7 @@ export function titleBox(p: Plate, nodes: readonly Placed[], view: View, zoom: n
   if (!p.title) return undefined;
   const t = type(zoom), at = view.at(p.x, p.y), height = t.title * 1.35 + 3 / zoom, x = at.x - 2, low = at.y - 3, all = p.title.counts;
   const wide = (counts: number) => t.title + 18 / zoom + words(p.title!.name, t.title) * 1.04 + all.slice(0, counts).reduce((s, c) => s + t.note * 0.95 + 9 / zoom + words(String(c.many), t.note) * 1.1, 0);
-  const there = nodes.flatMap((n) => { if (n.item.group !== p.id) return []; const b = around(body(n, view)); return b.x + b.width > x && b.x < x + wide(all.length) ? [b] : []; });
+  const there = nodes.flatMap((n) => { if (n.item.group !== p.id) return []; const b = bodyBox(n, view); return b.x + b.width > x && b.x < x + wide(all.length) ? [b] : []; });
   const place = (counts: number, most: number): Title | undefined => {
     const width = wide(counts);
     let bottom = low;
@@ -77,7 +79,7 @@ export function extent(world: World, view: View, ways: Iterable<{ points: readon
     points.push({ x: low.x, y: low.y + 2 });
     if (title) add(title);
   }
-  for (const n of world.nodes) { add(labelBox(n, world, view, zoom)); points.push(...body(n, view)); }
+  for (const n of world.nodes) { add(labelBox(n, world, view, zoom)); add(bodyBox(n, view)); }
   for (const r of ways) for (const p of r.points) points.push(view.at(p.x, p.y));
   return around(points);
 }
