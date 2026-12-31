@@ -228,6 +228,59 @@ func TestReceiverReadsLastRecordAfterWriteFailure(t *testing.T) {
 	})
 }
 
+type relayTransport struct{ resumes int }
+
+func (c *relayTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	var body string
+	switch r.Method + " " + r.URL.RequestURI() {
+	case "GET /containers/ours/json":
+		body = fmt.Sprintf(`{"Id":"ours","Config":{"Labels":{%q:"token"}},"HostConfig":{"AutoRemove":true},"State":{"Running":true},"NetworkSettings":{"Networks":{"shop":{"NetworkID":"net","IPAddress":"10.0.0.3"}}}}`, tapLabel)
+	case "POST /containers/ours/kill?signal=CONT":
+		c.resumes++
+	default:
+		return nil, errors.New("unexpected Docker request")
+	}
+	return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewBufferString(body))}, nil
+}
+
+func TestRelayWatchdogRearmsOnlyAfterRecovery(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		docker := new(relayTransport)
+		session := tapSession{
+			tapSpec: tapSpec{mode: "net", network: "shop", alias: "receiver"},
+			api:     &dockerAPI{client: &http.Client{Transport: docker}},
+			id:      "ours", token: "token",
+			route: &tap.Drain{Local: []netip.Addr{netip.MustParseAddr("10.0.0.3")}, Until: time.Now().Add(tap.DrainLimit)},
+		}
+		pulse := make(chan struct{}, 1)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			session.control(t.Context(), json.NewEncoder(io.Discard), nil, pulse, nil)
+		}()
+		for i := 1; i <= 2; i++ {
+			pulse <- struct{}{}
+			synctest.Wait()
+			time.Sleep(time.Second)
+			synctest.Wait()
+			if docker.resumes != i {
+				t.Fatalf("after pause %d, got %d wakeups", i, docker.resumes)
+			}
+		}
+		// No further heartbeat. Give up instead of repeatedly waking a hung relay.
+		time.Sleep(time.Second)
+		synctest.Wait()
+		select {
+		case <-done:
+			if docker.resumes != 2 {
+				t.Fatal("retried without evidence of recovery")
+			}
+		default:
+			t.Fatal("hung relay still has a lease")
+		}
+	})
+}
+
 func TestRelayReopensWithoutAlias(t *testing.T) {
 	for _, completed := range []bool{true, false} {
 		client, server := net.Pipe()
