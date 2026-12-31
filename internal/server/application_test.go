@@ -693,6 +693,31 @@ func TestApplicationUsesNewerUserInstall(t *testing.T) {
 	check(applicationLaunch{}, system)
 }
 
+func TestApplicationCoderDoesNotStartStoppedWorkspace(t *testing.T) {
+	dir := t.TempDir()
+	for name, script := range map[string]string{
+		"coder": `[ "$1" = ssh ] && [ "$2" = --disable-autostart ] && [ "$3" = workspace.main ]`,
+		"scp":   `case "$*" in *"ProxyCommand=coder ssh --disable-autostart --stdio %h"*) exit 0;; *) exit 1;; esac`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+script+"\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", dir)
+	t.Setenv("SSH_AUTH_SOCK", "")
+	inst := &fleet.Instance{Backend: fleet.BackendCoder, WorkspaceDir: dir, ContainerID: "workspace.main"}
+	b := applicationBackend(t.Context(), inst)
+	if err := b.ExecCommandQuiet(dir, []string{"fleet", "appview"}).Run(); err != nil {
+		t.Error("reconnecting the observer could start a stopped workspace")
+	}
+	if err := b.ExecCommand(dir, []string{"uname", "-m"}).Run(); err != nil {
+		t.Error("probing the installation could start a stopped workspace")
+	}
+	if err := b.CopyFile(dir, strings.NewReader("helper"), "/tmp/fleet", 0700); err != nil {
+		t.Errorf("the helper transfer could start a stopped workspace: %v", err)
+	}
+}
+
 func TestApplicationSSHUsesPipes(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "ssh-config"), []byte("Host test\n  RequestTTY force\n"), 0600); err != nil {

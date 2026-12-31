@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/BenjaminBenetti/fleet-man/internal/backend"
-	"github.com/BenjaminBenetti/fleet-man/internal/backend/devcontainer"
 	"github.com/BenjaminBenetti/fleet-man/internal/backendutil"
 	"github.com/BenjaminBenetti/fleet-man/internal/fleet"
 	"github.com/BenjaminBenetti/fleet-man/internal/fleetlaunch"
@@ -23,7 +22,9 @@ type applicationLaunch struct {
 
 func applicationBackend(ctx context.Context, inst *fleet.Instance) backend.Backend {
 	b := backendutil.NewForInstance(inst, false)
-	if d, ok := b.(*devcontainer.DevcontainerBackend); ok {
+	if d, ok := b.(interface {
+		ForApplication(context.Context, string) backend.Backend
+	}); ok {
 		return d.ForApplication(ctx, inst.ContainerID)
 	}
 	return b

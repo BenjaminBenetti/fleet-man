@@ -106,7 +106,7 @@ func (coderBackend *CoderBackend) CopyFile(workspaceDir string, src io.Reader, r
 	// Never prepare, install or remove a file on a different agent.
 	target := coderBackend.workspaceTarget(workspaceDir)
 	run := func(script string) ([]byte, error) {
-		return execOnAgent(workspaceDir, target, []string{"sh", "-c", script}).CombinedOutputWithTimeout(coderPrepTimeout)
+		return coderBackend.execOnAgent(workspaceDir, target, []string{"sh", "-c", script}).CombinedOutputWithTimeout(coderPrepTimeout)
 	}
 	remoteTmp := remoteStageName()
 
@@ -116,7 +116,13 @@ func (coderBackend *CoderBackend) CopyFile(workspaceDir string, src io.Reader, r
 		return fmt.Errorf("copy into %q: prepare dir: %w (%s)", remotePath, err, strings.TrimSpace(string(out)))
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), backend.CopyTimeout)
+	parent := context.Background()
+	proxy := "ProxyCommand=coder ssh --stdio %h"
+	if coderBackend.observer != nil {
+		parent = coderBackend.observer
+		proxy = "ProxyCommand=coder ssh --disable-autostart --stdio %h"
+	}
+	ctx, cancel := context.WithTimeout(parent, backend.CopyTimeout)
 	defer cancel()
 	// The remote operand (target:remoteTmp) is intentionally NOT shell-quoted,
 	// unlike the mkdir/install/cleanup execs around it. The two scp transports
@@ -132,7 +138,7 @@ func (coderBackend *CoderBackend) CopyFile(workspaceDir string, src io.Reader, r
 		"-o", "StrictHostKeyChecking=no",
 		"-o", "UserKnownHostsFile=/dev/null",
 		"-o", "LogLevel=ERROR",
-		"-o", "ProxyCommand=coder ssh --stdio %h",
+		"-o", proxy,
 		localPath, target+":"+remoteTmp,
 	)
 	// Make the ctx deadline real. On timeout, CommandContext kills only scp; its

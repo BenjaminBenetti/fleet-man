@@ -18,6 +18,9 @@ import (
 // CoderBackend implements backend.Backend using the Coder CLI.
 // The "containerID" for coder workspaces is the workspace name.
 type CoderBackend struct {
+	// Set only on a dedicated observer. Background inspection and its
+	// installer must never wake up a stopped workspace.
+	observer   context.Context
 	verbose    bool
 	template   string            // coder template name
 	preset     string            // coder preset name
@@ -48,6 +51,15 @@ func New(opts ...Option) *CoderBackend {
 		opt(coderBackend)
 	}
 	return coderBackend
+}
+
+// ForApplication resolves one agent for the whole observation or install.
+// Keep the ordinary backend's interactive autostart behaviour unchanged.
+func (*CoderBackend) ForApplication(ctx context.Context, id string) backend.Backend {
+	b := New()
+	b.observer = ctx
+	b.workspaceName = b.resolveSSHTarget(id)
+	return b
 }
 
 // RegisterName associates a workspace dir with its recorded container ID (the
@@ -220,10 +232,13 @@ func (coderBackend *CoderBackend) Exec(workspaceDir string, command []string) er
 // single timed "container exec" event when the caller runs it via
 // Run/Output/CombinedOutput. Hot polling loops should use ExecCommandQuiet.
 func (coderBackend *CoderBackend) ExecCommand(workspaceDir string, command []string) *backend.Cmd {
-	return execOnAgent(workspaceDir, coderBackend.workspaceTarget(workspaceDir), command)
+	return coderBackend.execOnAgent(workspaceDir, coderBackend.workspaceTarget(workspaceDir), command)
 }
 
-func execOnAgent(workspaceDir, target string, command []string) *backend.Cmd {
+func (b *CoderBackend) execOnAgent(workspaceDir, target string, command []string) *backend.Cmd {
+	if b.observer != nil {
+		return backend.NewCmd(exec.CommandContext(b.observer, "coder", sshArgs(target, command, "--disable-autostart")...), nil)
+	}
 	cmd := exec.Command("coder", sshArgs(target, command)...)
 	return backend.NewCmd(cmd, func(d time.Duration, err error) {
 		flog.ContainerExec("coder", workspaceDir, command, d, err)
@@ -232,6 +247,9 @@ func execOnAgent(workspaceDir, target string, command []string) *backend.Cmd {
 
 // ExecCommandQuiet is ExecCommand without any event-log entries.
 func (coderBackend *CoderBackend) ExecCommandQuiet(workspaceDir string, command []string) *backend.Cmd {
+	if coderBackend.observer != nil {
+		return coderBackend.ExecCommand(workspaceDir, command)
+	}
 	return backend.NewCmd(coderBackend.rawExec(workspaceDir, command), nil)
 }
 
@@ -242,6 +260,9 @@ func (coderBackend *CoderBackend) TerminalExecCommand(workspaceDir string, comma
 }
 
 func (coderBackend *CoderBackend) workspaceTarget(workspaceDir string) string {
+	if coderBackend.observer != nil {
+		return coderBackend.workspaceName
+	}
 	return coderBackend.resolveSSHTarget(coderBackend.resolveWorkspaceName(workspaceDir))
 }
 
@@ -436,7 +457,13 @@ func (coderBackend *CoderBackend) EditorURI(workspaceDir string, projectName str
 
 // getWorkspace fetches workspace details via `coder list -o json`.
 func (coderBackend *CoderBackend) getWorkspace(name string) (*coderWorkspace, error) {
-	cmd := exec.Command("coder", "list", "-o", "json", "--search", "name:"+name)
+	ctx := context.Background()
+	if coderBackend.observer != nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(coderBackend.observer, 10*time.Second)
+		defer cancel()
+	}
+	cmd := exec.CommandContext(ctx, "coder", "list", "-o", "json", "--search", "name:"+name)
 	out, err := cmd.Output()
 	if err != nil {
 		return nil, fmt.Errorf("coder list: %w", err)
