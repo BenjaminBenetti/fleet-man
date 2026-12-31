@@ -3,6 +3,7 @@ package telemetry
 import (
 	"cmp"
 	"context"
+	"hash/maphash"
 	"math"
 	"slices"
 	"strings"
@@ -153,10 +154,30 @@ type difference struct {
 	score float64
 }
 
+// On high-cardinality traces, discard single-use labels before allocating
+// a counter for each. Collisions can only admit extra candidates to the
+// exact count. They cannot affect the numbers or exclude a repeated value.
+func repeatedValues(ctx context.Context, rows []request) func(feature) bool {
+	seed := maphash.MakeSeed()
+	bucket := func(f feature) uint16 { return uint16(maphash.Comparable(seed, f)) }
+	var support [1 << 16]uint8
+	for _, r := range rows {
+		if ctx.Err() != nil {
+			break
+		}
+		for f := range r.features {
+			i := bucket(f)
+			support[i] = min(support[i]+1, minExamples)
+		}
+	}
+	return func(f feature) bool { return support[bucket(f)] >= minExamples }
+}
+
 // Per-trace presence, so retries and propagated attributes never multiply
 // the sample size. The slow comparison uses only successful requests.
 func differences(ctx context.Context, rows []request, slowAt int64) []*fleetgrpc.AppTraceDifference {
 	counts := make(map[feature]*frequency)
+	var repeated func(feature) bool
 	var controls []request
 	for i, r := range rows {
 		if ctx.Err() != nil {
@@ -167,11 +188,14 @@ func differences(ctx context.Context, rows []request, slowAt int64) []*fleetgrpc
 			controls = append(controls, r)
 		}
 		for f := range r.features {
-			if !f.comparable() {
-				continue
-			}
 			n := counts[f]
 			if n == nil {
+				if len(counts) == 512 && repeated == nil {
+					repeated = repeatedValues(ctx, rows)
+				}
+				if repeated != nil && !repeated(f) || !f.comparable() {
+					continue
+				}
 				n = &frequency{last: -1}
 				counts[f] = n
 			}

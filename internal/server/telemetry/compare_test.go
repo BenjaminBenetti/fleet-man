@@ -226,3 +226,25 @@ func TestComparisonKeepsHTTPRoutesSeparate(t *testing.T) {
 		t.Fatal(groups)
 	}
 }
+
+func TestRepeatedValuesAmongUniqueLabels(t *testing.T) {
+	var rows []request
+	for i := range 160 {
+		attrs := make(map[string]string)
+		for j := range 32 {
+			attrs[fmt.Sprint("label", j)] = fmt.Sprint(i, "-", j)
+		}
+		// The useful value first appears well after the high-cardinality
+		// filter starts. Its key also has many single-use values.
+		if i >= 155 {
+			attrs["label0"] = "cold"
+		}
+		rows = append(rows, request{id: fmt.Sprint(i), failed: i >= 155, spans: []spanValues{{node: "api", attributes: attrs}}})
+	}
+	for range 5 {
+		ds := differences(t.Context(), rows, 0)
+		if len(ds) != 1 || ds[0].Value != "cold" || ds[0].Affected != 5 || ds[0].Total != 5 || ds[0].OthersTotal != 155 {
+			t.Fatal(ds)
+		}
+	}
+}
