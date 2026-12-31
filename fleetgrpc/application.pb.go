@@ -288,11 +288,12 @@ type AppNode struct {
 	Published     []uint32               `protobuf:"varint,13,rep,packed,name=published,proto3" json:"published,omitempty"` // TCP ports reachable on localhost in the instance
 	Replicas      *AppReplicas           `protobuf:"bytes,14,opt,name=replicas,proto3" json:"replicas,omitempty"`
 	Restarts      *uint32                `protobuf:"varint,15,opt,name=restarts,proto3,oneof" json:"restarts,omitempty"`
-	Cpu           *float64               `protobuf:"fixed64,16,opt,name=cpu,proto3,oneof" json:"cpu,omitempty"`      // percent of one core
-	Memory        *uint64                `protobuf:"varint,17,opt,name=memory,proto3,oneof" json:"memory,omitempty"` // bytes
-	Since         *int64                 `protobuf:"varint,18,opt,name=since,proto3,oneof" json:"since,omitempty"`   // Unix milliseconds
-	Actions       []string               `protobuf:"bytes,19,rep,name=actions,proto3" json:"actions,omitempty"`      // subset of start, stop, restart, logs, shell
-	Shell         *AppShell              `protobuf:"bytes,20,opt,name=shell,proto3" json:"shell,omitempty"`          // only for a shell inside a container
+	Cpu           *float64               `protobuf:"fixed64,16,opt,name=cpu,proto3,oneof" json:"cpu,omitempty"`            // percent of one core
+	Memory        *uint64                `protobuf:"varint,17,opt,name=memory,proto3,oneof" json:"memory,omitempty"`       // bytes
+	Since         *int64                 `protobuf:"varint,18,opt,name=since,proto3,oneof" json:"since,omitempty"`         // Unix milliseconds
+	Actions       []string               `protobuf:"bytes,19,rep,name=actions,proto3" json:"actions,omitempty"`            // subset of start, stop, restart, logs, shell
+	Shell         *AppShell              `protobuf:"bytes,20,opt,name=shell,proto3" json:"shell,omitempty"`                // only for a shell inside a container
+	Telemetry     *bool                  `protobuf:"varint,21,opt,name=telemetry,proto3,oneof" json:"telemetry,omitempty"` // telemetry recently received from this node
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -467,6 +468,13 @@ func (x *AppNode) GetShell() *AppShell {
 	return nil
 }
 
+func (x *AppNode) GetTelemetry() bool {
+	if x != nil && x.Telemetry != nil {
+		return *x.Telemetry
+	}
+	return false
+}
+
 type AppReplicas struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Ready         uint32                 `protobuf:"varint,1,opt,name=ready,proto3" json:"ready,omitempty"`
@@ -598,11 +606,17 @@ func (x *AppShell) GetContainer() string {
 }
 
 type AppEdge struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	From          string                 `protobuf:"bytes,2,opt,name=from,proto3" json:"from,omitempty"`
-	To            string                 `protobuf:"bytes,3,opt,name=to,proto3" json:"to,omitempty"`
-	Source        string                 `protobuf:"bytes,4,opt,name=source,proto3" json:"source,omitempty"` // declared (Compose depends_on)
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Id     string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	From   string                 `protobuf:"bytes,2,opt,name=from,proto3" json:"from,omitempty"`
+	To     string                 `protobuf:"bytes,3,opt,name=to,proto3" json:"to,omitempty"`
+	Source string                 `protobuf:"bytes,4,opt,name=source,proto3" json:"source,omitempty"` // traces, sockets or declared (Compose depends_on)
+	// Observed calls only. Absent on socket and declared connections.
+	Rps           *float64 `protobuf:"fixed64,5,opt,name=rps,proto3,oneof" json:"rps,omitempty"`
+	Errors        *float64 `protobuf:"fixed64,6,opt,name=errors,proto3,oneof" json:"errors,omitempty"` // fraction in [0, 1]
+	P50           *float64 `protobuf:"fixed64,7,opt,name=p50,proto3,oneof" json:"p50,omitempty"`       // milliseconds
+	P95           *float64 `protobuf:"fixed64,8,opt,name=p95,proto3,oneof" json:"p95,omitempty"`       // milliseconds
+	Plumbing      bool     `protobuf:"varint,9,opt,name=plumbing,proto3" json:"plumbing,omitempty"`    // carries telemetry to a collector
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -665,6 +679,41 @@ func (x *AppEdge) GetSource() string {
 	return ""
 }
 
+func (x *AppEdge) GetRps() float64 {
+	if x != nil && x.Rps != nil {
+		return *x.Rps
+	}
+	return 0
+}
+
+func (x *AppEdge) GetErrors() float64 {
+	if x != nil && x.Errors != nil {
+		return *x.Errors
+	}
+	return 0
+}
+
+func (x *AppEdge) GetP50() float64 {
+	if x != nil && x.P50 != nil {
+		return *x.P50
+	}
+	return 0
+}
+
+func (x *AppEdge) GetP95() float64 {
+	if x != nil && x.P95 != nil {
+		return *x.P95
+	}
+	return 0
+}
+
+func (x *AppEdge) GetPlumbing() bool {
+	if x != nil {
+		return x.Plumbing
+	}
+	return false
+}
+
 type AppSources struct {
 	state              protoimpl.MessageState `protogen:"open.v1"`
 	Engine             string                 `protobuf:"bytes,1,opt,name=engine,proto3" json:"engine,omitempty"` // own, shared, denied, none
@@ -675,7 +724,12 @@ type AppSources struct {
 	OtherContainers    uint32                 `protobuf:"varint,6,opt,name=other_containers,json=otherContainers,proto3" json:"other_containers,omitempty"` // hidden on a shared engine
 	FinishedContainers uint32                 `protobuf:"varint,7,opt,name=finished_containers,json=finishedContainers,proto3" json:"finished_containers,omitempty"`
 	Clusters           []*AppCluster          `protobuf:"bytes,8,rep,name=clusters,proto3" json:"clusters,omitempty"`
-	Files              []*AppComposeFile      `protobuf:"bytes,9,rep,name=files,proto3" json:"files,omitempty"` // found in the instance workspace
+	Files              []*AppComposeFile      `protobuf:"bytes,9,rep,name=files,proto3" json:"files,omitempty"`                                             // found in the instance workspace
+	Telemetry          string                 `protobuf:"bytes,10,opt,name=telemetry,proto3" json:"telemetry,omitempty"`                                    // receiving, nothing-listening, encrypted, none-seen, off
+	StandIn            string                 `protobuf:"bytes,11,opt,name=stand_in,json=standIn,proto3" json:"stand_in,omitempty"`                         // host:port where fleet is receiving in place of a collector
+	Sampled            bool                   `protobuf:"varint,12,opt,name=sampled,proto3" json:"sampled,omitempty"`                                       // known sampling, counts are what arrived
+	Missed             bool                   `protobuf:"varint,13,opt,name=missed,proto3" json:"missed,omitempty"`                                         // some data was missed during collection
+	TelemetryDetail    string                 `protobuf:"bytes,14,opt,name=telemetry_detail,json=telemetryDetail,proto3" json:"telemetry_detail,omitempty"` // e.g. an unsupported source
 	unknownFields      protoimpl.UnknownFields
 	sizeCache          protoimpl.SizeCache
 }
@@ -771,6 +825,41 @@ func (x *AppSources) GetFiles() []*AppComposeFile {
 		return x.Files
 	}
 	return nil
+}
+
+func (x *AppSources) GetTelemetry() string {
+	if x != nil {
+		return x.Telemetry
+	}
+	return ""
+}
+
+func (x *AppSources) GetStandIn() string {
+	if x != nil {
+		return x.StandIn
+	}
+	return ""
+}
+
+func (x *AppSources) GetSampled() bool {
+	if x != nil {
+		return x.Sampled
+	}
+	return false
+}
+
+func (x *AppSources) GetMissed() bool {
+	if x != nil {
+		return x.Missed
+	}
+	return false
+}
+
+func (x *AppSources) GetTelemetryDetail() string {
+	if x != nil {
+		return x.TelemetryDetail
+	}
+	return ""
 }
 
 type AppCluster struct {
@@ -1035,7 +1124,8 @@ type AppLogLine struct {
 	Node          string                 `protobuf:"bytes,2,opt,name=node,proto3" json:"node,omitempty"`
 	Level         string                 `protobuf:"bytes,3,opt,name=level,proto3" json:"level,omitempty"` // debug, info, warn, error
 	Text          string                 `protobuf:"bytes,4,opt,name=text,proto3" json:"text,omitempty"`
-	Cut           uint32                 `protobuf:"varint,5,opt,name=cut,proto3" json:"cut,omitempty"` // characters omitted from the end
+	Cut           uint32                 `protobuf:"varint,5,opt,name=cut,proto3" json:"cut,omitempty"`                       // characters omitted from the end
+	TraceId       string                 `protobuf:"bytes,6,opt,name=trace_id,json=traceId,proto3" json:"trace_id,omitempty"` // lowercase hex, if known
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1105,6 +1195,529 @@ func (x *AppLogLine) GetCut() uint32 {
 	return 0
 }
 
+func (x *AppLogLine) GetTraceId() string {
+	if x != nil {
+		return x.TraceId
+	}
+	return ""
+}
+
+type AppSpan struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`         // lowercase hex
+	Parent        string                 `protobuf:"bytes,2,opt,name=parent,proto3" json:"parent,omitempty"` // span id, empty for a root
+	Node          string                 `protobuf:"bytes,3,opt,name=node,proto3" json:"node,omitempty"`     // AppNode.id
+	Name          string                 `protobuf:"bytes,4,opt,name=name,proto3" json:"name,omitempty"`
+	Kind          string                 `protobuf:"bytes,5,opt,name=kind,proto3" json:"kind,omitempty"`           // server, client, producer, consumer, internal
+	Start         float64                `protobuf:"fixed64,6,opt,name=start,proto3" json:"start,omitempty"`       // milliseconds from the beginning of the trace
+	Duration      float64                `protobuf:"fixed64,7,opt,name=duration,proto3" json:"duration,omitempty"` // milliseconds
+	Error         string                 `protobuf:"bytes,8,opt,name=error,proto3" json:"error,omitempty"`
+	Attributes    map[string]string      `protobuf:"bytes,9,rep,name=attributes,proto3" json:"attributes,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	Peer          string                 `protobuf:"bytes,10,opt,name=peer,proto3" json:"peer,omitempty"` // target AppNode.id for a client or producer, if known
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AppSpan) Reset() {
+	*x = AppSpan{}
+	mi := &file_application_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AppSpan) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AppSpan) ProtoMessage() {}
+
+func (x *AppSpan) ProtoReflect() protoreflect.Message {
+	mi := &file_application_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AppSpan.ProtoReflect.Descriptor instead.
+func (*AppSpan) Descriptor() ([]byte, []int) {
+	return file_application_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *AppSpan) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *AppSpan) GetParent() string {
+	if x != nil {
+		return x.Parent
+	}
+	return ""
+}
+
+func (x *AppSpan) GetNode() string {
+	if x != nil {
+		return x.Node
+	}
+	return ""
+}
+
+func (x *AppSpan) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *AppSpan) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *AppSpan) GetStart() float64 {
+	if x != nil {
+		return x.Start
+	}
+	return 0
+}
+
+func (x *AppSpan) GetDuration() float64 {
+	if x != nil {
+		return x.Duration
+	}
+	return 0
+}
+
+func (x *AppSpan) GetError() string {
+	if x != nil {
+		return x.Error
+	}
+	return ""
+}
+
+func (x *AppSpan) GetAttributes() map[string]string {
+	if x != nil {
+		return x.Attributes
+	}
+	return nil
+}
+
+func (x *AppSpan) GetPeer() string {
+	if x != nil {
+		return x.Peer
+	}
+	return ""
+}
+
+type AppTrace struct {
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Id       string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"` // lowercase hex
+	Name     string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Time     int64                  `protobuf:"varint,3,opt,name=time,proto3" json:"time,omitempty"`          // Unix milliseconds
+	Duration float64                `protobuf:"fixed64,4,opt,name=duration,proto3" json:"duration,omitempty"` // milliseconds
+	Error    bool                   `protobuf:"varint,5,opt,name=error,proto3" json:"error,omitempty"`
+	Spans    []*AppSpan             `protobuf:"bytes,6,rep,name=spans,proto3" json:"spans,omitempty"`
+	// A large trace may not fit on one page. Query by trace_id and append
+	// spans from consecutive pages until next_cursor is empty.
+	MoreSpans     bool `protobuf:"varint,7,opt,name=more_spans,json=moreSpans,proto3" json:"more_spans,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AppTrace) Reset() {
+	*x = AppTrace{}
+	mi := &file_application_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AppTrace) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AppTrace) ProtoMessage() {}
+
+func (x *AppTrace) ProtoReflect() protoreflect.Message {
+	mi := &file_application_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AppTrace.ProtoReflect.Descriptor instead.
+func (*AppTrace) Descriptor() ([]byte, []int) {
+	return file_application_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *AppTrace) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *AppTrace) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *AppTrace) GetTime() int64 {
+	if x != nil {
+		return x.Time
+	}
+	return 0
+}
+
+func (x *AppTrace) GetDuration() float64 {
+	if x != nil {
+		return x.Duration
+	}
+	return 0
+}
+
+func (x *AppTrace) GetError() bool {
+	if x != nil {
+		return x.Error
+	}
+	return false
+}
+
+func (x *AppTrace) GetSpans() []*AppSpan {
+	if x != nil {
+		return x.Spans
+	}
+	return nil
+}
+
+func (x *AppTrace) GetMoreSpans() bool {
+	if x != nil {
+		return x.MoreSpans
+	}
+	return false
+}
+
+// Reads the instance's in-memory history without starting collection.
+// Results are newest first unless slowest is set.
+type QueryApplicationTelemetryRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Fleet         string                 `protobuf:"bytes,1,opt,name=fleet,proto3" json:"fleet,omitempty"`
+	Instance      string                 `protobuf:"bytes,2,opt,name=instance,proto3" json:"instance,omitempty"`
+	Kind          string                 `protobuf:"bytes,3,opt,name=kind,proto3" json:"kind,omitempty"`    // traces (default) or logs
+	Since         int64                  `protobuf:"varint,4,opt,name=since,proto3" json:"since,omitempty"` // inclusive Unix milliseconds, zero for no lower bound
+	Until         int64                  `protobuf:"varint,5,opt,name=until,proto3" json:"until,omitempty"` // exclusive Unix milliseconds, zero for no upper bound
+	Nodes         []string               `protobuf:"bytes,6,rep,name=nodes,proto3" json:"nodes,omitempty"`  // any of these AppNode ids, including span peers
+	Text          string                 `protobuf:"bytes,7,opt,name=text,proto3" json:"text,omitempty"`    // case-insensitive substring
+	Level         string                 `protobuf:"bytes,8,opt,name=level,proto3" json:"level,omitempty"`  // minimum log level: debug, info, warn, error
+	ErrorsOnly    bool                   `protobuf:"varint,9,opt,name=errors_only,json=errorsOnly,proto3" json:"errors_only,omitempty"`
+	Slowest       bool                   `protobuf:"varint,10,opt,name=slowest,proto3" json:"slowest,omitempty"`               // traces, longest first
+	TraceId       string                 `protobuf:"bytes,11,opt,name=trace_id,json=traceId,proto3" json:"trace_id,omitempty"` // exact id, for either kind
+	Limit         uint32                 `protobuf:"varint,12,opt,name=limit,proto3" json:"limit,omitempty"`                   // default 100, also limited by response size
+	Cursor        string                 `protobuf:"bytes,13,opt,name=cursor,proto3" json:"cursor,omitempty"`                  // next_cursor from the same query
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *QueryApplicationTelemetryRequest) Reset() {
+	*x = QueryApplicationTelemetryRequest{}
+	mi := &file_application_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *QueryApplicationTelemetryRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*QueryApplicationTelemetryRequest) ProtoMessage() {}
+
+func (x *QueryApplicationTelemetryRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_application_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use QueryApplicationTelemetryRequest.ProtoReflect.Descriptor instead.
+func (*QueryApplicationTelemetryRequest) Descriptor() ([]byte, []int) {
+	return file_application_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *QueryApplicationTelemetryRequest) GetFleet() string {
+	if x != nil {
+		return x.Fleet
+	}
+	return ""
+}
+
+func (x *QueryApplicationTelemetryRequest) GetInstance() string {
+	if x != nil {
+		return x.Instance
+	}
+	return ""
+}
+
+func (x *QueryApplicationTelemetryRequest) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *QueryApplicationTelemetryRequest) GetSince() int64 {
+	if x != nil {
+		return x.Since
+	}
+	return 0
+}
+
+func (x *QueryApplicationTelemetryRequest) GetUntil() int64 {
+	if x != nil {
+		return x.Until
+	}
+	return 0
+}
+
+func (x *QueryApplicationTelemetryRequest) GetNodes() []string {
+	if x != nil {
+		return x.Nodes
+	}
+	return nil
+}
+
+func (x *QueryApplicationTelemetryRequest) GetText() string {
+	if x != nil {
+		return x.Text
+	}
+	return ""
+}
+
+func (x *QueryApplicationTelemetryRequest) GetLevel() string {
+	if x != nil {
+		return x.Level
+	}
+	return ""
+}
+
+func (x *QueryApplicationTelemetryRequest) GetErrorsOnly() bool {
+	if x != nil {
+		return x.ErrorsOnly
+	}
+	return false
+}
+
+func (x *QueryApplicationTelemetryRequest) GetSlowest() bool {
+	if x != nil {
+		return x.Slowest
+	}
+	return false
+}
+
+func (x *QueryApplicationTelemetryRequest) GetTraceId() string {
+	if x != nil {
+		return x.TraceId
+	}
+	return ""
+}
+
+func (x *QueryApplicationTelemetryRequest) GetLimit() uint32 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+func (x *QueryApplicationTelemetryRequest) GetCursor() string {
+	if x != nil {
+		return x.Cursor
+	}
+	return ""
+}
+
+type QueryApplicationTelemetryReply struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Sources       *AppSources            `protobuf:"bytes,1,opt,name=sources,proto3" json:"sources,omitempty"` // included even when no results match
+	Traces        []*AppTrace            `protobuf:"bytes,2,rep,name=traces,proto3" json:"traces,omitempty"`
+	Lines         []*AppLogLine          `protobuf:"bytes,3,rep,name=lines,proto3" json:"lines,omitempty"`
+	NextCursor    string                 `protobuf:"bytes,4,opt,name=next_cursor,json=nextCursor,proto3" json:"next_cursor,omitempty"` // empty at the end
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *QueryApplicationTelemetryReply) Reset() {
+	*x = QueryApplicationTelemetryReply{}
+	mi := &file_application_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *QueryApplicationTelemetryReply) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*QueryApplicationTelemetryReply) ProtoMessage() {}
+
+func (x *QueryApplicationTelemetryReply) ProtoReflect() protoreflect.Message {
+	mi := &file_application_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use QueryApplicationTelemetryReply.ProtoReflect.Descriptor instead.
+func (*QueryApplicationTelemetryReply) Descriptor() ([]byte, []int) {
+	return file_application_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *QueryApplicationTelemetryReply) GetSources() *AppSources {
+	if x != nil {
+		return x.Sources
+	}
+	return nil
+}
+
+func (x *QueryApplicationTelemetryReply) GetTraces() []*AppTrace {
+	if x != nil {
+		return x.Traces
+	}
+	return nil
+}
+
+func (x *QueryApplicationTelemetryReply) GetLines() []*AppLogLine {
+	if x != nil {
+		return x.Lines
+	}
+	return nil
+}
+
+func (x *QueryApplicationTelemetryReply) GetNextCursor() string {
+	if x != nil {
+		return x.NextCursor
+	}
+	return ""
+}
+
+type SetApplicationTelemetryRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Fleet         string                 `protobuf:"bytes,1,opt,name=fleet,proto3" json:"fleet,omitempty"`
+	Instance      string                 `protobuf:"bytes,2,opt,name=instance,proto3" json:"instance,omitempty"`
+	Enabled       bool                   `protobuf:"varint,3,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetApplicationTelemetryRequest) Reset() {
+	*x = SetApplicationTelemetryRequest{}
+	mi := &file_application_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetApplicationTelemetryRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetApplicationTelemetryRequest) ProtoMessage() {}
+
+func (x *SetApplicationTelemetryRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_application_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetApplicationTelemetryRequest.ProtoReflect.Descriptor instead.
+func (*SetApplicationTelemetryRequest) Descriptor() ([]byte, []int) {
+	return file_application_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *SetApplicationTelemetryRequest) GetFleet() string {
+	if x != nil {
+		return x.Fleet
+	}
+	return ""
+}
+
+func (x *SetApplicationTelemetryRequest) GetInstance() string {
+	if x != nil {
+		return x.Instance
+	}
+	return ""
+}
+
+func (x *SetApplicationTelemetryRequest) GetEnabled() bool {
+	if x != nil {
+		return x.Enabled
+	}
+	return false
+}
+
+type SetApplicationTelemetryReply struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetApplicationTelemetryReply) Reset() {
+	*x = SetApplicationTelemetryReply{}
+	mi := &file_application_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetApplicationTelemetryReply) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetApplicationTelemetryReply) ProtoMessage() {}
+
+func (x *SetApplicationTelemetryReply) ProtoReflect() protoreflect.Message {
+	mi := &file_application_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetApplicationTelemetryReply.ProtoReflect.Descriptor instead.
+func (*SetApplicationTelemetryReply) Descriptor() ([]byte, []int) {
+	return file_application_proto_rawDescGZIP(), []int{18}
+}
+
 type ApplicationActionRequest struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Fleet    string                 `protobuf:"bytes,1,opt,name=fleet,proto3" json:"fleet,omitempty"`
@@ -1119,7 +1732,7 @@ type ApplicationActionRequest struct {
 
 func (x *ApplicationActionRequest) Reset() {
 	*x = ApplicationActionRequest{}
-	mi := &file_application_proto_msgTypes[13]
+	mi := &file_application_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1131,7 +1744,7 @@ func (x *ApplicationActionRequest) String() string {
 func (*ApplicationActionRequest) ProtoMessage() {}
 
 func (x *ApplicationActionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_application_proto_msgTypes[13]
+	mi := &file_application_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1144,7 +1757,7 @@ func (x *ApplicationActionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApplicationActionRequest.ProtoReflect.Descriptor instead.
 func (*ApplicationActionRequest) Descriptor() ([]byte, []int) {
-	return file_application_proto_rawDescGZIP(), []int{13}
+	return file_application_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *ApplicationActionRequest) GetFleet() string {
@@ -1183,7 +1796,7 @@ type ApplicationActionReply struct {
 
 func (x *ApplicationActionReply) Reset() {
 	*x = ApplicationActionReply{}
-	mi := &file_application_proto_msgTypes[14]
+	mi := &file_application_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1195,7 +1808,7 @@ func (x *ApplicationActionReply) String() string {
 func (*ApplicationActionReply) ProtoMessage() {}
 
 func (x *ApplicationActionReply) ProtoReflect() protoreflect.Message {
-	mi := &file_application_proto_msgTypes[14]
+	mi := &file_application_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1208,7 +1821,7 @@ func (x *ApplicationActionReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApplicationActionReply.ProtoReflect.Descriptor instead.
 func (*ApplicationActionReply) Descriptor() ([]byte, []int) {
-	return file_application_proto_rawDescGZIP(), []int{14}
+	return file_application_proto_rawDescGZIP(), []int{20}
 }
 
 var File_application_proto protoreflect.FileDescriptor
@@ -1236,7 +1849,7 @@ const file_application_proto_rawDesc = "" +
 	"\x04kind\x18\x03 \x01(\tR\x04kind\x12\x14\n" +
 	"\x05where\x18\x04 \x01(\tR\x05where\x12\x1d\n" +
 	"\n" +
-	"can_forget\x18\x05 \x01(\bR\tcanForget\"\xde\x04\n" +
+	"can_forget\x18\x05 \x01(\bR\tcanForget\"\x8f\x05\n" +
 	"\aAppNode\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x14\n" +
@@ -1258,13 +1871,16 @@ const file_application_proto_rawDesc = "" +
 	"\x06memory\x18\x11 \x01(\x04H\x03R\x06memory\x88\x01\x01\x12\x19\n" +
 	"\x05since\x18\x12 \x01(\x03H\x04R\x05since\x88\x01\x01\x12\x18\n" +
 	"\aactions\x18\x13 \x03(\tR\aactions\x12)\n" +
-	"\x05shell\x18\x14 \x01(\v2\x13.fleetgrpc.AppShellR\x05shellB\f\n" +
+	"\x05shell\x18\x14 \x01(\v2\x13.fleetgrpc.AppShellR\x05shell\x12!\n" +
+	"\ttelemetry\x18\x15 \x01(\bH\x05R\ttelemetry\x88\x01\x01B\f\n" +
 	"\n" +
 	"_exit_codeB\v\n" +
 	"\t_restartsB\x06\n" +
 	"\x04_cpuB\t\n" +
 	"\a_memoryB\b\n" +
-	"\x06_since\"7\n" +
+	"\x06_sinceB\f\n" +
+	"\n" +
+	"_telemetry\"7\n" +
 	"\vAppReplicas\x12\x14\n" +
 	"\x05ready\x18\x01 \x01(\rR\x05ready\x12\x12\n" +
 	"\x04want\x18\x02 \x01(\rR\x04want\"\x8f\x01\n" +
@@ -1273,12 +1889,21 @@ const file_application_proto_rawDesc = "" +
 	"\acontext\x18\x02 \x01(\tR\acontext\x12\x1c\n" +
 	"\tnamespace\x18\x03 \x01(\tR\tnamespace\x12\x10\n" +
 	"\x03pod\x18\x04 \x01(\tR\x03pod\x12\x1c\n" +
-	"\tcontainer\x18\x05 \x01(\tR\tcontainer\"U\n" +
+	"\tcontainer\x18\x05 \x01(\tR\tcontainer\"\xf6\x01\n" +
 	"\aAppEdge\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04from\x18\x02 \x01(\tR\x04from\x12\x0e\n" +
 	"\x02to\x18\x03 \x01(\tR\x02to\x12\x16\n" +
-	"\x06source\x18\x04 \x01(\tR\x06source\"\xc0\x02\n" +
+	"\x06source\x18\x04 \x01(\tR\x06source\x12\x15\n" +
+	"\x03rps\x18\x05 \x01(\x01H\x00R\x03rps\x88\x01\x01\x12\x1b\n" +
+	"\x06errors\x18\x06 \x01(\x01H\x01R\x06errors\x88\x01\x01\x12\x15\n" +
+	"\x03p50\x18\a \x01(\x01H\x02R\x03p50\x88\x01\x01\x12\x15\n" +
+	"\x03p95\x18\b \x01(\x01H\x03R\x03p95\x88\x01\x01\x12\x1a\n" +
+	"\bplumbing\x18\t \x01(\bR\bplumbingB\x06\n" +
+	"\x04_rpsB\t\n" +
+	"\a_errorsB\x06\n" +
+	"\x04_p50B\x06\n" +
+	"\x04_p95\"\xd6\x03\n" +
 	"\n" +
 	"AppSources\x12\x16\n" +
 	"\x06engine\x18\x01 \x01(\tR\x06engine\x12\x16\n" +
@@ -1289,7 +1914,13 @@ const file_application_proto_rawDesc = "" +
 	"\x10other_containers\x18\x06 \x01(\rR\x0fotherContainers\x12/\n" +
 	"\x13finished_containers\x18\a \x01(\rR\x12finishedContainers\x121\n" +
 	"\bclusters\x18\b \x03(\v2\x15.fleetgrpc.AppClusterR\bclusters\x12/\n" +
-	"\x05files\x18\t \x03(\v2\x19.fleetgrpc.AppComposeFileR\x05files\"h\n" +
+	"\x05files\x18\t \x03(\v2\x19.fleetgrpc.AppComposeFileR\x05files\x12\x1c\n" +
+	"\ttelemetry\x18\n" +
+	" \x01(\tR\ttelemetry\x12\x19\n" +
+	"\bstand_in\x18\v \x01(\tR\astandIn\x12\x18\n" +
+	"\asampled\x18\f \x01(\bR\asampled\x12\x16\n" +
+	"\x06missed\x18\r \x01(\bR\x06missed\x12)\n" +
+	"\x10telemetry_detail\x18\x0e \x01(\tR\x0ftelemetryDetail\"h\n" +
 	"\n" +
 	"AppCluster\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
@@ -1308,14 +1939,68 @@ const file_application_proto_rawDesc = "" +
 	"\x04tail\x18\x05 \x01(\rR\x04tail\"]\n" +
 	"\x14ApplicationLogsReply\x12+\n" +
 	"\x05lines\x18\x01 \x03(\v2\x15.fleetgrpc.AppLogLineR\x05lines\x12\x18\n" +
-	"\adropped\x18\x02 \x01(\rR\adropped\"p\n" +
+	"\adropped\x18\x02 \x01(\rR\adropped\"\x8b\x01\n" +
 	"\n" +
 	"AppLogLine\x12\x12\n" +
 	"\x04time\x18\x01 \x01(\x03R\x04time\x12\x12\n" +
 	"\x04node\x18\x02 \x01(\tR\x04node\x12\x14\n" +
 	"\x05level\x18\x03 \x01(\tR\x05level\x12\x12\n" +
 	"\x04text\x18\x04 \x01(\tR\x04text\x12\x10\n" +
-	"\x03cut\x18\x05 \x01(\rR\x03cut\"|\n" +
+	"\x03cut\x18\x05 \x01(\rR\x03cut\x12\x19\n" +
+	"\btrace_id\x18\x06 \x01(\tR\atraceId\"\xcc\x02\n" +
+	"\aAppSpan\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x16\n" +
+	"\x06parent\x18\x02 \x01(\tR\x06parent\x12\x12\n" +
+	"\x04node\x18\x03 \x01(\tR\x04node\x12\x12\n" +
+	"\x04name\x18\x04 \x01(\tR\x04name\x12\x12\n" +
+	"\x04kind\x18\x05 \x01(\tR\x04kind\x12\x14\n" +
+	"\x05start\x18\x06 \x01(\x01R\x05start\x12\x1a\n" +
+	"\bduration\x18\a \x01(\x01R\bduration\x12\x14\n" +
+	"\x05error\x18\b \x01(\tR\x05error\x12B\n" +
+	"\n" +
+	"attributes\x18\t \x03(\v2\".fleetgrpc.AppSpan.AttributesEntryR\n" +
+	"attributes\x12\x12\n" +
+	"\x04peer\x18\n" +
+	" \x01(\tR\x04peer\x1a=\n" +
+	"\x0fAttributesEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xbd\x01\n" +
+	"\bAppTrace\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
+	"\x04time\x18\x03 \x01(\x03R\x04time\x12\x1a\n" +
+	"\bduration\x18\x04 \x01(\x01R\bduration\x12\x14\n" +
+	"\x05error\x18\x05 \x01(\bR\x05error\x12(\n" +
+	"\x05spans\x18\x06 \x03(\v2\x12.fleetgrpc.AppSpanR\x05spans\x12\x1d\n" +
+	"\n" +
+	"more_spans\x18\a \x01(\bR\tmoreSpans\"\xd8\x02\n" +
+	" QueryApplicationTelemetryRequest\x12\x14\n" +
+	"\x05fleet\x18\x01 \x01(\tR\x05fleet\x12\x1a\n" +
+	"\binstance\x18\x02 \x01(\tR\binstance\x12\x12\n" +
+	"\x04kind\x18\x03 \x01(\tR\x04kind\x12\x14\n" +
+	"\x05since\x18\x04 \x01(\x03R\x05since\x12\x14\n" +
+	"\x05until\x18\x05 \x01(\x03R\x05until\x12\x14\n" +
+	"\x05nodes\x18\x06 \x03(\tR\x05nodes\x12\x12\n" +
+	"\x04text\x18\a \x01(\tR\x04text\x12\x14\n" +
+	"\x05level\x18\b \x01(\tR\x05level\x12\x1f\n" +
+	"\verrors_only\x18\t \x01(\bR\n" +
+	"errorsOnly\x12\x18\n" +
+	"\aslowest\x18\n" +
+	" \x01(\bR\aslowest\x12\x19\n" +
+	"\btrace_id\x18\v \x01(\tR\atraceId\x12\x14\n" +
+	"\x05limit\x18\f \x01(\rR\x05limit\x12\x16\n" +
+	"\x06cursor\x18\r \x01(\tR\x06cursor\"\xcc\x01\n" +
+	"\x1eQueryApplicationTelemetryReply\x12/\n" +
+	"\asources\x18\x01 \x01(\v2\x15.fleetgrpc.AppSourcesR\asources\x12+\n" +
+	"\x06traces\x18\x02 \x03(\v2\x13.fleetgrpc.AppTraceR\x06traces\x12+\n" +
+	"\x05lines\x18\x03 \x03(\v2\x15.fleetgrpc.AppLogLineR\x05lines\x12\x1f\n" +
+	"\vnext_cursor\x18\x04 \x01(\tR\n" +
+	"nextCursor\"l\n" +
+	"\x1eSetApplicationTelemetryRequest\x12\x14\n" +
+	"\x05fleet\x18\x01 \x01(\tR\x05fleet\x12\x1a\n" +
+	"\binstance\x18\x02 \x01(\tR\binstance\x12\x18\n" +
+	"\aenabled\x18\x03 \x01(\bR\aenabled\"\x1e\n" +
+	"\x1cSetApplicationTelemetryReply\"|\n" +
 	"\x18ApplicationActionRequest\x12\x14\n" +
 	"\x05fleet\x18\x01 \x01(\tR\x05fleet\x12\x1a\n" +
 	"\binstance\x18\x02 \x01(\tR\binstance\x12\x16\n" +
@@ -1335,23 +2020,30 @@ func file_application_proto_rawDescGZIP() []byte {
 	return file_application_proto_rawDescData
 }
 
-var file_application_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
+var file_application_proto_msgTypes = make([]protoimpl.MessageInfo, 22)
 var file_application_proto_goTypes = []any{
-	(*WatchApplicationRequest)(nil),  // 0: fleetgrpc.WatchApplicationRequest
-	(*ApplicationFrame)(nil),         // 1: fleetgrpc.ApplicationFrame
-	(*AppGroup)(nil),                 // 2: fleetgrpc.AppGroup
-	(*AppNode)(nil),                  // 3: fleetgrpc.AppNode
-	(*AppReplicas)(nil),              // 4: fleetgrpc.AppReplicas
-	(*AppShell)(nil),                 // 5: fleetgrpc.AppShell
-	(*AppEdge)(nil),                  // 6: fleetgrpc.AppEdge
-	(*AppSources)(nil),               // 7: fleetgrpc.AppSources
-	(*AppCluster)(nil),               // 8: fleetgrpc.AppCluster
-	(*AppComposeFile)(nil),           // 9: fleetgrpc.AppComposeFile
-	(*ApplicationLogsRequest)(nil),   // 10: fleetgrpc.ApplicationLogsRequest
-	(*ApplicationLogsReply)(nil),     // 11: fleetgrpc.ApplicationLogsReply
-	(*AppLogLine)(nil),               // 12: fleetgrpc.AppLogLine
-	(*ApplicationActionRequest)(nil), // 13: fleetgrpc.ApplicationActionRequest
-	(*ApplicationActionReply)(nil),   // 14: fleetgrpc.ApplicationActionReply
+	(*WatchApplicationRequest)(nil),          // 0: fleetgrpc.WatchApplicationRequest
+	(*ApplicationFrame)(nil),                 // 1: fleetgrpc.ApplicationFrame
+	(*AppGroup)(nil),                         // 2: fleetgrpc.AppGroup
+	(*AppNode)(nil),                          // 3: fleetgrpc.AppNode
+	(*AppReplicas)(nil),                      // 4: fleetgrpc.AppReplicas
+	(*AppShell)(nil),                         // 5: fleetgrpc.AppShell
+	(*AppEdge)(nil),                          // 6: fleetgrpc.AppEdge
+	(*AppSources)(nil),                       // 7: fleetgrpc.AppSources
+	(*AppCluster)(nil),                       // 8: fleetgrpc.AppCluster
+	(*AppComposeFile)(nil),                   // 9: fleetgrpc.AppComposeFile
+	(*ApplicationLogsRequest)(nil),           // 10: fleetgrpc.ApplicationLogsRequest
+	(*ApplicationLogsReply)(nil),             // 11: fleetgrpc.ApplicationLogsReply
+	(*AppLogLine)(nil),                       // 12: fleetgrpc.AppLogLine
+	(*AppSpan)(nil),                          // 13: fleetgrpc.AppSpan
+	(*AppTrace)(nil),                         // 14: fleetgrpc.AppTrace
+	(*QueryApplicationTelemetryRequest)(nil), // 15: fleetgrpc.QueryApplicationTelemetryRequest
+	(*QueryApplicationTelemetryReply)(nil),   // 16: fleetgrpc.QueryApplicationTelemetryReply
+	(*SetApplicationTelemetryRequest)(nil),   // 17: fleetgrpc.SetApplicationTelemetryRequest
+	(*SetApplicationTelemetryReply)(nil),     // 18: fleetgrpc.SetApplicationTelemetryReply
+	(*ApplicationActionRequest)(nil),         // 19: fleetgrpc.ApplicationActionRequest
+	(*ApplicationActionReply)(nil),           // 20: fleetgrpc.ApplicationActionReply
+	nil,                                      // 21: fleetgrpc.AppSpan.AttributesEntry
 }
 var file_application_proto_depIdxs = []int32{
 	2,  // 0: fleetgrpc.ApplicationFrame.groups:type_name -> fleetgrpc.AppGroup
@@ -1363,11 +2055,16 @@ var file_application_proto_depIdxs = []int32{
 	8,  // 6: fleetgrpc.AppSources.clusters:type_name -> fleetgrpc.AppCluster
 	9,  // 7: fleetgrpc.AppSources.files:type_name -> fleetgrpc.AppComposeFile
 	12, // 8: fleetgrpc.ApplicationLogsReply.lines:type_name -> fleetgrpc.AppLogLine
-	9,  // [9:9] is the sub-list for method output_type
-	9,  // [9:9] is the sub-list for method input_type
-	9,  // [9:9] is the sub-list for extension type_name
-	9,  // [9:9] is the sub-list for extension extendee
-	0,  // [0:9] is the sub-list for field type_name
+	21, // 9: fleetgrpc.AppSpan.attributes:type_name -> fleetgrpc.AppSpan.AttributesEntry
+	13, // 10: fleetgrpc.AppTrace.spans:type_name -> fleetgrpc.AppSpan
+	7,  // 11: fleetgrpc.QueryApplicationTelemetryReply.sources:type_name -> fleetgrpc.AppSources
+	14, // 12: fleetgrpc.QueryApplicationTelemetryReply.traces:type_name -> fleetgrpc.AppTrace
+	12, // 13: fleetgrpc.QueryApplicationTelemetryReply.lines:type_name -> fleetgrpc.AppLogLine
+	14, // [14:14] is the sub-list for method output_type
+	14, // [14:14] is the sub-list for method input_type
+	14, // [14:14] is the sub-list for extension type_name
+	14, // [14:14] is the sub-list for extension extendee
+	0,  // [0:14] is the sub-list for field type_name
 }
 
 func init() { file_application_proto_init() }
@@ -1376,13 +2073,14 @@ func file_application_proto_init() {
 		return
 	}
 	file_application_proto_msgTypes[3].OneofWrappers = []any{}
+	file_application_proto_msgTypes[6].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_application_proto_rawDesc), len(file_application_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   15,
+			NumMessages:   22,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

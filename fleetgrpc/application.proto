@@ -57,6 +57,7 @@ message AppNode {
   optional int64 since = 18; // Unix milliseconds
   repeated string actions = 19; // subset of start, stop, restart, logs, shell
   AppShell shell = 20; // only for a shell inside a container
+  optional bool telemetry = 21; // telemetry recently received from this node
 }
 
 message AppReplicas {
@@ -78,7 +79,13 @@ message AppEdge {
   string id = 1;
   string from = 2;
   string to = 3;
-  string source = 4; // declared (Compose depends_on)
+  string source = 4; // traces, sockets or declared (Compose depends_on)
+  // Observed calls only. Absent on socket and declared connections.
+  optional double rps = 5;
+  optional double errors = 6; // fraction in [0, 1]
+  optional double p50 = 7; // milliseconds
+  optional double p95 = 8; // milliseconds
+  bool plumbing = 9; // carries telemetry to a collector
 }
 
 message AppSources {
@@ -91,6 +98,11 @@ message AppSources {
   uint32 finished_containers = 7;
   repeated AppCluster clusters = 8;
   repeated AppComposeFile files = 9; // found in the instance workspace
+  string telemetry = 10; // receiving, nothing-listening, encrypted, none-seen, off
+  string stand_in = 11; // host:port where fleet is receiving in place of a collector
+  bool sampled = 12; // known sampling, counts are what arrived
+  bool missed = 13; // some data was missed during collection
+  string telemetry_detail = 14; // e.g. an unsupported source
 }
 
 message AppCluster {
@@ -125,7 +137,66 @@ message AppLogLine {
   string level = 3; // debug, info, warn, error
   string text = 4;
   uint32 cut = 5; // characters omitted from the end
+  string trace_id = 6; // lowercase hex, if known
 }
+
+message AppSpan {
+  string id = 1; // lowercase hex
+  string parent = 2; // span id, empty for a root
+  string node = 3; // AppNode.id
+  string name = 4;
+  string kind = 5; // server, client, producer, consumer, internal
+  double start = 6; // milliseconds from the beginning of the trace
+  double duration = 7; // milliseconds
+  string error = 8;
+  map<string, string> attributes = 9;
+  string peer = 10; // target AppNode.id for a client or producer, if known
+}
+
+message AppTrace {
+  string id = 1; // lowercase hex
+  string name = 2;
+  int64 time = 3; // Unix milliseconds
+  double duration = 4; // milliseconds
+  bool error = 5;
+  repeated AppSpan spans = 6;
+  // A large trace may not fit on one page. Query by trace_id and append
+  // spans from consecutive pages until next_cursor is empty.
+  bool more_spans = 7;
+}
+
+// Reads the instance's in-memory history without starting collection.
+// Results are newest first unless slowest is set.
+message QueryApplicationTelemetryRequest {
+  string fleet = 1;
+  string instance = 2;
+  string kind = 3; // traces (default) or logs
+  int64 since = 4; // inclusive Unix milliseconds, zero for no lower bound
+  int64 until = 5; // exclusive Unix milliseconds, zero for no upper bound
+  repeated string nodes = 6; // any of these AppNode ids, including span peers
+  string text = 7; // case-insensitive substring
+  string level = 8; // minimum log level: debug, info, warn, error
+  bool errors_only = 9;
+  bool slowest = 10; // traces, longest first
+  string trace_id = 11; // exact id, for either kind
+  uint32 limit = 12; // default 100, also limited by response size
+  string cursor = 13; // next_cursor from the same query
+}
+
+message QueryApplicationTelemetryReply {
+  AppSources sources = 1; // included even when no results match
+  repeated AppTrace traces = 2;
+  repeated AppLogLine lines = 3;
+  string next_cursor = 4; // empty at the end
+}
+
+message SetApplicationTelemetryRequest {
+  string fleet = 1;
+  string instance = 2;
+  bool enabled = 3;
+}
+
+message SetApplicationTelemetryReply {}
 
 message ApplicationActionRequest {
   string fleet = 1;
