@@ -98,7 +98,7 @@ export async function checkTelemetry(p, { select, click, wait, key, active }) {
   await wait(".av-d-trace");
   // Keep the map and its camera behind full-size details, without running
   // an animation for every dot the reader can't see.
-  const motion = (moving) => p.waitForFunction((moving) => {
+  const motion = (moving, page = p) => page.waitForFunction((moving) => {
     const runs = document.querySelector(".av-dots")?.getAnimations({ subtree: true });
     return runs?.length && runs.every((a) => a.playState === (moving ? "running" : "paused"));
   }, moving);
@@ -111,6 +111,23 @@ export async function checkTelemetry(p, { select, click, wait, key, active }) {
   await p.locator(".av-dots").waitFor({ state: "detached" });
   await p.emulateMedia({ reducedMotion: "no-preference" });
   await motion(true);
+  // Moving the existing element between documents cancels Web Animations.
+  await p.locator(".tab[data-tip=Application]").click({ button: "right" });
+  const popup = p.waitForEvent("popup");
+  await click(".menu :text('Move to a window')");
+  const q = await popup;
+  await q.setViewportSize({ width: 1280, height: 800 });
+  await motion(true, q);
+  await q.emulateMedia({ reducedMotion: "reduce" });
+  await q.locator(".av-dots").waitFor({ state: "detached" });
+  await q.emulateMedia({ reducedMotion: "no-preference" });
+  await motion(true, q);
+  await q.locator(".av-tools [role=radio]").filter({ hasText: "Flat" }).click();
+  await q.locator("[data-tip='Back to the main window']").click();
+  await wait(".av-stage.is-flat:not(.is-turning)");
+  await motion(true);
+  await click(".av-tools [role=radio]:has-text('3D')");
+  await wait(".av-stage:not(.is-flat):not(.is-turning)");
   await update({ telemetry: "receiving", sampled: true, missed: true, telemetryDetail: "A gap password=redacted_value" }, "calls");
   await banner(/missed.*sampled.*gap/s);
   assert.doesNotMatch(await panel.innerText(), /redacted_value/);

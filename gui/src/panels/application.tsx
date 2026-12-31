@@ -13,7 +13,7 @@ import { situationOf } from "../application/panel/situation";
 import { cleanText } from "../application/shared/clean";
 import { hasPage } from "../application/shared/words";
 import { ApplicationWatch, canForward } from "../application/streams";
-import { useApplicationVisible } from "../application/visibility";
+import { PanelDocument, useApplicationWindow } from "../application/visibility";
 import { makeActive } from "../dock/active";
 import { openShell, openWorkspaceFile } from "../dock/open";
 import { displayName, isBusy, isFailed, isRunning, isStopped, parseRef, STATUS, stepLabel } from "../lib/instance";
@@ -30,7 +30,7 @@ function choice(fleet: string, i: Instance): InstanceChoice {
 }
 
 export function ApplicationPanel({ api }: IDockviewPanelProps) {
-  const visible = useApplicationVisible(api);
+  const { visible, doc } = useApplicationWindow(api);
   const conn = useData((s) => s.conn);
   const connected = useData((s) => s.bridgeUp && s.conn?.state === "connected");
   const endpoint = conn?.endpoint.key ?? "";
@@ -123,9 +123,9 @@ export function ApplicationPanel({ api }: IDockviewPanelProps) {
       void watch.act("set-kind", id, { kind, product, actionToken: token(id) }).catch(failed);
     },
   };
-  return <HistoryProvider value={history}>
+  return <PanelDocument value={doc}><HistoryProvider value={history}>
     <Panel key={conn?.gen} at={at} instances={instances} onInstance={(key) => makeActive(parseRef(key))}
       live={snapshot} situation={situationOf(instance, snapshot, stepLabel(step))} actions={actions}
       visible={visible} memory={ui().prefs.applicationMaps[key]} onMemory={save} />
-  </HistoryProvider>;
+  </HistoryProvider></PanelDocument>;
 }

@@ -1,18 +1,24 @@
 import type { DockviewPanelApi } from "dockview-react";
-import { useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 import type { WindowState } from "../api/host";
 
 /** A covered tab stays mounted. A move to a pop-out changes its document
  * and desktop window without mounting it again. */
-export function useApplicationVisible(api: DockviewPanelApi): boolean {
+const Location = createContext<Document | undefined>(undefined);
+export const PanelDocument = Location.Provider;
+export const usePanelDocument = () => useContext(Location);
+
+export function useApplicationWindow(api: DockviewPanelApi) {
   const [visible, setVisible] = useState(false);
-  useEffect(() => watchVisibility(api, setVisible), [api]);
-  return visible;
+  const [doc, setDoc] = useState<Document>();
+  useEffect(() => watchVisibility(api, setVisible, setDoc), [api]);
+  return { visible, doc };
 }
 
-export function watchVisibility(api: DockviewPanelApi, change: (visible: boolean) => void): () => void {
+export function watchVisibility(api: DockviewPanelApi, change: (visible: boolean) => void, moved?: (doc: Document) => void): () => void {
   const watch = () => {
     const win = api.getWindow(), doc = win.document, host = win.fleetHost;
+    moved?.(doc);
     let shown: boolean | undefined;
     const update = () => change(api.isVisible && !doc.hidden && !!shown);
     const state = (s?: WindowState) => {

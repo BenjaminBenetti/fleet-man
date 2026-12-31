@@ -3,6 +3,7 @@ import { ReactFlow, ReactFlowProvider, useReactFlow, ViewportPortal } from "@xyf
 import "@xyflow/react/dist/style.css";
 import { useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type Ref } from "react";
 import { cx } from "../shared/kit";
+import { usePanelDocument } from "../visibility";
 import { isFailing, rate } from "../shared/words";
 import { Blocks } from "./Blocks";
 import { bodyBox, extent, fitWorld, flagCorner, hasFlag, labelBox, reach, roomFor, titleBox, TOOLS } from "./boxes";
@@ -46,15 +47,17 @@ export function Canvas(p: CanvasProps & { ref?: Ref<CanvasHandle> }) {
 /** The moving dots. While the map turns they are away. */
 function Dots({ lines, routes, view, lit, away, hold }: Pick<CanvasProps, "lines" | "routes" | "lit"> & { view: View; away: boolean; hold: boolean }) {
   const at = useRef<HTMLDivElement>(null), flow = useRef<Flow>(undefined);
+  // Adopting the same elements in a pop-out cancels their Web Animations.
+  const doc = usePanelDocument();
   useEffect(() => {
     const f = (flow.current = new Flow(at.current!));
     return () => f.clear();
-  }, []);
+  }, [doc]);
   useEffect(() => {
     if (away) flow.current?.hide();
     else flow.current?.sync(lines, routes, view, (l) => !lit || lit.lines.has(l.id), (l) => fails(l, lit));
-  }, [lines, routes, view, lit, away]);
-  useEffect(() => flow.current?.pause(hold), [hold]);
+  }, [doc, lines, routes, view, lit, away]);
+  useEffect(() => flow.current?.pause(hold), [doc, hold]);
   return <div className="av-dots" ref={at} />;
 }
 
@@ -73,6 +76,7 @@ type Viewport = { x: number; y: number; zoom: number };
 function Inner({ draw, scene, world, lines, routes, selected, lit, look, quiet, still, stale, camera, onCamera, onAngle, describe, onItem, onLine, onNothing, onCollapse, onPoint, pointed, ref }: CanvasProps & { ref?: Ref<CanvasHandle> }) {
   const flow = useReactFlow(), prefix = `av${useId().replace(/\W/g, "")}`;
   const stage = useRef<HTMLDivElement>(null);
+  const doc = usePanelDocument();
   const [angle, setAngle] = useState<Angle>(camera ?? HOME), [turnFrom, setTurnFrom] = useState<View>(), [step, setStep] = useState(zoomStep(camera?.zoom ?? 1)), [current, setCurrent] = useState<string>();
   const turning = !!turnFrom, view = useMemo(() => viewOf(angle), [angle]), few = world.nodes.length <= FEW && !world.beside;
   const now = useRef({ view, world, routes, look, few, onItem, auto: camera?.auto ?? true, size: { w: 0, h: 0 }, /** Where the reader was before the details opened. */ before: undefined as (Viewport & { auto: boolean }) | undefined });
@@ -121,7 +125,7 @@ function Inner({ draw, scene, world, lines, routes, selected, lit, look, quiet, 
     });
     watch.observe(el);
     return () => watch.disconnect();
-  }, [flow, fit, reveal]);
+  }, [doc, flow, fit, reveal]);
   /** For a map that opens with something selected: about as large as it will be. */
   const start = (at: Viewport & { auto: boolean }): Viewport => {
     if (!at.auto) return at;
@@ -171,7 +175,7 @@ function Inner({ draw, scene, world, lines, routes, selected, lit, look, quiet, 
   }, [fit, tell, onAngle]);
   // A pop-out has its own frame IDs. Cancel each request on the window that
   // made it, including when the map disappears halfway through a turn.
-  const animation = useRef<{ win: Window; id: number }>(undefined);
+  const animation = useRef<{ win: Window; id: number; to?: Angle }>(undefined);
   const cancelTurn = useCallback(() => {
     const a = animation.current;
     if (a) a.win.cancelAnimationFrame(a.id);
@@ -186,10 +190,10 @@ function Inner({ draw, scene, world, lines, routes, selected, lit, look, quiet, 
     const tick = (t: number) => {
       const k = Math.min(1, Math.max(0, (t - begun) / 420)), e = 1 - (1 - k) ** 3;
       turn({ yaw: from.yaw + (to.yaw - from.yaw) * e, pitch: from.pitch + (to.pitch - from.pitch) * e });
-      if (k < 1) animation.current = { win, id: win.requestAnimationFrame(tick) };
+      if (k < 1) animation.current = { win, id: win.requestAnimationFrame(tick), to };
       else { animation.current = undefined; settled(); }
     };
-    animation.current = { win, id: win.requestAnimationFrame(tick) };
+    animation.current = { win, id: win.requestAnimationFrame(tick), to };
   }, [turn, settled, cancelTurn]);
   const drag = useRef<{ x: number; y: number; from: Angle; moved: boolean; next?: Angle }>(undefined);
   const orbits = (e: { button: number; shiftKey: boolean }) => e.button === 2 || (e.button === 0 && e.shiftKey);
@@ -232,7 +236,17 @@ function Inner({ draw, scene, world, lines, routes, selected, lit, look, quiet, 
     read();
     pref.addEventListener("change", read);
     return () => pref.removeEventListener("change", read);
-  }, []);
+  }, [doc]);
+  // A frame requested in a closing pop-out will never run. Finish the
+  // requested turn here so the projection and the toolbar agree.
+  useLayoutEffect(() => {
+    const a = animation.current;
+    if (!a || (a.win === stage.current?.ownerDocument.defaultView && !reduced && !still)) return;
+    if (!a.to) return up();
+    cancelTurn();
+    turn(a.to);
+    settled();
+  }, [doc, reduced, still]);
   const moving = routes.size > 0 && !reduced && lines.some((l) => l.source === "traces" && (l.rps ?? 0) > 0);
   useEffect(() => {
     if (!moving || still) return;
@@ -243,7 +257,7 @@ function Inner({ draw, scene, world, lines, routes, selected, lit, look, quiet, 
     const signs = ["pointermove", "pointerdown", "wheel", "keydown"] as const;
     for (const s of signs) el.addEventListener(s, wake, { passive: true });
     return () => { win.clearTimeout(t); for (const s of signs) el.removeEventListener(s, wake); };
-  }, [selected?.item, selected?.line, moving, still]);
+  }, [doc, selected?.item, selected?.line, moving, still]);
   const hold = still || resting || reduced;
 
   // ---- keys --------------------------------------------------------------------------

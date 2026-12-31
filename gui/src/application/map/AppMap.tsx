@@ -4,6 +4,7 @@ import type { App, AppNode, Selection } from "../model";
 import type { Highlight } from "../shared/highlight";
 import { cx, IconButton, openMenu, Segmented, type MenuItem } from "../shared/kit";
 import { causeOf, count, countOf, describe, isFailing, sentence, troubles } from "../shared/words";
+import { usePanelDocument } from "../visibility";
 import { Canvas, type CanvasHandle } from "./Canvas";
 import { HOME, isFlat, type Camera } from "./camera";
 import { firstLayout, isBusy, MOST_LINES, NARROW, shownLines } from "./density";
@@ -71,6 +72,7 @@ export function AppMap(props: AppMapProps) {
 // A burst of logs in the details must not redraw the map or every list row.
 const MapView = memo(function MapView({ app, view, query = "", selection, onSelect, details = false, path, visible = true, covered, stale = false, collecting, memory: saved, onMemory, ref }: AppMapProps) {
   const [before] = useState(() => restore(saved));
+  const doc = usePanelDocument();
   const root = useRef<HTMLDivElement>(null), canvas = useRef<CanvasHandle>(null);
   // Only the first real size and a change to or from narrow re-render: dragging the panel's edge is the canvas's own affair.
   const panel = useRef({ w: 0, h: 0 }), [shape, setShape] = useState<"narrow" | "wide">();
@@ -85,7 +87,7 @@ const MapView = memo(function MapView({ app, view, query = "", selection, onSele
     });
     watch.observe(el);
     return () => watch.disconnect();
-  }, [visible]);
+  }, [visible, doc]);
   const [plumbing, setPlumbing] = useState(before.plumbing ?? false);
   const [all, setAll] = useState(before.lines), [key, setKey] = useState(false);
   const [angle, setAngle] = useState<Angle>(before.camera ?? HOME), [pointed, setPointed] = useState<{ item?: string; line?: string }>({});
@@ -207,7 +209,7 @@ const MapView = memo(function MapView({ app, view, query = "", selection, onSele
     const win = root.current!.ownerDocument.defaultView!;
     const timer = win.setTimeout(() => setPass(phase === "viewport" ? "blocks" : "lines"), 0);
     return () => win.clearTimeout(timer);
-  }, [!!world, phase]);
+  }, [doc, !!world, phase]);
   const roads = useMemo(() => world && phase === "lines" && routingKey(world, lines), [world, lines, phase]);
   const lanes = useMemo(() => lines.map((l) => Number(isFailing(l))).join(""), [lines]);
   const first = useMemo(() => ({
@@ -234,7 +236,7 @@ const MapView = memo(function MapView({ app, view, query = "", selection, onSele
     };
     let timer = win.setTimeout(next, 0);
     return () => win.clearTimeout(timer);
-  }, [first, lanes]);
+  }, [doc, first, lanes]);
 
   // ---- picking ---------------------------------------------------------------------------
   const pick = useCallback((i: Item) => (i.node ? onSelect({ type: "node", id: i.node.id }) : collapse(i.group)), [onSelect, collapse]);

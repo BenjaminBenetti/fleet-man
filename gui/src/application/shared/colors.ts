@@ -3,6 +3,7 @@
 // built-in theme (colors.test.ts).
 import { contrast, mix } from "../../theme/color";
 import { useLayoutEffect, useState, type RefObject } from "react";
+import { usePanelDocument } from "../visibility";
 
 type Css = Record<string, string>;
 export type MapColors = Record<string, string>;
@@ -79,14 +80,15 @@ function read(doc: Document): Css {
 /** The panel's colours for the window it is in, following a change of theme. */
 export function useColors(at: RefObject<HTMLElement | null>): Css {
   const [css, set] = useState<Css>({});
+  const location = usePanelDocument();
   useLayoutEffect(() => {
-    const doc = at.current?.ownerDocument;
+    const doc = location ?? at.current?.ownerDocument;
     if (!doc) return;
     const now = () => set((old) => { const next = read(doc); return JSON.stringify(old) === JSON.stringify(next) ? old : next; });
     now();
     const watch = new MutationObserver(now);
     watch.observe(doc.documentElement, { attributes: true, attributeFilter: ["style", "data-theme", "data-mode"] });
     return () => watch.disconnect();
-  }, [at]);
+  }, [at, location]);
   return css;
 }
