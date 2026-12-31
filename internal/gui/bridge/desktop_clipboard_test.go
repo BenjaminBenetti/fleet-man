@@ -51,6 +51,7 @@ func TestDesktopClipboardSessions(t *testing.T) {
 			return err
 		}
 		selection := argv[3]
+		watching := false
 		for {
 			in, err := s.Recv()
 			if err != nil {
@@ -64,7 +65,13 @@ func TestDesktopClipboardSessions(t *testing.T) {
 			switch request.Code {
 			case desktop.ClipboardSet:
 				selection = request.Text
+			case desktop.ClipboardBeforeCopy:
+				watching = true
+				reply.Text = selection
 			case desktop.ClipboardGet:
+				if watching {
+					reply.Code, watching = desktop.ClipboardChanged, false
+				}
 				reply.Text = selection
 			default:
 				return errors.New("bad command")
@@ -75,7 +82,7 @@ func TestDesktopClipboardSessions(t *testing.T) {
 		}
 	}
 	d.mu.Unlock()
-	call := func(id, direction, text, want string) {
+	call := func(id, direction, text, want string) bool {
 		t.Helper()
 		raw, werr := c.call("desktop.clipboard", map[string]any{
 			"fleet": "f", "instance": "i", "id": id, "gen": b.link.generation(), "direction": direction, "text": text,
@@ -84,10 +91,13 @@ func TestDesktopClipboardSessions(t *testing.T) {
 		if werr != nil || json.Unmarshal(raw, &result) != nil || result.RFB || result.Text != want {
 			t.Fatalf("clipboard %s %s returned %d bytes, want %d, %v", id, direction, len(result.Text), len(want), werr)
 		}
+		return result.Changed
 	}
 	a, z := testDesktopID, strings.Repeat("e", 32)
-	call(a, "get", "", a)
-	call(z, "get", "", z)
+	if call(a, "before-copy", "", a) || call(z, "get", "", z) ||
+		!call(a, "get", "", a) || call(a, "get", "", a) {
+		t.Fatal("selection change must reach only the next read of the matching desktop")
+	}
 	other := " \r\nПривет 世界🙂\n"
 	call(z, "set", other, "")
 	for _, text := range []string{"", "𝛃\n", strings.Repeat("🖥", desktop.MaxClipboardBytes/4), "\n\n"} {

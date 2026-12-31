@@ -2,13 +2,8 @@ package desktop
 
 import (
 	"context"
-	"encoding/binary"
-	"errors"
 	"fmt"
-	"io"
 	"net"
-	"os"
-	"path/filepath"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -22,29 +17,18 @@ type waylandPointer struct {
 }
 
 func newWaylandPointer(ctx context.Context, dir, env string) (pointerDevice, error) {
-	var socket, protocol string
-	switch env {
-	case "kde":
-		socket, protocol = "wayland-0", "org_kde_kwin_fake_input"
-	case "hyprland":
-		// wayland-0 is Hyprland's parent KWin.
-		socket, protocol = "wayland-1", "zwlr_virtual_pointer_manager_v1"
-	default:
-		return nil, errors.New("unsupported Wayland pointer environment")
-	}
-	run := filepath.Join(dir, "run")
-	path := filepath.Join(run, socket)
-	if displayFile(dir, os.ModeDir) == nil || displayFile(run, os.ModeDir) == nil || displayFile(path, os.ModeSocket) == nil {
-		return nil, errors.New("no private Wayland display for mouse capture")
-	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", path)
+	conn, err := dialDesktopWayland(ctx, dir, env)
 	if err != nil {
 		return nil, err
 	}
 	p := &waylandPointer{Conn: conn, wlr: env == "hyprland"}
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	protocol := "org_kde_kwin_fake_input"
+	if p.wlr {
+		protocol = "zwlr_virtual_pointer_manager_v1"
+	}
 	err = p.bind(protocol)
 	if !stop() {
 		err = ctx.Err()
@@ -60,21 +44,20 @@ func newWaylandPointer(ctx context.Context, dir, env string) (pointerDevice, err
 // Bind v1 as object 4 and, for the WLR protocol, create a pointer on the
 // default seat as object 5.
 func (p *waylandPointer) bind(protocol string) error {
-	name, err := p.sync(wlRequest(1, 1, wlWords(2)), 3, protocol)
+	globals, err := wlRegistry(p.Conn, protocol)
 	if err != nil {
 		return err
 	}
+	name := globals[protocol]
 	if name == 0 {
 		return fmt.Errorf("desktop does not offer %s", protocol)
 	}
-	bind := wlRequest(2, 0, wlWords(name), wlString(protocol), wlWords(1, 4))
+	bind := wlBind(name, protocol, 4)
 	if p.wlr {
-		_, err = p.sync(append(bind, wlRequest(4, 0, wlWords(0, 5))...), 6, "")
-	} else {
-		auth := wlRequest(4, 0, wlString("Fleet"), wlString("Forward captured mouse input"))
-		_, err = p.sync(append(bind, auth...), 5, "")
+		return wlSync(p.Conn, append(bind, wlRequest(4, 0, wlWords(0, 5))...), 6, nil)
 	}
-	return err
+	auth := wlRequest(4, 0, wlString("Fleet"), wlString("Forward captured mouse input"))
+	return wlSync(p.Conn, append(bind, auth...), 5, nil)
 }
 
 // Wait for the compositor to process button releases before disconnecting
@@ -84,77 +67,7 @@ func (p *waylandPointer) Close() error {
 	if err := p.SetDeadline(time.Now().Add(500 * time.Millisecond)); err != nil {
 		return err
 	}
-	_, err := p.sync(nil, 3, "")
-	return err
-}
-
-func (p *waylandPointer) sync(request []byte, callback uint32, protocol string) (uint32, error) {
-	if _, err := p.Write(append(request, wlRequest(1, 0, wlWords(callback))...)); err != nil {
-		return 0, err
-	}
-	var name uint32
-	var header [8]byte
-	u32 := binary.NativeEndian.Uint32
-	for {
-		if _, err := io.ReadFull(p, header[:]); err != nil {
-			return 0, err
-		}
-		object, packed := u32(header[:]), u32(header[4:])
-		size := int(packed >> 16)
-		if size < 8 || size%4 != 0 {
-			return 0, errors.New("invalid Wayland event size")
-		}
-		data := make([]byte, size-8)
-		if _, err := io.ReadFull(p, data); err != nil {
-			return 0, err
-		}
-		if uint16(packed) != 0 {
-			continue
-		}
-		switch object {
-		case 1: // wl_display.error
-			return 0, errors.New("Wayland compositor rejected pointer setup")
-		case 2: // wl_registry.global: name, interface, version
-			n := len(protocol) + 1
-			if len(data) == 12+((n+3)&^3) && u32(data[4:]) == uint32(n) &&
-				string(data[8:8+n]) == protocol+"\x00" && u32(data[len(data)-4:]) > 0 {
-				name = u32(data)
-			}
-		case callback: // wl_callback.done
-			if len(data) != 4 {
-				return 0, errors.New("invalid Wayland callback")
-			}
-			return name, nil
-		}
-	}
-}
-
-// Wayland uses native-endian words, NUL-terminated strings padded to
-// four bytes, and an object + packed byte count/opcode for each request.
-func wlWords(words ...uint32) []byte {
-	b := make([]byte, 4*len(words))
-	for i, word := range words {
-		binary.NativeEndian.PutUint32(b[i*4:], word)
-	}
-	return b
-}
-
-func wlString(value string) []byte {
-	n := len(value) + 1
-	b := make([]byte, 4+((n+3)&^3))
-	binary.NativeEndian.PutUint32(b, uint32(n))
-	copy(b[4:], value)
-	return b
-}
-
-func wlRequest(object, opcode uint32, args ...[]byte) []byte {
-	b := make([]byte, 8, 64)
-	binary.NativeEndian.PutUint32(b, object)
-	for _, arg := range args {
-		b = append(b, arg...)
-	}
-	binary.NativeEndian.PutUint32(b[4:], uint32(len(b))<<16|opcode)
-	return b
+	return wlSync(p.Conn, nil, 3, nil)
 }
 
 func (p *waylandPointer) Move(dx, dy int16) error {

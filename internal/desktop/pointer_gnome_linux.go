@@ -25,19 +25,34 @@ type gnomePointer struct {
 
 // A second, input-only session leaves the viewer's virtual monitor and
 // absolute pointer intact. Mutter drops the device when this client leaves.
-func newGNOMEPointer(ctx context.Context, dir string) (device pointerDevice, err error) {
+func newGNOMEPointer(ctx context.Context, dir string) (pointerDevice, error) {
+	conn, session, err := createMutterSession(ctx, dir, 3*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	p := &gnomePointer{conn, session}
+	if err := p.call("Start"); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	return p, nil
+}
+
+// Create a private session without starting an input device. The caller
+// chooses the capabilities and closes its connection to release the session.
+func createMutterSession(ctx context.Context, dir string, timeout time.Duration) (_ *dbus.Conn, _ dbus.BusObject, err error) {
 	run := filepath.Join(dir, "run")
 	marker := filepath.Join(run, "fleet-gnome-bus")
 	if file := displayFile(marker, 0); file == nil || file.Size() > 256 || displayFile(run, os.ModeDir) == nil {
-		return nil, errors.New("GNOME mouse capture requires a new desktop session")
+		return nil, nil, errors.New("GNOME mouse capture requires a new desktop session")
 	}
 	addr, err := os.ReadFile(marker)
 	if err != nil || !gnomeBusAddress.Match(addr) {
-		return nil, errors.New("invalid GNOME session bus address")
+		return nil, nil, errors.New("invalid GNOME session bus address")
 	}
 	conn, err := dbus.Dial(string(addr), dbus.WithContext(ctx))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer func() {
 		if err != nil {
@@ -45,26 +60,22 @@ func newGNOMEPointer(ctx context.Context, dir string) (device pointerDevice, err
 		}
 	}()
 
-	// Bound authentication as well as the calls that create the device.
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	// Bound authentication as well as the calls that create the session.
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	defer context.AfterFunc(ctx, func() { _ = conn.Close() })()
 	if err = conn.Auth([]dbus.Auth{dbus.AuthExternal(strconv.Itoa(os.Geteuid()))}); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err = conn.Hello(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	service := conn.Object(mutterRemote, "/org/gnome/Mutter/RemoteDesktop")
 	var path dbus.ObjectPath
 	if err = service.CallWithContext(ctx, mutterRemote+".CreateSession", dbus.FlagNoAutoStart).Store(&path); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	p := &gnomePointer{conn, conn.Object(mutterRemote, path)}
-	if err = p.call("Start"); err != nil {
-		return nil, err
-	}
-	return p, nil
+	return conn, conn.Object(mutterRemote, path), nil
 }
 
 func (p *gnomePointer) call(method string, args ...any) error {

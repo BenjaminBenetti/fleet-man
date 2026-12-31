@@ -180,6 +180,15 @@ it("accepts repeated clipboard contents only after a fresh guest announcement", 
   expect(v.local.writeClipboard).toHaveBeenCalledExactlyOnceWith("previous");
 });
 
+it("copies identical Wayland text when a new offer arrived without an RFB announcement", async () => {
+  const v = viewer();
+  v.request.mockResolvedValueOnce({ text: "guest" }).mockResolvedValueOnce({ text: "guest", changed: true });
+  v.key("c");
+  await vi.runAllTimersAsync();
+  expect(v.request.mock.calls).toEqual([["before-copy", ""], ["get", ""]]);
+  expect(v.local.writeClipboard).toHaveBeenCalledExactlyOnceWith("guest");
+});
+
 it("abandons a delayed paste on loss of focus and leaves capture controls responsive", async () => {
   const v = viewer();
   let finish!: () => void;

@@ -5,13 +5,13 @@ import { clipboardProblem } from "./viewer";
 
 type Direction = "get" | "set";
 type Key = "c" | "x" | "v";
-type Reply = { text?: string; rfb?: boolean };
+type Reply = { text?: string; rfb?: boolean; changed?: boolean };
 
 interface ClipboardOptions {
   local: Pick<Host, "init" | "readClipboard" | "writeClipboard">;
   client: Pick<RFB, "focus" | "clipboardPasteFrom" | "sendKey">;
   selection: { current: { text: string } };
-  request: (direction: Direction, text: string) => Promise<Reply>;
+  request: (direction: Direction | "before-copy", text: string) => Promise<Reply>;
   active: () => boolean;
   busy: (direction?: Direction) => void;
   notify: (kind: "info" | "success" | "error", message: string) => void;
@@ -55,9 +55,10 @@ export function desktopClipboard(screen: HTMLElement, options: ClipboardOptions)
     held.clear();
   };
 
-  const read = async () => {
-    const reply = await request("get", "");
-    return reply.rfb ? selection.current.text : reply.text ?? "";
+  const read = async (direction: "get" | "before-copy" = "get") => {
+    const reply = await request(direction, "");
+    const text = reply.rfb ? selection.current.text : reply.text ?? "";
+    return { text, changed: reply.changed };
   };
   const write = async (text: string, current: () => boolean) => {
     const start = performance.now();
@@ -81,11 +82,11 @@ export function desktopClipboard(screen: HTMLElement, options: ClipboardOptions)
     for (const delay of [50, 125]) {
       await wait(delay);
       if (!current()) return;
-      const text = await read();
+      const { text, changed } = await read();
       if (!current()) return;
-      const changed = before !== undefined && before !== text;
+      const fresh = before !== undefined && (before !== text || changed);
       const announced = seen !== selection.current && selection.current.text === text;
-      if (!text || (!changed && !announced)) continue;
+      if (!text || (!fresh && !announced)) continue;
       const problem = clipboardProblem(text);
       if (problem) return notify("error", problem);
       await local.writeClipboard(text);
@@ -106,11 +107,11 @@ export function desktopClipboard(screen: HTMLElement, options: ClipboardOptions)
         interrupted.delete(doc);
         const valid = () => current() && copying === copy;
         // A slow or missing helper must not swallow an interrupt or cut.
-        const before = await Promise.race([read().catch(() => undefined), wait(copyTimeout)]);
+        const before = await Promise.race([read("before-copy").catch(() => undefined), wait(copyTimeout)]);
         if (!valid()) return;
         // Do not hold Ctrl or delay ordinary typing while the application
         // copies. A subsequent paste does need to wait for this selection.
-        copy.done = receive(before ?? undefined, valid)
+        copy.done = receive(before?.text, valid)
           .catch((e) => { if (valid()) report(e); })
           .finally(() => { if (copying === copy) copying = undefined; });
         send();
@@ -142,7 +143,7 @@ export function desktopClipboard(screen: HTMLElement, options: ClipboardOptions)
           }
         }
       }
-      const text = direction === "set" ? await local.readClipboard() : await read();
+      const text = direction === "set" ? await local.readClipboard() : (await read()).text;
       if (!current()) return;
       if (!text) {
         // The guest may still have a local, non-text selection.

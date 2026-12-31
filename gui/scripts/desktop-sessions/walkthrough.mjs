@@ -224,6 +224,10 @@ await walkthrough(new URL("./browser-fixture.js", import.meta.url), async ({ pro
     fixture.screen(2).selection = "terminal selection λ"`);
   await shortcut("c", "last");
   await wait("fixture.local === 'terminal selection λ'");
+  // Same text, new Wayland clipboard owner. There is no RFB announcement.
+  await evaluate("fixture.local = 'overwritten locally'");
+  await shortcut("c", "first");
+  await wait("fixture.local === 'terminal selection λ'");
   await evaluate("fixture.local = 'terminal paste 漢字'");
   await shortcut("v", "first");
   await key("Enter", "Enter", 0);
@@ -275,9 +279,9 @@ await walkthrough(new URL("./browser-fixture.js", import.meta.url), async ({ pro
   assert.deepEqual(result.pastes, [[1, "paste in X11"], [1, "cut on X11"], [2, "terminal paste 漢字"]]);
   assert.deepEqual(result.keys, [
     [1, "Ctrl+c"], [1, "Enter"], [1, "Ctrl+c"], [1, "Ctrl+v"], [1, "Ctrl+x"], [1, "Ctrl+v"],
-    [2, "Ctrl+Shift+c"], [2, "Ctrl+Shift+v"], [2, "Enter"], [2, "Ctrl+Shift+c"],
+    [2, "Ctrl+Shift+c"], [2, "Ctrl+Shift+c"], [2, "Ctrl+Shift+v"], [2, "Enter"], [2, "Ctrl+Shift+c"],
   ]);
-  assert.deepEqual(result.writes, ["selected on X11", "cut on X11", "manual copy", "terminal selection λ"]);
+  assert.deepEqual(result.writes, ["selected on X11", "cut on X11", "manual copy", "terminal selection λ", "terminal selection λ"]);
   assert.deepEqual(result.clipboard, [[1, "paste in X11"], [1, "cut on X11"], [1, "manual send"], [2, "terminal paste 漢字"]]);
   assert.deepEqual(result.patches, ["auto", "renderD128", ""].map(accelerator => ({ accelerator })));
   assert.equal(result.calls.filter(m => m === "CreateDesktop").length, 2);

@@ -82,11 +82,18 @@ func (c instance) checkClipboard(s desktop.Session) {
 	}
 	out, in, closeStream := c.stream(desktop.ClipboardStreamArgs(s.ID), 30*time.Second)
 	defer closeStream()
-	expect := func(want desktop.ClipboardFrame) {
+	receive := func() desktop.ClipboardFrame {
 		c.t.Helper()
 		got, err := desktop.ReadClipboardFrame(out)
-		if err != nil || got != want {
-			c.t.Fatalf("%s clipboard: want %+v, got %+v (%v)", s.Name, want, got, err)
+		if err != nil {
+			c.t.Fatalf("%s clipboard: %v", s.Name, err)
+		}
+		return got
+	}
+	expect := func(want desktop.ClipboardFrame) {
+		c.t.Helper()
+		if got := receive(); got != want {
+			c.t.Fatalf("%s clipboard: want %+v, got %+v", s.Name, want, got)
 		}
 	}
 	send := func(msg desktop.ClipboardFrame) {
@@ -102,15 +109,45 @@ func (c instance) checkClipboard(s desktop.Session) {
 	c.checkGuestClipboard(s, text)
 
 	text = guestText(s)
-	c.sendText(guestCommand(s, `
+	copyText := guestCommand(s, `
 		if [ -n "$WAYLAND_DISPLAY" ]; then
 			wl-copy --type 'text/plain;charset=utf-8' >/dev/null 2>&1
 		else
 			xclip -selection clipboard -in -target UTF8_STRING >/dev/null 2>&1
 		fi
-	`), text)
+	`)
+	c.sendText(copyText, text)
 	send(desktop.ClipboardFrame{Code: desktop.ClipboardGet})
 	expect(desktop.ClipboardFrame{Text: text})
+
+	// No RFB notification in these nested displays. The app can copy the
+	// exact same text again after the host clipboard has changed.
+	if c.run(guestCommand(s, `
+		if [ -n "$WAYLAND_DISPLAY" ]; then
+			if [ "$(cat "$XDG_RUNTIME_DIR"/fleet-wayland-clipboard)" = gnome49 ] ||
+					wayland-info 2>/dev/null | grep -Eq "(ext|zwlr)_data_control_manager_v1"; then
+				printf 'watch'
+			fi
+		fi
+	`)) == "watch" {
+		send(desktop.ClipboardFrame{Code: desktop.ClipboardBeforeCopy})
+		expect(desktop.ClipboardFrame{Text: text})
+		send(desktop.ClipboardFrame{Code: desktop.ClipboardGet})
+		expect(desktop.ClipboardFrame{Text: text})
+		c.sendText(copyText, text)
+		// wl-copy can detach before the compositor has notified observers.
+		for deadline := time.Now().Add(time.Second); ; {
+			send(desktop.ClipboardFrame{Code: desktop.ClipboardGet})
+			got := receive()
+			if got.Code == desktop.ClipboardChanged && got.Text == text {
+				break
+			}
+			if got.Code != 0 || got.Text != text || time.Now().After(deadline) {
+				c.t.Fatalf("%s: expected a fresh offer with identical text, got %+v", s.Name, got)
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+	}
 }
 
 func guestText(s desktop.Session) string {

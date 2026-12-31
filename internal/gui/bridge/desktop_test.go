@@ -282,6 +282,9 @@ func TestDesktopClipboard(t *testing.T) {
 	call(desktopClipboardResult{})
 	p["direction"], p["text"] = "get", ""
 	call(desktopClipboardResult{Text: text})
+	p["direction"] = "before-copy"
+	call(desktopClipboardResult{Text: text})
+	p["direction"] = "get"
 	d.mu.Lock()
 	d.execStream = nil
 	d.exec = func([]string) (string, int) { return "unused", desktop.ExitClipboardFallback }

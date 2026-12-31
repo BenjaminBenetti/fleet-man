@@ -36,11 +36,12 @@ func TestClipboardStreamConsumesFailedRequests(t *testing.T) {
 	id := testDesktopID()
 	var in, out bytes.Buffer
 	in.Write((ClipboardFrame{Code: ClipboardSet, Text: "β\r\ntext 🙂\n"}).Encode())
+	in.Write((ClipboardFrame{Code: ClipboardBeforeCopy}).Encode())
 	in.Write((ClipboardFrame{Code: ClipboardGet}).Encode())
 	if err := runHelper(t.Context(), filepath.Join(t.TempDir(), "sessions"), ClipboardStreamArgs(id)[2:], &in, &out); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []int{ClipboardHello, ExitNotFound, ExitNotFound} {
+	for _, want := range []int{ClipboardHello, ExitNotFound, ExitNotFound, ExitNotFound} {
 		got, err := ReadClipboardFrame(&out)
 		if err != nil || got.Code != want {
 			t.Fatalf("reply %v %v, want %d", got, err, want)

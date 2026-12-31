@@ -18,8 +18,9 @@ import (
 )
 
 type desktopClipboardResult struct {
-	Text string `json:"text,omitempty"`
-	RFB  bool   `json:"rfb,omitempty"`
+	Text    string `json:"text,omitempty"`
+	RFB     bool   `json:"rfb,omitempty"`
+	Changed bool   `json:"changed,omitempty"`
 }
 
 // A nested compositor can own a different clipboard from the outer X server.
@@ -37,7 +38,7 @@ func (b *Bridge) desktopClipboard(c *Call, raw json.RawMessage) (any, error) {
 		return nil, err
 	}
 	if p.Fleet == "" || p.Instance == "" || !desktop.ValidID(p.ID) || p.Gen == nil ||
-		(p.Direction != "get" && p.Direction != "set") || (p.Direction == "get" && p.Text != "") {
+		(p.Direction != "get" && p.Direction != "before-copy" && p.Direction != "set") || (p.Direction != "set" && p.Text != "") {
 		return nil, errors.New("invalid desktop clipboard request")
 	}
 	if len(p.Text) > desktop.MaxClipboardBytes || strings.ContainsRune(p.Text, 0) {
@@ -86,6 +87,8 @@ func (target clipboardTarget) oneShot(ctx context.Context, svc fleetgrpc.FleetSe
 
 func clipboardResult(code int, text string, get bool) (desktopClipboardResult, error) {
 	switch {
+	case code == desktop.ClipboardChanged && get:
+		return desktopClipboardResult{Text: text, Changed: true}, nil
 	case code == desktop.ExitClipboardFallback:
 		return desktopClipboardResult{RFB: true}, nil
 	case code == desktop.ExitNotFound:

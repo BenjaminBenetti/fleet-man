@@ -23,8 +23,11 @@ func desktopClipboard(ctx context.Context, base, id, direction string, size int,
 	if err != nil {
 		return err
 	}
-	dir := filepath.Join(base, id)
-	clip, err := sessionClipboard(dir, "/tmp", session.Environment)
+	return transferClipboard(ctx, filepath.Join(base, id), session.Environment, direction, size, in, out)
+}
+
+func transferClipboard(ctx context.Context, dir, environment, direction string, size int, in io.Reader, out io.Writer) error {
+	clip, err := sessionClipboard(dir, "/tmp", environment)
 	if err != nil {
 		return err
 	}

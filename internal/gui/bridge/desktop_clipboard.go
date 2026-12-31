@@ -84,9 +84,12 @@ func (s *Session) transferClipboard(ctx context.Context, svc fleetgrpc.FleetServ
 			if err != nil {
 				return desktopClipboardResult{}, err
 			}
-			return clipboardResult(reply.Code, reply.Text, direction == "get")
+			return clipboardResult(reply.Code, reply.Text, direction != "set")
 		}
 		slot.legacy = true
+	}
+	if direction == "before-copy" {
+		direction = "get"
 	}
 	return target.oneShot(ctx, svc, direction, text)
 }
@@ -154,7 +157,10 @@ func (r *clipboardStream) request(ctx context.Context, svc fleetgrpc.FleetServic
 		return desktop.ClipboardFrame{}, ctx.Err()
 	}
 	msg := desktop.ClipboardFrame{Code: desktop.ClipboardGet}
-	if direction == "set" {
+	switch direction {
+	case "before-copy":
+		msg.Code = desktop.ClipboardBeforeCopy
+	case "set":
 		msg.Code, msg.Text = desktop.ClipboardSet, text
 	}
 	if err := r.client.Send(&fleetgrpc.ExecIn{Msg: &fleetgrpc.ExecIn_Stdin{Stdin: msg.Encode()}}); err != nil {

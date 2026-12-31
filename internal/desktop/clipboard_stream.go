@@ -12,9 +12,11 @@ import (
 // before it sends any text so an old helper can safely fall back to one-shot
 // clipboard commands. Replies use the same status codes as those commands.
 const (
-	ClipboardHello = '1'
-	ClipboardGet   = 'G'
-	ClipboardSet   = 'S'
+	ClipboardHello      = '1'
+	ClipboardGet        = 'G'
+	ClipboardSet        = 'S'
+	ClipboardBeforeCopy = 'B' // read and watch for a new selection, even with the same bytes
+	ClipboardChanged    = 'C' // successful get after a new selection was offered
 )
 
 func ClipboardStreamArgs(id string) []string { return helperArgs("clipboard-stream", id) }

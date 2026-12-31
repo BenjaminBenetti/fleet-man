@@ -135,6 +135,7 @@
     }
     copy(text) {
       this.text = text;
+      this.offered = true;
       if (!this.helper) this.emit([3, 0, 0, 0, ...u32(text.length), ...Array.from(text, c => c.charCodeAt(0))]);
     }
     key(code, down) {
@@ -210,8 +211,9 @@
         if (!screen.helper) return reply({ r: { rfb: true } });
         // A nested Wayland compositor has a separate clipboard, with no
         // RFB notification. Paste must wait for this channel to finish.
-        if (p.direction === "get") {
-          const send = () => reply({ r: { text: screen.text } });
+        if (p.direction === "before-copy" || p.direction === "get") {
+          if (p.direction === "before-copy") screen.offered = false;
+          const send = () => reply({ r: { text: screen.text, changed: screen.offered } });
           if (screen.holdCopy && screen.text === screen.selection) screen.finishCopy = send;
           else send();
           return;
