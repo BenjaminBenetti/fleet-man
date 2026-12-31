@@ -45,6 +45,7 @@ func (s tapSpec) name(token string) string {
 
 var (
 	errTap      = errors.New("could not start the telemetry helper")
+	errNoReply  = fmt.Errorf("%w: no reply from Docker", errTap)
 	errReserved = errors.New("telemetry name already in use")
 	errDNS      = errors.New("could not confirm that the telemetry name is missing")
 )
@@ -89,7 +90,7 @@ func (d *dockerAPI) tapRequest(ctx context.Context, method, path, kind string, b
 	}
 	r, err := d.client.Do(req)
 	if err != nil {
-		return nil, errTap
+		return nil, errNoReply
 	}
 	if r.StatusCode == http.StatusSwitchingProtocols || r.StatusCode/100 == 2 {
 		return r, nil
@@ -99,6 +100,31 @@ func (d *dockerAPI) tapRequest(ctx context.Context, method, path, kind string, b
 		return nil, errReserved
 	}
 	return nil, errTap
+}
+
+// AutoRemove only covers a container after start. Docker can commit a
+// create even when its reply times out or is truncated. In that case the
+// reservation name and token are the only way to recover the container ID.
+func (d *dockerAPI) createTap(ctx context.Context, name, token string, body []byte) (string, error) {
+	create, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer stop()
+	r, err := d.tapRequest(create, http.MethodPost, "/containers/create?name="+url.QueryEscape(name), "application/json", bytes.NewReader(body))
+	if err == nil {
+		var made struct{ ID string }
+		err = json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&made)
+		r.Body.Close()
+		if err == nil && len(made.ID) == 64 && dockerID.MatchString(made.ID) {
+			return made.ID, nil
+		}
+	} else if !errors.Is(err, errNoReply) {
+		return "", err
+	}
+	stop()
+	// Only remove a matching, unstarted container. Never force a
+	// running one off its network after an ambiguous response.
+	c := creation{Socket: d.socket, Name: name, Token: token}
+	_ = c.cleanup(context.Background())
+	return "", errTap
 }
 
 // Copy the pinned, already-running Linux executable only. No mount of the
@@ -237,24 +263,13 @@ func (session *tapSession) withTap(ctx context.Context, userns bool, run func(io
 			return err
 		}
 	}
-	// Finish the create handshake even on cancellation to learn the id
-	// of the disposable rootfs that we must clean up.
-	create, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer stop()
-	r, err := creator.tapRequest(create, http.MethodPost, "/containers/create?name="+url.QueryEscape(s.name(token)), "application/json", bytes.NewReader(body))
+	id, err := creator.createTap(ctx, s.name(token), token, body)
 	if err != nil {
 		return err
 	}
-	var made struct{ ID string }
-	err = json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&made)
-	r.Body.Close()
-	stop()
-	if err != nil || len(made.ID) != 64 || !dockerID.MatchString(made.ID) {
-		return errTap
-	}
-	session.id, session.token = made.ID, token
-	defer d.removeTap(made.ID, token)
-	path := "/containers/" + made.ID
+	session.id, session.token = id, token
+	defer d.removeTap(id, token)
+	path := "/containers/" + id
 	start, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	if d.libpod == nil {
@@ -262,7 +277,7 @@ func (session *tapSession) withTap(ctx context.Context, userns bool, run func(io
 			return err
 		}
 	}
-	r, err = d.tapRequest(ctx, http.MethodPost, path+"/attach?stream=1&stdin=1&stdout=1", "upgrade", nil)
+	r, err := d.tapRequest(ctx, http.MethodPost, path+"/attach?stream=1&stdin=1&stdout=1", "upgrade", nil)
 	if err != nil {
 		return errTap
 	}
@@ -277,7 +292,7 @@ func (session *tapSession) withTap(ctx context.Context, userns bool, run func(io
 		_ = pipe.Close()
 		// Don't make Compose down wait for Docker's process cleanup.
 		if s.alias != "" {
-			d.releaseReceiver(s.mode, made.ID)
+			d.releaseReceiver(s.mode, id)
 		}
 	})
 	defer func() {
@@ -291,7 +306,7 @@ func (session *tapSession) withTap(ctx context.Context, userns bool, run func(io
 	}
 	r.Body.Close()
 	if session.route != nil {
-		if d.leaveNetwork(start, "none", made.ID) != nil || !session.attachRelay(start) {
+		if d.leaveNetwork(start, "none", id) != nil || !session.attachRelay(start) {
 			return errTap
 		}
 	}
