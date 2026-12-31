@@ -69,23 +69,47 @@ func telemetryText(s string) string {
 	return shortText(maskDetails(maskText(s)))
 }
 
+var httpStatusKeys = []string{"http.response.status_code", "http.status_code"}
+var samplingKeys = []string{"sampling.probability", "sampling.rate", "otel.sampling.probability"}
+
+// A display limit must not make a failed request look successful or
+// remove the only evidence of its destination. Reserve space for the
+// fields used by measurements and trace filters before optional detail.
+var measurementKeys = func() map[string]bool {
+	keys := map[string]bool{"http.route": true, "rpc.grpc.status_code": true, "error.type": true}
+	for _, group := range [][]string{peerKeys, callerKeys, httpStatusKeys, samplingKeys} {
+		for _, key := range group {
+			keys[key] = true
+		}
+	}
+	return keys
+}()
+
 func attributes(attrs []*common.KeyValue) map[string]string {
 	if len(attrs) == 0 {
 		return nil
 	}
 	out := make(map[string]string, min(len(attrs), 48))
 	budget := 16 << 10
-	for _, a := range attrs {
-		if a == nil || a.Key == "" || len(a.Key) > 256 {
-			continue
+	for _, needed := range []bool{true, false} {
+		for _, a := range attrs {
+			if a == nil || a.Key == "" || len(a.Key) > 256 || measurementKeys[a.Key] != needed {
+				continue
+			}
+			key := telemetryText(a.Key)
+			if _, ok := out[key]; ok {
+				continue
+			}
+			value := attributeValue(a, 0)
+			budget -= len(key) + len(value)
+			if budget < 0 {
+				return out
+			}
+			out[key] = value
+			if len(out) == 48 {
+				return out
+			}
 		}
-		key := telemetryText(a.Key)
-		value := attributeValue(a, 0)
-		budget -= len(key) + len(value)
-		if budget < 0 || len(out) >= 48 {
-			break
-		}
-		out[key] = value
 	}
 	return out
 }
@@ -183,9 +207,11 @@ func logBody(r *logs.LogRecord) (string, uint32) {
 func spanError(s *trace.Span, a map[string]string) string {
 	failed := s.Status.GetCode() == trace.Status_STATUS_CODE_ERROR
 	if failed && s.Status.Message != "" {
-		return telemetryText(s.Status.Message)
+		if msg := telemetryText(s.Status.Message); strings.TrimSpace(msg) != "" {
+			return msg
+		}
 	}
-	for _, key := range []string{"http.response.status_code", "http.status_code"} {
+	for _, key := range httpStatusKeys {
 		if code, _ := strconv.Atoi(a[key]); code >= 500 || code >= 400 && (failed || s.Kind == trace.Span_SPAN_KIND_CLIENT) {
 			return "HTTP " + strconv.Itoa(code)
 		}
@@ -202,7 +228,9 @@ func spanError(s *trace.Span, a map[string]string) string {
 	for _, e := range s.Events {
 		for _, kv := range e.GetAttributes() {
 			if kv.GetKey() == "exception.message" {
-				return attributeValue(kv, 0)
+				if message := attributeValue(kv, 0); strings.TrimSpace(message) != "" {
+					return message
+				}
 			}
 		}
 	}
@@ -210,7 +238,7 @@ func spanError(s *trace.Span, a map[string]string) string {
 }
 
 func sampledAttributes(a map[string]string) bool {
-	for _, k := range []string{"sampling.probability", "sampling.rate", "otel.sampling.probability"} {
+	for _, k := range samplingKeys {
 		if v, err := strconv.ParseFloat(a[k], 64); err == nil && v >= 0 && v < 1 {
 			return true
 		}

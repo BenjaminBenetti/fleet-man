@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -339,5 +340,46 @@ func TestTelemetrySecretCanaries(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestOTLPMeasurementsSurviveAttributeLimits(t *testing.T) {
+	routes := NewRoutes([]Route{{"net", "api", nil}, {"net", "db", []string{"db"}}})
+	for _, large := range []bool{false, true} {
+		s := otlpSpan()
+		s.Attributes = nil
+		count, size := 60, 1
+		if large {
+			count, size = 20, 1000
+		}
+		for i := range count {
+			s.Attributes = append(s.Attributes, field(fmt.Sprintf("extra.%d", i), strings.Repeat("x", size)))
+		}
+		s.Attributes = append(s.Attributes, field("http.response.status_code", "503"), field("server.address", "db"), field("http.route", "/orders"), field("sampling.probability", "0.1"))
+		data := &trace.TracesData{ResourceSpans: []*trace.ResourceSpans{{ScopeSpans: []*trace.ScopeSpans{{Spans: []*trace.Span{s}}}}}}
+		b := DecodeOTLP(&tap.Record{Node: "api", Body: otlpData(t, data, false)}, routes, time.Now())
+		if len(b.Spans) != 1 {
+			t.Fatal("missing span")
+		}
+		p := b.Spans[0].Span
+		n := 0
+		for k, v := range p.Attributes {
+			n += len(k) + len(v)
+		}
+		if p.Error != "HTTP 503" || p.Peer != "db" || !b.Sampled || p.Attributes["http.route"] != "/orders" || n > 16<<10 || len(p.Attributes) > 48 {
+			t.Errorf("large=%t error=%q peer=%q sampled=%t route=%q len=%d size=%d", large, p.Error, p.Peer, b.Sampled, p.Attributes["http.route"], len(p.Attributes), n)
+		}
+	}
+}
+
+func TestOTLPExplicitErrorSurvivesEmptyDetail(t *testing.T) {
+	s := &trace.Span{Status: &trace.Status{Code: trace.Status_STATUS_CODE_ERROR, Message: "\x1b[31m"}}
+	if spanError(s, nil) == "" {
+		t.Error("terminal formatting hid error status")
+	}
+	s.Status.Message = ""
+	s.Events = []*trace.Span_Event{{Attributes: []*common.KeyValue{field("exception.message", "")}}}
+	if spanError(s, nil) == "" {
+		t.Error("an empty exception hid error status")
 	}
 }
