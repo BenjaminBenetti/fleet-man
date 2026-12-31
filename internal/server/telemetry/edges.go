@@ -1,6 +1,7 @@
 package telemetry
 
 import (
+	"cmp"
 	"math/rand/v2"
 	"slices"
 	"strings"
@@ -93,21 +94,37 @@ func (s *statistics) set(sp *span, from, to string, failed bool) {
 	}
 }
 
-// Nearest rank, matching the detail view. The input is sorted once for
-// both percentiles. No interpolated or extrapolated durations.
-func percentile(sorted []float64, p int) *float64 {
+// A sample represents count/len(ms) observations in its time bucket.
+// Giving every bucket an equal vote would make one quiet second outweigh
+// a burst of thousands of faster calls.
+type latency struct {
+	ms, weight float64
+}
+
+// Nearest rank, exact until a bucket exceeds its sampling budget.
+func percentile(sorted []latency, count int64, p int) *float64 {
 	if len(sorted) == 0 {
 		return nil
 	}
-	i := (p*len(sorted)+99)/100 - 1
-	return proto.Float64(sorted[max(0, min(i, len(sorted)-1))])
+	rank := float64((count*int64(p) + 99) / 100)
+	var seen float64
+	for _, sample := range sorted {
+		seen += sample.weight
+		if seen >= rank {
+			return proto.Float64(sample.ms)
+		}
+	}
+	return proto.Float64(sorted[len(sorted)-1].ms)
 }
 
 func (s *statistics) snapshot(now time.Time) ([]*fleetgrpc.AppEdge, bool) {
 	var edges []*fleetgrpc.AppEdge
 	sampled := false
-	window := max(1., min(float64(seconds*buckets), now.Sub(s.start).Seconds()))
-	var ms []float64
+	// The oldest retained bucket starts on a five-second boundary.
+	// Divide by its actual coverage, including a partial newest bucket.
+	oldest := time.Unix((epoch(now)-buckets+1)*seconds, 0)
+	window := max(1., min(now.Sub(oldest).Seconds(), now.Sub(s.start).Seconds()))
+	var ms []latency
 	for k, h := range s.edges {
 		var count, failed int64
 		ms = ms[:0]
@@ -118,18 +135,20 @@ func (s *statistics) snapshot(now time.Time) ([]*fleetgrpc.AppEdge, bool) {
 			}
 			count += b.count
 			failed += b.failures
-			ms = append(ms, b.ms...)
+			for _, v := range b.ms {
+				ms = append(ms, latency{v, float64(b.count) / float64(len(b.ms))})
+			}
 		}
 		if count == 0 {
 			delete(s.edges, k)
 			continue
 		}
 		sampled = sampled || int64(len(ms)) < count
-		slices.Sort(ms)
+		slices.SortFunc(ms, func(a, b latency) int { return cmp.Compare(a.ms, b.ms) })
 		edges = append(edges, &fleetgrpc.AppEdge{
 			Id: k.from + ">" + k.to, From: k.from, To: k.to, Source: "traces",
 			Rps: proto.Float64(float64(count) / window), Errors: proto.Float64(float64(failed) / float64(count)),
-			P50: percentile(ms, 50), P95: percentile(ms, 95),
+			P50: percentile(ms, count, 50), P95: percentile(ms, count, 95),
 		})
 	}
 	return edges, sampled

@@ -93,11 +93,11 @@ func TestByteEvictionAndEdgeWindow(t *testing.T) {
 }
 
 func TestNearestRank(t *testing.T) {
-	var v []float64
+	var v []latency
 	for i := 1; i <= 100; i++ {
-		v = append(v, float64(i))
+		v = append(v, latency{float64(i), 1})
 	}
-	if *percentile(v, 50) != 50 || *percentile(v, 95) != 95 || percentile(nil, 95) != nil || *percentile(v[:3], 50) != 2 {
+	if *percentile(v, 100, 50) != 50 || *percentile(v, 100, 95) != 95 || percentile(nil, 0, 95) != nil || *percentile(v[:3], 3, 50) != 2 {
 		t.Fatal("wrong nearest rank")
 	}
 	s := New(DefaultBytes, now)
@@ -107,6 +107,20 @@ func TestNearestRank(t *testing.T) {
 	m := s.Summary(now.Add(12 * time.Second))
 	if !m.sampled || len(m.edges) != 1 || math.Abs(m.edges[0].GetRps()-1000./12) > 1e-10 || m.edges[0].GetP95() != 3 {
 		t.Fatalf("wrong sampled edge: %v", m.edges)
+	}
+}
+
+func TestBucketWeights(t *testing.T) {
+	s := New(DefaultBytes, now)
+	for i := range 10000 {
+		s.Add(appview.Batch{Spans: []appview.ObservedSpan{observed(fmt.Sprint(i), "call", "", "a", "b", 10, 3, false)}}, now.Add(5*time.Second))
+	}
+	for i := range 400 {
+		s.Add(appview.Batch{Spans: []appview.ObservedSpan{observed(fmt.Sprint(10000+i), "call", "", "a", "b", 20, 150, false)}}, now.Add(10*time.Second))
+	}
+	m := s.Summary(now.Add(time.Minute))
+	if len(m.edges) != 1 || !m.sampled || m.edges[0].GetP95() != 3 || m.edges[0].GetP50() != 3 || m.edges[0].GetRps() != 10400./55 {
+		t.Fatalf("unequal bucket rates distorted the summary: %v", m.edges)
 	}
 }
 
