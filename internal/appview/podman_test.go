@@ -50,6 +50,14 @@ func TestPodmanTap(t *testing.T) {
 		if gateway.IsValid() != enabled || enabled && gateway != netip.MustParseAddr("10.89.0.1") {
 			t.Fatal("wrong network resolver", gateway)
 		}
+		if enabled {
+			s := tapSession{tapSpec: tapSpec{alias: "otel", resolver: gateway}, local: []netip.Addr{netip.MustParseAddr("10.89.0.3")}}
+			s.handover.target = make(chan []netip.Addr, 1)
+			s.target <- []netip.Addr{netip.MustParseAddr("10.89.0.4")}
+			if route := s.approved(t.Context(), time.Now().Add(time.Second)); route == nil || route.Resolver != gateway {
+				t.Error("relay must verify the replacement with the same bridge DNS")
+			}
+		}
 		w := captureWatch{plan: capturePlan{specs: map[string]tapSpec{"host": {mode: "host"}}}, retry: map[string]captureRetry{"host": {after: time.Now().Add(time.Minute)}}}
 		v := NewView(&fleetgrpc.AppSources{})
 		w.apply(v, engineUpdate{api: d, Engine: "own"})

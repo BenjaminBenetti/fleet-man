@@ -24,15 +24,15 @@ type Drain struct {
 	Until         time.Time
 }
 
-func (r *Drain) matchesAlias(ctx context.Context) bool {
+func matchesAlias(ctx context.Context, alias string, resolver netip.Addr, expected []netip.Addr) bool {
 	check, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
 	defer cancel()
-	ips, err := resolveAlias(check, r.Alias, r.Resolver)
+	ips, err := resolveAlias(check, alias, resolver)
 	if err != nil || len(ips) == 0 {
 		return false
 	}
 	for _, ip := range ips {
-		if !slices.Contains(r.Target, ip.Unmap()) {
+		if !slices.Contains(expected, ip.Unmap()) {
 			return false
 		}
 	}
@@ -55,7 +55,7 @@ func (r *Drain) serve(parent context.Context, scope Scope) error {
 	}
 	ctx, cancel := context.WithTimeout(parent, min(time.Until(r.Until), DrainLimit))
 	defer cancel()
-	owner := &aliasOwner{check: func() bool { return r.matchesAlias(ctx) }, retire: make(chan struct{})}
+	owner := &aliasOwner{check: func() bool { return matchesAlias(ctx, r.Alias, r.Resolver, r.Target) }, retire: make(chan struct{})}
 	if !owner.confirm() {
 		return errors.New("collector no longer owns the alias")
 	}
@@ -131,6 +131,7 @@ func (r *Drain) relay(parent context.Context, scope Scope, owner *aliasOwner) er
 			if active == 0 {
 				return nil
 			}
+			first = nil
 		case c := <-incoming:
 			if active >= maxClients {
 				c.peer.Close()
@@ -144,7 +145,7 @@ func (r *Drain) relay(parent context.Context, scope Scope, owner *aliasOwner) er
 		case connected := <-finished:
 			active--
 			used = used || connected
-			if active == 0 && used {
+			if active == 0 && (used || first == nil) {
 				return nil
 			}
 		}

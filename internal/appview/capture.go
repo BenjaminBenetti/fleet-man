@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
@@ -23,6 +24,22 @@ const SharedTelemetryDetail = "Fleet cannot isolate telemetry on this shared Doc
 type withdrawal struct {
 	spec   tapSpec
 	cancel context.CancelFunc
+	handover
+}
+
+// A create may precede both Docker assigning the replacement's address
+// and the next scoped inventory. Stop acknowledging immediately. Only
+// the inventory can authorize a destination for cached addresses.
+type handover struct {
+	withdraw chan struct{}
+	target   chan []netip.Addr
+}
+
+func (h handover) request() {
+	select {
+	case h.withdraw <- struct{}{}:
+	default:
+	}
 }
 
 type withdrawalGuard struct {
@@ -90,7 +107,7 @@ func (g *withdrawalGuard) event(ctx context.Context, d *dockerAPI, e dockerEvent
 			}
 			if ok && (n.named(w.spec.alias) || strings.EqualFold(strings.TrimPrefix(created.Name, "/"), w.spec.alias) ||
 				strings.EqualFold(e.Actor.Attributes[dockerComposeLabel+"service"], w.spec.alias)) {
-				w.cancel()
+				w.request()
 			}
 		}
 	}
@@ -134,6 +151,9 @@ type captureJob struct {
 	cancel  context.CancelFunc
 	changes chan tap.Scope
 	ready   bool
+	handover
+	collector string
+	addresses []netip.Addr
 }
 
 type captureProgress struct {
@@ -228,7 +248,10 @@ func (w *captureWatch) reconcile(engine engineUpdate) {
 	// A joined namespace or different set of listening ports needs a restart.
 	for key, j := range w.jobs {
 		next, ok := w.plan.specs[key]
-		if !ok || next.alias != "" && (!slices.Equal(j.spec.scope.Ports, next.scope.Ports) || !engine.events) {
+		if !ok && j.spec.alias != "" && !w.guard.draining(j.spec) && j.canDrain(engine) {
+			continue
+		}
+		if !ok || j.collector != "" || next.alias != "" && (!slices.Equal(j.spec.scope.Ports, next.scope.Ports) || !engine.events) {
 			j.cancel()
 			delete(w.jobs, key)
 			continue
@@ -247,7 +270,6 @@ func (w *captureWatch) reconcile(engine engineUpdate) {
 			delete(w.retry, key)
 		}
 	}
-	var active []withdrawal
 	for key, s := range w.plan.specs {
 		if s.alias != "" && !engine.events {
 			continue
@@ -260,11 +282,61 @@ func (w *captureWatch) reconcile(engine engineUpdate) {
 			j = w.start(key, s, engine.userns)
 			w.jobs[key] = j
 		}
-		if s.alias != "" && j != nil {
-			active = append(active, withdrawal{s, j.cancel})
+	}
+	var active []withdrawal
+	for _, j := range w.jobs {
+		if j.spec.alias != "" {
+			active = append(active, withdrawal{j.spec, j.cancel, j.handover})
 		}
 	}
 	w.guard.current.Store(&active)
+}
+
+// Keep an existing receiver only for a unique, visible replacement on
+// exactly the same bridge. A second observer can never start a relay.
+func (j *captureJob) canDrain(engine engineUpdate) bool {
+	s := j.spec
+	if j.target == nil || !j.ready || !engine.events || engine.reserved[networkName{s.network, ""}] ||
+		engine.reserved[networkName{s.network, s.alias}] {
+		return false
+	}
+	var id string
+	var dst dockerNetwork
+	members := 0
+	for _, c := range engine.Containers {
+		n, ok := c.Networks[s.network]
+		if s.members[c.ID] {
+			if !isLive(c.Node) || n.NetworkID != s.mode {
+				return false
+			}
+			members++
+		}
+		if !ok || !n.named(s.alias) && !strings.EqualFold(c.Node.Name, s.alias) {
+			continue
+		}
+		if id != "" || !isLive(c.Node) || n.NetworkID != "" && n.NetworkID != s.mode {
+			return false
+		}
+		id, dst = c.ID, n
+	}
+	if id == "" || members != len(s.members) {
+		return false
+	}
+	ips := dst.addresses()
+	if j.collector != "" {
+		return j.collector == id && slices.Equal(j.addresses, ips)
+	}
+	j.request()
+	if dst.NetworkID == s.mode && len(ips) != 0 {
+		j.collector, j.addresses = id, ips
+		j.spec.members = maps.Clone(s.members)
+		j.spec.members[id] = true
+		j.target <- ips
+		close(j.target)
+	}
+	// A created but unstarted container has no address yet. The
+	// receiver bounds this wait independently of the inventory.
+	return true
 }
 
 // Wait for the passive tap before acknowledging any export ourselves.
@@ -285,11 +357,15 @@ func (w *captureWatch) observing(s tapSpec) bool {
 func (w *captureWatch) start(key string, s tapSpec, userns bool) *captureJob {
 	ctx, cancel := context.WithCancel(w.ctx)
 	j := &captureJob{spec: s, cancel: cancel, changes: make(chan tap.Scope, 1)}
+	if s.alias != "" {
+		j.withdraw = make(chan struct{}, 1)
+		j.target = make(chan []netip.Addr, 1)
+	}
 	api, q := w.api, w.queue
 	w.wg.Go(func() {
 		defer cancel()
 		report := publisher(w.ctx, w.progress)
-		err := api.runTap(ctx, s, userns, j.changes, func(r tap.Record) {
+		err := api.runTap(ctx, s, userns, j.changes, j.handover, func(r tap.Record) {
 			if r.Ready {
 				report(captureProgress{key: key, job: j, ready: true})
 				return

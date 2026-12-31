@@ -146,7 +146,8 @@ func (w *captureWatch) sampleSidecar(engine engineUpdate) {
 		w.reader = reader
 		w.wg.Go(func() {
 			defer cancel()
-			_ = engine.api.withTap(ctx, tapSpec{mode: "none"}, engine.userns, func(pipe io.ReadWriteCloser, _ string) error {
+			session := tapSession{api: engine.api, tapSpec: tapSpec{mode: "none", sockets: true}}
+			_ = session.withTap(ctx, engine.userns, func(pipe io.ReadWriteCloser) error {
 				in := bufio.NewScanner(&dockerStdout{r: pipe})
 				out := json.NewEncoder(pipe)
 				for {

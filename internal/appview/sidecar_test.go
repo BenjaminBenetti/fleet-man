@@ -14,11 +14,15 @@ import (
 )
 
 func TestSidecarScope(t *testing.T) {
+	relay := tapSpec{mode: "none", alias: "collector"}.config("relay", false)
+	if relay["HostConfig"].(map[string]any)["PidMode"] != nil || relay["Cmd"].([]string)[2] != "tap" {
+		t.Error("a disconnected relay must never run as a socket reader")
+	}
 	host := tapSpec{mode: "host"}.config("tap", false)["HostConfig"].(map[string]any)
 	if host["PidMode"] != nil {
 		t.Fatal("packet capture must not join the PID namespace")
 	}
-	reader := tapSpec{mode: "none"}.config("read", false)
+	reader := tapSpec{mode: "none", sockets: true}.config("read", false)
 	h := reader["HostConfig"].(map[string]any)
 	if h["PidMode"] != "host" || h["CgroupnsMode"] != "host" || h["NetworkMode"] != "none" ||
 		h["CapAdd"] != nil || h["Binds"] != nil || h["Privileged"] != nil || h["CapDrop"].([]string)[0] != "ALL" {

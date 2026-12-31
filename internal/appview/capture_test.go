@@ -150,9 +150,14 @@ func TestWithdrawImmediately(t *testing.T) {
 	for _, action := range []string{"kill", "create", "disconnect"} {
 		ctx, cancel := context.WithCancel(t.Context())
 		var g withdrawalGuard
-		g.current.Store(&[]withdrawal{{tapSpec{network: "shop_default", alias: "otel", members: map[string]bool{id: true}}, cancel}})
+		h := handover{withdraw: make(chan struct{}, 1)}
+		g.current.Store(&[]withdrawal{{tapSpec{network: "shop_default", alias: "otel", members: map[string]bool{id: true}}, cancel, h}})
 		g.event(t.Context(), d, dockerEvent{Action: action, ID: id})
-		if ctx.Err() == nil {
+		if action == "create" {
+			if ctx.Err() != nil || len(h.withdraw) != 1 {
+				t.Fatal("expected orderly handover")
+			}
+		} else if ctx.Err() == nil {
 			t.Errorf("late stand-in on %s", action)
 		}
 		cancel()
