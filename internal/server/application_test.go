@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -506,4 +507,27 @@ func TestApplicationSiblings(t *testing.T) {
 			t.Fatalf("duplicate shared engine: %+v", next)
 		}
 	})
+}
+
+// The same checkout can have a second labelled container during rebuild.
+// Always enter the instance whose identity we give the helper for scoping.
+func TestApplicationExecPinsContainer(t *testing.T) {
+	dir := t.TempDir()
+	const script = `#!/bin/sh
+printf '%s\n' "$@"
+`
+	if err := os.WriteFile(filepath.Join(dir, "devcontainer"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	inst := &fleet.Instance{Backend: fleet.BackendDevcontainer, WorkspaceDir: dir, ContainerID: "recorded"}
+	pipe, err := openApplication(t.Context(), inst, applicationLaunch{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pipe.Close()
+	args, err := io.ReadAll(pipe)
+	if err != nil || !strings.Contains(string(args), "--container-id\nrecorded\n") {
+		t.Fatalf("exec not bound to instance: %q, %v", args, err)
+	}
 }
