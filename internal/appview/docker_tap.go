@@ -428,6 +428,9 @@ func (session *tapSession) control(ctx context.Context, commands *json.Encoder, 
 			session.renewed = ping
 			cmd.Ping = true
 		case <-pulse:
+			// One wakeup per stall. A heartbeat proves the receiver
+			// recovered, so a later pause can keep its connections too.
+			woke = false
 			watchdog.Reset(time.Second)
 			continue
 		case <-timeout:
