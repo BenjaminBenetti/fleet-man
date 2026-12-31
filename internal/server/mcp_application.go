@@ -41,7 +41,12 @@ func appPrefix(s string, budget int) string {
 		case '"', '\\', '\t', '\n', '\r', '\b', '\f':
 			budget -= 2
 		default:
-			budget -= utf8.RuneLen(r)
+			// JSON writes other control bytes as six-byte Unicode escapes.
+			if r < ' ' {
+				budget -= 6
+			} else {
+				budget -= utf8.RuneLen(r)
+			}
 		}
 		if budget < 0 {
 			return s[:i]

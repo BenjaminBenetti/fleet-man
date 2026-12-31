@@ -751,3 +751,46 @@ func TestSummaryExamplesAfterLateSpans(t *testing.T) {
 		}
 	})
 }
+
+func TestMCPComparisonPageEscapedHelperFields(t *testing.T) {
+	appTest(t, func(t *testing.T, a *testApplication) {
+		cs := mcpConnect(t, a.service)
+		frames, leave := a.watch(t)
+		defer leave()
+		<-frames
+		p := <-a.opens
+		p.hello(t)
+		// Helper fields such as node IDs don't pass through OTLP's text
+		// normalization. One byte can take six bytes on the wire.
+		node := "worker/" + strings.Repeat("\x01", 640)
+		frame := appSnapshot("own")
+		for _, id := range []string{"api", node, "backup"} {
+			frame.Frame.Nodes = append(frame.Frame.Nodes, &fleetgrpc.AppNode{Id: id, Group: "g"})
+		}
+		p.send(t, frame)
+		<-frames
+		now := time.Now().Add(-time.Minute)
+		for i := 1; i <= 20; i++ {
+			id := fmt.Sprintf("%032x", i)
+			start := now.Add(time.Duration(i) * time.Second)
+			shopSpan(t, p, "api", id, "0000000000000001", "", "POST /checkout", "", start, 500)
+			if i > 15 {
+				shopSpan(t, p, node, id, "0000000000000002", "0000000000000001", "try", "failed", start, 20)
+				shopSpan(t, p, node, id, "0000000000000003", "0000000000000001", "retry", "", start.Add(30*time.Millisecond), 80)
+				shopSpan(t, p, "backup", id, "0000000000000004", "0000000000000001", "extra", "", start.Add(120*time.Millisecond), 10)
+			}
+		}
+		var page FleetAppTracesOutput
+		appTool(t, cs, "traces", map[string]any{"route": "checkout", "limit": 1}, &page)
+		if len(page.Comparisons) != 1 || len(page.Traces) != 1 || page.NextCursor == "" || page.Traces[0].Failure == nil ||
+			!strings.HasPrefix(page.Traces[0].Failure.Node, "worker/\x01") {
+			t.Fatal("lost comparison, page position or failure preview")
+		}
+		var summary FleetAppSummaryOutput
+		appTool(t, cs, "summary", nil, &summary)
+		if len(summary.Requests) != 1 || len(summary.Requests[0].Differences) == 0 ||
+			!slices.Equal(summary.Requests[0].Differences, page.Comparisons[0].Differences) {
+			t.Fatal("lost summary comparison")
+		}
+	})
+}
