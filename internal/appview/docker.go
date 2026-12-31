@@ -179,6 +179,11 @@ func (d *dockerAPI) watch(ctx context.Context, cfg Config, scope *dockerScope, p
 		publish(engineUpdate{})
 		return nil
 	}
+	if cfg.Host && v.scope.missingProjectDir() {
+		// No safe host filter. Do not list or subscribe by name alone.
+		publish(engineUpdate{Engine: "shared", Detail: missingComposeDir, ambiguous: true})
+		return nil
+	}
 	sidecar := false
 	if cfg.Private && !v.scope.shared {
 		path, err := filepath.EvalSymlinks(d.socket)
@@ -496,8 +501,10 @@ func (v *dockerView) refresh(ctx context.Context, dirty map[string]bool) error {
 		}
 	})
 	v.update.Detail = ""
-	v.update.ambiguous = v.scope.ambiguous
-	if v.scope.ambiguous {
+	v.update.ambiguous = v.scope.ambiguous || v.scope.missingProjectDir()
+	if v.scope.missingProjectDir() {
+		v.update.Detail = missingComposeDir
+	} else if v.scope.ambiguous {
 		v.update.Detail = "Several checkouts use this workspace path. Fleet hides containers it cannot match to this checkout."
 	}
 	if slices.Contains(failed, true) {

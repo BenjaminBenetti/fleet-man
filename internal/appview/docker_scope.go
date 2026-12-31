@@ -187,6 +187,12 @@ func (s dockerScope) workspacePath(path string) string {
 	return path
 }
 
+const missingComposeDir = "Fleet cannot match Compose services to this instance because the project directory is missing."
+
+func (s dockerScope) missingProjectDir() bool {
+	return s.shared && s.project != "" && s.projectDir == ""
+}
+
 func (s dockerScope) includes(c dockerSummary) bool {
 	if !s.shared {
 		return !s.host
@@ -203,9 +209,9 @@ func (s dockerScope) includes(c dockerSummary) bool {
 		}
 	}
 	if s.project != "" && s.project == c.Labels[dockerComposeLabel+"project"] {
-		// Different checkouts can reuse a project name. Require the same
-		// working directory when Compose recorded one.
-		return s.projectDir == c.Labels[dockerComposeLabel+"project.working_dir"]
+		// Different checkouts can reuse a project name. Do not accept a
+		// pair of missing labels as proof of a common working directory.
+		return s.projectDir != "" && s.projectDir == c.Labels[dockerComposeLabel+"project.working_dir"]
 	}
 	if s.host { // the daemon host may contribute Compose siblings only
 		return false

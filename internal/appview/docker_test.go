@@ -121,7 +121,7 @@ func TestDockerLooseContainers(t *testing.T) {
 func TestDockerSharedFilter(t *testing.T) {
 	self := dockerInspect{}
 	self.ID = "self"
-	self.Config.Labels = map[string]string{dockerComposeLabel + "project": "dev"}
+	self.Config.Labels = map[string]string{dockerComposeLabel + "project": "dev", dockerComposeLabel + "project.working_dir": "/checkout"}
 	self.Mounts = []dockerMount{{Type: "bind", Source: "/home/projects", Destination: "/workspaces"}}
 	self.NetworkSettings.Networks = map[string]dockerNetwork{"shop_default": {}, "bridge": {}, "host": {}, "none": {}, "fleet-example-net": {}}
 	scope := dockerScope{workspace: "/workspaces/shop"}
@@ -130,11 +130,11 @@ func TestDockerSharedFilter(t *testing.T) {
 		name, project, dir, mount, net string
 		dev, shared, sibling           bool
 	}{
-		{"self", "dev", "", "", "", false, false, false},
-		{"other", "dev", "", "", "shop_default", true, false, false},
-		{"sibling", "dev", "", "", "", false, true, true},
+		{"self", "dev", "/checkout", "", "", false, false, false},
+		{"other", "dev", "/checkout", "", "shop_default", true, false, false},
+		{"sibling", "dev", "/checkout", "", "", false, true, true},
 		{"cache", "shop", "/workspaces/shop/infra", "", "", false, true, false},
-		{"fleet-x-buildkit", "dev", "", "", "", false, false, false},
+		{"fleet-x-buildkit", "dev", "/checkout", "", "", false, false, false},
 		{"fleet-x-imgcache", "", "", "", "shop_default", false, false, false},
 		{"fleet-x-aptcache", "", "", "", "shop_default", false, false, false},
 		{"bind", "", "", "/home/projects/shop", "", false, true, false},

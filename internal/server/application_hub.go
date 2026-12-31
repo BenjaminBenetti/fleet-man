@@ -231,11 +231,11 @@ func (w *applicationWatch) publishLocked() {
 	// With the host socket mounted in the instance, its own filtered
 	// observation already contains the siblings. Wait for that first
 	// answer so a fast host cannot show them briefly under different ids.
-	if s := w.siblings; s != nil && w.helper != nil && v.Sources.Engine != "shared" && len(s.Nodes) != 0 {
+	if s := w.siblings; s != nil && w.helper != nil && v.Sources.Engine != "shared" {
 		maps.Copy(v.Groups, s.Groups)
 		maps.Copy(v.Nodes, s.Nodes)
 		maps.Copy(v.Edges, s.Edges)
-		if v.Sources.Engine == "none" {
+		if v.Sources.Engine == "none" && len(s.Nodes) != 0 {
 			v.Sources.Engine = "shared"
 			if v.Sources.Detail == "" {
 				v.Sources.Detail = "Fleet sees Compose services through the host. A shell in a service needs a Docker socket in the instance."

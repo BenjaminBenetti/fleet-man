@@ -284,6 +284,44 @@ func TestDockerNonComposeHost(t *testing.T) {
 	}
 }
 
+// A project name can be reused. Two missing working_dir labels are not
+// evidence that a container belongs to the workspace.
+func TestDockerSiblingsWithoutDirectory(t *testing.T) {
+	for _, host := range []bool{true, false} {
+		t.Run(fmt.Sprint("host=", host), func(t *testing.T) {
+			me, other := strings.Repeat("a", 64), strings.Repeat("b", 64)
+			const labels = `"Labels":{"com.docker.compose.project":"shop"}`
+			path := testDockerSocket(t, func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/_ping":
+				case "/containers/" + me + "/json":
+					fmt.Fprintf(w, `{"Id":%q,"Config":{%s}}`, me, labels)
+				case "/info":
+					fmt.Fprint(w, `{"ID":"engine"}`)
+				case "/events":
+					if host {
+						t.Error("subscribed to host events by project name alone")
+					}
+					w.(http.Flusher).Flush()
+					<-r.Context().Done()
+				case "/containers/json":
+					if host {
+						t.Error("listed host containers by project name alone")
+					}
+					fmt.Fprintf(w, `[{"Id":%q,%s},{"Id":%q,%s}]`, me, labels, other, labels)
+				default:
+					t.Errorf("accessed an unrelated container: %s", r.URL.Path)
+					http.NotFound(w, r)
+				}
+			})
+			u := testDockerWatch(t, Config{Host: host, Socket: path, ContainerID: me})()
+			if len(u.Containers) != 0 || !strings.Contains(u.Detail, "directory") || !u.ambiguous {
+				t.Errorf("missing scope warning or visible services: %q, %d", u.Detail, len(u.Containers))
+			}
+		})
+	}
+}
+
 func TestDockerSiblingsRecoverAfterHostOutage(t *testing.T) {
 	me, db := strings.Repeat("a", 64), strings.Repeat("b", 64)
 	var pings atomic.Int32
@@ -294,14 +332,14 @@ func TestDockerSiblingsRecoverAfterHostOutage(t *testing.T) {
 				w.WriteHeader(http.StatusServiceUnavailable)
 			}
 		case "/containers/" + me + "/json":
-			fmt.Fprintf(w, `{"Id":%q,"Config":{"Labels":{"com.docker.compose.project":"dev"}}}`, me)
+			fmt.Fprintf(w, `{"Id":%q,"Config":{"Labels":{"com.docker.compose.project":"dev","com.docker.compose.project.working_dir":"/workspace"}}}`, me)
 		case "/info":
 			fmt.Fprint(w, `{"ID":"engine"}`)
 		case "/events":
 			w.(http.Flusher).Flush()
 			<-r.Context().Done()
 		case "/containers/json":
-			fmt.Fprintf(w, `[{"Id":%q,"Labels":{"com.docker.compose.project":"dev"}}]`, db)
+			fmt.Fprintf(w, `[{"Id":%q,"Labels":{"com.docker.compose.project":"dev","com.docker.compose.project.working_dir":"/workspace"}}]`, db)
 		case "/containers/" + db + "/json":
 			fmt.Fprintf(w, `{"Id":%q,"State":{"Status":"running"}}`, db)
 		default:
@@ -346,7 +384,7 @@ func TestDockerEngines(t *testing.T) {
 						w.WriteHeader(http.StatusNotFound)
 						return
 					}
-					fmt.Fprintf(w, `{"Id":%q,"Config":{"Labels":{"com.docker.compose.project":"dev"}}}`, me)
+					fmt.Fprintf(w, `{"Id":%q,"Config":{"Labels":{"com.docker.compose.project":"dev","com.docker.compose.project.working_dir":"/workspace"}}}`, me)
 				case "/events", "/containers/json":
 					if tc.host && !strings.Contains(r.URL.Query().Get("filters"), "com.docker.compose.project=dev") {
 						t.Error("missing host project filter")
@@ -356,7 +394,7 @@ func TestDockerEngines(t *testing.T) {
 						<-r.Context().Done()
 						return
 					}
-					fmt.Fprintf(w, `[{"Id":%q,"Labels":{"com.docker.compose.project":"dev"}},{"Id":%q}]`, db, other)
+					fmt.Fprintf(w, `[{"Id":%q,"Labels":{"com.docker.compose.project":"dev","com.docker.compose.project.working_dir":"/workspace"}},{"Id":%q}]`, db, other)
 				case "/containers/" + db + "/json", "/containers/" + other + "/json":
 					id := strings.Split(r.URL.Path, "/")[2]
 					if tc.host && id != db {
@@ -709,7 +747,7 @@ func TestDockerSharedNetworkChange(t *testing.T) {
 			var connected atomic.Bool
 			var detached atomic.Bool
 			var replaced atomic.Bool
-			const labels = `"Labels":{"com.docker.compose.project":"shop"}`
+			const labels = `"Labels":{"com.docker.compose.project":"shop","com.docker.compose.project.working_dir":"/workspace"}`
 			path := testDockerSocket(t, func(w http.ResponseWriter, r *http.Request) {
 				net := `"NetworkSettings":{"Networks":{"app":{"NetworkID":"shop","IPAddress":"172.23.0.4"}}}`
 				if detached.Load() {
@@ -730,7 +768,7 @@ func TestDockerSharedNetworkChange(t *testing.T) {
 					t.Errorf("unexpected request %s", r.URL)
 				}
 			})
-			v := dockerView{api: newDockerAPI(path), scope: dockerScope{host: host, shared: true, project: "shop", self: me}}
+			v := dockerView{api: newDockerAPI(path), scope: dockerScope{host: host, shared: true, project: "shop", projectDir: "/workspace", self: me}}
 			defer v.api.client.CloseIdleConnections()
 			for _, state := range []string{"apart", "together", "detached", "replaced", "together", "apart"} {
 				connected.Store(state != "apart")
