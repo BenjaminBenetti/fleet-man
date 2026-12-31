@@ -194,7 +194,7 @@ func TestDockerWatch(t *testing.T) {
 					"com.docker.compose.project":"dev","com.docker.compose.service":"db","com.docker.compose.container-number":"1",
 					"com.docker.compose.project.working_dir":"/workspace","com.docker.compose.project.config_files":"compose.yaml,/workspace/override.yml","com.docker.compose.depends_on":"cache:service_started:false"
 				}},
-				"State":{"Status":%q,"ExitCode":%d,"Error":"do-not-show","StartedAt":"2026-12-31T00:00:0%dZ","FinishedAt":"2026-12-31T00:00:05Z"}
+				"State":{"Status":%q,"ExitCode":%d,"Error":"password=qa-state-marker","StartedAt":"2026-12-31T00:00:0%dZ","FinishedAt":"2026-12-31T00:00:05Z"}
 			}`, db, phase == 1, state, exit, phase/2)
 		case "/v1.44/containers/" + db + "/top":
 			tops.Add(1)
@@ -237,7 +237,10 @@ func TestDockerWatch(t *testing.T) {
 			t.Fatalf("want %s, got %+v", want, c)
 		}
 		if strings.Contains(c.Node.String(), "do-not-show") {
-			t.Error("raw inspect information escaped")
+			t.Error("environment or argv on the map")
+		}
+		if c.Node.Status == "failing" && !strings.Contains(c.Node.Reason, "password=qa-state-marker") {
+			t.Errorf("missing container error in %q", c.Node.Reason)
 		}
 		return c
 	}

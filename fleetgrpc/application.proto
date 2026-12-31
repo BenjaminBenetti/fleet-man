@@ -32,7 +32,7 @@ message AppGroup {
   string id = 1;
   string name = 2;
   string kind = 3; // compose, kubernetes, containers, instance
-  string where = 4; // workspace-relative Compose file or Kubernetes cluster name
+  string where = 4; // Compose file (relative within the workspace) or Kubernetes cluster name
   bool can_forget = 5; // remembered project with no remaining containers
 }
 

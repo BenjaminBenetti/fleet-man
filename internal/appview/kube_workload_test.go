@@ -129,7 +129,7 @@ func TestKubePodHealth(t *testing.T) {
 		name, statusJSON, status, cause string
 		exit                            *int32
 	}{
-		{"crash", `{"containerStatuses":[{"name":"app","state":{"waiting":{"reason":"CrashLoopBackOff","message":"private-value"}},"lastState":{"terminated":{"exitCode":2}}}]}`, "failing", "Crash loop", proto.Int32(2)},
+		{"crash", `{"containerStatuses":[{"name":"app","state":{"waiting":{"reason":"CrashLoopBackOff"}},"lastState":{"terminated":{"exitCode":2}}}]}`, "failing", "Crash loop", proto.Int32(2)},
 		{"out of memory", `{"containerStatuses":[{"name":"app","state":{"waiting":{"reason":"CrashLoopBackOff"}},"lastState":{"terminated":{"reason":"OOMKilled","exitCode":137}}}]}`, "failing", "Out of memory", proto.Int32(137)},
 		{"image", `{"containerStatuses":[{"name":"app","state":{"waiting":{"reason":"ImagePullBackOff"}}}]}`, "failing", "Image pull failed", nil},
 		{"initializing", `{"containerStatuses":[{"name":"app","state":{"waiting":{"reason":"ContainerCreating"}}}]}`, "starting", "", nil},
@@ -144,7 +144,7 @@ func TestKubePodHealth(t *testing.T) {
 				t.Fatal(err)
 			}
 			h := pod.health("app")
-			if h.status != tc.status || h.cause != tc.cause || (tc.exit == nil) != (h.exit == nil) || (h.exit != nil && *h.exit != *tc.exit) || strings.Contains(h.reason, "private-value") {
+			if h.status != tc.status || h.cause != tc.cause || (tc.exit == nil) != (h.exit == nil) || (h.exit != nil && *h.exit != *tc.exit) {
 				t.Fatalf("got %+v", h)
 			}
 		})
@@ -180,13 +180,13 @@ func TestKubeConcurrentContainerFailures(t *testing.T) {
 func TestKubeFailureDetails(t *testing.T) {
 	for _, tc := range []struct{ status, want string }{
 		{`{"phase":"Running","containerStatuses":[{"name":"app","restartCount":4,"state":{"terminated":{"reason":"Error","exitCode":23}},"lastState":{"terminated":{"reason":"Error","exitCode":23}}}]}`, "Crash loop: exited with code 23 (Error), restarted 4 times"},
-		{`{"containerStatuses":[{"name":"app","restartCount":12,"state":{"waiting":{"reason":"CrashLoopBackOff"}},"lastState":{"terminated":{"reason":"Error","exitCode":1,"message":"private"}}}]}`, "Crash loop: exited with code 1 (Error), restarted 12 times"},
+		{`{"containerStatuses":[{"name":"app","restartCount":12,"state":{"waiting":{"reason":"CrashLoopBackOff","message":"restart delayed"}},"lastState":{"terminated":{"reason":"Error","exitCode":1,"message":"password=private"}}}]}`, "Crash loop: exited with code 1 (Error), restarted 12 times\npassword=private\nrestart delayed"},
 		{`{"containerStatuses":[{"name":"app","restartCount":2,"state":{"waiting":{"reason":"CrashLoopBackOff"}},"lastState":{"terminated":{"reason":"OOMKilled","exitCode":137}}}]}`, "OOMKilled (limit 64 MiB): exited with code 137, restarted 2 times"},
 		{`{"initContainerStatuses":[{"name":"init","state":{"terminated":{"reason":"OOMKilled","exitCode":137}}}]}`, "OOMKilled (limit 1 GiB): exited with code 137"},
 		{`{"containerStatuses":[{"name":"app","state":{"terminated":{"reason":"Error","exitCode":44}}}]}`, "Error: exited with code 44"},
-		{`{"containerStatuses":[{"name":"app","state":{"waiting":{"reason":"ImagePullBackOff","message":"private"}}}]}`, "ImagePullBackOff: Kubernetes could not pull the image"},
+		{`{"containerStatuses":[{"name":"app","state":{"waiting":{"reason":"ImagePullBackOff","message":"token=private"}}}]}`, "ImagePullBackOff: Kubernetes could not pull the image\ntoken=private"},
 		{`{"conditions":[{"type":"PodScheduled","reason":"Unschedulable","status":"False"}]}`, "Unschedulable: no suitable node"},
-		{`{"phase":"Failed","reason":"Evicted","message":"private"}`, "Pod failed: Evicted"},
+		{`{"phase":"Failed","reason":"Evicted","message":"\u001b[31mpassword=private\u001b[0m"}`, "Pod failed: Evicted\npassword=private"},
 	} {
 		var pod kubeObject
 		if err := json.Unmarshal([]byte(`{"spec":{"restartPolicy":"Always","containers":[{"name":"app","resources":{"limits":{"memory":"64Mi"}}}],"initContainers":[{"name":"init","resources":{"limits":{"memory":"1Gi"}}}]},"status":`+tc.status+"}"), &pod); err != nil {

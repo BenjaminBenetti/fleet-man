@@ -13,8 +13,8 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// Decode only the fields the map uses. Environment, annotations and messages
-// (including commands from failed probes) must never reach the map or log.
+// Decode only the fields the map uses. Commands and args are local
+// recognition inputs. Container environment and annotations aren't read.
 type kubeContainer struct {
 	Name, Image   string
 	Command, Args []string
@@ -48,11 +48,11 @@ type kubeLabels struct {
 
 type kubeState struct {
 	Running    *struct{}
-	Waiting    *struct{ Reason string }
+	Waiting    *struct{ Reason, Message string }
 	Terminated *struct {
-		ExitCode   int32
-		Reason     string
-		FinishedAt time.Time
+		ExitCode        int32
+		Reason, Message string
+		FinishedAt      time.Time
 	}
 }
 
@@ -88,13 +88,13 @@ type kubeObject struct {
 		}
 	}
 	Status struct {
-		Phase, Reason                            string
+		Phase, Reason, Message                   string
 		ContainerStatuses, InitContainerStatuses []kubeContainerStatus
 		DesiredNumberScheduled                   uint32
 		LastSuccessfulTime                       time.Time
 		Conditions                               []struct {
-			Type, Status, Reason string
-			LastTransitionTime   time.Time
+			Type, Status, Reason, Message string
+			LastTransitionTime            time.Time
 		}
 	}
 }
@@ -317,6 +317,7 @@ func (w *kubeWorkload) fill(n *fleetgrpc.AppNode, stats map[string]kubeUsage) (*
 		for _, cond := range w.Status.Conditions {
 			if cond.Reason == "ProgressDeadlineExceeded" && cond.Status == "False" {
 				n.Status, n.Cause = "unhealthy", "Rollout stalled"
+				n.Reason = withMessage(n.Reason, cond.Message)
 				if !cond.LastTransitionTime.IsZero() {
 					n.Since = proto.Int64(cond.LastTransitionTime.UnixMilli())
 				}
@@ -338,7 +339,7 @@ func (w *kubeWorkload) jobStatus(n *fleetgrpc.AppNode) {
 					n.Status, n.Reason, n.Cause, n.ExitCode = "completed", "", "", proto.Int32(0)
 				case "Failed":
 					if n.Status != "failing" {
-						n.Status, n.Reason = "failing", "Job failed"
+						n.Status, n.Reason = "failing", withMessage("Job failed", cond.Message)
 					}
 				}
 			}
@@ -390,15 +391,6 @@ func (o *kubeObject) memoryLimit(name string) string {
 	return ""
 }
 
-// Kubernetes reasons are short identifiers. Never substitute an arbitrary
-// status message, which can contain a probe command or credentials.
-func kubeReason(reason string) string {
-	if kubeName.MatchString(reason) {
-		return display(reason)
-	}
-	return ""
-}
-
 func (o *kubeObject) health(main string) kubeHealth {
 	st := o.Status
 	h := kubeHealth{status: "starting", at: o.Metadata.CreationTimestamp}
@@ -417,7 +409,7 @@ func (o *kubeObject) health(main string) kubeHealth {
 			}
 		}
 		if cond.Type == "PodScheduled" && cond.Reason == "Unschedulable" {
-			h.status, h.reason, h.cause = "failing", "Unschedulable: no suitable node", "Cannot schedule"
+			h.status, h.reason, h.cause = "failing", withMessage("Unschedulable: no suitable node", cond.Message), "Cannot schedule"
 			if !cond.LastTransitionTime.IsZero() {
 				h.at = cond.LastTransitionTime
 			}
@@ -431,9 +423,10 @@ func (o *kubeObject) health(main string) kubeHealth {
 		}
 	case st.Phase == "Failed":
 		h.status, h.reason = "failing", "Pod failed"
-		if reason := kubeReason(st.Reason); reason != "" {
+		if reason := display(st.Reason); reason != "" {
 			h.reason += ": " + reason
 		}
+		h.reason = withMessage(h.reason, st.Message)
 	case ready:
 		h.status = "running"
 	}
@@ -460,7 +453,7 @@ func (o *kubeObject) health(main string) kubeHealth {
 				f.reason, f.cause = state.Waiting.Reason+": Kubernetes could not pull the image", "Image pull failed"
 			default:
 				f.reason, f.cause = "Kubernetes could not start the container", "Cannot start"
-				if reason := kubeReason(state.Waiting.Reason); reason != "" {
+				if reason := display(state.Waiting.Reason); reason != "" {
 					f.reason += ": " + reason
 				}
 			}
@@ -474,7 +467,7 @@ func (o *kubeObject) health(main string) kubeHealth {
 		}
 		if t != nil {
 			f.at, f.exit = t.FinishedAt, &t.ExitCode
-			reason := kubeReason(t.Reason)
+			reason := display(t.Reason)
 			switch {
 			case reason == "OOMKilled":
 				f.reason, f.cause = exitReason(oomReason(o.memoryLimit(s.Name)), t.ExitCode), "Out of memory"
@@ -488,6 +481,12 @@ func (o *kubeObject) health(main string) kubeHealth {
 			}
 		}
 		f.reason = withRestarts(f.reason, s.RestartCount)
+		if t != nil {
+			f.reason = withMessage(f.reason, t.Message)
+		}
+		if state.Waiting != nil {
+			f.reason = withMessage(f.reason, state.Waiting.Message)
+		}
 		failure = f
 	}
 	if failure.status != "" {

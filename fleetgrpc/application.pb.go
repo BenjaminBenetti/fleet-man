@@ -200,7 +200,7 @@ type AppGroup struct {
 	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	Kind          string                 `protobuf:"bytes,3,opt,name=kind,proto3" json:"kind,omitempty"`                             // compose, kubernetes, containers, instance
-	Where         string                 `protobuf:"bytes,4,opt,name=where,proto3" json:"where,omitempty"`                           // workspace-relative Compose file or Kubernetes cluster name
+	Where         string                 `protobuf:"bytes,4,opt,name=where,proto3" json:"where,omitempty"`                           // Compose file (relative within the workspace) or Kubernetes cluster name
 	CanForget     bool                   `protobuf:"varint,5,opt,name=can_forget,json=canForget,proto3" json:"can_forget,omitempty"` // remembered project with no remaining containers
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

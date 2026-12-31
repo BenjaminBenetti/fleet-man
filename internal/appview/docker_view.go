@@ -83,20 +83,26 @@ func (s dockerState) failedCheck() (cause, reason string) {
 			continue
 		}
 		out := check.Output[:min(len(check.Output), 8192)]
-		for raw := range strings.SplitSeq(plainText(strings.ReplaceAll(out, "\r", "\n")), "\n") {
+		out = strings.ReplaceAll(out, "\r\n", "\n")
+		out = strings.Trim(plainText(strings.ReplaceAll(out, "\r", "\n")), "\n")
+		// Ignore curl progress and shell tracing only when picking the
+		// short map label. The detail view shows the probe's own output.
+		for raw := range strings.SplitSeq(out, "\n") {
 			line := strings.TrimSpace(raw)
 			if line == "" || strings.HasPrefix(line, "+ ") || strings.HasPrefix(line, "% Total") ||
 				strings.HasPrefix(line, "Dload ") || strings.Contains(line, "--:--:--") {
 				continue
 			}
-			if r := []rune(line); len(r) > 240 {
-				line = string(r[:239]) + "…"
-			}
-			reason += ": " + line
 			if match := healthHTTPStatus.FindStringSubmatch(line); match != nil {
 				cause = "Health check " + match[1]
 			}
 			break
+		}
+		if out != "" {
+			if r := []rune(out); len(r) > 240 {
+				out = string(r[:239]) + "…"
+			}
+			reason += ": " + out
 		}
 		break
 	}
@@ -212,6 +218,9 @@ func (i *dockerInspect) apply(n *fleetgrpc.AppNode, exit dockerExit, prev contai
 		if n.Status == "failing" {
 			n.Reason = withRestarts(n.Reason, i.RestartCount)
 		}
+	}
+	if n.Status == "failing" || n.Status == "stopped" {
+		n.Reason = withMessage(n.Reason, s.Error)
 	}
 	if !since.IsZero() {
 		ms := since.UnixMilli()
