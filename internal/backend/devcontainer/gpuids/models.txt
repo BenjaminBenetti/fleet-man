@@ -203,8 +203,8 @@ POSSIBILITY OF SUCH DAMAGE.
 1002:15c8:d8 AMD Radeon 740M Graphics
 1002:15d8 Radeon Vega Series / Radeon Vega Mobile Series
 1002:15d8:00 AMD Radeon RX Vega 8 Graphics WS
-1002:15d8:91 AMD Ryzen Embedded R1606G with Radeon Vega Gfx
-1002:15d8:92 AMD Ryzen Embedded R1505G with Radeon Vega Gfx
+1002:15d8:91 AMD Radeon Vega 3 Graphics
+1002:15d8:92 AMD Radeon Vega 3 Graphics
 1002:15d8:93 AMD Radeon Vega 1 Graphics
 1002:15d8:a1 AMD Radeon Vega 10 Graphics
 1002:15d8:a2 AMD Radeon Vega 8 Graphics
@@ -233,7 +233,7 @@ POSSIBILITY OF SUCH DAMAGE.
 1002:15d8:d8 AMD Radeon Vega 11 Graphics
 1002:15d8:d9 AMD Radeon Vega 8 Graphics
 1002:15d8:da AMD Radeon Vega 11 Graphics
-1002:15d8:db AMD Radeon Vega 8 Graphics
+1002:15d8:db AMD Radeon Vega 3 Graphics
 1002:15d8:dc AMD Radeon Vega 3 Graphics
 1002:15d8:dd AMD Radeon Vega 3 Graphics
 1002:15d8:de AMD Radeon Vega 3 Graphics
@@ -552,7 +552,7 @@ POSSIBILITY OF SUCH DAMAGE.
 1002:6641 Radeon HD 8930M
 1002:6646 Radeon R9 M280X / FirePro W6150M
 1002:6646:00 AMD Radeon R9 M280X
-1002:6646:80 AMD Radeon R9 M470X
+1002:6646:80 AMD Radeon R9 M385
 1002:6647 Radeon R9 M270X/M280X
 1002:6647:00 AMD Radeon R9 M200X Series
 1002:6647:80 AMD Radeon R9 M380
@@ -732,7 +732,7 @@ POSSIBILITY OF SUCH DAMAGE.
 1002:6801:00 AMD Radeon HD 8970M
 1002:6806:00 AMD Radeon R9 M290X
 1002:6808 FirePro W7000
-1002:6808:00 ATI FirePro V (FireGL V) Graphics Adapter
+1002:6808:00 AMD FirePro W7000
 1002:6809 FirePro W5000
 1002:6809:00 ATI FirePro W5000
 1002:6810 Radeon R7 370 / R9 270X/370X
@@ -1108,7 +1108,7 @@ POSSIBILITY OF SUCH DAMAGE.
 1002:7424:00 AMD Radeon RX 6300
 1002:743f Radeon RX 6400/6500 XT/6500M
 1002:743f:c1 AMD Radeon RX 6500 XT
-1002:743f:c3 AMD Radeon RX 6500M
+1002:743f:c3 AMD Radeon RX 6500
 1002:743f:c7 AMD Radeon RX 6400
 1002:743f:c8 AMD Radeon RX 6500M
 1002:743f:cc AMD Radeon 6550S
@@ -1435,7 +1435,7 @@ POSSIBILITY OF SUCH DAMAGE.
 1002:98e4:e2 AMD Radeon R3 Graphics
 1002:98e4:e9 AMD Radeon R4 Graphics
 1002:98e4:ea AMD Radeon R4 Graphics
-1002:98e4:eb AMD Radeon R4 Graphics
+1002:98e4:eb AMD Radeon R3 Graphics
 1002:9900 Radeon HD 7660G
 1002:9901 Radeon HD 7660D
 1002:9903 Radeon HD 7640G

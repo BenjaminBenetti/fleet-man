@@ -17,6 +17,7 @@ func TestGPUModel(t *testing.T) {
 		{"1002", "7550", "zzz", "", "AMD Radeon RX 9070/9070 XT/9070 GRE"},
 		{"1002", "13c0", "c9", "", "AMD Radeon 610M"},
 		{"1002", "73bf", "c1", "", "AMD Radeon RX 6800 XT"},
+		{"1002", "6808", "00", "", "AMD FirePro W7000"}, // First of two names with this ID in libdrm.
 		{"8086", "e20b", "", "", "Intel Arc B580"},
 		{"8086", "9a49", "", "N/A", "Intel Iris Xe Graphics"},
 		{"8086", "ffff", "", "Intel(R) Arc A750", "Intel(R) Arc A750"},

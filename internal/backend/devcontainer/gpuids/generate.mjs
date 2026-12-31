@@ -16,7 +16,10 @@ const models = new Map();
 // libdrm identifies AMD GPUs by the pair (device, revision).
 for (const line of lines(process.argv[2], "ffd2a8f1bfa755f4d90f537b4969fc4676f116e5af051ce2f18ef93a96d8beb6")) {
   const match = /^([0-9a-f]{4}),\s*([0-9a-f]{1,2}),\s*(.+)/i.exec(line);
-  if (match) models.set(("1002:" + match[1] + ":" + match[2].padStart(2, "0")).toLowerCase(), match[3].trim());
+  if (!match) continue;
+  const key = ("1002:" + match[1] + ":" + match[2].padStart(2, "0")).toLowerCase();
+  // libdrm stops at the first matching row, even when the file lists aliases.
+  if (!models.has(key)) models.set(key, match[3].trim());
 }
 
 // Keep only GPU families. Skip subsystem lines and companion PCI functions.
