@@ -63,6 +63,7 @@ func TestApplicationTelemetrySourcesAndCaller(t *testing.T) {
 			t.Fatal("unserved target missing from map or query")
 		}
 		src.Telemetry, src.UnservedTarget, src.StandIn, src.Waiting = "none-seen", nil, "otel:4317", proto.Bool(true)
+		src.Sampled = true // sampler known only from the exporter configuration
 		e.Frame.Nodes = append(e.Frame.Nodes, &fleetgrpc.AppNode{Id: "gateway", Group: "g", Status: "running"})
 		e.Routes = []appview.Route{{Network: "private", Node: "n"}, {Network: "private", Node: "gateway", Hosts: []string{"10.0.0.2"}}}
 		p.send(t, e)
@@ -84,8 +85,8 @@ func TestApplicationTelemetrySourcesAndCaller(t *testing.T) {
 			t.Fatal("map and query disagree", f)
 		}
 		a.collect(t, false)
-		if f := <-frames; f.Sources.Telemetry != "off" || !f.Sources.GetHasTraces() || f.Sources.StandIn != "" || len(f.RemovedEdges) != 1 {
-			t.Fatal("old rate or receiver while off", f)
+		if f := <-frames; f.Sources.Telemetry != "off" || !f.Sources.GetHasTraces() || !f.Sources.Sampled || f.Sources.StandIn != "" || len(f.RemovedEdges) != 1 {
+			t.Fatal("wrong history flags or activity while off", f)
 		}
 		leave()
 		synctest.Wait()
@@ -95,7 +96,7 @@ func TestApplicationTelemetrySourcesAndCaller(t *testing.T) {
 			t.Fatal("kept discovery alive for history")
 		}
 		r, err = a.QueryApplicationTelemetry(t.Context(), &fleetgrpc.QueryApplicationTelemetryRequest{Fleet: "alpha", Instance: "i1", Nodes: []string{"gateway"}})
-		if err != nil || r.Sources.Telemetry != "off" || !r.Sources.GetHasTraces() || len(r.Traces) != 1 || len(a.opens) != 0 {
+		if err != nil || r.Sources.Telemetry != "off" || !r.Sources.GetHasTraces() || !r.Sources.Sampled || len(r.Traces) != 1 || len(a.opens) != 0 {
 			t.Fatal("lost idle history or restarted collection", r, err)
 		}
 		st, err := state.Load()
