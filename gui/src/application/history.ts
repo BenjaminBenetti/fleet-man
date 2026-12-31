@@ -6,7 +6,7 @@ import type { Ref } from "../lib/instance";
 import { logLines, tracesOf } from "./messages";
 import type { LogLine, Trace } from "./model";
 import { cleanText } from "./shared/clean";
-import { MAX_LINES, recent } from "./streams";
+import { logMatches, MAX_LINES, recent, reuseLines } from "./streams";
 
 export interface HistoryQuery {
   kind?: "traces" | "logs";
@@ -43,18 +43,8 @@ export const HistoryProvider = Context.Provider;
 export function mergeLogs(live: readonly LogLine[], stored: readonly LogLine[]): readonly LogLine[] {
   if (!stored.length) return live;
   if (!live.length) return stored;
-  const counts = new Map<string, number>();
-  const key = (l: LogLine) => JSON.stringify([l.time, l.node, l.level, l.text, l.traceId]);
-  for (const l of live) {
-    const k = key(l);
-    counts.set(k, (counts.get(k) ?? 0) + 1);
-  }
-  const add = stored.filter((l) => {
-    const k = key(l), n = counts.get(k);
-    if (!n) return true;
-    counts.set(k, n - 1);
-    return false;
-  });
+  const liveCopy = logMatches(live, false);
+  const add = stored.filter((l) => !liveCopy(l));
   return add.length ? recent([...live, ...add]) : live;
 }
 
@@ -160,7 +150,7 @@ export class History {
         if (cursor) this.older = traces;
       }
       if (!this.older || cursor) this.cursor = page.cursor;
-      this.update({ traces, lines: page.lines, loading: false, fetching: false, retry: this.retry,
+      this.update({ traces, lines: reuseLines(this.value.lines, page.lines), loading: false, fetching: false, retry: this.retry,
         more: this.cursor ? this.more : undefined });
       // Console lines can precede the batch that contains their spans.
       if (!single || (!traces.length && ++this.lookups < 4)) this.timer = setTimeout(this.retry, 2_000);

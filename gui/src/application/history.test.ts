@@ -116,6 +116,23 @@ describe("retained application telemetry", () => {
     expect(mergeLogs(live, [line(3)])).toBe(live);
   });
 
+  it("preserves paused log anchors as new SDK lines arrive, even with repeated messages", async () => {
+    const history = new History(ref, { kind: "logs" });
+    const stop = history.start();
+    const first = [line(2), line(2), line(1)];
+    await reply(0, { lines: first });
+    const before = history.get().lines;
+    await vi.advanceTimersByTimeAsync(2_000);
+    await reply(1, { lines: first });
+    expect(history.get().lines).toBe(before);
+    await vi.advanceTimersByTimeAsync(2_000);
+    await reply(2, { lines: [line(3), line(2), line(2)] });
+    expect(history.get().lines[0]).toBe(before[1]);
+    expect(history.get().lines[1]).toBe(before[2]);
+    expect(history.get().lines[2]).not.toBe(before[2]);
+    stop();
+  });
+
   it("stops a non-progressing cursor, reports the problem and can retry", async () => {
     const history = new History(ref, { traceId: "a" });
     const stop = history.start();

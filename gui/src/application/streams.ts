@@ -44,6 +44,31 @@ export function recent(lines: LogLine[]): LogLine[] {
   return from ? lines.slice(from) : lines;
 }
 
+/** Match each occurrence once. Equal timestamps can be shared by several
+ * containers and by repeated lines in a burst. */
+export function logMatches(before: readonly LogLine[], sameRun = true) {
+  const byTime = new Map<number, LogLine[]>();
+  for (const l of before) {
+    const same = byTime.get(l.time) ?? [];
+    same.push(l);
+    byTime.set(l.time, same);
+  }
+  return (l: LogLine) => {
+    const same = byTime.get(l.time);
+    const index = same?.findIndex((old) => old.node === l.node && old.text === l.text && old.level === l.level
+      && old.traceId === l.traceId && old.cut === l.cut && (!sameRun || old.previous === l.previous));
+    if (index !== undefined && index >= 0) return same!.splice(index, 1)[0];
+  };
+}
+
+/** Preserve scroll anchors while a polled log is paused. */
+export function reuseLines(before: readonly LogLine[], lines: readonly LogLine[]): readonly LogLine[] {
+  if (!before.length || !lines.length) return lines;
+  const match = logMatches(before);
+  const next = lines.map((l) => match(l) ?? l);
+  return next.length === before.length && next.every((l, i) => l === before[i]) ? before : next;
+}
+
 interface Follow {
   stream: Stream;
   first: boolean;
@@ -371,19 +396,7 @@ export class ApplicationWatch {
     };
     await Promise.all(Array.from({ length: 8 }, read));
     if (this.poll !== poll) return;
-    // Keep the scroll anchors of overlapping lines. Equal timestamps can be
-    // shared by several containers and by consecutive lines in one burst.
-    const before = new Map<number, LogLine[]>();
-    for (const l of this.value.logs) {
-      const same = before.get(l.time) ?? [];
-      same.push(l);
-      before.set(l.time, same);
-    }
-    const logs = recent(lines).map((l) => {
-      const same = before.get(l.time);
-      const index = same?.findIndex((old) => old.node === l.node && old.text === l.text && old.level === l.level && old.cut === l.cut && old.previous === l.previous && old.traceId === l.traceId);
-      return index !== undefined && index >= 0 ? same!.splice(index, 1)[0]! : l;
-    });
+    const logs = reuseLines(this.value.logs, recent(lines));
     this.update({ logs, loadingLogs: false, logError: error, droppedLogs: dropped });
     poll.timer = setTimeout(() => void this.readTails(poll), 3000);
   }
