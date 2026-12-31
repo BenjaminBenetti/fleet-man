@@ -219,6 +219,9 @@ func (s *applicationSource) serve(launch applicationLaunch, tryRoot bool) (out a
 	if launch.socket != "" && !cfg.Private {
 		cfg.Workspace = appview.WorkspaceMount(s.ctx, cfg.ContainerID, s.w.inst.WorkspaceDir)
 	}
+	if s.w.inst.Backend == "" || s.w.inst.Backend == fleet.BackendDevcontainer {
+		cfg.Checkout = appview.CheckoutAt(s.w.inst.WorkspaceDir)
+	}
 	contexts, collect := s.w.settings()
 	cfg.Collect = collect
 	open := appview.Command{Op: "open", Config: &cfg, History: s.load(), Contexts: contexts}

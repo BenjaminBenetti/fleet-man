@@ -18,6 +18,7 @@ type Config struct {
 	podman      *podmanService
 	ContainerID string
 	Workspace   string
+	Checkout    *Checkout `json:",omitempty"`
 	Host        bool
 	Private     bool   // a Kubernetes instance has an engine of its own
 	Collect     bool   // copy telemetry and follow console output
@@ -93,6 +94,7 @@ type clusterNode struct {
 
 type kubeInput struct {
 	EngineID, SelfID, Workspace string
+	Checkout                    *Checkout
 	Nodes                       []clusterNode
 	UnknownNodes                bool     // no successful Docker listing
 	Contexts                    []string // explicit user selection only

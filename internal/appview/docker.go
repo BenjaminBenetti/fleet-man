@@ -29,7 +29,7 @@ const dockerSamplePeriod = 4 * time.Second
 // Each connection starts from scratch. Docker's event replay buffer is
 // small and can be exhausted just by a few containers' health checks.
 func watchDocker(ctx context.Context, config Config, retry time.Duration, publish func(engineUpdate)) {
-	scope := dockerScope{host: config.Host, workspace: config.Workspace, localPorts: !config.Host, forwardSibling: config.ForwardSibling}
+	scope := dockerScope{host: config.Host, workspace: config.Workspace, recorded: config.Checkout, localPorts: !config.Host, forwardSibling: config.ForwardSibling}
 	if !config.Private {
 		scope.self = config.ContainerID
 	}
@@ -497,9 +497,11 @@ func (v *dockerView) refresh(ctx context.Context, dirty map[string]bool) error {
 		}
 	})
 	v.update.Detail = ""
-	v.update.ambiguous = v.scope.ambiguous || v.scope.unmatched || v.scope.missingProjectDir()
+	v.update.ambiguous = v.scope.ambiguous || v.scope.unmatched || v.scope.missingProjectDir() || v.scope.movedFrom != ""
 	if v.scope.missingProjectDir() {
 		v.update.Detail = missingComposeDir
+	} else if v.scope.movedFrom != "" {
+		v.update.Detail = "Fleet hides containers it can only match by the old checkout path. Recreate them from the new path."
 	} else if v.scope.ambiguous || v.scope.unmatched {
 		v.update.Detail = "Fleet hides containers it cannot match to this checkout. Use a unique workspace path or bind a file from the host checkout."
 	}

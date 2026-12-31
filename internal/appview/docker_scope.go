@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/BenjaminBenetti/fleet-man/internal/devmeta"
 )
@@ -16,6 +17,29 @@ import (
 const dockerComposeLabel = "com.docker.compose."
 
 var dockerID = regexp.MustCompile("^[0-9a-f]{12,64}$")
+
+// Checkout identifies the daemon's workspace across a local bind mount.
+// The filesystem identity is only used in the helper, never on the map.
+type Checkout struct {
+	Path          string
+	Device, Inode uint64
+}
+
+// CheckoutAt returns the identity of an existing workspace directory.
+func CheckoutAt(path string) *Checkout {
+	if !filepath.IsAbs(path) || filepath.Clean(path) == "/" {
+		return nil
+	}
+	info, err := os.Stat(path)
+	if err != nil || !info.IsDir() {
+		return nil
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return nil
+	}
+	return &Checkout{filepath.Clean(path), uint64(st.Dev), st.Ino}
+}
 
 // WorkspaceMount resolves the recorded checkout on the daemon's engine.
 // A privileged retry must never walk a directory chosen by the user helper.
@@ -114,7 +138,8 @@ type dockerScope struct {
 	self, project, service, workspace string
 	projectDir, shellSocket           string
 	networkOwner                      string
-	checkout                          string
+	recorded                          *Checkout
+	checkout, movedFrom               string
 	otherCheckouts, otherWorkspaces   []string
 	projects                          map[composeOrigin]bool
 	networks                          map[string]dockerNetwork
@@ -148,11 +173,20 @@ func (s *dockerScope) setSelf(self *dockerInspect) {
 	s.networks = self.NetworkSettings.Networks
 	// A mount at the workspace hides its parent's contents. Only the
 	// innermost mount can identify this checkout, even if it's a volume.
-	s.checkout = ""
+	s.checkout, s.movedFrom = "", ""
 	var destination string
 	for _, m := range self.Mounts {
 		if dir := filepath.Clean(m.Destination); dockerUnder(s.workspace, dir) && len(dir) > len(destination) {
 			destination, s.checkout = dir, m.checkout(s.workspace)
+		}
+	}
+	// Docker keeps reporting the original bind source after a rename.
+	// Require both the original label and the same live directory.
+	// Merely using a symlink or a translated host path isn't a move.
+	old := self.Config.Labels[devmeta.LocalFolderLabel]
+	if r := s.recorded; r != nil && !s.host && old != "" && s.checkout == old && old != r.Path {
+		if here := CheckoutAt(s.workspace); here != nil && here.Device == r.Device && here.Inode == r.Inode {
+			s.movedFrom, s.checkout = s.checkout, r.Path
 		}
 	}
 }
@@ -201,6 +235,9 @@ func (s *dockerScope) checkWorkspace(all []dockerSummary) {
 	s.projects = nil
 	if !s.shared || s.host || !filepath.IsAbs(s.workspace) {
 		return
+	}
+	if s.movedFrom != "" {
+		s.otherCheckouts = append(s.otherCheckouts, s.movedFrom)
 	}
 	for _, c := range all {
 		folder, dev := c.Labels[devmeta.LocalFolderLabel]

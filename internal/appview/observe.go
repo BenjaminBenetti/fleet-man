@@ -192,7 +192,7 @@ func observe(parent context.Context, cfg Config, saved []byte, contexts []string
 		if !cfg.Host && cfg.Socket == "" {
 			in := kubeInput{Nodes: docker.Clusters, UnknownNodes: !available, Contexts: contexts, EngineID: docker.ID}
 			if docker.Engine == "shared" {
-				in.SelfID, in.Workspace = cfg.ContainerID, cfg.Workspace
+				in.SelfID, in.Workspace, in.Checkout = cfg.ContainerID, cfg.Workspace, cfg.Checkout
 			}
 			if input == nil || !reflect.DeepEqual(*input, in) {
 				input = &in

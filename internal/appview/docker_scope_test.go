@@ -1,10 +1,59 @@
 package appview
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/BenjaminBenetti/fleet-man/internal/devmeta"
 )
+
+func TestDockerCheckoutMoved(t *testing.T) {
+	base := t.TempDir()
+	old, moved := filepath.Join(base, "original"), filepath.Join(base, "renamed")
+	if err := os.Mkdir(old, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(old, moved); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(old, 0700); err != nil {
+		t.Fatal(err)
+	}
+	// Docker's inspect result still reports the old host path for a
+	// bind mount, even though the instance sees the renamed directory.
+	self := dockerInspect{}
+	self.ID = "self"
+	self.Config.Labels = map[string]string{devmeta.LocalFolderLabel: old}
+	self.Mounts = []dockerMount{{Type: "bind", Source: old, Destination: moved}}
+	s := dockerScope{workspace: moved, recorded: CheckoutAt(moved)}
+	s.setSelf(&self)
+	s.checkWorkspace(nil)
+	for _, path := range []string{old, moved} {
+		c := dockerSummary{}
+		c.ID = path
+		c.Mounts = []dockerMount{{Type: "bind", Source: filepath.Join(path, "db")}}
+		if s.includes(c) != (path == moved) {
+			t.Errorf("matched a checkout by its old path, mount %s", path)
+		}
+	}
+	s.recorded = CheckoutAt(base)
+	s.setSelf(&self)
+	if s.checkout == base {
+		t.Error("used a host directory with no matching workspace mount")
+	}
+	alias := filepath.Join(base, "link")
+	if err := os.Symlink(moved, alias); err != nil {
+		t.Fatal(err)
+	}
+	self.Config.Labels[devmeta.LocalFolderLabel] = alias
+	self.Mounts[0].Source = moved
+	s.recorded = CheckoutAt(alias)
+	s.setSelf(&self)
+	if s.checkout != moved || s.movedFrom != "" {
+		t.Error("treated a symlink to the checkout as a workspace move")
+	}
+}
 
 func TestDockerCheckoutPaths(t *testing.T) {
 	// The second bind shadows the first one at the workspace. A project
