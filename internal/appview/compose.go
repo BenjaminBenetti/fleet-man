@@ -29,26 +29,28 @@ type declaration struct {
 	Replicas uint32
 }
 
-type composeYAML struct {
-	Services map[string]struct {
-		Image    string
-		Profiles []string
-		Ports    []yaml.Node
-		Expose   []string
-		Depends  yaml.Node `yaml:"depends_on"`
-		Scale    string
-		Deploy   struct{ Replicas string }
-	}
+type composeService struct {
+	Image    string
+	Profiles []string
+	Ports    []yaml.Node
+	Expose   []string
+	Depends  yaml.Node `yaml:"depends_on"`
+	Scale    string
+	Deploy   struct{ Replicas string }
 }
 
 var composeName = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,254}$`)
 
 func parseCompose(data []byte, services map[string]declaration) error {
-	var file composeYAML
-	if err := yaml.Unmarshal(data, &file); err != nil {
+	// A truncated file or bare "services:" can be an edit in progress.
+	// An override may omit services, and an explicit empty map is valid.
+	var file *struct{ Services yaml.Node }
+	var entries map[string]composeService
+	if yaml.Unmarshal(data, &file) != nil || file == nil ||
+		!file.Services.IsZero() && (file.Services.Decode(&entries) != nil || entries == nil) {
 		return errors.New("could not read Compose declarations")
 	}
-	for name, raw := range file.Services {
+	for name, raw := range entries {
 		if !composeName.MatchString(name) {
 			continue
 		}

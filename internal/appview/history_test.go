@@ -126,9 +126,11 @@ func TestComposeLife(t *testing.T) {
 	if n := named(t, got, "db"); n.Status != "absent" {
 		t.Fatal(n)
 	}
-	writeCompose(t, dir, "services: [unfinished")
-	if n := named(t, h.dockerPart(cfg, e, true, now), "app"); n.Status != "stopped" {
-		t.Fatal(n)
+	for _, edit := range []string{"services: [unfinished", "", "# writing", "services:"} {
+		writeCompose(t, dir, edit)
+		if n := named(t, h.dockerPart(cfg, e, true, now), "app"); n.Status != "stopped" {
+			t.Fatal(n)
+		}
 	}
 	writeCompose(t, dir, "services: {app: {}, replacement: {image: redis}}")
 	got = h.dockerPart(cfg, e, true, now)
@@ -150,6 +152,14 @@ func TestComposeLife(t *testing.T) {
 	e.Containers = nil
 	if got := h.dockerPart(cfg, e, true, now); len(got.Nodes) != 0 {
 		t.Fatal(got.Nodes)
+	}
+}
+
+func TestComposeEmptyMappingIsAValidEdit(t *testing.T) {
+	for _, edit := range []string{"services: {}", "networks: {default: {}}"} {
+		if err := parseCompose([]byte(edit), make(map[string]declaration)); err != nil {
+			t.Errorf("valid file %q: %v", edit, err)
+		}
 	}
 }
 
