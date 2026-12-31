@@ -23,7 +23,7 @@ const failed = (e: unknown) => notify("error", applicationError(e));
 
 function choice(fleet: string, i: Instance): InstanceChoice {
   return {
-    fleet, key: `${fleet}/${i.name}`, name: displayName(i), word: STATUS[i.status]?.word,
+    fleet, key: `${fleet}/${i.name}`, containerId: i.containerId, name: displayName(i), word: STATUS[i.status]?.word,
     state: isRunning(i) ? "running" : isStopped(i) ? "stopped" : isFailed(i) ? "failing" : isBusy(i) ? "starting" : "unknown",
   };
 }

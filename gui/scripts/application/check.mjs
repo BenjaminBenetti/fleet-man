@@ -399,6 +399,16 @@ try {
   assert.equal(await p.locator(".av-p-whole[aria-label=Traces]").count(), 0);
   assert.deepEqual(await p.evaluate(() => fixture.calls.findLast((c) => c.p?.method === "WatchApplication").p.target),
     { gen: 2, containerId: "box-id" });
+  // A rebuild reuses the instance and service names. Neither a crash
+  // loop nor a selection belongs to the new container.
+  await click(".av-p-count.is-failing");
+  await wait(".av-detail h2:has-text('worker')");
+  await p.evaluate(() => fixture.rebuildBox());
+  await wait("[data-label=worker] .av-name:has-text('new worker')");
+  assert.equal(await p.locator(".av-p-count.is-failing").count(), 0);
+  assert.equal(await p.locator(".av-detail").count(), 0);
+  assert.deepEqual(await p.evaluate(() => fixture.calls.findLast((c) => c.p?.method === "WatchApplication").p.target),
+    { gen: 2, containerId: "rebuilt" });
   assert.deepEqual(errors, []);
   console.log("Application browser checks passed");
 } catch (error) {

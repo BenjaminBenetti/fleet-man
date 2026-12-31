@@ -165,6 +165,11 @@
       nodes[0].actionToken = "new-api";
       frame({ nodes: [nodes[0]] });
     },
+    rebuildBox() {
+      rows.find((i) => i.name === "box").containerId = "rebuilt";
+      Object.assign(nodes.find((n) => n.id === "worker"), { name: "new worker", status: "running", restarts: 0 });
+      push("stateChanged", { state });
+    },
     stopWaiting() {
       const next = structuredClone(state);
       next.fleets.shop.instances.find((i) => i.name === "waiting").status = "INSTANCE_STATUS_STOPPED";

@@ -56,7 +56,11 @@ interface Kept {
 }
 const FRESH: Kept = { views: { narrow: "list", wide: "map" }, query: "", hidden: [] };
 
-export function Panel({ instances, at, onInstance, live, actions, visible, remote, situation, memory, onMemory }: Props) {
+export function Panel({ instances, at: chosen, onInstance, live, actions, visible, remote, situation, memory, onMemory }: Props) {
+  // A rebuilt instance may reuse every service name. Keep the saved layout
+  // by name, but scope open details and remembered failures to the container.
+  const targets = useMemo(() => new Map(instances.map((i) => [i.key, JSON.stringify([i.key, i.containerId])])), [instances]);
+  const at = targets.get(chosen) ?? "";
   const find = useRef<HTMLInputElement>(null);
   const root = useRef<HTMLDivElement>(null), colors = useColors(root), map = useRef<MapHandle>(null);
   const [width, setWidth] = useState<"narrow" | "wide">("wide");
@@ -86,6 +90,14 @@ export function Panel({ instances, at, onInstance, live, actions, visible, remot
   }, [at, live.app, live.busy, live.sources.helper, now]);
 
   const [all, setAll] = useState<Readonly<Record<string, Kept>>>({}), mine = all[at] ?? FRESH;
+  useEffect(() => {
+    const present = new Set(targets.values());
+    for (const key of falls.current.keys()) if (!present.has(key)) falls.current.delete(key);
+    setAll((prev) => {
+      if (Object.keys(prev).every((key) => present.has(key))) return prev;
+      return Object.fromEntries(Object.entries(prev).filter(([key]) => present.has(key)));
+    });
+  }, [targets]);
   const change = useCallback((c: Partial<Kept>) => setAll((a) => ({ ...a, [at]: { ...(a[at] ?? FRESH), ...c } })), [at]);
   const { selection, whole, query } = mine, view = mine.views[width], open = !!selection || !!whole;
   const traceId = selection?.type === "trace" ? selection.id : undefined;
@@ -214,7 +226,7 @@ export function Panel({ instances, at, onInstance, live, actions, visible, remot
       close();
     }}>
       <header className={cx("av-p-head", query && "is-finding")}>
-        <InstancePicker instances={instances} at={at} onPick={onInstance} />
+        <InstancePicker instances={instances} at={chosen} onPick={onInstance} />
         <Contexts live={live} toggle={actions.toggleContext} />
         {!situation && (
           <>
