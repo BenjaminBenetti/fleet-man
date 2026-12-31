@@ -150,6 +150,7 @@ it("resumes guest resizing after a hidden panel, below-minimum size or reconnect
   v.size(0, 0);
   // A delayed server reply can run before the next ResizeObserver callback.
   client._requestRemoteResize();
+  expect(client._screenSize()).toEqual({ w: 950, h: 520 });
   expect(client.resize).toHaveBeenCalledExactlyOnceWith({ w: 950, h: 520 });
   expect(client.scaleViewport).toBe(true);
   client.socket.drop();
@@ -184,6 +185,19 @@ it("releases held keys on panel focus changes and reserves Ctrl+Alt+G for Fleet"
   v.screen.dispatchEvent(new Event("focusout"));
   v.stop();
   expect(sent).toEqual(["KeyG", "ControlLeft", "AltLeft"]);
+});
+
+it("releases held guest keys on pointer escape without needing a focus change", () => {
+  const v = viewer();
+  const sent: string[] = [];
+  v.screen.addEventListener("keyup", (e) => sent.push(e.code));
+  Object.assign(v.doc, { pointerLockElement: v.screen });
+  v.screen.dispatchEvent(new Key("keydown", { code: "ShiftLeft" }));
+  v.screen.dispatchEvent(new Key("keydown", { code: "KeyW" }));
+  v.screen.dispatchEvent(new Key("keydown", { code: "Escape" }));
+  expect(sent).toEqual(["ShiftLeft", "KeyW"]);
+  expect(v.release).not.toHaveBeenCalled();
+  v.stop();
 });
 
 it.each(["focusout", "blur", "close"])("releases noVNC drags on %s at the last cursor position", (event) => {

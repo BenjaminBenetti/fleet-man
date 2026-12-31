@@ -76,6 +76,7 @@ function external(url: string): void {
   if (/^https?:\/\//i.test(url)) void shell.openExternal(url);
 }
 
+const desktopKeyboardLock = process.platform === "linux";
 const webPreferences = {
   preload: join(__dirname, "preload.cjs"),
   contextIsolation: true,
@@ -83,6 +84,10 @@ const webPreferences = {
   sandbox: true,
   spellcheck: false,
   backgroundThrottling: false,
+  // Chromium reserves system shortcuts only in HTML fullscreen. On Linux
+  // the document itself can enter that mode for a desktop in a split pane.
+  // The preload distinguishes it from a real fullscreen panel or editor.
+  disableHtmlFullscreenWindowResize: desktopKeyboardLock,
 };
 
 let main: BrowserWindow | undefined;
@@ -130,6 +135,18 @@ function windowState(win: BrowserWindow) {
   return { maximized: win.isMaximized(), fullscreen: win.isFullScreen() };
 }
 
+// Only undo native fullscreen that this document asked us to enter.
+const htmlFullscreen = new WeakSet<BrowserWindow>();
+function resizeForFullscreen(win: BrowserWindow, enter: boolean) {
+  if (enter) {
+    if (win.isFullScreen()) return;
+    htmlFullscreen.add(win);
+    win.setFullScreen(true);
+  } else if (htmlFullscreen.delete(win)) {
+    win.setFullScreen(false);
+  }
+}
+
 /** Whether contents belong to one of our own pages. */
 function ours(url: string): boolean {
   return url.startsWith(origin + "/") || (!!devURL && url.startsWith(devURL));
@@ -165,7 +182,13 @@ app.on("web-contents-created", (_e, contents: WebContents) => {
     external(url);
     return { action: "deny" };
   });
+  const restoreWindow = () => {
+    const win = BrowserWindow.fromWebContents(contents);
+    if (win) resizeForFullscreen(win, false);
+  };
+  contents.on("leave-html-full-screen", restoreWindow);
   contents.on("render-process-gone", (_ev, details) => {
+    restoreWindow();
     console.error("renderer gone:", details.reason);
     if (main && contents === main.webContents && details.reason !== "clean-exit") main.reload();
   });
@@ -186,8 +209,14 @@ function handle(channel: string, fn: (win: BrowserWindow, ...args: never[]) => u
 
 ipcMain.on("init", (e) => {
   e.returnValue = trusted(e)
-    ? { ws, platform: process.platform, nativeFrame: !!prefs().nativeFrame, home: app.getPath("home"), electron: process.versions.electron }
+    ? { ws, platform: process.platform, nativeFrame: !!prefs().nativeFrame, home: app.getPath("home"), electron: process.versions.electron, desktopKeyboardLock }
     : undefined;
+});
+
+ipcMain.on("html-fullscreen", (e, enter: boolean) => {
+  if (!desktopKeyboardLock || !trusted(e) || e.senderFrame !== e.sender.mainFrame) return;
+  const win = BrowserWindow.fromWebContents(e.sender);
+  if (win) resizeForFullscreen(win, enter === true);
 });
 
 handle("window", (win, action: string) => {
@@ -447,9 +476,10 @@ app.on("window-all-closed", () => app.quit());
 
 void app.whenReady().then(() => {
   protocol.handle("fleet-gui", serveRenderer);
-  session.defaultSession.setPermissionRequestHandler((_wc, permission, done, details) =>
+  session.defaultSession.setPermissionRequestHandler((wc, permission, done, details) =>
     done(
       (ours(details.requestingUrl) && (permission === "notifications" || permission === "clipboard-sanitized-write" || permission === "clipboard-read" || permission === "fullscreen" ||
+        (permission === "keyboardLock" && details.isMainFrame && desktopKeyboardLock && wc.isFocused()) ||
         (permission === "pointerLock" && details.isMainFrame))) ||
         (editor(details.requestingUrl) && (permission === "clipboard-sanitized-write" || permission === "clipboard-read" || permission === "fullscreen")),
     ),

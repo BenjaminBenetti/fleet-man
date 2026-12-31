@@ -22,7 +22,7 @@
   ];
   const fixture = window.fixture = {
     platform, calls: [], attaches: [], problems: [], patches: [], sizes: [],
-    local: "", reads: 0, writes: [], keys: [], pastes: [], clipboard: [], relative: [], absolute: [],
+    local: "", reads: 0, writes: [], keys: [], superKeys: [], pastes: [], clipboard: [], relative: [], absolute: [],
   };
   fixture.diagnostics = () => Object.fromEntries(Object.entries(fixture).filter(([, v]) => typeof v !== "function"));
   const screens = new Map();
@@ -139,6 +139,10 @@
       if (!this.helper) this.emit([3, 0, 0, 0, ...u32(text.length), ...Array.from(text, c => c.charCodeAt(0))]);
     }
     key(code, down) {
+      if (code === 0xffeb || code === 0xffec) {
+        fixture.superKeys.push([this.n, code, down]);
+        return;
+      }
       const modifier = { 0xffe1: "Shift", 0xffe3: "Ctrl", 0xffe9: "Alt" }[code];
       if (modifier) {
         if (down) this.modifiers.add(modifier);
@@ -174,7 +178,7 @@
   fixture.drop = () => active.close(1011);
   fixture.screen = n => screens.get(n);
   window.fleetHost = new Proxy({
-    init: { platform, nativeFrame: true, home: "/demo", electron: "fixture", ws: "ws://fixture.invalid/ws" },
+    init: { platform, nativeFrame: true, home: "/demo", electron: "fixture", ws: "ws://fixture.invalid/ws", desktopKeyboardLock: platform === "linux" },
     onWindowState: () => () => {},
     readClipboard: async () => { fixture.reads++; return fixture.local; },
     writeClipboard: async text => { fixture.writes.push(text); fixture.local = text; },

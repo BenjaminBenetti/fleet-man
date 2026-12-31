@@ -1,6 +1,6 @@
 /** What the Electron preload exposes (electron/preload.ts). */
 export interface Host {
-  init: { ws: string; platform: "linux" | "darwin" | "win32"; nativeFrame: boolean; home: string; electron: string };
+  init: { ws: string; platform: "linux" | "darwin" | "win32"; nativeFrame: boolean; home: string; electron: string; desktopKeyboardLock?: boolean };
   window(action: "minimize" | "maximize" | "fullscreen" | "close" | "focus" | "devtools" | "state"): Promise<WindowState | undefined>;
   onWindowState(fn: (s: WindowState) => void): () => void;
   zoom(factor: number): Promise<void>;
