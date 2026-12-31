@@ -383,3 +383,19 @@ func TestOTLPExplicitErrorSurvivesEmptyDetail(t *testing.T) {
 		t.Error("an empty exception hid error status")
 	}
 }
+
+func TestTraceStateSamplingThreshold(t *testing.T) {
+	for state, want := range map[string]bool{
+		"ot=th:0": false, "ot=th:000": false, "not=th:8": false,
+		"ot=th:invalid": false, "ot=th:FFFFFFFF": false, "ot=th:fffffffffffffff": false,
+		"ot=th:8": true, "other=v, ot=rv:123456789abcde;th:001, x=y": true,
+	} {
+		s := otlpSpan()
+		s.TraceState = state
+		d := decoder{}
+		d.span(s)
+		if d.Sampled != want {
+			t.Errorf("tracestate %q: sampled=%v, want %v", state, d.Sampled, want)
+		}
+	}
+}

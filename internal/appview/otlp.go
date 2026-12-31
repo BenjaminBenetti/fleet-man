@@ -295,7 +295,7 @@ func (d *decoder) span(s *trace.Span) {
 	}
 	span.Error = spanError(s, span.Attributes)
 	// The sampled trace flag alone is also set by an always-on SDK.
-	d.Sampled = d.Sampled || strings.Contains(s.TraceState, "ot=th:") || sampledAttributes(span.Attributes)
+	d.Sampled = d.Sampled || sampledTraceState(s.TraceState) || sampledAttributes(span.Attributes)
 	item := ObservedSpan{TraceID: traceID, Start: int64(s.StartTimeUnixNano), End: int64(s.EndTimeUnixNano), Span: span}
 	switch kind {
 	case "client", "producer":
@@ -304,6 +304,24 @@ func (d *decoder) span(s *trace.Span) {
 		item.Caller = d.routes.caller(d.node, span.Attributes)
 	}
 	d.Spans = append(d.Spans, item)
+}
+
+// The OpenTelemetry rejection threshold can appear anywhere in the ot
+// member. Zero means every trace is kept.
+// https://opentelemetry.io/docs/specs/otel/trace/tracestate-handling/
+func sampledTraceState(state string) bool {
+	for member := range strings.SplitSeq(state, ",") {
+		value, ok := strings.CutPrefix(strings.TrimSpace(member), "ot=")
+		if !ok {
+			continue
+		}
+		for field := range strings.SplitSeq(value, ";") {
+			if th, ok := strings.CutPrefix(field, "th:"); ok {
+				return len(th) <= 14 && strings.Trim(th, "0123456789abcdef") == "" && strings.Trim(th, "0") != ""
+			}
+		}
+	}
+	return false
 }
 
 func (d *decoder) log(r *logs.LogRecord) {
