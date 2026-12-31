@@ -60,10 +60,17 @@ export function notices(app: App, s: Sources, { busy, waiting, to }: NoticeOptio
       action: c.canStart && s.helper === "ready" ? { id: "start-cluster", label: `Start ${c.name}`, name: c.name } : undefined,
     });
   }
-  if (s.engine === "shared" && s.otherContainers) out.push({
-    id: "shared", about: "engine", tone: "neutral", title: "Shared Docker engine",
-    text: `${s.otherContainers} ${s.otherContainers === 1 ? "container belongs" : "containers belong"} elsewhere and ${s.otherContainers === 1 ? "is" : "are"} hidden.`,
+  if (s.helper === "ready" && s.engine === "none" && !s.detail && app.nodes.length && app.nodes.every((n) => n.kind === "process")) out.push({
+    id: "native", about: "engine", tone: "neutral", title: "Apps running directly in the instance",
+    text: "Open a port or an instance shell. Logs, service controls and telemetry need containers.",
   });
+  if (s.engine === "shared" && (s.otherContainers || !s.telemetry)) {
+    const hidden = s.otherContainers ? `${s.otherContainers} ${s.otherContainers === 1 ? "container belongs" : "containers belong"} elsewhere and ${s.otherContainers === 1 ? "is" : "are"} hidden.` : "";
+    out.push({
+      id: "shared", about: "engine", tone: "neutral", title: "Shared Docker engine",
+      text: [hidden, !s.telemetry && "Fleet cannot isolate telemetry on this engine."].filter(Boolean).join(" "),
+    });
+  }
   if (s.finishedContainers) out.push({
     id: "finished", about: "engine", tone: "neutral", title: "Finished containers",
     text: `${s.finishedContainers} finished one-off ${s.finishedContainers === 1 ? "container is" : "containers are"} hidden.`,

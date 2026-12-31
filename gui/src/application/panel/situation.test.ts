@@ -91,3 +91,19 @@ it("explains read-only live remote clusters", () => {
   const current = live({ clusters: [{ name: "shop", context: "dev", state: "on", detail }] });
   expect(notices(APP, current.sources)).toContainEqual(expect.objectContaining({ about: "cluster", text: detail }));
 });
+
+it("explains the limits of native processes without a container engine", () => {
+  const native = { ...APP, nodes: APP.nodes.filter((n) => n.kind === "process") };
+  expect(native.nodes.length).toBeGreaterThan(0);
+  expect(notices(native, live({ engine: "none" }).sources)).toContainEqual(
+    expect.objectContaining({ about: "engine", text: expect.stringMatching(/logs.*controls.*telemetry/i) }),
+  );
+});
+
+it("explains shared engine limits even when no unrelated containers are running", () => {
+  for (const otherContainers of [0, 1]) {
+    expect(notices(APP, live({ engine: "shared", otherContainers }).sources)).toContainEqual(
+      expect.objectContaining({ about: "engine", text: expect.stringMatching(/isolate.*telemetry/i) }),
+    );
+  }
+});
