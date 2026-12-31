@@ -234,7 +234,7 @@ export function Panel({ instances, at: chosen, onInstance, live, actions, visibl
               {counts.map(({ state, nodes }) => {
                 const words = `${nodes.length} ${STATE[state].word.toLowerCase()}`, bad = nodes.some((n) => wrong.has(n.id));
                 return state === "running"
-                  ? <span key={state} className="av-p-count is-running" aria-label={words}><Mark state={state} size={11} /><b>{nodes.length}</b><span>running</span></span>
+                  ? <span key={state} className="av-p-count is-running" role="img" aria-label={words}><Mark state={state} size={11} /><b>{nodes.length}</b><span>running</span></span>
                   : <button key={state} type="button" className={cx("av-p-count", `is-${state}`, bad && "is-bad")} aria-label={`${words}. Go to ${nodes.length === 1 ? "it" : "the next one"}`} data-tip={`${words}: ${short(nodes.map((n) => n.name), 6)}\nClick to go to ${nodes.length === 1 ? "it" : "the next one"}`} onClick={() => nextIn(nodes)}><Mark state={state} size={11} /><b>{nodes.length}</b><span>{STATE[state].word.toLowerCase()}</span></button>;
               })}
             </div>
@@ -252,8 +252,9 @@ export function Panel({ instances, at: chosen, onInstance, live, actions, visibl
               {telemetry && (
                 <WholeButton on={!selection && whole === "traces"} icon={<Waypoints size={14} />} label="Traces" tip="The traces of the whole application" onClick={() => showWhole("traces")} />
               )}
-              <Segmented value={view} onChange={(v) => change({ expanded: false, views: { ...mine.views, [width]: v } })} options={[
-                { value: "map", label: <><MapIcon size={14} aria-hidden /><span>Map</span></>, tip: "Map" }, { value: "list", label: <><ListIcon size={14} aria-hidden /><span>List</span></>, tip: "List" },
+              <Segmented label="Application view" value={view} onChange={(v) => change({ expanded: false, views: { ...mine.views, [width]: v } })} options={[
+                { value: "map", label: <><MapIcon size={14} role="img" aria-label="Map" /><span aria-hidden>Map</span></>, tip: "Map" },
+                { value: "list", label: <><ListIcon size={14} role="img" aria-label="List" /><span aria-hidden>List</span></>, tip: "List" },
               ]} />
             </div>
           </>

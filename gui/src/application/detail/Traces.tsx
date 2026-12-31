@@ -52,7 +52,7 @@ export function Traces({ of, settings, onSettings, remember, history }: {
   return (
     <div className="av-d-traces">
       <div className="av-d-tools">
-        <Segmented value={settings.show} onChange={(show) => onSettings({ ...settings, show })} options={[
+        <Segmented label="Trace order and failures" value={settings.show} onChange={(show) => onSettings({ ...settings, show })} options={[
           { value: "newest", label: "Newest" }, { value: "slowest", label: "Slowest" },
           { value: "errors", label: <>Failed{failed > 0 && <span className="av-d-count">{failed}</span>}</>, tip: "Requests in which something failed" },
         ]} />

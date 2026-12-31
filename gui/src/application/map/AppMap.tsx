@@ -289,7 +289,7 @@ const MapView = memo(function MapView({ app, view, query = "", selection, onSele
             <Canvas ref={canvas} draw={phase !== "viewport"} scene={scene} world={world} lines={lines} routes={routes} selected={selected} lit={lit} look={look} quiet={quiet} still={!visible || !!covered || stale} stale={stale} camera={memory.current.camera} onCamera={onCamera} onAngle={setAngle} describe={say}
               onItem={pick} onLine={pickLine} onNothing={nothing} onCollapse={collapse} onPoint={setPointed} pointed={pointed} />
             <div className="av-tools" role="toolbar" aria-label="The map">
-              <Segmented value={isFlat(angle) ? "flat" : "3d"} onChange={(v) => canvas.current?.flat(v === "flat")} options={[{ value: "3d", label: "3D", tip: "Tilted\nTurn it by dragging with the right button, or with Shift" }, { value: "flat", label: "Flat", tip: "From straight above" }]} />
+              <Segmented label="Map angle" value={isFlat(angle) ? "flat" : "3d"} onChange={(v) => canvas.current?.flat(v === "flat")} options={[{ value: "3d", label: "3D", tip: "Tilted\nTurn it by dragging with the right button, or with Shift" }, { value: "flat", label: "Flat", tip: "From straight above" }]} />
               <IconButton size="sm" tip="Fit the map to the panel" icon={<Maximize size={14} />} onClick={() => canvas.current?.fit()} />
               <IconButton size="sm" tip="What the map shows" aria-haspopup="menu" className={cx(gaps && "av-has-gaps")} icon={<SlidersHorizontal size={14} />} onClick={(e) => openMenu(e.currentTarget, options())} />
               <IconButton size="sm" tip="What the signs mean" active={key} aria-pressed={key} icon={<CircleHelp size={14} />} onClick={() => setKey(!key)} />

@@ -65,7 +65,7 @@ try {
   const overlaps = await p.locator(".av-panel").evaluate((panel) => {
     const header = panel.querySelector(".av-p-head");
     const original = panel.style.width;
-    const bad = [288, 320, 480, 641, 650, 760, 830, 900, 1200, 1280].filter((width) => {
+    const bad = [260, 288, 320, 480, 641, 650, 760, 830, 900, 1200, 1280].filter((width) => {
       panel.style.width = width + "px";
       const counts = header.querySelector(".av-p-counts").getBoundingClientRect();
       const find = header.querySelector(".av-find").getBoundingClientRect();
@@ -355,8 +355,16 @@ try {
   const popup = p.waitForEvent("popup");
   await click(".menu :text('Move to a window')");
   const q = await popup;
-  await q.setViewportSize({ width: 320, height: 700 });
+  await q.setViewportSize({ width: 260, height: 700 });
   await q.locator(".av-row").first().waitFor();
+  const view = q.getByRole("radiogroup", { name: "Application view" });
+  assert.equal(await view.getByRole("radio", { name: "List", checked: true }).count(), 1);
+  await view.getByRole("radio", { name: "List" }).press("ArrowLeft");
+  await q.locator(".av-block").first().waitFor();
+  assert.equal(await view.getByRole("radio", { name: "Map", checked: true }).count(), 1);
+  await q.keyboard.press("ArrowRight");
+  await q.locator(".av-row").first().waitFor();
+  await q.setViewportSize({ width: 320, height: 700 });
   await q.locator(".av-row").first().click();
   await q.locator(".av-detail.is-cover").waitFor();
   await q.keyboard.press("Escape");

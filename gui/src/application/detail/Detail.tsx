@@ -264,7 +264,7 @@ export function Detail({
     why = failure && <Why tone="danger" mark={<Failed />} action={<button type="button" className="link" onClick={() => (setTraceTab("time"), ask(failure.id))}>Show it</button>}>Failed in {name(failure.node)}{failure.peer && `, in its call to ${name(failure.peer)}`}: {failure.error}</Why>;
     const said = lines.length;
     bar = <>
-      <Segmented<TraceTab> value={traceTab} onChange={setTraceTab} options={[{ value: "time", label: "Timeline" }, { value: "logs", label: <>Logs{((!retained.loading && !retained.error) || said > 0) && <span className="av-d-count">{said}</span>}</> }]} />
+      <Segmented<TraceTab> label="Trace details" value={traceTab} onChange={setTraceTab} options={[{ value: "time", label: "Timeline" }, { value: "logs", label: <>Logs{((!retained.loading && !retained.error) || said > 0) && <span className="av-d-count">{said}</span>}</> }]} />
       <span className="spacer" />
       {!cover && onHighlight && <IconButton size="sm" active={onMap} aria-pressed={onMap} icon={<Route size={14} />} tip={onMap ? "The map shows the way of this trace" : "Show the way of this trace on the map"} onClick={() => setOnMap(!onMap)} />}
     </>;
@@ -322,7 +322,7 @@ export function Detail({
   );
 }
 
-const Tabs = ({ value, onChange, tabs }: { value: Tab; onChange: (t: Tab) => void; tabs: readonly Tab[] }) => <Segmented<Tab> value={value} onChange={onChange} options={tabs.map((t) => ({ value: t, label: sentence(t) }))} />;
+const Tabs = ({ value, onChange, tabs }: { value: Tab; onChange: (t: Tab) => void; tabs: readonly Tab[] }) => <Segmented<Tab> label="Details" value={value} onChange={onChange} options={tabs.map((t) => ({ value: t, label: sentence(t) }))} />;
 
 function Why({ tone, mark, action, children }: { tone: string; mark: ReactNode; action?: ReactNode; children: ReactNode }) {
   return <p className={`av-d-why is-${tone}`}>{mark}<span className="selectable grow">{children}</span>{action}</p>;

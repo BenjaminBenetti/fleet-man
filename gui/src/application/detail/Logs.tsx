@@ -139,7 +139,7 @@ export function Logs({ of, traceId, shown = [], available = [], onPick, remember
           <LogScope of={of} shown={shown} available={available} onPick={(ids) => { onPick(ids); setFollow(true); }} />
         )}
         {previousOnly && <span className="av-d-previous">Previous run</span>}
-        <Segmented<Level> value={settings.level} onChange={(level) => set({ level })} options={[
+        <Segmented<Level> label="Log level" value={settings.level} onChange={(level) => set({ level })} options={[
           { value: "debug", label: "All", tip: "Every line" }, { value: "info", label: "Info", tip: "Info and worse" },
           { value: "warn", label: <>Warnings{warnings > 0 && <span className="av-d-count">{warnings}</span>}</>, tip: "Warnings and errors" },
           { value: "error", label: <>Errors{errors > 0 && <span className="av-d-count">{errors}</span>}</>, tip: "Errors only" },

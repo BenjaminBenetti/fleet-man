@@ -405,15 +405,15 @@ function Inner({ draw, scene, world, lines, routes, selected, lit, look, quiet, 
         nodesFocusable={false} edgesFocusable={false} proOptions={{ hideAttribution: true }} onPaneClick={(e) => { if (e.detail < 2) onNothing(); }}
         onMove={(_e, v) => { const s = zoomStep(v.zoom); if (s !== step) setStep(s); }} onMoveEnd={(e) => { if (e) { taken(); tell(); } }}>
         {draw && <ViewportPortal>
-          <svg className="av-ground" width="1" height="1">
+          <svg aria-hidden className="av-ground" width="1" height="1">
             <Plates world={world} scene={scene} view={view} />
             <Shadows world={drawing} view={view} lit={light} />
           </svg>
-          <svg className={cx("av-routes", lines.length > FADE_LIMIT && "is-dense")} width="1" height="1" style={{ transform: turnFrom ? `matrix(${view.groundFrom(turnFrom).join(",")},0,0)` : undefined }}>
+          <svg aria-hidden className={cx("av-routes", lines.length > FADE_LIMIT && "is-dense")} width="1" height="1" style={{ transform: turnFrom ? `matrix(${view.groundFrom(turnFrom).join(",")},0,0)` : undefined }}>
             <Lines world={world} lines={lines} routes={routes} shared={shared} view={turnFrom ?? view} lit={quiet && !lit?.way ? undefined : light} onPoint={pointLine} onPick={pickLine} />
           </svg>
           {moving && <Dots lines={lines} routes={routes} view={view} lit={lit} away={turning} hold={hold} />}
-          <svg className="av-blocks" width="1" height="1"><Blocks world={drawing} view={view} prefix={prefix} selected={selected?.item} lit={light} onPoint={point} onPick={pick} /></svg>
+          <svg aria-hidden className="av-blocks" width="1" height="1"><Blocks world={drawing} view={view} prefix={prefix} selected={selected?.item} lit={light} onPoint={point} onPick={pick} /></svg>
           <div className="av-tags">
             <Titles world={world} scene={scene} view={view} step={step} onCollapse={onCollapse} />
             <Labels world={world} view={view} step={step} few={few} selected={selected?.item} current={stop} lit={light} near={pointed.item ? new Set([pointed.item]) : undefined} describe={describe} onPoint={point} onPick={pick} onFocus={setCurrent} />
