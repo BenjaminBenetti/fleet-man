@@ -390,3 +390,42 @@ func TestApplicationDiscardedTelemetryIsReported(t *testing.T) {
 		})
 	}
 }
+
+func TestApplicationTelemetryDuringInterruption(t *testing.T) {
+	for _, cause := range []string{"none", "denied", "disconnect"} {
+		t.Run(cause, func(t *testing.T) {
+			appTest(t, func(t *testing.T, a *testApplication) {
+				frames, leave := a.watch(t)
+				defer leave()
+				v := appview.NewView(nil)
+				v.Apply(<-frames)
+				p := <-a.opens
+				p.hello(t)
+				e := appSnapshot("own")
+				e.Frame.Sources.StandIn = "otel:4317"
+				e.Frame.Nodes = append(e.Frame.Nodes, &fleetgrpc.AppNode{Id: "db", Group: "g"})
+				e.Frame.Edges = []*fleetgrpc.AppEdge{{Id: "link", From: "n", To: "db", Source: "sockets"}}
+				p.send(t, e)
+				v.Apply(<-frames)
+				p.send(t, appview.Event{Export: &tap.Record{Node: "n", Body: []byte(`{"resourceLogs":[{"scopeLogs":[{"logRecords":[{"eventName":"order"}]}]}]}`)}})
+				time.Sleep(time.Second)
+				synctest.Wait()
+				v.Apply(<-frames)
+				if v.Sources.Telemetry != "receiving" || !v.Nodes["n"].GetTelemetry() {
+					t.Fatal("control is not live")
+				}
+				if cause == "disconnect" {
+					_ = p.Close()
+					synctest.Wait()
+				} else {
+					p.send(t, appSnapshot(cause))
+				}
+				v.Apply(<-frames)
+				r := a.query(t)
+				if len(r.Lines) != 1 || v.Sources.Telemetry != "none-seen" || r.Sources.Telemetry != "none-seen" || v.Sources.StandIn != "" || r.Sources.StandIn != "" || v.Nodes["n"].GetTelemetry() || len(v.Edges) != 0 {
+					t.Errorf("stale activity while unavailable: map %v, query %v, edges %v", v.Sources, r.Sources, v.Edges)
+				}
+			})
+		})
+	}
+}

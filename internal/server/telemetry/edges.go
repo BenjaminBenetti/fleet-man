@@ -286,10 +286,12 @@ func (m Summary) Off(s *fleetgrpc.AppSources) {
 	s.Sampled, s.Missed = m.sampled, m.missed
 }
 
-func (m Summary) applySources(s *fleetgrpc.AppSources) {
+// Return whether the current source can support live activity on the map.
+// Recent exports remain searchable during a disconnect.
+func (m Summary) applySources(s *fleetgrpc.AppSources) bool {
 	if s.Telemetry == "off" {
 		m.Off(s)
-		return
+		return false
 	}
 	s.HasTraces = proto.Bool(m.hasTraces)
 	s.Waiting = proto.Bool(s.GetWaiting() && s.Helper == "ready" && s.StandIn != "" && !m.received && !m.encrypted)
@@ -301,6 +303,10 @@ func (m Summary) applySources(s *fleetgrpc.AppSources) {
 		// but it cannot establish current activity on the shared engine.
 		s.Telemetry, s.TelemetryDetail = "none-seen", appview.SharedTelemetryDetail
 		s.StandIn, s.Waiting, s.UnservedTarget = "", proto.Bool(false), nil
+		return false
+	case s.Engine == "none" || s.Engine == "denied" || s.Helper == "failed" || s.Helper == "starting":
+		s.Telemetry, s.StandIn, s.Waiting, s.UnservedTarget = "none-seen", "", proto.Bool(false), nil
+		return false
 	case len(m.active) > 0:
 		if (s.Telemetry == "encrypted" || m.encrypted) && s.TelemetryDetail == "" {
 			s.TelemetryDetail = "Some telemetry is encrypted."
@@ -314,11 +320,11 @@ func (m Summary) applySources(s *fleetgrpc.AppSources) {
 	case s.Telemetry == "":
 		s.Telemetry = "none-seen"
 	}
+	return true
 }
 
 func (m Summary) Apply(v *appview.View) {
-	m.applySources(v.Sources)
-	if v.Sources.Engine == "shared" {
+	if !m.applySources(v.Sources) {
 		return
 	}
 	for id := range m.active {
