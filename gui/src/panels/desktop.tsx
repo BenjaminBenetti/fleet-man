@@ -5,6 +5,7 @@ import { newSession } from "../actions/instances";
 import { bridge } from "../api/client";
 import { host } from "../api/host";
 import { desktopClipboard } from "../desktop/clipboard";
+import { bindKeyboard } from "../desktop/keyboard";
 import { bindPointer } from "../desktop/pointer";
 import { attachDesktop, desktopURL, type Display } from "../desktop/viewer";
 import "../desktop/window";
@@ -29,7 +30,11 @@ export function DesktopPanel({ api, params }: IDockviewPanelProps<PanelParams["d
   const [doc, setDoc] = useState<Document>();
   const [display, setDisplay] = useState<Display>({ state: "opening" });
   const [retry, setRetry] = useState(0);
-  const [captured, setCaptured] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const [keysLocked, setKeysLocked] = useState(false);
+  const keys = useRef<ReturnType<typeof bindKeyboard> | undefined>(undefined);
+  const systemKeys = doc?.defaultView?.fleetHost?.init.desktopKeyboardLock;
+  const captured = focused && (!systemKeys || keysLocked);
   const [locked, setLocked] = useState(false);
   const pointer = useRef<ReturnType<typeof bindPointer> | undefined>(undefined);
   const [fullscreen, setFullscreen] = useState(false);
@@ -56,7 +61,7 @@ export function DesktopPanel({ api, params }: IDockviewPanelProps<PanelParams["d
 
   useEffect(() => {
     selection.current = { text: "" };
-    setCaptured(false);
+    setFocused(false);
     const el = screen.current;
     if (!running || gen === undefined || !doc || el?.ownerDocument !== doc) {
       setDisplay({ state: "opening" });
@@ -68,6 +73,7 @@ export function DesktopPanel({ api, params }: IDockviewPanelProps<PanelParams["d
       clipboard: (text) => { selection.current = { text }; },
       release: () => {
         pointer.current?.release();
+        keys.current?.release();
         keyboard.current?.focus();
       },
     });
@@ -82,7 +88,11 @@ export function DesktopPanel({ api, params }: IDockviewPanelProps<PanelParams["d
         if (api.isActive && !hasDialog() && !ui().palette) client.focus({ preventScroll: true });
       }, 0);
     };
-    const sub = api.onDidActiveChange((e) => e.isActive ? focus() : pointer.current?.release());
+    const sub = api.onDidActiveChange((e) => {
+      if (e.isActive) return focus();
+      pointer.current?.release();
+      keys.current?.release();
+    });
     focus();
     return () => {
       sub.dispose();
@@ -130,6 +140,13 @@ export function DesktopPanel({ api, params }: IDockviewPanelProps<PanelParams["d
     const el = screen.current;
     if (!client || gen === undefined || !doc || el?.ownerDocument !== doc) return;
     const active = () => api.isActive && api.isVisible && !hasDialog() && !ui().palette;
+    if (systemKeys) {
+      keys.current = bindKeyboard(el, {
+        focus: () => client.focus({ preventScroll: true }),
+        active, changed: setKeysLocked,
+        denied: () => notify("info", "Could not capture system shortcuts. You can still type in the desktop."),
+      });
+    }
     const mouse = bindPointer(el, desktopURL(host.init.ws, { fleet, instance }, desktop, gen), {
       active, nativeScroll, changed: setLocked, error: (message) => notify("error", message),
     });
@@ -152,18 +169,31 @@ export function DesktopPanel({ api, params }: IDockviewPanelProps<PanelParams["d
     clipboard.current = controls;
     return () => {
       el.removeEventListener("keydown", capture, true);
+      keys.current?.dispose();
+      keys.current = undefined;
       mouse.dispose();
       pointer.current = undefined;
       controls.dispose();
       clipboard.current = undefined;
     };
-  }, [api, client, doc, fleet, instance, desktop, gen, nativeScroll]);
+  }, [api, client, doc, fleet, instance, desktop, gen, nativeScroll, systemKeys]);
+
+  const captureKeyboard = () => {
+    if (keys.current) void keys.current.capture();
+    else client?.focus({ preventScroll: true });
+  };
 
   const toggleFullscreen = async () => {
     try {
-      if (fullscreen) await doc?.exitFullscreen();
-      else await root.current?.requestFullscreen();
-      client?.focus({ preventScroll: true });
+      if (fullscreen) {
+        await doc?.exitFullscreen();
+        client?.focus({ preventScroll: true });
+      } else if (keys.current) {
+        await keys.current.enterFullscreen();
+      } else {
+        await root.current?.requestFullscreen();
+        captureKeyboard();
+      }
     } catch {
       notify("error", "Could not switch full screen mode");
     }
@@ -199,9 +229,10 @@ export function DesktopPanel({ api, params }: IDockviewPanelProps<PanelParams["d
         <span className="truncate">{session ? desktopLabel(session) : "Desktop"}</span>
         <div className="spacer" />
         {locked ? <span className="desktop-release desktop-mouse"><Kbd>Esc</Kbd><span>Release mouse</span></span>
-          : captured && <span className="desktop-release"><Kbd>Ctrl+Alt+G</Kbd> Release keys</span>}
-        <IconButton ref={keyboard} size="sm" active={captured} aria-pressed={captured} tip={captured ? "Release keyboard · Ctrl+Alt+G" : "Send keys to the desktop"}
-          icon={<Keyboard size={15} />} onMouseDown={(e) => e.preventDefault()} onClick={() => captured ? keyboard.current?.focus() : client?.focus()} />
+          : captured ? <span className="desktop-release"><Kbd>Ctrl+Alt+G</Kbd> Release keys</span>
+          : focused && <span className="desktop-release">Click desktop to capture shortcuts</span>}
+        <IconButton ref={keyboard} size="sm" active={captured} aria-pressed={captured} tip={captured ? "Release keyboard · Ctrl+Alt+G" : systemKeys ? "Capture keyboard and system shortcuts" : "Send keys to the desktop"}
+          icon={<Keyboard size={15} />} onMouseDown={(e) => e.preventDefault()} onClick={() => captured ? keyboard.current?.focus() : captureKeyboard()} />
         <IconButton size="sm" active={locked} aria-pressed={locked} tip={locked ? "Release mouse · Esc" : "Capture mouse for 3D apps · Ctrl+Alt+M"}
           icon={<Mouse size={15} />} onMouseDown={(e) => e.preventDefault()} onClick={() => {
             client?.focus({ preventScroll: true });
@@ -215,7 +246,7 @@ export function DesktopPanel({ api, params }: IDockviewPanelProps<PanelParams["d
       </div>
       <div className="desktop-screen" ref={screen} role="application" aria-label={`Desktop ${session?.name || name}`}
         aria-keyshortcuts="Control+Alt+G Control+Alt+M Escape Control+C Control+X Control+V Control+Shift+C Control+Shift+V Meta+C Meta+X Meta+V Meta+Shift+C Meta+Shift+V"
-        onFocus={() => setCaptured(true)} onBlur={() => setCaptured(false)} />
+        onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} />
       {shown()}
     </div>
   );

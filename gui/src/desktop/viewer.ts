@@ -32,6 +32,12 @@ function keyboard(screen: HTMLElement, release: () => void): () => void {
   const held = new Map<string, KeyboardEvent>();
   const win = screen.ownerDocument.defaultView!;
   const down = (e: KeyboardEvent) => {
+    // Esc ends pointer capture without blurring the canvas or giving up
+    // keyboard lock. Release any keys the application was using to move.
+    if (e.code === "Escape" && screen.ownerDocument.pointerLockElement === screen) {
+      clear();
+      return;
+    }
     if (e.ctrlKey && e.altKey && !e.metaKey && !e.shiftKey && e.code === "KeyG") {
       e.preventDefault();
       e.stopPropagation();
@@ -143,16 +149,21 @@ export function attachDesktop(screen: HTMLElement, url: string, events: {
       // same whole CSS pixels as noVNC's own resize observer.
       const Base = Client as new (...args: ConstructorParameters<typeof Client>) =>
         RFB & { _requestRemoteResize(): void };
+      let visibleSize = { w: 0, h: 0 };
       class PanelClient extends Base {
         _screenSize() {
-          return { w: screen.clientWidth, h: screen.clientHeight };
+          // A resize reply can arrive while the panel is briefly hidden.
+          // Scaling the canvas to zero would leave no click target if the
+          // panel reappears at the same size before the next observer tick.
+          const w = screen.clientWidth, h = screen.clientHeight;
+          if (w && h) visibleSize = { w, h };
+          return visibleSize;
         }
 
         _requestRemoteResize() {
           // A reply or timer can request a resize before the observer sees
           // a hidden panel. Keep anything below Xvnc's minimum local.
-          const { w, h } = this._screenSize();
-          if (w >= 32 && h >= 32) super._requestRemoteResize();
+          if (screen.clientWidth >= 32 && screen.clientHeight >= 32) super._requestRemoteResize();
         }
       }
       const client = new PanelClient(screen, socket, { shared: true });
