@@ -213,6 +213,51 @@ describe("retained application telemetry", () => {
     stop();
   });
 
+  it("drops loaded pages and their cursor when the retained history expires", async () => {
+    const history = new History(ref, {});
+    const stop = history.start();
+    await reply(0, { traces: [trace("a")], nextCursor: "older" });
+    history.get().more!();
+    await reply(1, { traces: [trace("b")], nextCursor: "oldest" });
+    await vi.advanceTimersByTimeAsync(2000);
+    await reply(2, { totalTraces: 0, matchingTraces: 0, failedTraces: 0 });
+    expect(history.get()).toMatchObject({ traces: [], counts: { matching: 0 }, more: undefined });
+    await vi.advanceTimersByTimeAsync(2000);
+    await reply(3, { traces: [trace("c")], nextCursor: "fresh" });
+    history.get().more!();
+    expect(calls[4]!.p.request).toMatchObject({ cursor: "fresh" });
+    stop();
+  });
+
+  it("can reach the next page when new traces no longer overlap the ones loaded before", async () => {
+    const history = new History(ref, {});
+    const stop = history.start();
+    await reply(0, { traces: [trace("a")], nextCursor: "older" });
+    history.get().more!();
+    await reply(1, { traces: [trace("b")] });
+    await vi.advanceTimersByTimeAsync(2000);
+    await reply(2, { traces: [trace("d")], nextCursor: "c", totalTraces: 4, matchingTraces: 4, failedTraces: 0 });
+    expect(history.get().more).toBeDefined();
+    history.get().more!();
+    expect(calls[3]!.p.request).toMatchObject({ cursor: "c" });
+    await reply(3, { traces: [trace("c")], nextCursor: "a" });
+    expect(history.get().traces.slice(0, 2).map((t) => t.id)).toEqual(["d", "c"]);
+    stop();
+  });
+
+  it("removes Load more when eviction leaves exactly the pages still on screen", async () => {
+    const history = new History(ref, {});
+    const stop = history.start();
+    await reply(0, { traces: [trace("a")], nextCursor: "older" });
+    history.get().more!();
+    await reply(1, { traces: [trace("b")], nextCursor: "oldest" });
+    await vi.advanceTimersByTimeAsync(2000);
+    await reply(2, { traces: [trace("a")], nextCursor: "older", totalTraces: 2, matchingTraces: 2, failedTraces: 0 });
+    expect(history.get().traces.map((t) => t.id)).toEqual(["a", "b"]);
+    expect(history.get().more).toBeUndefined();
+    stop();
+  });
+
   it("reads trace logs in time order, retaining repeated lines but removing overlapping live copies", async () => {
     const request = readPage(ref, { kind: "logs", traceId: "a", since: 1, until: 5 }, new AbortController().signal);
     expect(calls[0]!.p.request).toMatchObject({ kind: "logs", traceId: "a", since: "1", until: "5" });

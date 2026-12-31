@@ -108,8 +108,8 @@ export async function readPage(ref: ApplicationRef, query: HistoryQuery, signal:
   }
 }
 
-// The latest page refreshes while the user reads. Once they ask for older
-// traces their cursor stays at the end, even as newer traces arrive.
+// Refresh the latest page while the user reads. Keep the reader's cursor
+// only while the pages still overlap and agree with the retained totals.
 export class History {
   private value: HistoryResult = EMPTY;
   private listeners = new Set<() => void>();
@@ -169,17 +169,35 @@ export class History {
       this.update({ loading, fetching: true, error: undefined });
     }
     try {
-      const page = await readPage(this.ref, this.query, signal, cursor, this.value.traces);
+      let page = await readPage(this.ref, this.query, signal, cursor, this.value.traces);
+      if (signal.aborted) return;
+      if (cursor && page.counts && page.counts.matching < this.value.traces.length + page.traces.length) {
+        // Eviction overtook Load more. The old cursor no longer describes
+        // the end of what's on screen. Read the head again if any remain.
+        cursor = undefined;
+        this.older = undefined;
+        if (page.counts.matching) page = await readPage(this.ref, this.query, signal);
+      }
       if (signal.aborted) return;
       const single = this.query.traceId && this.query.kind !== "logs";
       let traces = page.traces;
-      if (cursor || this.older) {
-        // Keep explicitly requested pages, not the union of every poll.
-        const before = cursor ? this.value.traces : page.traces;
-        const after = cursor ? page.traces : this.older!;
-        const known = new Set(before.map((t) => t.id));
-        traces = [...before, ...after.filter((t) => !known.has(t.id))];
-        if (cursor) this.older = traces;
+      if (cursor) {
+        const known = new Set(this.value.traces.map((t) => t.id));
+        traces = [...this.value.traces, ...traces.filter((t) => !known.has(t.id))];
+        this.older = traces;
+      } else if (this.older) {
+        // Never stitch across a gap or append an expired tail to a
+        // complete result. A fresh cursor can reach the missing page.
+        const last = traces.at(-1)?.id;
+        const overlap = this.older.findIndex((t) => t.id === last);
+        const ids = new Set(traces.map((t) => t.id));
+        const tail = this.older.slice(overlap + 1).filter((t) => !ids.has(t.id));
+        const size = traces.length + tail.length;
+        const remaining = page.counts && page.counts.matching - size;
+        if (page.cursor && overlap >= 0 && (remaining === undefined || remaining === 0 || (this.cursor && remaining > 0))) {
+          traces = [...traces, ...tail];
+          if (remaining === 0) this.cursor = undefined;
+        } else this.older = undefined;
       }
       if (!this.older || cursor) this.cursor = page.cursor;
       // Each service exports its own batch. A console line, or a child
