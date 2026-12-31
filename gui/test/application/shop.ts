@@ -1,11 +1,10 @@
-// A made-up shop for the prototype: three compose projects, a Kubernetes
+// Application test data for a shop with three compose projects, a Kubernetes
 // namespace, a process of the instance itself and a database outside it. All of
 // it is worked out from tables: the same data on every load, no random numbers.
 import type { App, AppEdge, AppNode, EdgeSource, Kind, LogLine, Sources, Span, Status, Trace } from "../../src/application/model";
-import type { Situation } from "../../src/application/panel/situation";
 
 /** The clock of the sample. */
-export const NOW = Date.UTC(2026, 11, 31, 10, 42, 30);
+const NOW = Date.UTC(2026, 11, 31, 10, 42, 30);
 const MIN = 60_000, HOUR = 60 * MIN, MB = 1024 * 1024;
 const ago = (ms: number) => NOW - ms;
 
@@ -374,108 +373,3 @@ export function manyLogs(count: number): LogLine[] {
   for (let round = 0; out.length < count; round++) out.push(...LOGS.map((l) => ({ ...l, time: l.time - round * WINDOW * 1000 })));
   return out.sort(byTime).slice(-count);
 }
-
-const IDLE_LINES = LOGS.filter((l) => !l.traceId && l.time > ago(14 * MIN));
-/** The line that nobody asked for at step `i` of a live tail. */
-export const liveLine = (i: number, time: number): LogLine => ({ ...IDLE_LINES[(i * 7) % IDLE_LINES.length]!, time });
-
-/** Request number `i` of a live run that began at `time`: one of the sample's again, with its log lines. */
-export function liveTrace(i: number, time: number): { trace: Trace; logs: LogLine[] } {
-  const from = TRACES[(i * 5 + 2) % TRACES.length]!, trace = { ...from, id: id(900 + i, 0, 32), time };
-  return { trace, logs: LOGS.filter((l) => l.traceId === from.id).map((l) => ({ ...l, traceId: trace.id, time: l.time - from.time + time })) };
-}
-
-// ---- other shapes --------------------------------------------------------------------
-
-const KINDS: Kind[] = ["proxy", "service", "service", "service", "worker", "service", "database", "cache", "queue", "service"];
-const PRODUCT: Partial<Record<Kind, string>> = { proxy: "nginx", database: "postgresql", cache: "redis", queue: "rabbitmq" };
-const MIXED: Status[] = ["running", "running", "running", "running", "running", "running", "unhealthy", "stopped", "failing", "absent"];
-const NAMES = ["gateway", "catalog", "pricing", "stock", "mailer", "shipping", "db", "cache", "events", "reports"];
-
-function project(app: App, group: string, count: number, kind: "compose" | "kubernetes", seed: number): void {
-  app.groups.push({ id: group, name: group, kind, where: kind === "compose" ? `${group}/compose.yaml` : "minikube" });
-  const at = (k: number) => `${group}/${NAMES[k % 10]}${k >= 10 ? `-${Math.floor(k / 10) + 1}` : ""}`;
-  for (let k = 0; k < count; k++) {
-    const role = KINDS[k % 10]!, status = MIXED[(k * 7 + seed) % 10]!;
-    app.nodes.push({ id: at(k), name: at(k).slice(group.length + 1), group, kind: role, product: PRODUCT[role], runtime: PRODUCT[role] ? undefined : "node", status, image: PRODUCT[role] ? `${PRODUCT[role]}:latest` : `${group}-${NAMES[k % 10]}`, replicas: kind === "kubernetes" ? { ready: status === "running" ? 2 : 0, want: 2 } : undefined, since: ago((5 + k) * MIN) });
-    if (k % 10 >= 1 && k % 10 <= 3) app.edges.push(traced(at(k - (k % 10)), at(k), 20 + k * 3, 0, 12, 40));
-    if (k % 10 >= 6 && k % 10 <= 8) app.edges.push(traced(at(k - 5), at(k), 30, k % 10 === 8 ? 0.1 : 0, 3, 14));
-    if (k % 10 === 5) app.edges.push(socket(at(k - 3), at(k)));
-    if (k % 10 === 4 || k % 10 === 9) app.edges.push(declared(at(k), at(k - (k % 10) + 1)));
-    if (k >= 10 && k % 10 === 0) app.edges.push(traced(at(k - 9), at(k), 6, 0, 18, 70));
-  }
-}
-function make(fill: (app: App) => void): App {
-  const app: App = { groups: [], nodes: [], edges: [] };
-  fill(app);
-  const known = new Set(app.nodes.map((n) => n.id));
-  return { ...app, edges: app.edges.filter((e) => known.has(e.from) && known.has(e.to)) };
-}
-
-/** Six projects of ten. */
-export const PROJECTS_60: App = make((app) => {
-  for (let g = 0; g < 6; g++) project(app, `project-${g + 1}`, 10, g % 3 === 2 ? "kubernetes" : "compose", g);
-});
-/** Sixty workloads in one namespace. */
-export const FLAT_60: App = make((app) => project(app, "shop", 60, "kubernetes", 0));
-/** Twenty small projects of three. */
-export const SMALL_60: App = make((app) => {
-  for (let g = 0; g < 20; g++) project(app, `team-${String(g + 1).padStart(2, "0")}`, 3, "compose", g);
-});
-/** Nine services that all use three stores, and a collector: 13 containers with 44 lines between them. */
-export const DENSE: App = make((app) => {
-  app.groups.push({ id: "shop", name: "shop", kind: "compose", where: "compose.yaml" });
-  const services = NAMES.slice(0, 10).filter((n) => n !== "db").map((n) => (n === "cache" ? "users" : n === "events" ? "billing" : n));
-  for (const s of services) app.nodes.push(node("shop", s, s === "gateway" ? "proxy" : "service", "running", { product: s === "gateway" ? "nginx" : undefined, runtime: s === "gateway" ? undefined : "node", telemetry: true, since: ago(HOUR) }));
-  app.nodes.push(node("shop", "postgres", "database", "running", { product: "postgresql" }), node("shop", "redis", "cache", "running", { product: "redis" }), node("shop", "rabbitmq", "queue", "running", { product: "rabbitmq" }), node("shop", "otel-collector", "collector", "running", { product: "opentelemetry" }));
-  services.forEach((s, i) => {
-    for (const store of ["postgres", "redis", "rabbitmq"]) app.edges.push(traced(`shop/${s}`, `shop/${store}`, 10 + i, i === 4 ? 0.07 : 0, 2, 9));
-    app.edges.push({ ...socket(`shop/${s}`, "shop/otel-collector"), plumbing: true });
-    if (i) app.edges.push(traced(`shop/${services[(i - 1) >> 1]}`, `shop/${s}`, 12, 0, 20, 80));
-  });
-});
-/** One container and nothing else. */
-export const ONE: App = { groups: [{ id: "web", name: "web", kind: "compose", where: "compose.yaml" }], nodes: [node("web", "web", "web", "running", { runtime: "node", image: "web-web", ports: [3000], since: ago(9 * MIN), cpu: 1.2, memory: 96 * MB })], edges: [] };
-/** The usual first look: containers, no telemetry, no connection seen yet. */
-export const NO_EDGES: App = { ...APP, nodes: APP.nodes.filter((n) => n.group === "storefront" || n.group === "payments").map((n) => ({ ...n, telemetry: false })), groups: APP.groups.slice(0, 2), edges: [] };
-/** Connections found by looking at sockets only: no numbers anywhere. */
-export const SOCKETS_ONLY: App = { ...APP, nodes: APP.nodes.map((n) => ({ ...n, telemetry: false })), edges: APP.edges.filter((e) => !e.plumbing).map((e) => (e.source === "declared" ? e : socket(e.from, e.to))) };
-/** Nothing could be recognised. */
-export const NO_KINDS: App = { ...APP, nodes: APP.nodes.map((n) => ({ ...n, kind: n.kind === "external" || n.kind === "process" ? n.kind : "unknown", product: undefined, runtime: undefined })) };
-/** Names as long as people make them. */
-export const LONG_NAMES: App = {
-  groups: [{ id: "platform-services-integration", name: "platform-services-integration", kind: "kubernetes", where: "minikube" }],
-  nodes: ["edge-gateway-nginx-ingress-controller", "customer-notification-preferences-service", "warehouse-inventory-reconciliation-worker", "primary-postgresql-with-timescale-extension"].map((name, i) => node("platform-services-integration", name, (["proxy", "service", "worker", "database"] as const)[i]!, (["running", "unhealthy", "running", "running"] as const)[i]!, {
-    image: `registry.gitlab.example.com/company/platform/services/${name}:2026.12.31-build.4821-g5d3a138e`, reason: i === 1 ? "readiness probe failing: Get \"http://10.244.0.31:8080/internal/health/readiness\": context deadline exceeded" : undefined, replicas: { ready: i === 1 ? 0 : 1, want: 1 }, product: (["nginx", undefined, undefined, "postgresql"] as const)[i], ports: [8080 + i],
-  })),
-  edges: [traced("platform-services-integration/edge-gateway-nginx-ingress-controller", "platform-services-integration/customer-notification-preferences-service", 3, 0.2, 40, 400), socket("platform-services-integration/customer-notification-preferences-service", "platform-services-integration/primary-postgresql-with-timescale-extension"), socket("platform-services-integration/warehouse-inventory-reconciliation-worker", "platform-services-integration/primary-postgresql-with-timescale-extension")],
-};
-export const EMPTY: App = { groups: [], nodes: [], edges: [] };
-
-export const APPS = { shop: APP, projects60: PROJECTS_60, flat60: FLAT_60, small60: SMALL_60, dense: DENSE, one: ONE, noEdges: NO_EDGES, socketsOnly: SOCKETS_ONLY, noKinds: NO_KINDS, longNames: LONG_NAMES, empty: EMPTY } satisfies Record<string, App>;
-
-/** What fills the panel when there is no map to show. */
-export const SITUATIONS: Record<string, Situation> = {
-  noInstance: { state: "no-instance" },
-  stopped: { state: "instance-stopped", instance: "checkout-fix" },
-  starting: { state: "instance-starting", instance: "checkout-fix", step: "running postStartCommand" },
-  rebuilding: { state: "instance-starting", instance: "checkout-fix", rebuilding: true, step: "building the image" },
-  noEngine: { state: "no-engine", instance: "checkout-fix" },
-  nothingRunning: { state: "nothing-running", files: [{ path: "compose.yaml", services: ["gateway", "web", "api", "orders", "order-worker", "email-worker", "migrate", "postgres", "redis", "rabbitmq"] }, { path: "payments/compose.yaml", services: ["payments-api", "fraud-check", "ledger-db", "webhook-relay"] }, { path: "platform/compose.yaml", services: ["otel-collector", "grafana", "keycloak", "minio", "mailpit"] }] },
-  nothingFound: { state: "nothing-running", files: [] },
-  denied: { state: "denied", user: "vscode", socket: "/var/run/docker.sock" },
-  clusterOff: { state: "cluster-off", cluster: "minikube" },
-  helperStarting: { state: "helper-starting", step: "copying the helper into the instance" },
-  helperFailed: { state: "helper-failed", error: "exec /usr/bin/fleet appview: no space left on device" },
-};
-
-/** The knowledge behind the map, by what fleet found. */
-export const SOURCE_VARIANTS: Record<string, Sources> = {
-  receiving: SOURCES,
-  nothingListening: { ...SOURCES, telemetry: "nothing-listening" },
-  noneSeen: { ...SOURCES, telemetry: "none-seen" },
-  encrypted: { ...SOURCES, telemetry: "encrypted" },
-  denied: { engine: "denied", telemetry: "none-seen", helper: "ready" },
-  shared: { ...SOURCES, engine: "shared" },
-  clusterOff: { ...SOURCES, clusters: [{ name: "minikube", context: "minikube", state: "off" }] },
-};

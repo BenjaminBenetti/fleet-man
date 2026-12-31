@@ -53,6 +53,30 @@ afterEach(() => {
 });
 
 describe("a visible Application panel", () => {
+  it("shows first listen, measured traffic and the remaining socket as complete watch updates", () => {
+    const link = { id: "job", from: "api", to: "worker", source: "sockets", plumbing: false };
+    const waiting = { ...sources, telemetry: "none-seen", standIn: "collector:4317", waiting: true, hasTraces: false };
+    d.frame({ ...picture, sources: waiting, edges: [link] });
+    const first = w.get();
+    expect(first.sources).toMatchObject({ telemetry: "none-seen", waiting: true, hasTraces: false });
+    expect(first.app.edges[0]!.rps).toBeUndefined();
+
+    const measured = { ...link, source: "traces", rps: 4, errors: 0.25, p50: 10, p95: 1200 };
+    d.frame({ more: true, edges: [measured] });
+    expect(w.get()).toBe(first);
+    d.frame({ sources: { ...waiting, telemetry: "receiving", waiting: false, hasTraces: true } });
+    const current = w.get();
+    expect(current.sources).toMatchObject({ telemetry: "receiving", waiting: false, hasTraces: true });
+    expect(current.app.edges[0]).toMatchObject({ rps: 4, errors: 0.25, p50: 10, p95: 1200 });
+
+    d.frame({ more: true, sources: { ...sources, telemetry: "off", waiting: false, hasTraces: true } });
+    expect(w.get()).toBe(current);
+    d.frame({ edges: [link] });
+    expect(w.get().sources).toMatchObject({ telemetry: "off", standIn: undefined, hasTraces: true });
+    expect(w.get().app.edges).toEqual([{ id: "job", from: "api", to: "worker", source: "sockets" }]);
+    expect(d.by("SetApplicationTelemetry")).toHaveLength(0);
+  });
+
   it("starts with just a watch and waits for its frames before changing the telemetry state", async () => {
     const enabled = { ...sources, telemetry: "receiving" };
     d.frame({ ...picture, sources: enabled });
