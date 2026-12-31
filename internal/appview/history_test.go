@@ -391,6 +391,31 @@ services:
 	}
 }
 
+func TestComposeProxyFromWebProgramInCustomImage(t *testing.T) {
+	now := time.Now()
+	file := writeCompose(t, t.TempDir(), "services: {api: {}, site: {image: custom, depends_on: [api]}, gateway: {image: custom}}")
+	for _, program := range []string{"nginx", "httpd", "caddy", "node"} {
+		r := identify(Facts{Image: "custom", Argv: []string{program}})
+		site, standalone := serviceContainer(file, "site", now), serviceContainer(file, "gateway", now)
+		for _, n := range []*fleetgrpc.AppNode{site.Node, standalone.Node} {
+			n.Kind, n.Runtime = r.Kind, r.Runtime
+		}
+		var h History
+		e := engineUpdate{Engine: "own", Containers: []container{site, standalone}}
+		view := h.dockerPart(Config{}, e, false, now)
+		want := "proxy"
+		if program == "node" {
+			want = "service"
+		}
+		if n := named(t, view, "site"); n.Kind != want || n.Runtime != r.Runtime {
+			t.Errorf("custom %s site: %v", program, n)
+		}
+		if n := named(t, view, "gateway"); n.Kind != "service" {
+			t.Errorf("standalone %s site: %v", program, n)
+		}
+	}
+}
+
 func TestComposeRemembersStoppedWorker(t *testing.T) {
 	now := time.Now()
 	file := writeCompose(t, t.TempDir(), "services: {consumer: {image: build}, worker: {image: build}}")

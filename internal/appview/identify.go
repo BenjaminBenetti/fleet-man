@@ -231,6 +231,13 @@ func identified(p *product) Result {
 	return Result{Kind: p.Kind, Product: p.ID}
 }
 
+// Custom builds carry the web server as their runtime instead of a product.
+func webRuntime(id string) bool {
+	return id != "" && slices.ContainsFunc(products().Products, func(p product) bool {
+		return p.ID == id && p.Kind == "web"
+	})
+}
+
 func identify(f Facts) Result {
 	c := products()
 	repo := matchRepo(f.Image)
