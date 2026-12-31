@@ -46,6 +46,7 @@ export interface FileFilter {
 export interface WindowState {
   maximized: boolean;
   fullscreen: boolean;
+  visible: boolean;
 }
 
 declare global {

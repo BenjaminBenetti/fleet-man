@@ -1,8 +1,9 @@
 // Panels around the main ones: the inspector, the dashboard, activity, ports,
 // logs and local commands.
 import type { IDockviewPanelProps } from "dockview-react";
-import { Activity, AppWindow, CheckCheck, Code2, Copy, FileText, FolderOpen, GitBranch, GitPullRequest, Globe, Hammer, History, ListX, Monitor, Network, Play, Plus, RotateCw, Server, Square, SquareTerminal, Tag, Trash2 } from "lucide-react";
+import { Activity, AppWindow, Boxes, CheckCheck, Code2, Copy, FileText, FolderOpen, GitBranch, GitPullRequest, Globe, Hammer, History, ListX, Monitor, Network, Play, Plus, RotateCw, Server, Square, SquareTerminal, Tag, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { shellCommand } from "../application/shell";
 import { bridge, errorText, rpcStream, type Stream } from "../api/client";
 import { copyText, host } from "../api/host";
 import { cloneInstance, deleteInstance, newInstance, newSession, openBrowser, openEditor, openInstance, openPr, plainShell, portForward, rebuildInstance, shipPr, showLogs, tagInstance, toggleInstance } from "../actions/instances";
@@ -14,7 +15,7 @@ import { newFleet } from "../dialogs/newFleet";
 import { BackendIcon } from "../dialogs/instance";
 import { ForwardForm, ForwardList } from "../dialogs/ports";
 import { leave, opened, storeDock, type ActivityTab, type PanelParams } from "../dock/dock";
-import { localDone, openAutomation, openFiles, openFleet, openRuns } from "../dock/open";
+import { localDone, openApplication, openAutomation, openFiles, openFleet, openRuns } from "../dock/open";
 import { activity, ago, branchOf, colorVar, cpu, displayName, duration, isBusy, isRunning, memory, parseRef, prBadges, refKey, shipTool, shortId, STATUS, statsOf, stepLabel, targetLabel, toolName, type Ref } from "../lib/instance";
 import { following, resuming, sessionOf, startOver } from "../lib/agentTab";
 import { kubeNotes } from "../lib/kube";
@@ -124,6 +125,7 @@ function InstanceInspector({ r }: { r: Ref }) {
         <Action icon={running ? <Square size={15} /> : <Play size={15} />} label={running ? "Stop" : "Start"} disabled={isBusy(i)} run={() => toggleInstance(r)} />
         <Action icon={<Code2 size={15} />} label="VS Code" disabled={!running} run={() => void openEditor(r)} />
         <Action icon={<Globe size={15} />} label="Browser" disabled={!running} run={() => void openBrowser(r)} />
+        <Action icon={<Boxes size={15} />} label="Application" run={() => openApplication()} />
         <Action icon={<FolderOpen size={15} />} label="Files" disabled={!running} run={() => openFiles()} />
         <Action icon={<FileText size={15} />} label="Logs" run={() => showLogs(r)} />
         <Action icon={<Network size={15} />} label="Ports" disabled={!running} run={() => portForward(r)} />
@@ -588,11 +590,12 @@ export function LogsPanel({ params: r }: IDockviewPanelProps<Ref>) {
 
 // ---- terminals of their own --------------------------------------------------------
 
-/** A plain shell, or an attachment to the existing pane of a workflow question. */
+/** An instance shell, a shell in its application, or a workflow question. */
 export function ShellPanel({ params, api }: IDockviewPanelProps<PanelParams["shell"]>) {
   const { fleet, instance, question } = params;
   const t = useTerminal(() => new FleetTerminal({ method: "pty.attach", params: {
-    fleet, instance, session: question?.session ?? "", pane: question?.pane, containerId: question?.containerId, questionId: question?.questionId,
+    fleet, instance, command: params.application && shellCommand(params.application),
+    session: question?.session ?? "", pane: question?.pane, containerId: question?.containerId, questionId: question?.questionId,
     runId: question?.runId, stage: question?.stage, round: question?.round,
   } }), api, (s) => {
     if (question && s.state === "exited" && s.exit.code !== 0) {

@@ -3,6 +3,7 @@ syntax = "proto3";
 package fleetgrpc;
 
 import "armada.proto";
+import "application.proto";
 import "control.proto";
 import "desktop.proto";
 import "watch.proto";
@@ -111,6 +112,12 @@ service FleetService {
   // How the caller opens VS Code on an instance (exec.proto).
   rpc ResolveEditorLaunch(ResolveEditorLaunchRequest) returns (ResolveEditorLaunchReply);
   rpc Logs(LogsRequest) returns (stream LogLine);
+  // WatchApplication shares live discovery for one instance across viewers.
+  rpc WatchApplication(WatchApplicationRequest) returns (stream ApplicationFrame);
+  rpc ApplicationLogs(ApplicationLogsRequest) returns (stream ApplicationLogsReply);
+  rpc ApplicationAction(ApplicationActionRequest) returns (ApplicationActionReply);
+  // One ready reply. Keep the stream open for the lifetime of the forward.
+  rpc ApplicationForward(ApplicationForwardRequest) returns (stream ApplicationForwardReply);
   // IssueKubeExecCredential hands the daemon-host `fleet kube-exec` shim the
   // transport fleetd reaches a Kubernetes connection's API server with
   // (kube_exec.proto), so its direct-mode attaches run no credential plugin

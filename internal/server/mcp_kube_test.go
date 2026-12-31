@@ -264,8 +264,6 @@ func TestClusterTestNamesStorageClasses(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	f.start()
-	dev := f.add(&fleetgrpc.KubeCluster{Context: "minikube", DisplayName: "dev", Namespace: "fleet"}).GetCluster()
 	var mu sync.Mutex
 	var asked []preflight.Target
 	old := fullPreflight
@@ -278,7 +276,12 @@ func TestClusterTestNamesStorageClasses(t *testing.T) {
 		t.TestStorage, t.ForceStorage = nil, false
 		return old(ctx, t, report)
 	}
-	defer func() { fullPreflight = old }()
+	// Install the hook before starting the worker, and restore it after
+	// the fixture's cleanup has joined the worker.
+	t.Cleanup(func() { fullPreflight = old })
+	f.start()
+	dev := f.add(&fleetgrpc.KubeCluster{Context: "minikube", DisplayName: "dev", Namespace: "fleet"}).GetCluster()
+
 	// The connection's worker runs its own preflights meanwhile: find the
 	// one asked for these classes.
 	find := func(classes ...string) (preflight.Target, bool) {

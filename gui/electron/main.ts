@@ -124,16 +124,23 @@ function createMain(): void {
     for (const w of BrowserWindow.getAllWindows()) w.destroy();
     app.quit();
   });
-  for (const ev of ["maximize", "unmaximize", "enter-full-screen", "leave-full-screen"] as const) {
-    win.on(ev as "maximize", () => win.webContents.send("window-state", windowState(win)));
-  }
   if (devURL) void win.loadURL(devURL);
   else void win.loadURL(`${origin}/index.html`);
 }
 
 function windowState(win: BrowserWindow) {
-  return { maximized: win.isMaximized(), fullscreen: win.isFullScreen() };
+  return { maximized: win.isMaximized(), fullscreen: win.isFullScreen(), visible: win.isVisible() && !win.isMinimized() };
 }
+
+// With background throttling off, a hidden window's document can still report
+// itself visible. Tell each renderer, including pop-outs, about its own window.
+app.on("browser-window-created", (_e, win) => {
+  const send = () => {
+    if (!win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send("window-state", windowState(win));
+  };
+  win.on("maximize", send).on("unmaximize", send).on("enter-full-screen", send).on("leave-full-screen", send);
+  win.on("show", send).on("hide", send).on("minimize", send).on("restore", send);
+});
 
 // Only undo native fullscreen that this document asked us to enter.
 const htmlFullscreen = new WeakSet<BrowserWindow>();

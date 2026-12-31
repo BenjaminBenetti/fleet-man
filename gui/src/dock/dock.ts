@@ -1,5 +1,7 @@
 // Opening, finding and arranging dock panels.
 import type { DockviewApi, DockviewGroupPanel, IDockviewPanel } from "dockview-react";
+import { NARROW } from "../application/width";
+import type { ShellTarget } from "../application/model";
 import type { Ref } from "../lib/instance";
 import { compactFiles } from "../lib/files";
 import type { ResolveWorkflowQuestionReply } from "../api/proto.gen";
@@ -11,7 +13,8 @@ export interface PanelParams {
   explorer: Record<string, never>;
   dashboard: Record<string, never>;
   inspector: Record<string, never>;
-  files: Record<string, never>;
+  application: Record<string, never>;
+  files: { preview?: { key: string; path: string } };
   filePreview: Record<string, never>;
   /** `tab` is the tab to show, again each time `at` changes. */
   activity: { tab?: ActivityTab; at?: number };
@@ -22,7 +25,7 @@ export interface PanelParams {
   group: Ref & { group: string; grouped: boolean };
   /** The immutable id of a running desktop, independent of its label. */
   desktop: Ref & { desktop: string };
-  shell: Ref & { n: number; question?: ResolveWorkflowQuestionReply & { questionId: string; runId: string; workflow: string; stage: string; round: number } };
+  shell: Ref & { n: number; application?: ShellTarget; question?: ResolveWorkflowQuestionReply & { questionId: string; runId: string; workflow: string; stage: string; round: number } };
   local: { kind: string; arg?: string; title: string; n: number };
   logs: Ref;
   /** VS Code in the instance; `n` tells panels of one instance apart. */
@@ -103,10 +106,11 @@ let rememberSides = (_only?: DockviewGroupPanel): void => undefined;
 
 export const kindOf = (p: IDockviewPanel | { id: string }): PanelKind => p.id.split("|", 1)[0] as PanelKind;
 
-/** A compact browser can take the place of Explorer, even after its tab closes. */
+/** A compact browser or application map can take the place of Explorer, even after its tab closes. */
 function groupSide(g: DockviewGroupPanel): Side | undefined {
   const first = g.panels[0];
   if (!first) return;
+  if (first.id === "application" && g.api.width < NARROW) return "left";
   if (first.id === "files" && compactFiles(g.api.width)) return "left";
   return sideOf(kindOf(first), first.params);
 }
@@ -134,6 +138,7 @@ function isMain(g: DockviewGroupPanel): boolean {
 export function panelId<K extends PanelKind>(kind: K, p: PanelParams[K]): string {
   const x = p as Record<string, unknown>;
   switch (kind) {
+    case "files":
     case "settings":
     case "activity":
       return kind;

@@ -32,8 +32,9 @@ type service struct {
 	// mic is the virtual-microphone hub (mic.go): provider streams, per-instance
 	// sinks, and the demand/audio routing between them. Its sync loop is started
 	// by the serve loop; without it (newService() tests) the hub is inert.
-	mic    *micHub
-	output *outputHub
+	mic          *micHub
+	output       *outputHub
+	applications *applicationHub
 	// agent is the SSH-agent relay (sshagent.go): provider streams and the
 	// relay sockets the daemon's children and instances connect to.
 	agent       *agentHub
@@ -181,6 +182,7 @@ func newServiceWithQuestionSources(sources questions.Registry) *service {
 		jobs:         newJobManager(),
 		mic:          newMicHub(),
 		output:       newOutputHub(),
+		applications: newApplicationHub(),
 		agent:        newAgentHub(),
 		shutdownCh:   make(chan struct{}),
 		bgCtx:        context.Background(),
@@ -196,7 +198,7 @@ func newServiceWithQuestionSources(sources questions.Registry) *service {
 	svc.kubeRecovery = newKubeRecovery(svc)
 	svc.shareSync = newShareSync(svc)
 	svc.shareMoves = newKubeShareMoves(svc)
-	svc.hub.stateListeners = append(svc.hub.stateListeners, svc.kubePods.onState, svc.podAgents.onState, svc.shareSync.onState, svc.shareMoves.onState)
+	svc.hub.stateListeners = append(svc.hub.stateListeners, svc.kubePods.onState, svc.podAgents.onState, svc.shareSync.onState, svc.shareMoves.onState, svc.applications.onState)
 	// The in-flight jobs and their current steps are pushed over Watch. The
 	// set is taken on the hub loop, so pushes land in the order they happen
 	// and the last one is always current.
