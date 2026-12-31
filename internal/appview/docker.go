@@ -36,7 +36,7 @@ func watchDocker(ctx context.Context, config Config, publish func(engineUpdate))
 		if socket == "" {
 			socket = dockerSocket()
 		}
-		if config.Host && (scope.self == "" || socket == "") {
+		if config.Host && scope.self == "" {
 			publish(engineUpdate{})
 			return
 		}
@@ -57,7 +57,8 @@ func watchDocker(ctx context.Context, config Config, publish func(engineUpdate))
 			update := engineUpdate{Engine: "none"}
 			switch {
 			case config.Host:
-				update = engineUpdate{}
+				// An empty Engine ends the sibling watch. Clear stale
+				// targets and retry while the host engine is unavailable.
 			case errors.Is(err, os.ErrPermission), errors.Is(err, errDockerDenied):
 				update.Engine = "denied"
 				if errors.Is(err, os.ErrPermission) {
