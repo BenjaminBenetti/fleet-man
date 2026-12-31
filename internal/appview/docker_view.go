@@ -46,7 +46,18 @@ type dockerInspect struct {
 	RestartCount uint32
 }
 
-func (s dockerState) apply(n *fleetgrpc.AppNode, killed bool) {
+// After a reconnect inspect alone cannot distinguish a signal sent from
+// inside the container from a Docker stop or an engine shutdown. Only use
+// the conventional shutdown codes as a fallback for an unobserved exit.
+type dockerExit uint8
+
+const (
+	exitUnobserved dockerExit = iota
+	dockerStopped
+	exitedOnOwn
+)
+
+func (s dockerState) apply(n *fleetgrpc.AppNode, exit dockerExit) {
 	since := s.StartedAt
 	switch {
 	case s.Status == "paused" || s.Paused:
@@ -82,7 +93,7 @@ func (s dockerState) apply(n *fleetgrpc.AppNode, killed bool) {
 			n.Reason = fmt.Sprintf("Starting again after exit code %d.", code)
 		case s.Status == "dead":
 			n.Status, n.Reason = "failing", "Docker could not remove the container."
-		case killed || code == 0 || code == 130 || code == 137 || code == 143 || code == 255:
+		case exit == dockerStopped || code == 0 || exit == exitUnobserved && (code == 130 || code == 137 || code == 143 || code == 255):
 			n.Status = "stopped"
 		default:
 			n.Status = "failing"
@@ -178,14 +189,14 @@ func (d *dockerAPI) identify(ctx context.Context, i *dockerInspect, prev contain
 	return identify(f)
 }
 
-func (d *dockerAPI) describe(ctx context.Context, i *dockerInspect, scope dockerScope, prev container, killed bool) container {
+func (d *dockerAPI) describe(ctx context.Context, i *dockerInspect, scope dockerScope, prev container, exit dockerExit) container {
 	id := d.identify(ctx, i, prev)
 	restarts := i.RestartCount
 	n := &fleetgrpc.AppNode{
 		Name: maskText(strings.TrimPrefix(i.Name, "/")), Image: maskText(i.Config.Image),
 		Kind: id.Kind, Product: id.Product, Runtime: id.Runtime, Restarts: &restarts,
 	}
-	i.State.apply(n, killed)
+	i.State.apply(n, exit)
 	i.ports(n, scope.localPorts)
 	t := d.target(i.ID, i.Config.Tty)
 	if i.HostConfig.LogConfig.Type == "none" {

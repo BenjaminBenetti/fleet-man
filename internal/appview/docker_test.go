@@ -41,7 +41,11 @@ func TestDockerStatus(t *testing.T) {
 		s := dockerState{Status: tc.state, ExitCode: tc.exit, OOMKilled: tc.oom, StartedAt: time.UnixMilli(20), FinishedAt: time.UnixMilli(40)}
 		s.Health.Status = tc.health
 		n := new(fleetgrpc.AppNode)
-		s.apply(n, tc.kill)
+		exit := exitUnobserved
+		if tc.kill {
+			exit = dockerStopped
+		}
+		s.apply(n, exit)
 		if n.Status != tc.want || tc.oom && n.Cause != "Out of memory" {
 			t.Errorf("%+v: got %s (%s)", tc, n.Status, n.Cause)
 		}
@@ -209,11 +213,11 @@ func TestDockerPortAndActionScope(t *testing.T) {
 		"888/udp": {{HostIP: "127.0.0.1", HostPort: "8888"}},
 	}
 	api := new(dockerAPI)
-	local := api.describe(context.Background(), &i, dockerScope{shell: true, localPorts: true}, container{}, false).Node
+	local := api.describe(context.Background(), &i, dockerScope{shell: true, localPorts: true}, container{}, exitUnobserved).Node
 	if !slices.Equal(local.Published, []uint32{8080}) || !slices.Equal(local.Ports, []uint32{80, 443, 888, 8080}) || local.GetShell().GetDockerId() != i.ID {
 		t.Fatalf("local ports=%v shell=%v", local.Ports, local.Shell)
 	}
-	host := api.describe(context.Background(), &i, dockerScope{host: true}, container{}, false).Node
+	host := api.describe(context.Background(), &i, dockerScope{host: true}, container{}, exitUnobserved).Node
 	if len(host.Published) != 0 || host.Shell != nil || slices.Contains(host.Actions, "shell") {
 		t.Fatalf("exposed host access: %v", host)
 	}

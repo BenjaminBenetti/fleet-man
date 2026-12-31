@@ -196,6 +196,11 @@ func (p *project) addTo(out *part, containers []container, e engineUpdate, root 
 		byService[c.Service] = append(byService[c.Service], c)
 		if !c.AutoRemove {
 			p.LastRun = max(p.LastRun, c.Started.UnixMilli())
+			// The panel may open for the first time after a long-lived
+			// service stopped. Its last activity was the end of that run.
+			if c.Node.ExitCode != nil && !c.Started.IsZero() {
+				p.LastRun = max(p.LastRun, c.Node.GetSince())
+			}
 			if isLive(c.Node) && p.LastRun < now.Add(-time.Hour).UnixMilli() {
 				p.LastRun = now.UnixMilli()
 			}

@@ -286,3 +286,19 @@ func TestReplicaRecreateAndActions(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestComposeExpiryStartsAtLastRunEnd(t *testing.T) {
+	now := time.Now()
+	c := serviceContainer(writeCompose(t, t.TempDir(), shop), "app", now.Add(-2*projectLife))
+	c.Node.Status, c.Node.ExitCode, c.Node.Since = "stopped", proto.Int32(0), proto.Int64(now.Add(-time.Hour).UnixMilli())
+	e := engineUpdate{Engine: "own", ID: "id", Containers: []container{c}}
+	var h History
+	h.dockerPart(Config{}, e, false, now)
+	e.Containers = nil
+	if got := h.dockerPart(Config{}, e, false, now); named(t, got, "app").Status != "stopped" {
+		t.Fatal("lost a recently stopped project")
+	}
+	if got := h.dockerPart(Config{}, e, false, now.Add(projectLife)); len(got.Groups) != 0 {
+		t.Fatal("reading the map extended the lifetime")
+	}
+}
