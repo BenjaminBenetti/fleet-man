@@ -48,7 +48,7 @@ func testDockerWatch(t *testing.T, cfg Config) func() engineUpdate {
 	updates := make(chan engineUpdate, 8)
 	go func() {
 		defer close(done)
-		watchDocker(ctx, cfg, func(u engineUpdate) {
+		watchDocker(ctx, cfg, 20*time.Millisecond, func(u engineUpdate) {
 			select {
 			case updates <- u:
 			case <-ctx.Done():

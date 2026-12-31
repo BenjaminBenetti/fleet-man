@@ -82,7 +82,7 @@ func observe(parent context.Context, cfg Config, saved []byte, contexts []string
 	}
 	var routes []Route
 	cfg.ContainerID = dockerSelfID(cfg)
-	wg.Go(func() { watchDocker(ctx, cfg, publisher(ctx, engine)) })
+	wg.Go(func() { watchDocker(ctx, cfg, 3*time.Second, publisher(ctx, engine)) })
 	if !cfg.Host {
 		// Never discover or invoke credential plugins as a different user.
 		if cfg.Socket == "" {

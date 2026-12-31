@@ -28,7 +28,7 @@ const dockerSamplePeriod = 4 * time.Second
 
 // Each connection starts from scratch. Docker's event replay buffer is
 // small and can be exhausted just by a few containers' health checks.
-func watchDocker(ctx context.Context, config Config, publish func(engineUpdate)) {
+func watchDocker(ctx context.Context, config Config, retry time.Duration, publish func(engineUpdate)) {
 	scope := dockerScope{host: config.Host, workspace: config.Workspace, localPorts: !config.Host, forwardSibling: config.ForwardSibling}
 	if !config.Private {
 		scope.self = config.ContainerID
@@ -89,7 +89,7 @@ func watchDocker(ctx context.Context, config Config, publish func(engineUpdate))
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(3 * time.Second):
+		case <-time.After(retry):
 		}
 	}
 }
