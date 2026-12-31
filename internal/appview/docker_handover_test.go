@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
 	"github.com/BenjaminBenetti/fleet-man/internal/appview/tap"
 )
 
@@ -80,8 +81,43 @@ func TestDrainAuthorization(t *testing.T) {
 	}
 }
 
+func TestHandoverNotice(t *testing.T) {
+	app := socketContainer("a", "api", "10.0.0.2", time.Now())
+	app.Exporter.endpoints = []endpoint{{host: "receiver", port: 4317, alias: true}}
+	engine := engineUpdate{Engine: "own", api: &dockerAPI{}, Containers: []container{app}, events: true}
+	spec := tapSpec{network: "shop_default", mode: app.Networks["shop_default"].NetworkID, alias: "receiver"}
+	for _, action := range []string{"healthy", "interrupted", "off", "never ready", "expired", "another network"} {
+		w := newCaptureWatch(t.Context(), new(sync.WaitGroup))
+		w.api = engine.api
+		w.plan.specs = map[string]tapSpec{}
+		job := &captureJob{spec: spec, ready: action != "never ready", cancel: func() {}, until: time.Now().Add(tap.DrainLimit)}
+		w.jobs["receiver"] = job
+		if action == "expired" {
+			job.until = time.Now().Add(-time.Second)
+		}
+		if action == "another network" {
+			job.spec.mode = "other"
+		}
+		if action == "off" {
+			w.update(false, engine)
+		} else {
+			update := captureProgress{job: job, key: "receiver"}
+			if action != "healthy" {
+				update.err = errDrain
+			}
+			w.changed(update, engine)
+		}
+		v := NewView(&fleetgrpc.AppSources{})
+		w.apply(v, engine)
+		want := action == "interrupted" || action == "off"
+		if (v.Sources.TelemetryDetail == InterruptedHandover) != want {
+			t.Errorf("%s: unexpected notice %v", action, v.Sources)
+		}
+	}
+}
+
 func TestReceiverRejoin(t *testing.T) {
-	for _, mode := range []string{"ok", "reused", "paused", "replaced", "network changed", "alias retained", "address changed", "approval missing"} {
+	for _, mode := range []string{"ok", "reused", "partial reuse", "paused", "replaced", "network changed", "alias retained", "address changed", "approval missing"} {
 		t.Run(mode, func(t *testing.T) {
 			var disconnected, connected atomic.Bool
 			path := testDockerSocket(t, func(w http.ResponseWriter, r *http.Request) {
@@ -131,6 +167,8 @@ func TestReceiverRejoin(t *testing.T) {
 			dst := []netip.Addr{netip.MustParseAddr("10.0.0.4")}
 			switch mode {
 			case "reused":
+				dst = slices.Clone(s.local)
+			case "partial reuse":
 				dst[0] = netip.MustParseAddr("10.0.0.3")
 			case "approval missing":
 				dst = nil
@@ -150,7 +188,10 @@ func TestReceiverRejoin(t *testing.T) {
 			} else if joined {
 				t.Fatal("relay should have declined")
 			}
-			if (mode == "reused" || mode == "approval missing") && connected.Load() {
+			if s.reused != (mode == "reused") {
+				t.Fatal("misreported cached address risk")
+			}
+			if (mode == "reused" || mode == "partial reuse" || mode == "approval missing") && connected.Load() {
 				t.Fatal("reclaimed the IP")
 			}
 			if (mode == "paused" || mode == "replaced" || mode == "network changed") && disconnected.Load() {

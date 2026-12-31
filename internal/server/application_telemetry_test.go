@@ -15,6 +15,7 @@ import (
 	"github.com/BenjaminBenetti/fleet-man/internal/state"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 )
 
 func (a *testApplication) collect(t *testing.T, on bool) {
@@ -44,6 +45,68 @@ func (a *testApplication) query(t *testing.T) *fleetgrpc.QueryApplicationTelemet
 		t.Fatal(err)
 	}
 	return r
+}
+
+func TestApplicationTelemetrySourcesAndCaller(t *testing.T) {
+	appTest(t, func(t *testing.T, a *testApplication) {
+		frames, leave := a.watch(t)
+		defer leave()
+		<-frames
+		p := <-a.opens
+		p.hello(t)
+		e := appSnapshot("own")
+		src := e.Frame.Sources
+		src.Telemetry, src.UnservedTarget = "nothing-listening", proto.String("localhost:4317")
+		p.send(t, e)
+		if (<-frames).Sources.GetUnservedTarget() != "localhost:4317" || a.query(t).Sources.GetUnservedTarget() != "localhost:4317" {
+			t.Fatal("unserved target missing from map or query")
+		}
+		src.Telemetry, src.UnservedTarget, src.StandIn, src.Waiting = "none-seen", nil, "otel:4317", proto.Bool(true)
+		e.Frame.Nodes = append(e.Frame.Nodes, &fleetgrpc.AppNode{Id: "gateway", Group: "g", Status: "running"})
+		e.Routes = []appview.Route{{Network: "private", Node: "n"}, {Network: "private", Node: "gateway", Hosts: []string{"10.0.0.2"}}}
+		p.send(t, e)
+		if !(<-frames).Sources.GetWaiting() || !a.query(t).Sources.GetWaiting() {
+			t.Fatal("missing first listen")
+		}
+		p.send(t, appview.Event{Export: &tap.Record{Node: "n", Body: []byte(`{"resourceSpans":[{"scopeSpans":[{"spans":[{
+			"traceId":"0123456789abcdef0123456789abcdef","spanId":"aabbccdd11223344","kind":2,
+			"startTimeUnixNano":"1000000000","endTimeUnixNano":"1001000000",
+			"attributes":[{"key":"network.peer.address","value":{"stringValue":"10.0.0.2"}}]
+		}]}]}]}`)}})
+		r, err := a.QueryApplicationTelemetry(t.Context(), &fleetgrpc.QueryApplicationTelemetryRequest{Fleet: "alpha", Instance: "i1", Nodes: []string{"gateway"}})
+		if err != nil || r.Sources.GetWaiting() || !r.Sources.GetHasTraces() || len(r.Traces) != 1 || r.Traces[0].Spans[0].GetCaller() != "gateway" {
+			t.Fatal("missing verified root caller or stale state", r, err)
+		}
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if f := <-frames; !f.Sources.GetHasTraces() || f.Sources.GetWaiting() || len(f.Edges) != 1 || f.Edges[0].From != "gateway" {
+			t.Fatal("map and query disagree", f)
+		}
+		a.collect(t, false)
+		if f := <-frames; f.Sources.Telemetry != "off" || !f.Sources.GetHasTraces() || f.Sources.StandIn != "" || len(f.RemovedEdges) != 1 {
+			t.Fatal("old rate or receiver while off", f)
+		}
+		leave()
+		synctest.Wait()
+		time.Sleep(a.applications.linger + time.Second)
+		synctest.Wait()
+		if len(a.applications.watches) != 0 {
+			t.Fatal("kept discovery alive for history")
+		}
+		r, err = a.QueryApplicationTelemetry(t.Context(), &fleetgrpc.QueryApplicationTelemetryRequest{Fleet: "alpha", Instance: "i1", Nodes: []string{"gateway"}})
+		if err != nil || r.Sources.Telemetry != "off" || !r.Sources.GetHasTraces() || len(r.Traces) != 1 || len(a.opens) != 0 {
+			t.Fatal("lost idle history or restarted collection", r, err)
+		}
+		st, err := state.Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		st.Fleets["alpha"].Instances[0].Status = fleet.StatusStopped
+		a.applications.onState(st)
+		if len(a.applications.histories) != 0 || a.query(t).Sources.GetHasTraces() {
+			t.Fatal("retained idle history after stop")
+		}
+	})
 }
 
 func TestApplicationTelemetryLifetime(t *testing.T) {
@@ -174,8 +237,13 @@ func TestApplicationConsoleHistory(t *testing.T) {
 		}
 		a.collect(t, false)
 		p.send(t, event)
-		if r := a.query(t); len(r.Lines) != 0 || r.Sources.Telemetry != "off" {
+		if r := a.query(t); len(r.Lines) != 1 || r.Sources.Telemetry != "off" || r.Lines[0].Text != "trace_id=deadbeefdeadbeefdeadbeefdeadbeef token=••••••" {
 			t.Fatal("console history while off", r)
+		}
+		a.collect(t, true)
+		p.send(t, event)
+		if r := a.query(t); len(r.Lines) != 2 || r.Sources.Telemetry != "none-seen" {
+			t.Fatal("reenabling lost the prior log", r)
 		}
 	})
 }

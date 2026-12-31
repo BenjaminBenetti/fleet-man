@@ -76,33 +76,48 @@ func newQuery(req *fleetgrpc.QueryApplicationTelemetryRequest) (query, error) {
 
 func (q query) oneTrace() bool { return q.req.Kind != "logs" && q.req.TraceId != "" }
 
-func (q query) match(e *entry) bool {
+func (q query) inScope(e *entry) bool {
 	r := q.req
 	if (r.Kind == "logs") != (e.log != nil) || e.at/1e6 < r.Since || r.Until > 0 && e.at/1e6 >= r.Until {
 		return false
 	}
-	if q.after.Sequence != 0 && !q.oneTrace() && e.key(r.Slowest).compare(q.after) >= 0 {
-		return false
+	if len(q.nodes) == 0 {
+		return true
 	}
-	if l := e.log; l != nil {
-		return (len(q.nodes) == 0 || q.nodes[l.Node]) && (!r.ErrorsOnly || l.Level == "error") &&
-			levels[l.Level] >= levels[r.Level] && (r.TraceId == "" || strings.EqualFold(l.TraceId, r.TraceId)) &&
-			(q.text == "" || strings.Contains(strings.ToLower(l.Text), q.text))
+	if e.log != nil {
+		return q.nodes[e.log.Node]
 	}
-	t := e.trace
-	if r.ErrorsOnly && !t.failed {
-		return false
-	}
-	matchNode, matchText := len(q.nodes) == 0, q.text == "" || strings.Contains(t.id, q.text)
-	for _, s := range t.spans {
-		if matchNode && matchText {
+	for _, s := range e.trace.spans {
+		sp := s.data
+		if q.nodes[sp.Node] || sp.Peer != "" && q.nodes[sp.Peer] || sp.Caller != nil && q.nodes[sp.GetCaller()] {
 			return true
 		}
-		sp := s.data
-		matchNode = matchNode || q.nodes[sp.Node] || q.nodes[sp.Peer]
-		matchText = matchText || strings.Contains(strings.ToLower(sp.Name), q.text) || strings.Contains(strings.ToLower(sp.Attributes["http.route"]), q.text)
 	}
-	return matchNode && matchText
+	return false
+}
+
+func (q query) matchLog(l *fleetgrpc.AppLogLine) bool {
+	r := q.req
+	return (!r.ErrorsOnly || l.Level == "error") && levels[l.Level] >= levels[r.Level] &&
+		(r.TraceId == "" || strings.EqualFold(l.TraceId, r.TraceId)) &&
+		(q.text == "" || strings.Contains(strings.ToLower(l.Text), q.text))
+}
+
+func (q query) matchTrace(t *trace) bool {
+	if q.req.ErrorsOnly && !t.failed {
+		return false
+	}
+	if q.text == "" || strings.Contains(t.id, q.text) {
+		return true
+	}
+	for _, s := range t.spans {
+		sp := s.data
+		if strings.Contains(sp.Name, q.text) || strings.Contains(strings.ToLower(sp.Name), q.text) ||
+			strings.Contains(strings.ToLower(sp.Attributes["http.route"]), q.text) {
+			return true
+		}
+	}
+	return false
 }
 
 // Keep one extra match to decide whether to issue a cursor. A query for
@@ -141,7 +156,7 @@ func (s *Store) Query(ctx context.Context, req *fleetgrpc.QueryApplicationTeleme
 	}
 	if q.oneTrace() {
 		e := s.traces[strings.ToLower(req.TraceId)]
-		if e != nil && q.match(e) && (q.after.Sequence == 0 || q.after.Sequence == e.seq) {
+		if e != nil && q.inScope(e) && q.matchTrace(e.trace) && (q.after.Sequence == 0 || q.after.Sequence == e.seq) {
 			t, _, next := e.page(pageBytes, q.after)
 			out.Traces = []*fleetgrpc.AppTrace{t}
 			out.NextCursor = next
@@ -153,15 +168,34 @@ func (s *Store) Query(ctx context.Context, req *fleetgrpc.QueryApplicationTeleme
 		limit = 100
 	}
 	best := selection{slowest: req.Slowest, items: make([]*entry, 0, min(len(s.history), limit+1))}
+	var total, failed, matching uint32
 	// Most recent entries tend to be near the back of the eviction heap.
 	for _, e := range slices.Backward(s.history) {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
+		// Count whole traces before the cursor and heap can exclude them.
+		// Logs have no totals and can skip text filtering outside this page.
+		if e.trace != nil {
+			if !q.inScope(e) {
+				continue
+			}
+			total++
+			if e.trace.failed {
+				failed++
+			}
+			if !q.matchTrace(e.trace) {
+				continue
+			}
+			matching++
+		}
+		if q.after.Sequence != 0 && e.key(req.Slowest).compare(q.after) >= 0 {
+			continue
+		}
 		if best.Len() > limit && e.key(req.Slowest).compare(best.items[0].key(req.Slowest)) <= 0 {
 			continue
 		}
-		if !q.match(e) {
+		if e.log != nil && (!q.inScope(e) || !q.matchLog(e.log)) {
 			continue
 		}
 		if best.Len() <= limit {
@@ -170,6 +204,9 @@ func (s *Store) Query(ctx context.Context, req *fleetgrpc.QueryApplicationTeleme
 			best.items[0] = e
 			heap.Fix(&best, 0)
 		}
+	}
+	if req.Kind != "logs" {
+		out.TotalTraces, out.FailedTraces, out.MatchingTraces = &total, &failed, &matching
 	}
 	matched := best.items
 	slices.SortFunc(matched, func(a, b *entry) int { return b.key(req.Slowest).compare(a.key(req.Slowest)) })

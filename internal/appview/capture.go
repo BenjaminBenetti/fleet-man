@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/BenjaminBenetti/fleet-man/internal/appview/tap"
+	"google.golang.org/protobuf/proto"
 )
 
 // The Docker event reader can revoke a receiver without waiting for the
@@ -132,6 +133,44 @@ type captureWatch struct {
 	progress chan captureProgress
 	queue    *tap.Queue
 	console  *console
+	risk     handoverRisk
+}
+
+const InterruptedHandover = "The old telemetry address closed early. Apps still using it may miss exports until they look it up again."
+
+// A warning is relevant only to live exporters on the affected bridge
+// and only for the remainder of the cached-address drain window.
+type handoverRisk struct {
+	network, alias string
+	until          time.Time
+}
+
+func (w *captureWatch) interrupted(j *captureJob) {
+	if !j.ready || j.spec.alias == "" {
+		return
+	}
+	until := j.until
+	if until.IsZero() {
+		until = time.Now().Add(tap.DrainLimit)
+	}
+	w.risk = handoverRisk{network: j.spec.mode, alias: j.spec.alias, until: until}
+}
+
+func (r handoverRisk) applies(engine engineUpdate) bool {
+	if !time.Now().Before(r.until) {
+		return false
+	}
+	for _, c := range engine.Containers {
+		if !isLive(c.Node) || !slices.ContainsFunc(c.Exporter.endpoints, func(e endpoint) bool { return e.alias && e.host == r.alias }) {
+			continue
+		}
+		for _, n := range c.Networks {
+			if n.NetworkID == r.network {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 type captureRetry struct {
@@ -147,6 +186,7 @@ type captureJob struct {
 	handover
 	collector string
 	addresses []netip.Addr
+	until     time.Time
 }
 
 type captureProgress struct {
@@ -162,8 +202,17 @@ func newCaptureWatch(ctx context.Context, wg *sync.WaitGroup) *captureWatch {
 }
 
 func (w *captureWatch) update(enabled bool, engine engineUpdate) {
-	if !enabled || engine.Engine != "own" || w.api != engine.api {
+	previous := w.plan.owners
+	switched := engine.Engine != "own" || w.api != engine.api
+	if switched {
+		previous = nil
+		w.risk = handoverRisk{}
+	}
+	if switched || !enabled && w.plan.specs != nil {
 		for key, job := range w.jobs {
+			if !switched && !job.until.IsZero() {
+				w.interrupted(job)
+			}
 			job.cancel()
 			delete(w.jobs, key)
 		}
@@ -177,6 +226,11 @@ func (w *captureWatch) update(enabled bool, engine engineUpdate) {
 		w.console = newConsole()
 	}
 	if !enabled {
+		if engine.Engine == "own" && engine.api != nil {
+			w.api = engine.api
+			now := time.Now()
+			w.plan, _ = socketPlan(engine.Containers, readTables("/proc", engine.Containers, now), previous, now)
+		}
 		return
 	}
 	switch engine.Engine {
@@ -207,7 +261,7 @@ func (w *captureWatch) update(enabled bool, engine engineUpdate) {
 	}
 	now := time.Now()
 	tables := readTables("/proc", engine.Containers, now)
-	w.plan = captureFor(engine.Containers, tables, w.drivers, w.plan.owners, now)
+	w.plan = captureFor(engine.Containers, tables, w.drivers, previous, now)
 	w.reconcile(engine)
 }
 
@@ -227,7 +281,7 @@ func (w *captureWatch) reconcile(engine engineUpdate) {
 		if s.alias != "" && (engine.reserved[networkName{s.network, s.alias}] ||
 			engine.reserved[networkName{s.network, ""}] || w.guard.draining(s)) {
 			delete(w.plan.specs, key)
-			w.plan.missing = true
+			w.plan.note(s.alias, s.scope.Ports...)
 		}
 	}
 	// Running scopes are replaced in place, preserving open TCP streams.
@@ -238,6 +292,7 @@ func (w *captureWatch) reconcile(engine engineUpdate) {
 			continue
 		}
 		if !ok || j.collector != "" || next.alias != "" && (!slices.Equal(j.spec.scope.Ports, next.scope.Ports) || !engine.events) {
+			w.interrupted(j)
 			j.cancel()
 			delete(w.jobs, key)
 			continue
@@ -312,6 +367,9 @@ func (j *captureJob) canDrain(engine engineUpdate) bool {
 	if j.collector != "" {
 		return j.collector == id && slices.Equal(j.addresses, ips)
 	}
+	if j.until.IsZero() {
+		j.until = time.Now().Add(tap.DrainLimit)
+	}
 	j.request()
 	if dst.NetworkID == s.mode && len(ips) != 0 {
 		j.collector, j.addresses = id, ips
@@ -374,6 +432,9 @@ func (w *captureWatch) changed(c captureProgress, engine engineUpdate) {
 		delete(w.retry, c.key)
 	} else {
 		delete(w.jobs, c.key)
+		if c.err != nil || c.canceled {
+			w.interrupted(c.job)
+		}
 		// Relisting the engine after the event will establish whether the
 		// endpoint is still missing. Never race a user start on stale data.
 		retry := captureRetry{after: time.Now().Add(2 * time.Second)}
@@ -407,13 +468,14 @@ func (w *captureWatch) apply(v *View, engine engineUpdate) {
 	s.Telemetry = "none-seen"
 	s.Sampled = p.sampled
 	s.TelemetryDetail = p.detail
-	missing := p.missing
+	unserved := p.unserved
+	listening := false
 	receivers := make(map[string]bool)
 	for key, spec := range p.specs {
 		j := w.jobs[key]
 		if spec.alias == "" {
 			if !w.retry[key].after.IsZero() {
-				s.TelemetryDetail = "Fleet could not capture some traffic. Docker must allow NET_RAW."
+				s.TelemetryDetail = "Fleet could not capture some traffic. Check the Fleet installation and Docker permissions."
 			}
 			continue
 		}
@@ -424,18 +486,29 @@ func (w *captureWatch) apply(v *View, engine engineUpdate) {
 			continue
 		}
 		if j != nil && !j.ready || j == nil && !engine.receivers[spec.name("")] {
-			missing = true
+			unserved.note(spec.alias, spec.scope.Ports...)
 			continue
 		}
+		// A name in a Docker listing alone does not prove the receiver
+		// has finished its probe and opened its sockets.
+		listening = listening || j != nil && j.ready
 		for _, port := range spec.scope.Ports {
 			receivers[spec.alias+":"+strconv.Itoa(int(port))] = true
 		}
 	}
 	s.StandIn = display(strings.Join(slices.Sorted(maps.Keys(receivers)), ", "))
+	s.UnservedTarget = nil
+	if unserved.target != "" {
+		s.UnservedTarget = proto.String(unserved.target)
+	}
 	switch {
 	case p.encrypted:
 		s.Telemetry = "encrypted"
-	case missing:
+	case unserved.missing:
 		s.Telemetry = "nothing-listening"
+	}
+	s.Waiting = proto.Bool(listening && s.Telemetry == "none-seen")
+	if s.TelemetryDetail == "" && w.risk.applies(engine) {
+		s.TelemetryDetail = InterruptedHandover
 	}
 }

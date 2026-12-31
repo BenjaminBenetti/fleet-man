@@ -73,13 +73,17 @@ func TestApplicationTelemetryLifecycle(t *testing.T) {
 		check(r)
 		return r
 	}
-	fresh := func(step string) {
+	fresh := func(step string) string {
 		t.Helper()
 		since := time.Now().UnixMilli()
+		var id string
 		wait(step, func() bool {
 			r := query("traces", "", since)
-			if len(r.Traces) == 0 || r.Sources.Telemetry != "receiving" {
+			if len(r.Traces) == 0 || r.Sources.Telemetry != "receiving" || !r.Sources.GetHasTraces() || r.Sources.GetWaiting() {
 				return false
+			}
+			if r.GetTotalTraces() < uint32(len(r.Traces)) || r.GetMatchingTraces() != r.GetTotalTraces() || r.FailedTraces == nil || r.GetFailedTraces() != 0 {
+				t.Fatal("inconsistent trace counts", r)
 			}
 			tr := r.Traces[len(r.Traces)-1]
 			if len(tr.Spans) != 1 || tr.Spans[0].Peer != group+"db" || tr.Spans[0].Node != api || len(tr.Id) != 32 {
@@ -94,8 +98,10 @@ func TestApplicationTelemetryLifecycle(t *testing.T) {
 				console = console || line.Level == "info" && strings.Contains(line.Text, "order placed")
 				otlp = otlp || line.Level == "warn" && strings.Contains(line.Text, "read order")
 			}
+			id = tr.Id
 			return len(lines) == 2 && console && otlp
 		})
+		return id
 	}
 	set := func(on bool) {
 		t.Helper()
@@ -126,7 +132,26 @@ func TestApplicationTelemetryLifecycle(t *testing.T) {
 		}
 	}
 	standIn := func(v *appview.View) bool {
-		return v.Sources.Telemetry == "receiving" && v.Sources.StandIn == "receiver:4318" && v.Nodes[api].GetTelemetry()
+		return v.Sources.Telemetry == "receiving" && v.Sources.StandIn == "receiver:4318" &&
+			v.Sources.TelemetryDetail == "" && v.Nodes[api].GetTelemetry()
+	}
+	offSockets := func(cache bool) func(*appview.View) bool {
+		return func(v *appview.View) bool {
+			if v.Sources.Helper != "ready" || v.Sources.Telemetry != "off" || v.Sources.StandIn != "" || v.Nodes[api].GetTelemetry() {
+				return false
+			}
+			var db, connected bool
+			for _, edge := range v.Edges {
+				if edge.Source == "traces" || edge.Rps != nil || edge.Errors != nil || edge.P50 != nil || edge.P95 != nil {
+					t.Fatal("measured edge while off", edge)
+				}
+				if edge.Source == "sockets" && edge.From == api {
+					db = db || edge.To == group+"db"
+					connected = connected || edge.To == group+"cache"
+				}
+			}
+			return db && connected == cache && (v.Nodes[group+"cache"].GetStatus() == "running") == cache
+		}
 	}
 	switch os.Getenv("FLEET_TELEMETRY_PHASE") {
 	case "first":
@@ -151,16 +176,26 @@ func TestApplicationTelemetryLifecycle(t *testing.T) {
 		time.Sleep(6 * time.Second) // past the last-viewer linger
 		fresh("collecting with the panel closed")
 	case "resumed":
-		fresh("resumed after fleetd restart without a viewer")
+		id := fresh("resumed after fleetd restart without a viewer")
 		set(false)
+		since := time.Now().UnixMilli()
 		wait("off removes all helpers", noHelpers)
-		if r := query("traces", "", 0); len(r.Traces) != 0 || r.Sources.Telemetry != "off" {
-			t.Fatal("query while off")
+		time.Sleep(5 * time.Second) // the discovery watch has idled out
+		if r := query("traces", id, 0); len(r.Traces) != 1 || r.Sources.Telemetry != "off" || !r.Sources.GetHasTraces() || len(query("logs", id, 0).Lines) != 2 {
+			t.Fatal("lost history after turning off")
+		}
+		view("off still shows open sockets", offSockets(true))
+		compose("stop", "-t", "0", "cache")
+		view("off removes closed socket lines", offSockets(false))
+		compose("start", "cache")
+		view("off sees new socket lines", offSockets(true))
+		if len(query("traces", "", since).Traces) != 0 || len(query("logs", "", since).Lines) != 0 || !noHelpers() {
+			t.Fatal("collected while off")
 		}
 	case "off":
-		view("off remembered after restart", func(v *appview.View) bool { return v.Sources.Helper == "ready" && v.Sources.Telemetry == "off" })
-		if !noHelpers() {
-			t.Fatal("opened while off and started a helper")
+		view("off remembered after restart", offSockets(true))
+		if r := query("traces", "", 0); !noHelpers() || len(r.Traces) != 0 || r.Sources.GetHasTraces() {
+			t.Fatal("started a helper or persisted history while off")
 		}
 		set(true)
 		view("on again", standIn)
@@ -187,6 +222,9 @@ func TestApplicationTelemetryLifecycle(t *testing.T) {
 			t.Fatalf("unexpected handover from %q to %q", old, current)
 		}
 		compose("exec", "-T", "api", "/fixture", "cached", old)
+		if src := query("traces", "", 0).Sources; src.TelemetryDetail == appview.InterruptedHandover {
+			t.Fatal("warned during a successful handover")
+		}
 		set(false)
 		wait("passive tap removed", noHelpers)
 		compose("down", "-t", "1")

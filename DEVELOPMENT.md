@@ -18,6 +18,13 @@ Every linux release binary is static (`CGO_ENABLED=0`). `fleet-pod` is the
 natively per arch, so a foreign arch needs QEMU binfmt; without it, pass
 `POD_ARCHES=amd64` (or your host arch).
 
+For Application panel telemetry, build the Linux helper with
+`CGO_ENABLED=0 go build -o ./bin/fleet ./cmd/fleet`. The capture and receiver
+containers run this same binary in an empty filesystem. A dynamically linked
+build can run discovery inside the instance and still fail to start in those
+containers because there is no dynamic loader or libc. Passive capture also
+requires Docker to allow `NET_RAW`.
+
 ### Linux helpers on macOS or a different CPU architecture
 
 For non-Kubernetes instances, Fleet probes the instance with `uname` and stages

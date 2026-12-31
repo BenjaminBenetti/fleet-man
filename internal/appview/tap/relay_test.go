@@ -153,8 +153,8 @@ func TestRelay(t *testing.T) {
 			}
 			select {
 			case err := <-done:
-				if err != nil {
-					t.Fatal(err)
+				if action == "alias changed" && !errors.Is(err, errAliasLost) || action != "alias changed" && err != nil {
+					t.Fatalf("%s: unexpected relay result %v", action, err)
 				}
 			case <-time.After(2 * time.Second):
 				t.Fatal("relay still holding the network")

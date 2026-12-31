@@ -175,19 +175,50 @@ func TestReceiverStatus(t *testing.T) {
 	v := NewView(&fleetgrpc.AppSources{})
 	w.jobs["r"] = &captureJob{spec: s}
 	w.apply(v, d)
-	if v.Sources.StandIn != "" {
+	if v.Sources.StandIn != "" || v.Sources.GetWaiting() || v.Sources.GetUnservedTarget() != "collector:4317" {
 		t.Fatal("announced an unverified receiver")
+	}
+	w.jobs["r"].ready = true
+	w.apply(v, d)
+	if !v.Sources.GetWaiting() || v.Sources.StandIn != "collector:4317" || v.Sources.UnservedTarget != nil {
+		t.Fatal("missing verified first listen", v.Sources)
 	}
 	delete(w.jobs, "r")
 	w.retry["r"] = captureRetry{dns: true}
 	w.apply(v, d)
-	if v.Sources.StandIn != "" || v.Sources.TelemetryDetail == "" {
+	if v.Sources.StandIn != "" || v.Sources.TelemetryDetail == "" || v.Sources.GetWaiting() || v.Sources.UnservedTarget != nil {
 		t.Fatal("announced a failed DNS probe")
 	}
 	delete(w.retry, "r")
 	w.apply(v, d)
 	if v.Sources.StandIn != "collector:4317" {
 		t.Fatal("lost another fleet's receiver")
+	}
+}
+
+func TestUnservedDestination(t *testing.T) {
+	now := time.Now()
+	app := socketContainer("a", "app", "10.0.0.2", now)
+	for addr, want := range map[string]string{
+		"http://LOCALHOST:5318/path/SECRET?key=SECRET#SECRET": "localhost:5318",
+		"http://[::1]:4317/v1/traces":                         "[::1]:4317",
+		"http://collector:4317/SECRET":                        "collector:4317",
+		"http://user:SECRET@staging:4317":                     "",
+		"http://[::1%25SECRET]:4317":                          "",
+		"http://ghp_123456789012345678901234:4317":            "",
+		"https://remote.example:443/v1/traces?key=SECRET":     "",
+	} {
+		var d dockerInspect
+		d.Config.Env = []string{"OTEL_EXPORTER_OTLP_ENDPOINT=" + addr, "OTEL_EXPORTER_OTLP_HEADERS=token=SECRET"}
+		app.Exporter = exporterSettings(&d)
+		w := newCaptureWatch(t.Context(), new(sync.WaitGroup))
+		w.plan = captureFor([]container{app}, make([]socketTable, 1), nil, nil, now)
+		v := NewView(&fleetgrpc.AppSources{})
+		w.apply(v, engineUpdate{})
+		if v.Sources.GetUnservedTarget() != want || (want != "") != (v.Sources.Telemetry == "nothing-listening") ||
+			strings.Contains(strings.ToUpper(v.Sources.String()), "SECRET") || v.Sources.GetWaiting() {
+			t.Errorf("%q: %v", addr, v.Sources)
+		}
 	}
 }
 

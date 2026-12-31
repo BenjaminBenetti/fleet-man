@@ -52,6 +52,9 @@ func (s *tapSession) approved(ctx context.Context, until time.Time) *tap.Drain {
 	case target := <-s.target:
 		for _, ip := range s.local {
 			if slices.Contains(target, ip) {
+				// A collector that inherited every old address needs no
+				// relay. Partial reuse can still strand the other family.
+				s.reused = !slices.ContainsFunc(s.local, func(ip netip.Addr) bool { return !slices.Contains(target, ip) })
 				return nil
 			}
 		}

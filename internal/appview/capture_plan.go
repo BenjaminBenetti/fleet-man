@@ -2,8 +2,10 @@ package appview
 
 import (
 	"maps"
+	"net"
 	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -13,24 +15,55 @@ import (
 // A plan is made from one scoped Docker listing. Keep the current addresses
 // and generation together so an engine restart cannot reuse a joined tap.
 type capturePlan struct {
-	specs                       map[string]tapSpec
-	owners                      ownership
-	links                       map[link]bool
-	routes                      []Route
-	missing, encrypted, sampled bool
-	detail                      string
+	specs              map[string]tapSpec
+	owners             ownership
+	links              map[link]bool
+	routes             []Route
+	encrypted, sampled bool
+	detail             string
+	unserved
+}
+
+type unserved struct {
+	missing bool
+	target  string
+}
+
+// Report one stable destination even when several exporters have no
+// listener. Reconstruct it only from the parsed host and numeric port.
+func (u *unserved) note(host string, ports ...uint16) {
+	u.missing = true
+	for _, port := range ports {
+		addr := net.JoinHostPort(host, strconv.Itoa(int(port)))
+		if port != 0 && host != "" && display(addr) == addr && (u.target == "" || addr < u.target) {
+			u.target = addr
+		}
+	}
+}
+
+// Socket discovery needs only the current inventory and verified process
+// tables. It neither starts a tap nor infers a line from an old trace.
+func socketPlan(cs []container, tables []socketTable, prev ownership, now time.Time) (capturePlan, map[string]bool) {
+	joined := make(map[string]bool)
+	for _, c := range cs {
+		if id, ok := strings.CutPrefix(c.Mode, "container:"); ok && isLive(c.Node) {
+			joined[id] = true
+		}
+	}
+	owners := prev.observe(cs, now)
+	return capturePlan{owners: owners, links: owners.connections(cs, tables, joined)}, joined
 }
 
 func captureFor(cs []container, tables []socketTable, drivers map[string]string, prev ownership, now time.Time) capturePlan {
-	p := capturePlan{specs: make(map[string]tapSpec), owners: prev.observe(cs, now), routes: []Route{}}
-	joined := make(map[string]bool)
+	p, joined := socketPlan(cs, tables, prev, now)
+	p.specs = make(map[string]tapSpec)
+	p.routes = []Route{}
 	peers := make(map[string][]int)
 	for i, c := range cs {
 		if !isLive(c.Node) {
 			continue
 		}
 		if id, ok := strings.CutPrefix(c.Mode, "container:"); ok {
-			joined[id] = true
 			peers[id] = append(peers[id], i)
 			continue
 		}
@@ -52,7 +85,6 @@ func captureFor(cs []container, tables []socketTable, drivers map[string]string,
 			p.routes = append(p.routes, Route{Network: n.NetworkID, Node: c.nodeID(), Hosts: valid})
 		}
 	}
-	p.links = p.owners.connections(cs, tables, joined)
 	for i, c := range cs {
 		if !isLive(c.Node) || strings.HasPrefix(c.Mode, "container:") {
 			continue
@@ -84,7 +116,7 @@ func captureFor(cs []container, tables []socketTable, drivers map[string]string,
 			if e.local {
 				custom = true
 				if !tables[i].loopback(e.port) {
-					p.missing = true
+					p.note(e.host, e.port)
 				}
 			} else if e.alias {
 				p.receiver(cs, tables, c, e, drivers)
@@ -212,7 +244,7 @@ func (p *capturePlan) receiver(cs []container, tables []socketTable, sender cont
 		}
 	}
 	if found || len(eligible) == 0 {
-		p.missing = true
+		p.note(e.host, e.port)
 		return
 	}
 	slices.Sort(eligible)

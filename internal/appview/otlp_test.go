@@ -149,6 +149,10 @@ func TestRouteScope(t *testing.T) {
 	if got := r.peer("a", map[string]string{"url.full": "https://example.com/items?from=user"}); got != "external/example.com" {
 		t.Fatal(got)
 	}
+	r = NewRoutes([]Route{{"left", "app", nil}, {"left", "a", []string{"10.0.0.2"}}, {"left", "b", []string{"10.0.0.3"}}})
+	if got := r.caller("app", map[string]string{"network.peer.address": "10.0.0.2", "client.address": "10.0.0.3"}); got != "" {
+		t.Fatal("conflicting callers", got)
+	}
 }
 
 func FuzzDecodeOTLP(f *testing.F) {

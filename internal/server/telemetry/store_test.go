@@ -64,6 +64,58 @@ func TestSpanJoinAndDedup(t *testing.T) {
 	}
 }
 
+func TestCallerQueryAndLateParent(t *testing.T) {
+	for _, node := range []string{"worker", "client"} {
+		s := New(DefaultBytes, now)
+		child := observed("t", "server", "parent", "worker", "", 1002, 10, true)
+		child.Span.Kind, child.Caller = "server", "router"
+		s.Add(appview.Batch{Spans: []appview.ObservedSpan{child}}, now)
+		filter := &fleetgrpc.QueryApplicationTelemetryRequest{Nodes: []string{"router"}}
+		before := read(t, s, filter)
+		if len(before.Traces) != 1 || before.Traces[0].Spans[0].GetCaller() != "router" {
+			t.Fatal("absent parent hid a measured caller", before)
+		}
+		parent := observed("t", "parent", "", node, "", 1000, 12, false)
+		s.Add(appview.Batch{Spans: []appview.ObservedSpan{parent}}, now)
+		if len(read(t, s, filter).Traces) != 0 || before.Traces[0].Spans[0].GetCaller() != "router" {
+			t.Fatal("stale caller or changed previous page")
+		}
+		after := read(t, s, &fleetgrpc.QueryApplicationTelemetryRequest{TraceId: "t", Nodes: []string{node}})
+		if len(after.Traces) != 1 || after.Traces[0].Spans[1].Caller != nil {
+			t.Fatal("observed parent did not win", after)
+		}
+		edges := s.Summary(now).edges
+		if node == "worker" && len(edges) != 0 || node == "client" && (len(edges) != 1 || edges[0].From != "client") {
+			t.Fatal("stale edge", edges)
+		}
+	}
+}
+
+func TestFirstListenAndTraceArrival(t *testing.T) {
+	s := New(1400, now)
+	check := func(at time.Time, waiting, hasTraces bool, state string) {
+		t.Helper()
+		src := &fleetgrpc.AppSources{Helper: "ready", StandIn: "otel:4317", Waiting: proto.Bool(true)}
+		s.UpdateSources(at, src)
+		if src.Waiting == nil || src.GetWaiting() != waiting || src.HasTraces == nil || src.GetHasTraces() != hasTraces || src.Telemetry != state {
+			t.Fatalf("waiting=%v traces=%v state=%s, got %v", waiting, hasTraces, state, src)
+		}
+	}
+	check(now, true, false, "none-seen")
+	s.Console([]*fleetgrpc.AppLogLine{{Node: "api", Text: "started"}}, false)
+	check(now, true, false, "none-seen")
+	s.Add(appview.Batch{Logs: []*fleetgrpc.AppLogLine{{Node: "api", Text: "exported"}}}, now)
+	check(now, false, false, "receiving")
+	check(now.Add(4*time.Minute), false, false, "none-seen")
+	s.Add(appview.Batch{Spans: []appview.ObservedSpan{observed("t", "root", "", "api", "", 1, 3, false)}}, now)
+	check(now, false, true, "receiving")
+	s.Console([]*fleetgrpc.AppLogLine{{Time: 2, Text: strings.Repeat("a", 1200)}}, false)
+	if len(s.traces) != 0 {
+		t.Fatal("trace not evicted")
+	}
+	check(now.Add(4*time.Minute), false, true, "none-seen")
+}
+
 func TestByteEvictionAndEdgeWindow(t *testing.T) {
 	s := New(3300, now)
 	for _, item := range []appview.ObservedSpan{
@@ -90,6 +142,38 @@ func TestByteEvictionAndEdgeWindow(t *testing.T) {
 	s.Add(appview.Batch{Logs: []*fleetgrpc.AppLogLine{{Time: 9000, Text: strings.Repeat("x", 4096)}}}, now)
 	if s.used != 0 || len(s.history) != 0 {
 		t.Error("oversize log exceeded bound")
+	}
+}
+
+func TestPauseKeepsHistoryWithoutReplayingMeasurements(t *testing.T) {
+	s := New(DefaultBytes, now)
+	old := observed("old", "rpc", "", "api", "external/proxy.example", 1000, 12, false)
+	s.Add(appview.Batch{Spans: []appview.ObservedSpan{old}, Sampled: true, Missed: true}, now)
+	s.Encrypted(now)
+	src := &fleetgrpc.AppSources{Helper: "ready", StandIn: "otel:4317", UnservedTarget: proto.String("localhost:4317")}
+	s.Pause().Off(src)
+	s.UpdateSources(now, src)
+	if src.Telemetry != "off" || !src.GetHasTraces() || src.StandIn != "" || src.UnservedTarget != nil || !src.Missed || !src.Sampled {
+		t.Fatal("lost history flags or stale state", src)
+	}
+	if m := s.Summary(now); len(m.edges) != 0 || len(m.active) != 0 || m.encrypted {
+		t.Fatal("reported old activity", m)
+	}
+	restarted := now.Add(30 * time.Second)
+	s.Resume(restarted)
+	child := observed("old", "child", "rpc", "db", "", 1003, 6, false)
+	child.Span.Kind = "server"
+	s.Add(appview.Batch{Spans: []appview.ObservedSpan{child}}, restarted)
+	if len(s.Summary(restarted).edges) != 0 {
+		t.Fatal("late server replayed an old client call")
+	}
+	later := restarted.Add(10 * time.Second)
+	s.Add(appview.Batch{Spans: []appview.ObservedSpan{observed("new", "rpc", "", "api", "db", 3000, 4, true)}}, later)
+	if edges := s.Summary(later).edges; len(edges) != 1 || edges[0].GetRps() != .1 || edges[0].GetP95() != 4 {
+		t.Fatal("mixed rate windows", edges)
+	}
+	if r := read(t, s, &fleetgrpc.QueryApplicationTelemetryRequest{}); len(r.Traces) != 2 || len(r.Traces[1].Spans) != 2 {
+		t.Fatal("lost old history or late child", r)
 	}
 }
 
@@ -173,18 +257,20 @@ func TestQuery(t *testing.T) {
 	}
 	q := &fleetgrpc.QueryApplicationTelemetryRequest{Nodes: []string{"db"}, Text: "ITems", Limit: 2}
 	a := read(t, s, q)
-	if len(a.Traces) != 2 || a.Traces[0].Id != "d" || a.NextCursor == "" {
+	if len(a.Traces) != 2 || a.Traces[0].Id != "d" || a.NextCursor == "" || a.GetTotalTraces() != 4 || a.GetFailedTraces() != 2 || a.GetMatchingTraces() != 4 {
 		t.Fatal(a)
 	}
 	s.Add(appview.Batch{Spans: []appview.ObservedSpan{observed("e", "q", "", "api", "db", 99, 1, false)}}, now)
 	q.Cursor = a.NextCursor
 	b := read(t, s, q)
-	if len(b.Traces) != 2 || b.Traces[0].Id != "b" || b.Traces[1].Id != "a" || b.NextCursor != "" {
+	if len(b.Traces) != 2 || b.Traces[0].Id != "b" || b.Traces[1].Id != "a" || b.NextCursor != "" ||
+		b.GetTotalTraces() != 5 || b.GetMatchingTraces() != 5 || b.GetFailedTraces() != 2 {
 		t.Fatal(b)
 	}
 	q = &fleetgrpc.QueryApplicationTelemetryRequest{ErrorsOnly: true, Slowest: true, Since: 11, Until: 14}
 	c := read(t, s, q)
-	if len(c.Traces) != 2 || c.Traces[0].Id != "b" || c.Traces[1].Id != "d" {
+	if len(c.Traces) != 2 || c.Traces[0].Id != "b" || c.Traces[1].Id != "d" ||
+		c.GetTotalTraces() != 3 || c.GetFailedTraces() != 2 || c.GetMatchingTraces() != 2 {
 		t.Fatal(c)
 	}
 	q = &fleetgrpc.QueryApplicationTelemetryRequest{Kind: "logs", Level: "warn", Limit: 1, Nodes: []string{"another", "api"}}
@@ -195,13 +281,40 @@ func TestQuery(t *testing.T) {
 		t.Fatalf("pagination: %v %v", first, second)
 	}
 	logs := read(t, s, &fleetgrpc.QueryApplicationTelemetryRequest{Kind: "logs", TraceId: "a", Text: "LOG A"})
-	if len(logs.Lines) != 1 || logs.Lines[0].TraceId != "a" {
+	if len(logs.Lines) != 1 || logs.Lines[0].TraceId != "a" || logs.TotalTraces != nil || logs.FailedTraces != nil || logs.MatchingTraces != nil {
 		t.Fatal(logs)
 	}
 	for _, invalid := range []*fleetgrpc.QueryApplicationTelemetryRequest{{Cursor: "broken"}, {Kind: "metrics"}, {Since: 4, Until: 3}, {Level: "unknown"}} {
 		if _, err := s.Query(t.Context(), invalid); err == nil {
 			t.Error("ignored invalid query")
 		}
+	}
+}
+
+func TestTraceListCounts(t *testing.T) {
+	s := New(DefaultBytes, now)
+	root := observed("a", "a", "", "db", "", 11, 4, false)
+	root.Span.Kind, root.Caller = "server", "web"
+	child := observed("a", "b", "a", "db", "api", 12, 2, true)
+	child.Span.Attributes = map[string]string{"http.route": "/order/:id"}
+	s.Add(appview.Batch{Spans: []appview.ObservedSpan{
+		root, child, child,
+		observed("b", "b", "", "web", "api", 12, 2, false),
+		observed("c", "c", "", "api", "web", 13, 1, true),
+		observed("d", "d", "", "api", "db", 14, 1, true),
+		observed("e", "e", "", "web", "db", 15, 1, true),
+	}}, now)
+	req := &fleetgrpc.QueryApplicationTelemetryRequest{Nodes: []string{"web"}, Until: 15, ErrorsOnly: true, Text: "ORDER", Limit: 1}
+	if r := read(t, s, req); r.GetTotalTraces() != 3 || r.GetFailedTraces() != 2 || r.GetMatchingTraces() != 1 || len(r.Traces) != 1 || r.Traces[0].Id != "a" {
+		t.Fatal("wrong counts for caller on the root and text on a child", r)
+	}
+	req.Text = "absent"
+	if r := read(t, s, req); r.GetTotalTraces() != 3 || r.GetFailedTraces() != 2 || r.MatchingTraces == nil || r.GetMatchingTraces() != 0 || len(r.Traces) != 0 {
+		t.Fatal("empty result lost counts", r)
+	}
+	req.Nodes = []string{"other"}
+	if r := read(t, s, req); r.TotalTraces == nil || r.FailedTraces == nil || r.MatchingTraces == nil || r.GetTotalTraces() != 0 || r.GetFailedTraces() != 0 || r.GetMatchingTraces() != 0 {
+		t.Fatal("empty scope lost zero counts", r)
 	}
 }
 
@@ -213,14 +326,15 @@ func TestLargeTrace(t *testing.T) {
 		s.Add(appview.Batch{Spans: []appview.ObservedSpan{item}}, now)
 	}
 	first := read(t, s, &fleetgrpc.QueryApplicationTelemetryRequest{})
-	if len(first.Traces) != 1 || !first.Traces[0].MoreSpans {
+	if len(first.Traces) != 1 || !first.Traces[0].MoreSpans || first.GetTotalTraces() != 1 || first.GetMatchingTraces() != 1 {
 		t.Fatal("missing continuation")
 	}
 	q := &fleetgrpc.QueryApplicationTelemetryRequest{TraceId: "long"}
 	seen := make(map[string]bool)
 	for {
 		page := read(t, s, q)
-		if len(page.Traces) != 1 || proto.Size(page) > pageBytes || len(page.Traces[0].Spans) == 0 {
+		if len(page.Traces) != 1 || proto.Size(page) > pageBytes || len(page.Traces[0].Spans) == 0 ||
+			page.TotalTraces != nil || page.FailedTraces != nil || page.MatchingTraces != nil {
 			t.Fatalf("bad page (%d bytes)", proto.Size(page))
 		}
 		for _, sp := range page.Traces[0].Spans {
@@ -312,12 +426,23 @@ func TestSnapshot(t *testing.T) {
 func TestMixedSources(t *testing.T) {
 	m := Summary{active: map[string]bool{"api": true}}
 	for _, src := range []*fleetgrpc.AppSources{
-		{Telemetry: "nothing-listening"}, {Telemetry: "encrypted"}, {StandIn: "collector:4317"},
+		{Telemetry: "nothing-listening"}, {Telemetry: "encrypted"},
 	} {
 		m.applySources(src)
 		if src.Telemetry != "receiving" || src.TelemetryDetail == "" {
 			t.Fatalf("missing context: %v", src)
 		}
+	}
+	src := &fleetgrpc.AppSources{StandIn: "collector:4317"}
+	m.applySources(src)
+	if src.Telemetry != "receiving" || src.TelemetryDetail != "" {
+		t.Fatal("warned for a healthy receiver", src)
+	}
+	src.TelemetryDetail = appview.InterruptedHandover
+	m.applySources(src)
+	m.Off(src)
+	if src.TelemetryDetail != appview.InterruptedHandover {
+		t.Fatal("hid an interrupted handover", src)
 	}
 }
 
