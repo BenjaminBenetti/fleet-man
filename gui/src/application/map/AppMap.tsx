@@ -1,5 +1,5 @@
 import { CircleHelp, Maximize, SlidersHorizontal } from "lucide-react";
-import { memo, startTransition, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
+import { memo, startTransition, useCallback, useDeferredValue, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
 import type { App, AppNode, Selection } from "../model";
 import type { Highlight } from "../shared/highlight";
 import { cx, IconButton, openMenu, Segmented, type MenuItem } from "../shared/kit";
@@ -54,9 +54,20 @@ export interface AppMapProps {
 
 /** For how long the lines may be worked out at a time, in ms. */
 const SLICE = 10;
+/** At this many nodes, split up the initial drawing and live updates. */
+const LARGE = 40;
+
+// The watch is synchronous. Let React yield while painting a large new
+// sample. Keep selections and controls immediate. The parent keys this
+// component by instance so no picture can cross an instance change.
+export function AppMap(props: AppMapProps) {
+  const defer = props.view === "map" && props.app.nodes.length >= LARGE && props.visible !== false && !props.stale && props.collecting?.on;
+  const sample = useDeferredValue(defer ? props.app : undefined);
+  return <MapView {...props} app={defer && sample ? sample : props.app} />;
+}
 
 // A burst of logs in the details must not redraw the map or every list row.
-export const AppMap = memo(function AppMap({ app, view, query = "", selection, onSelect, details = false, path, visible = true, stale = false, collecting, memory: saved, onMemory, ref }: AppMapProps) {
+const MapView = memo(function MapView({ app, view, query = "", selection, onSelect, details = false, path, visible = true, stale = false, collecting, memory: saved, onMemory, ref }: AppMapProps) {
   const [before] = useState(() => restore(saved));
   const root = useRef<HTMLDivElement>(null), canvas = useRef<CanvasHandle>(null);
   // Only the first real size and a change to or from narrow re-render: dragging the panel's edge is the canvas's own affair.
@@ -187,7 +198,7 @@ export const AppMap = memo(function AppMap({ app, view, query = "", selection, o
   // Give the browser a turn between sizing the viewport, laying out a
   // large set of blocks and allocating the first routing grid.
   const [pass, setPass] = useState<"viewport" | "blocks" | "lines">("viewport");
-  const phase = world && world.nodes.length >= 40 ? pass : "lines";
+  const phase = world && world.nodes.length >= LARGE ? pass : "lines";
   useLayoutEffect(() => {
     if (!world) { setPass("viewport"); return; }
     if (phase === "lines") { setPass("lines"); return; }
