@@ -57,7 +57,7 @@ func (s *service) ApplicationAction(ctx context.Context, req *fleetgrpc.Applicat
 		return nil, status.Error(codes.InvalidArgument, "Unknown application action.")
 	}
 	err := s.applicationCall(ctx, applicationKey{req.Fleet, req.Instance}, appview.Command{
-		Op: "action", Action: req.Action, Target: req.Target,
+		Op: "action", Action: req.Action, Target: req.Target, ActionToken: req.ActionToken,
 	}, nil)
 	if err != nil {
 		return nil, err
@@ -90,18 +90,14 @@ func (s *service) applicationCall(ctx context.Context, key applicationKey, cmd a
 		h.mu.Unlock()
 		return status.Error(codes.FailedPrecondition, "Open the application panel first.")
 	}
-	action := cmd.Action
-	if cmd.Op == "logs" {
-		action = "logs"
-	}
 	src := w.helper
-	allowed := w.view.Allows(action, cmd.Target)
-	if target, ok := strings.CutPrefix(cmd.Target, siblingPrefix); ok && action != "start-file" {
+	allowed := w.view.AllowsCommand(cmd)
+	if target, ok := strings.CutPrefix(cmd.Target, siblingPrefix); ok && cmd.Action != "start-file" {
 		src = w.host
-		allowed = allowed && w.main.Sources.Engine != "shared" && w.siblings.Allows(action, cmd.Target)
+		allowed = allowed && w.main.Sources.Engine != "shared" && w.siblings.AllowsCommand(cmd)
 		cmd.Target = target
 	}
-	if !allowed || src == nil || src.ctx.Err() != nil || !src.view.Allows(action, cmd.Target) {
+	if !allowed || src == nil || src.ctx.Err() != nil || !src.view.AllowsCommand(cmd) {
 		h.mu.Unlock()
 		return status.Error(codes.FailedPrecondition, "This action is no longer available.")
 	}

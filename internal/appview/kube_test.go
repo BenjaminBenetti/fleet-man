@@ -123,11 +123,22 @@ func TestKubeMemory(t *testing.T) {
 	}
 }
 
+func testKubeClient(t *testing.T, handle http.HandlerFunc) kubeClient {
+	t.Helper()
+	server := httptest.NewServer(handle)
+	t.Cleanup(server.Close)
+	transport := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "tcp", server.Listener.Addr().String())
+	}}
+	t.Cleanup(transport.CloseIdleConnections)
+	return kubeClient{&http.Client{Transport: transport}}
+}
+
 func TestKubeListWatchLogsAndStats(t *testing.T) {
 	const meta = `"metadata":{"name":"web","namespace":"shop","uid":"pod"}`
 	const pod = `{` + meta + `,"spec":{"nodeName":"dev","containers":[{"name":"main","image":"nginx"}]},"status":{"containerStatuses":[{"name":"main","state":{"running":{}},"ready":true}]}}`
 	events := make(chan string)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	client := testKubeClient(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "GET" || r.Host != "localhost" {
 			t.Errorf("unexpected request %s %s", r.Method, r.Host)
 		}
@@ -179,13 +190,7 @@ func TestKubeListWatchLogsAndStats(t *testing.T) {
 				}
 			}
 		}
-	}))
-	defer server.Close()
-	transport := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, "tcp", server.Listener.Addr().String())
-	}}
-	defer transport.CloseIdleConnections()
-	client := kubeClient{&http.Client{Transport: transport}}
+	})
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	done := make(chan struct{})
 	defer func() { cancel(); <-done }()
@@ -339,7 +344,7 @@ func TestKubePreviousLogs(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			backoff := tc.name == "backoff"
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			c := testKubeClient(t, func(w http.ResponseWriter, r *http.Request) {
 				q := r.URL.Query()
 				prev := q.Get("previous") == "true"
 				if r.Method != "GET" || q.Get("tailLines") != "8" || q.Get("follow") != strconv.FormatBool(!prev) || q.Get("container") != "app" || q.Get("timestamps") != "true" {
@@ -355,13 +360,7 @@ func TestKubePreviousLogs(t *testing.T) {
 				default:
 					io.WriteString(w, "2026-01-01T00:00:01Z current\n")
 				}
-			}))
-			defer server.Close()
-			tr := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-				return (&net.Dialer{}).DialContext(ctx, "tcp", server.Listener.Addr().String())
-			}}
-			defer tr.CloseIdleConnections()
-			c := kubeClient{&http.Client{Transport: tr}}
+			})
 			var pod kubeObject
 			if err := json.Unmarshal([]byte(`{"kind":"Pod","metadata":{"name":"api","namespace":"dev","uid":"p"},"spec":{"containers":[{"name":"app"}]},"status":{"containerStatuses":[{"name":"app","restartCount":1,"lastState":{"terminated":{"exitCode":23}},"state":`+tc.state+`}]}}`), &pod); err != nil {
 				t.Fatal(err)

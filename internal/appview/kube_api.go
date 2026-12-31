@@ -35,6 +35,21 @@ func watchKubeCluster(ctx context.Context, e kubeEndpoint, publish func(kubeResu
 	}
 }
 
+func (e kubeEndpoint) kubectl(ctx context.Context, args ...string) *exec.Cmd {
+	flags := []string{"--context=" + e.context}
+	if !e.remote {
+		// Pin the local address even if kubeconfig changes between checking
+		// the context and kubectl opening it.
+		flags = append(flags, "--server="+e.server)
+	}
+	cmd := exec.CommandContext(ctx, "kubectl", append(flags, args...)...)
+	protectChild(cmd)
+	if !e.remote {
+		cmd.Env = append(os.Environ(), "HTTPS_PROXY=", "https_proxy=", "HTTP_PROXY=", "http_proxy=")
+	}
+	return cmd
+}
+
 func runKubeProxy(ctx context.Context, e kubeEndpoint, publish func(kubeResult)) {
 	dir, err := os.MkdirTemp("", "fleet-kube-")
 	if err != nil {
@@ -42,20 +57,10 @@ func runKubeProxy(ctx context.Context, e kubeEndpoint, publish func(kubeResult))
 	}
 	defer os.RemoveAll(dir)
 	socket := filepath.Join(dir, "proxy")
-	args := []string{"proxy", "--context=" + e.context, "--unix-socket=" + socket,
-		"--reject-methods=^(POST|PUT|PATCH|DELETE|CONNECT|TRACE)$"}
-	if !e.remote {
-		// Pin the local address even if kubeconfig changes between checking
-		// the context and kubectl opening it.
-		args = append(args, "--server="+e.server)
-	}
 	child, cancel := context.WithCancel(ctx)
 	defer cancel()
-	cmd := exec.CommandContext(child, "kubectl", args...)
-	protectChild(cmd)
-	if !e.remote {
-		cmd.Env = append(os.Environ(), "HTTPS_PROXY=", "https_proxy=", "HTTP_PROXY=", "http_proxy=")
-	}
+	cmd := e.kubectl(child, "proxy", "--unix-socket="+socket,
+		"--reject-methods=^(POST|PUT|PATCH|DELETE|CONNECT|TRACE)$")
 	if cmd.Start() != nil {
 		return
 	}

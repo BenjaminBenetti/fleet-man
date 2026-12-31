@@ -622,3 +622,38 @@ func TestApplicationRefusesUntrustedRootRetry(t *testing.T) {
 		})
 	}
 }
+
+func TestApplicationWorkloadGeneration(t *testing.T) {
+	appTest(t, func(t *testing.T, a *testApplication) {
+		frames, stop := a.watch(t)
+		defer stop()
+		<-frames
+		p := <-a.opens
+		p.hello(t)
+		snapshot := appSnapshot("own")
+		snapshot.Frame.Nodes[0].ActionToken = "current"
+		p.send(t, snapshot)
+		<-frames
+		action := func(token string) error {
+			_, err := a.ApplicationAction(t.Context(), &fleetgrpc.ApplicationActionRequest{
+				Fleet: "alpha", Instance: "i1", Action: "stop", Target: "n", ActionToken: token,
+			})
+			return err
+		}
+		for _, token := range []string{"", "stale"} {
+			if err := action(token); status.Code(err) != codes.FailedPrecondition {
+				t.Fatalf("accepted %q: %v", token, err)
+			}
+		}
+		done := make(chan error, 1)
+		go func() { done <- action("current") }()
+		cmd := p.next(t, "action")
+		if cmd.ActionToken != "current" {
+			t.Fatalf("missing token: %+v", cmd)
+		}
+		p.send(t, appview.Event{ID: cmd.ID, Done: true})
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	})
+}

@@ -64,6 +64,8 @@ type kubeObject struct {
 	Kind     string
 	Metadata struct {
 		Namespace, Name, UID                 string
+		Generation                           int64
+		ResourceVersion                      string
 		Labels                               kubeLabels
 		CreationTimestamp, DeletionTimestamp time.Time
 		OwnerReferences                      []struct {
@@ -73,10 +75,12 @@ type kubeObject struct {
 	}
 	Spec struct {
 		kubePodSpec
-		Replicas    *uint32
-		Suspend     bool
-		Template    kubeTemplate
-		JobTemplate struct {
+		Replicas       *uint32
+		Paused         bool
+		UpdateStrategy struct{ Type string }
+		Suspend        bool
+		Template       kubeTemplate
+		JobTemplate    struct {
 			Spec struct{ Template kubeTemplate }
 		}
 	}
@@ -166,6 +170,7 @@ func (c kubeClient) mapWorkloads(e kubeEndpoint, uid string, objects map[string]
 
 	p := part{Targets: make(map[string]target)}
 	groups := make(map[string]bool)
+	local := e.hasNode && !e.remote && e.server != "" && uid != ""
 	if uid == "" {
 		uid = url.PathEscape(e.context)
 	}
@@ -180,12 +185,20 @@ func (c kubeClient) mapWorkloads(e kubeEndpoint, uid string, objects map[string]
 		n := &fleetgrpc.AppNode{Id: group + "/" + w.Kind + "/" + w.Metadata.Name, Group: group, Name: w.Metadata.Name}
 		p.Nodes = append(p.Nodes, n)
 		pod, container := w.fill(n, stats)
+		if local {
+			t := c.target(e, uid, w.kubeObject)
+			if t.offer(n, w.kubeObject) {
+				p.Targets[n.Id] = target{workload: &t}
+			}
+		}
 		if pod == nil || !kubeName.MatchString(container.Name) || maskText(container.Name) != container.Name {
 			continue
 		}
 		if container.State.Running != nil || container.State.Terminated != nil || container.LastState.Terminated != nil {
 			n.Actions = append(n.Actions, "logs")
-			p.Targets[n.Id] = c.logTarget(pod, container)
+			t := c.logTarget(pod, container)
+			t.workload = p.Targets[n.Id].workload
+			p.Targets[n.Id] = t
 		}
 		if container.State.Running != nil {
 			n.Actions = append(n.Actions, "shell")

@@ -27,17 +27,18 @@ const (
 )
 
 type Command struct {
-	Op       string          `json:"op"` // open, ping, ack, contexts, action, logs, cancel
-	Ack      uint64          `json:"ack,omitempty"`
-	ID       uint64          `json:"id,omitempty"`
-	Config   *Config         `json:"config,omitempty"`
-	History  json.RawMessage `json:"history,omitempty"`
-	Contexts []string        `json:"contexts,omitempty"`
-	Collect  bool            `json:"collect,omitempty"`
-	Target   string          `json:"target,omitempty"`
-	Action   string          `json:"action,omitempty"`
-	Tail     uint32          `json:"tail,omitempty"`
-	Follow   bool            `json:"follow,omitempty"`
+	Op          string          `json:"op"` // open, ping, ack, contexts, action, logs, cancel
+	Ack         uint64          `json:"ack,omitempty"`
+	ID          uint64          `json:"id,omitempty"`
+	Config      *Config         `json:"config,omitempty"`
+	History     json.RawMessage `json:"history,omitempty"`
+	Contexts    []string        `json:"contexts,omitempty"`
+	Collect     bool            `json:"collect,omitempty"`
+	Target      string          `json:"target,omitempty"`
+	Action      string          `json:"action,omitempty"`
+	Tail        uint32          `json:"tail,omitempty"`
+	Follow      bool            `json:"follow,omitempty"`
+	ActionToken string          `json:"action_token,omitempty"`
 }
 
 type Event struct {

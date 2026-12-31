@@ -48,6 +48,7 @@ type kubeContext struct{ Cluster, User string }
 
 type kubeEndpoint struct {
 	name, context, server string
+	route                 kubeContext
 	hasNode, remote       bool
 	detail                string
 }
@@ -129,7 +130,7 @@ func kubeEndpoints(input kubeInput) []kubeEndpoint {
 			continue
 		}
 		server := r.servers[c.Cluster]
-		e := kubeEndpoint{name: name, context: name, server: server.Server}
+		e := kubeEndpoint{name: name, context: name, server: server.Server, route: c}
 		u, err := url.Parse(e.server)
 		if err != nil || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") || u.User != nil {
 			continue
@@ -279,8 +280,10 @@ func watchKube(ctx context.Context, saved []ClusterMemory, changes <-chan kubeIn
 				cluster.State = "on"
 			}
 			p.Sources.Clusters = append(p.Sources.Clusters, cluster)
+			var replicas map[string]uint32
 			if e.hasNode {
 				m := kubeMemory(memory[e.name], cluster.Name, v)
+				replicas = m.Replicas
 				if m.UID != "" {
 					p.Memory = append(p.Memory, m)
 					if !v.online {
@@ -290,7 +293,12 @@ func watchKube(ctx context.Context, saved []ClusterMemory, changes <-chan kubeIn
 			}
 			p.Groups = append(p.Groups, v.Groups...)
 			p.Nodes = append(p.Nodes, v.Nodes...)
-			maps.Copy(p.Targets, v.Targets)
+			for id, t := range v.Targets {
+				if t.workload != nil {
+					t.Action = t.workload.action(max(1, replicas[t.workload.uid]))
+				}
+				p.Targets[id] = t
+			}
 		}
 		if input.UnknownNodes {
 			// An unavailable engine cannot confirm node deletion. Keep
@@ -314,10 +322,21 @@ func kubeMemory(last ClusterMemory, name string, v kubeResult) ClusterMemory {
 		return last
 	}
 	m := ClusterMemory{Name: name, UID: v.uid, Groups: v.Groups}
+	m.Replicas = make(map[string]uint32)
+	for _, t := range v.Targets {
+		if k := t.workload; k != nil && k.kind != "DaemonSet" {
+			if k.replicas > 0 {
+				m.Replicas[k.uid] = k.replicas
+			} else if last.UID == v.uid && last.Replicas[k.uid] > 0 {
+				m.Replicas[k.uid] = last.Replicas[k.uid]
+			}
+		}
+	}
 	for _, live := range v.Nodes {
 		n := proto.CloneOf(live)
 		n.Status, n.Reason, n.Cause = "stopped", "Cluster stopped", ""
 		n.Actions, n.Shell, n.ExitCode, n.Since = nil, nil, nil, nil
+		n.ActionToken = ""
 		n.Cpu, n.Memory, n.Restarts = nil, nil, nil
 		if n.Replicas != nil {
 			n.Replicas.Ready = 0

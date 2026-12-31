@@ -35,9 +35,10 @@ type part struct {
 }
 
 type target struct {
-	Key    string // log source generation, changes after each restart
-	Action func(ctx context.Context, action string) error
-	Logs   func(ctx context.Context, tail uint32, follow bool, emit func(*fleetgrpc.AppLogLine)) error
+	Key      string // log source generation, changes after each restart
+	workload *kubeTarget
+	Action   func(ctx context.Context, action string) error
+	Logs     func(ctx context.Context, tail uint32, follow bool, emit func(*fleetgrpc.AppLogLine)) error
 }
 
 type engineUpdate struct {
@@ -89,4 +90,5 @@ type ClusterMemory struct {
 	Name, UID string
 	Groups    []*fleetgrpc.AppGroup
 	Nodes     []*fleetgrpc.AppNode
+	Replicas  map[string]uint32 `json:",omitempty"` // last nonzero desired count by controller UID
 }
