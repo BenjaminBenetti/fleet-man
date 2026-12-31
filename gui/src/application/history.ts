@@ -1,7 +1,7 @@
 // Only visible details ask for history. WatchApplication remains the source
 // of current measurements and collection state, even with no detail open.
 import { createContext, useContext, useEffect, useMemo, useSyncExternalStore } from "react";
-import { rpc } from "../api/client";
+import { BridgeError, rpc } from "../api/client";
 import { logLines, tracesOf } from "./messages";
 import type { LogLine, Trace } from "./model";
 import { applicationError, logMatches, MAX_LINES, recent, reuseLines, type ApplicationRef } from "./streams";
@@ -53,6 +53,13 @@ export function mergeLogs(live: readonly LogLine[], stored: readonly LogLine[]):
 const isRecent = (t: Trace) => Date.now() - (t.time + t.duration) < 10_000;
 const sameTrace = (a: Trace, b: Trace) => a.id === b.id && a.time === b.time && a.duration === b.duration && a.error === b.error && a.name === b.name;
 
+// Only a continuation can expire. A rejected first request is an error in
+// the query itself, and a transport failure can retry the same page.
+function expiredPage(error: unknown) {
+  if (error instanceof BridgeError && error.code === "InvalidArgument") return undefined;
+  throw error;
+}
+
 function samePreview(full: Trace, preview: Trace) {
   // A real parent can supersede a network observation without changing
   // the trace duration or name. The daemon also updates the parent's peer.
@@ -73,9 +80,19 @@ export async function readPage(ref: ApplicationRef, query: HistoryQuery, signal:
   const lines: LogLine[] = [], visited = new Set<string>();
   let trace: Trace | undefined;
   let restarts = 0;
+  function restart() {
+    if (++restarts > 2) throw new Error("This trace is still changing. Try again in a moment.");
+    trace = undefined;
+    cursor = undefined;
+    visited.clear();
+    lines.length = 0;
+  }
   for (;;) {
-    const reply = await rpc("QueryApplicationTelemetry", { ...request, cursor }, { timeoutMs: 15_000, signal, target: ref.target });
+    // A later SDK batch can invalidate a continuation within a trace.
+    const reply = await rpc("QueryApplicationTelemetry", { ...request, cursor }, { timeoutMs: 15_000, signal, target: ref.target })
+      .catch(visited.size ? expiredPage : undefined);
     signal.throwIfAborted();
+    if (!reply) { restart(); continue; }
     const next = reply.nextCursor || undefined;
     if (logs) {
       lines.push(...logLines(reply));
@@ -108,10 +125,7 @@ export async function readPage(ref: ApplicationRef, query: HistoryQuery, signal:
         // A late root can sort before the cursor. Adjusting the offsets
         // alone would leave it out of the waterfall altogether.
         if (!sameTrace(trace, part)) {
-          if (++restarts > 2) throw new Error("This trace is still changing. Try again in a moment.");
-          trace = undefined;
-          cursor = undefined;
-          visited.clear();
+          restart();
           continue;
         }
         trace.spans.push(...part.spans);
@@ -197,14 +211,15 @@ export class History {
       this.update({ loading, fetching: true, error: undefined });
     }
     try {
-      let page = await readPage(this.ref, this.query, signal, cursor, this.value.traces);
+      let page = await readPage(this.ref, this.query, signal, cursor, this.value.traces).catch(cursor ? expiredPage : undefined);
       if (signal.aborted) return;
-      if (cursor && page.counts && page.counts.matching < this.value.traces.length + page.traces.length) {
-        // Eviction overtook Load more. The old cursor no longer describes
-        // the end of what's on screen. Read the head again if any remain.
+      if (!page || (cursor && page.counts && page.counts.matching < this.value.traces.length + page.traces.length)) {
+        // The daemon rejected an expired cursor or eviction overtook Load
+        // more. Retry from the head without attaching the old tail.
         cursor = undefined;
+        this.cursor = undefined;
         this.older = undefined;
-        if (page.counts.matching) page = await readPage(this.ref, this.query, signal);
+        if (!page || page.counts?.matching) page = await readPage(this.ref, this.query, signal);
       }
       if (signal.aborted) return;
       const single = this.query.traceId && this.query.kind !== "logs";
@@ -239,7 +254,7 @@ export class History {
       if (again && !signal.aborted) this.timer = setTimeout(this.retry, REFRESH_MS);
     } catch (error) {
       if (!signal.aborted) this.update({ error: applicationError(error, "Application telemetry"), loading: false, fetching: false,
-        retry: cursor ? this.more : this.retry });
+        retry: cursor ? this.more : this.retry, more: this.cursor ? this.more : undefined });
     } finally {
       if (this.request === controller) this.request = undefined;
     }

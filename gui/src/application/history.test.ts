@@ -17,6 +17,10 @@ const reply = async (i: number, page: object) => {
   socket.onmessage!.call(socket, { data: JSON.stringify({ id: calls[i]!.id, r: { traces: [], lines: [], nextCursor: "", ...page } }) } as MessageEvent);
   await vi.advanceTimersByTimeAsync(0);
 };
+const reject = async (i: number, code: string, message: string) => {
+  socket.onmessage!.call(socket, { data: JSON.stringify({ id: calls[i]!.id, e: { code, message } }) } as MessageEvent);
+  await vi.advanceTimersByTimeAsync(0);
+};
 beforeEach(() => {
   vi.useFakeTimers();
   calls = [];
@@ -50,10 +54,7 @@ describe("retained application telemetry", () => {
   it("explains missing history calls on a remote with a working map", async () => {
     const history = new History(ref, {});
     const stop = history.start();
-    socket.onmessage!.call(socket, { data: JSON.stringify({
-      id: calls[0]!.id, e: { code: "Unimplemented", message: "unknown method QueryApplicationTelemetry" },
-    }) } as MessageEvent);
-    await vi.advanceTimersByTimeAsync(0);
+    await reject(0, "Unimplemented", "unknown method QueryApplicationTelemetry");
     expect(history.get().error).toMatch(/does not support Application telemetry.*Update the Fleet daemon/);
     stop();
   });
@@ -147,6 +148,20 @@ describe("retained application telemetry", () => {
     await reply(0, { traces: [trace("a", true)], nextCursor: "spans" });
     await reply(1, {});
     expect((await request).traces).toEqual([]);
+  });
+
+  it("starts over when the daemon rejects a continuation after a late span", async () => {
+    const traceId = "a".repeat(32);
+    const history = new History(ref, { traceId });
+    const stop = history.start();
+    await reply(0, { traces: [trace(traceId, true)], nextCursor: "part2" });
+    await reject(1, "InvalidArgument", "The trace changed or expired. Query it again without a cursor.");
+    expect(calls[2]?.p.request).toMatchObject({ traceId });
+    expect(calls[2]!.p.request).not.toHaveProperty("cursor");
+    await reply(2, { traces: [trace(traceId, false, "new")] });
+    expect(history.get().error).toBeUndefined();
+    expect(history.get().traces[0]?.spans.map((s) => s.id)).toEqual(["new"]);
+    stop();
   });
 
   it("bounds retries when the trace keeps changing during every read", async () => {
@@ -334,6 +349,42 @@ describe("retained application telemetry", () => {
     await reply(2, { traces: [trace("a")], nextCursor: "older", totalTraces: 2, matchingTraces: 2, failedTraces: 0 });
     expect(history.get().traces.map((t) => t.id)).toEqual(["a", "b"]);
     expect(history.get().more).toBeUndefined();
+    stop();
+  });
+
+  it("retries a transient page failure but starts a fresh list on an expired cursor", async () => {
+    const history = new History(ref, { nodes: ["api"], errorsOnly: true });
+    const stop = history.start();
+    await reply(0, { traces: [trace("a")], nextCursor: "older" });
+    history.get().more!();
+    await reply(1, { traces: [trace("b")], nextCursor: "oldest" });
+    history.get().more!();
+    await reject(2, "Unavailable", "Disconnected");
+    expect(history.get().error).toBe("Disconnected");
+    history.get().retry();
+    expect(calls[3]?.p.request).toMatchObject({ cursor: "oldest" });
+    await reject(3, "InvalidArgument", "Invalid or expired telemetry cursor. Run the query again.");
+    expect(calls[4]?.p.request).toMatchObject({ nodes: ["api"], errorsOnly: true });
+    expect(calls[4]!.p.request).not.toHaveProperty("cursor");
+    await reply(4, { traces: [trace("a")], nextCursor: "fresh" });
+    expect(history.get().traces.map((t) => t.id)).toEqual(["a"]);
+    history.get().more!();
+    expect(calls[5]?.p.request).toMatchObject({ cursor: "fresh" });
+    stop();
+  });
+
+  it("retires a rejected cursor even if the fresh query also fails", async () => {
+    const history = new History(ref, {});
+    const stop = history.start();
+    await reply(0, { traces: [trace("a")], nextCursor: "old" });
+    history.get().more!();
+    await reject(1, "InvalidArgument", "Expired cursor");
+    await reject(2, "InvalidArgument", "Bad filter");
+    expect(calls).toHaveLength(3);
+    expect(history.get().error).toBe("Bad filter");
+    expect(history.get().more).toBeUndefined();
+    history.get().retry();
+    expect(calls[3]!.p.request).not.toHaveProperty("cursor");
     stop();
   });
 
