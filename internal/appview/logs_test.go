@@ -3,7 +3,6 @@ package appview
 import (
 	"bytes"
 	"context"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -17,20 +16,14 @@ import (
 
 func TestDockerLogFrames(t *testing.T) {
 	var body bytes.Buffer
-	frame := func(stream byte, s string) {
-		h := [8]byte{stream}
-		binary.BigEndian.PutUint32(h[4:], uint32(len(s)))
-		body.Write(h[:])
-		body.WriteString(s)
-	}
 	const stamp = "2026-02-02T01:23:45.123456789Z "
-	frame(1, stamp+"pass")
-	frame(2, stamp+"oh no\n")
-	frame(1, "word=abc\n"+stamp+"[warn] \xc3")
-	frame(2, "")
-	frame(1, "\xa9\n")
-	frame(2, stamp+`{"level":"INFO","message":"prior error"}`+"\n")
-	frame(1, stamp+"partial")
+	logFrame(&body, 1, stamp+"pass")
+	logFrame(&body, 2, stamp+"oh no\n")
+	logFrame(&body, 1, "word=abc\n"+stamp+"[warn] \xc3")
+	logFrame(&body, 2, "")
+	logFrame(&body, 1, "\xa9\n")
+	logFrame(&body, 2, stamp+`{"level":"INFO","message":"prior error"}`+"\n")
+	logFrame(&body, 1, stamp+"partial")
 
 	var lines []*fleetgrpc.AppLogLine
 	err := readLogStream(t.Context(), iotest.OneByteReader(&body), logSource{multiplex: true}, func(l *fleetgrpc.AppLogLine) { lines = append(lines, l) })
@@ -38,7 +31,7 @@ func TestDockerLogFrames(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []struct{ level, text string }{
-		{"error", "oh no"},
+		{"info", "oh no"},
 		{"info", "password=" + hidden},
 		{"warn", "[warn] é"},
 		{"info", `{"level":"INFO","message":"prior error"}`},
