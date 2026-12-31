@@ -108,6 +108,23 @@ func (s *dockerScope) setSelf(self *dockerInspect) {
 	}
 }
 
+// Compose on the daemon host records host paths in sibling labels.
+// Translate only through the known workspace bind, never through arbitrary
+// mounts. The in-instance reader still opens the result under os.Root.
+func (s dockerScope) workspacePath(path string) string {
+	if !s.shared || s.host || dockerUnder(path, s.workspace) {
+		return path
+	}
+	for _, bind := range s.binds {
+		if dockerUnder(path, bind) {
+			if rel, err := filepath.Rel(bind, path); err == nil {
+				return filepath.Join(s.workspace, rel)
+			}
+		}
+	}
+	return path
+}
+
 func (s dockerScope) includes(c dockerSummary) bool {
 	if !s.shared {
 		return !s.host

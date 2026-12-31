@@ -233,8 +233,9 @@ func (d *dockerAPI) describe(ctx context.Context, i *dockerInspect, scope docker
 			path = filepath.Join(c.Dir, path)
 		}
 		if filepath.IsAbs(path) {
-			c.Files = append(c.Files, filepath.Clean(path))
+			c.Files = append(c.Files, scope.workspacePath(filepath.Clean(path)))
 		}
 	}
+	c.Dir = scope.workspacePath(c.Dir)
 	return c
 }

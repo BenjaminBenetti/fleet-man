@@ -302,3 +302,39 @@ func TestComposeExpiryStartsAtLastRunEnd(t *testing.T) {
 		t.Fatal("reading the map extended the lifetime")
 	}
 }
+
+func TestSharedDevcontainerReadsSiblingDeclarations(t *testing.T) {
+	inside := t.TempDir()
+	file := writeCompose(t, inside, "services: {workspace: {}, db: {image: postgres}, tools: {profiles: [extra]}}")
+	self := dockerInspect{}
+	self.Mounts = []dockerMount{{Type: "bind", Source: "/host/checkout", Destination: inside}}
+	self.Config.Labels = map[string]string{dockerComposeLabel + "project": "dev", dockerComposeLabel + "service": "workspace"}
+	scope := dockerScope{workspace: inside}
+	scope.setSelf(&self)
+	if got := scope.workspacePath("/host/checkout2/private.yml"); got != "/host/checkout2/private.yml" {
+		t.Fatal("translated an unrelated checkout")
+	}
+	i := dockerInspect{}
+	i.Config.Image = "postgres"
+	i.Path = "postgres"
+	i.State.Status = "running"
+	i.State.StartedAt = time.Now()
+	i.Config.Labels = map[string]string{
+		dockerComposeLabel + "project": "dev", dockerComposeLabel + "service": "db",
+		dockerComposeLabel + "project.working_dir": "/host/checkout", dockerComposeLabel + "project.config_files": "/host/checkout/compose.yaml",
+	}
+	c := newDockerAPI("").describe(t.Context(), &i, scope, container{}, exitUnobserved)
+	if c.Dir != inside || !slices.Equal(c.Files, []string{file}) {
+		t.Fatalf("unmapped paths %q, %v", c.Dir, c.Files)
+	}
+	e := engineUpdate{Engine: "shared", ID: "docker", SelfProject: "dev", SelfService: "workspace", Containers: []container{c}}
+	var history History
+	got := history.dockerPart(Config{Workspace: inside}, e, true, time.Now())
+	if len(got.Nodes) != 2 || named(t, got, "tools").Status != "absent" || len(named(t, got, "tools").Actions) != 0 {
+		t.Fatalf("unexpected siblings %v", got.Nodes)
+	}
+	e.Containers = nil
+	if n := named(t, history.dockerPart(Config{Workspace: inside}, e, true, time.Now()), "db"); n.Status != "stopped" {
+		t.Fatal(n)
+	}
+}
