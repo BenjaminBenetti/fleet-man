@@ -472,3 +472,30 @@ func TestDockerAmbiguousSelf(t *testing.T) {
 		t.Fatal("trusted a 404 even though the engine lists the instance itself")
 	}
 }
+
+func TestWorkspaceMount(t *testing.T) {
+	me := strings.Repeat("a", 64)
+	socket := testDockerSocket(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/_ping":
+		case "/containers/" + me + "/json":
+			fmt.Fprintf(w, `{"Id":%q,"Mounts":[
+				{"Type":"bind","Source":"/checkout","Destination":"/work/repo"},
+				{"Type":"volume","Source":"/other","Destination":"/private"},
+				{"Type":"bind","Source":"/bad","Destination":"/work/.."}
+			]}`, me)
+		default:
+			t.Errorf("unexpected lookup %s", r.URL)
+		}
+	})
+	t.Setenv("DOCKER_HOST", "unix://"+socket)
+	t.Setenv("DOCKER_CONTEXT", "")
+	if got := WorkspaceMount(t.Context(), me, "/checkout"); got != "/work/repo" {
+		t.Errorf("missing workspace: %q", got)
+	}
+	for _, dir := range []string{"/checkout-other", "/other", "/bad", "", "relative"} {
+		if got := WorkspaceMount(t.Context(), me, dir); got != "" {
+			t.Errorf("accepted %q as %q", dir, got)
+		}
+	}
+}

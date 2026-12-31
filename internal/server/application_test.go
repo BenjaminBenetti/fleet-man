@@ -135,7 +135,10 @@ func (p *appTestPipe) next(t *testing.T, op string) appview.Command {
 
 func (p *appTestPipe) hello(t *testing.T) appview.Command {
 	t.Helper()
-	p.send(t, appview.Event{Ready: appview.Protocol, Workspace: "/workspace"})
+	// An older or user-installed helper may advertise its own directory.
+	if err := appview.Write(p, map[string]any{"ready": appview.Protocol, "workspace": "/workspace"}); err != nil {
+		t.Fatal(err)
+	}
 	c := p.next(t, "open")
 	if c.Config == nil || c.Config.ContainerID != "c1" || c.Config.Host {
 		t.Fatalf("bad config: %+v", c.Config)
@@ -349,8 +352,8 @@ func TestApplicationPermissionRetry(t *testing.T) {
 		denied.Frame.Sources.Socket = "/run/docker.sock"
 		p.send(t, denied)
 		elevated := <-a.opens
-		if c := elevated.hello(t); c.Config.Socket != "/run/docker.sock" || c.Config.Workspace != "/workspace" {
-			t.Fatalf("wrong root retry: %v", c.Config)
+		if c := elevated.hello(t); c.Config.Socket != "/run/docker.sock" || c.Config.Workspace != "" {
+			t.Fatalf("trusted the user helper to select a root workspace: %v", c.Config)
 		}
 		elevated.Close()
 		synctest.Wait()

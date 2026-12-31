@@ -16,8 +16,8 @@ import (
 )
 
 type applicationLaunch struct {
-	home              bool
-	socket, workspace string // only on the privileged socket retry
+	home   bool
+	socket string // only on the privileged socket retry
 }
 
 func applicationBackend(ctx context.Context, inst *fleet.Instance) backend.Backend {
