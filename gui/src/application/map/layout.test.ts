@@ -148,6 +148,31 @@ describe("keeping places", () => {
     expect(hasGaps(gone, places)).toBe(true);
     expect(hasGaps(gone, tidy(gone))).toBe(false);
   });
+  const jobs = (group: string, first: number, count = 1) => prepare({
+    ...SHOP, groups: [...SHOP.groups, { id: group, name: group, kind: "compose" }],
+    nodes: [...SHOP.nodes, ...Array.from({ length: count }, (_, k): AppNode => ({
+      id: "job-" + (first + k), name: "task", group, kind: "worker", status: "running",
+    }))],
+  });
+  test("replacing all jobs with a smaller set leaves usable saved places", () => {
+    let p = settle(jobs("batch", 0, 8), first);
+    p = settle(jobs("batch", 8), p);
+    expect(restore({ places: p }).places).toBe(p);
+    for (let i = 9; i < 100; i++) p = settle(jobs("batch", i), p);
+    expect(Object.keys(p.spots)).toHaveLength(Object.keys(first.spots).length + 1);
+    stay(layout(base, first), layout(jobs("batch", 99), p));
+  });
+  test("limits memory for departed projects while retaining places for returning ones", () => {
+    let p = first;
+    for (let i = 0; i < 40; i++) p = settle(jobs("batch-" + i, i), p);
+    const last = p.plots["batch-38"];
+    expect(last).toBeDefined();
+    expect(Object.keys(p.plots).length).toBeLessThan(40);
+    expect(Object.keys(p.spots).length).toBeLessThan(Object.keys(first.spots).length + 40);
+    expect(restore({ places: p }).places).toBe(p);
+    expect(settle(jobs("batch-38", 38), p).plots["batch-38"]).toEqual(last);
+    stay(layout(base, first), layout(jobs("batch-39", 39), p));
+  });
   test("a new one moves nothing in its group", () => {
     const more = prepare(plus({ id: "storefront/cart", name: "cart", group: "storefront", kind: "service", status: "running" })), w = layout(more, settle(more, first)), old = layout(base, first);
     const offset = (x: World, id: string) => { const p = x.plates.find((q) => q.id === "storefront")!, n = x.at.get(id)!; return `${n.x - p.x} ${n.y - p.y}`; };
