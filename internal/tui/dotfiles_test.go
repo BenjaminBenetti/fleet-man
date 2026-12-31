@@ -1,6 +1,9 @@
 package tui
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -174,37 +177,56 @@ func TestShellCommandSanitizesSessionName(t *testing.T) {
 
 // --- freshShellCommand tests ---
 
+// The Application panel offers an instance shell for native listeners
+// even in a minimal image with no Bash and no package manager.
+func TestFreshShellCommandWithoutBash(t *testing.T) {
+	dir := t.TempDir()
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(sh, filepath.Join(dir, "sh")); err != nil {
+		t.Fatal(err)
+	}
+	argv := freshShellCommand(nil)
+	cmd := exec.Command(filepath.Join(dir, argv[0]), argv[1:]...)
+	cmd.Env = []string{"PATH=" + dir, "HOME=" + dir}
+	cmd.Stdin = strings.NewReader("printf ready\n")
+	if out, err := cmd.CombinedOutput(); err != nil || string(out) != "ready" {
+		t.Fatalf("shell without bash: %v (%s)", err, out)
+	}
+}
+
+func checkPlainShell(t *testing.T, got []string) {
+	t.Helper()
+	if len(got) != 3 || got[0] != "sh" || got[1] != "-c" || got[2] != "command -v bash >/dev/null 2>&1 || exec sh; exec bash" {
+		t.Fatalf("want a plain shell without dotfiles, got %v", got)
+	}
+}
+
 func TestFreshShellCommandNilConfig(t *testing.T) {
 	got := freshShellCommand(nil)
-	if len(got) != 1 || got[0] != "bash" {
-		t.Fatalf("freshShellCommand(nil) = %v, want [bash]", got)
-	}
+	checkPlainShell(t, got)
 }
 
 func TestFreshShellCommandEmptyDotfiles(t *testing.T) {
 	config := state.DefaultConfig()
 	got := freshShellCommand(config)
-	if len(got) != 1 || got[0] != "bash" {
-		t.Fatalf("freshShellCommand(empty) = %v, want [bash]", got)
-	}
+	checkPlainShell(t, got)
 }
 
 func TestFreshShellCommandRepoOnlyNoScript(t *testing.T) {
 	config := state.DefaultConfig()
 	config.DotfilesSettings.RepoURL = "https://github.com/user/dots"
 	got := freshShellCommand(config)
-	if len(got) != 1 || got[0] != "bash" {
-		t.Fatalf("freshShellCommand(repo only) = %v, want [bash]", got)
-	}
+	checkPlainShell(t, got)
 }
 
 func TestFreshShellCommandScriptOnlyNoRepo(t *testing.T) {
 	config := state.DefaultConfig()
 	config.DotfilesSettings.InstallScript = "install.sh"
 	got := freshShellCommand(config)
-	if len(got) != 1 || got[0] != "bash" {
-		t.Fatalf("freshShellCommand(script only) = %v, want [bash]", got)
-	}
+	checkPlainShell(t, got)
 }
 
 func TestFreshShellCommandBothSet(t *testing.T) {
@@ -353,9 +375,7 @@ func TestFreshShellCommandAutoInstallSkipsDotfiles(t *testing.T) {
 	config.DotfilesSettings.AutoInstall = true
 
 	got := freshShellCommand(config)
-	if len(got) != 1 || got[0] != "bash" {
-		t.Fatalf("freshShellCommand(auto-install) = %v, want [bash]", got)
-	}
+	checkPlainShell(t, got)
 }
 
 func TestDotfilesSetupScriptIgnoresAutoInstall(t *testing.T) {
