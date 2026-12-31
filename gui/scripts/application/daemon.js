@@ -2,7 +2,7 @@
 // the production renderer. All state, including prefs, belongs to this page.
 (() => {
   if (location.protocol !== "http:" || location.pathname.endsWith("popout.html")) return;
-  const instances = ["box", "worker", "stopped", "starting", "rebuild", "failed", "empty", "denied", "cluster", "new", "old", "gone", "remote", "files", "quiet", "kube", "waiting"];
+  const instances = ["box", "worker", "stopped", "starting", "rebuild", "failed", "empty", "denied", "cluster", "new", "old", "gone", "remote", "files", "quiet", "kube", "waiting", "signals"];
   const status = { stopped: "STOPPED", starting: "STARTING", rebuild: "REBUILDING", failed: "FAILED" };
   const rows = instances.map((name) => ({
     name, status: "INSTANCE_STATUS_" + (status[name] ?? "RUNNING"), containerId: name + "-id",
@@ -76,11 +76,19 @@
     send(raw) {
       if (typeof raw !== "string") return;
       const { id, m, p, cancel } = JSON.parse(raw);
-      if (cancel) { active.delete(id); return; }
+      if (cancel) {
+        if (active.delete(id)) queueMicrotask(() => send({ id, end: true }));
+        return;
+      }
       if (!m) return;
       calls.push({ m, p });
       let r = {};
       if (m === "app.info") r = { hostname: "fixture", platform: "linux", version: "fixture" };
+      if (m === "browser.plan" && fixture.delayBrowser) {
+        fixture.delayBrowser = false;
+        fixture.finishBrowser = () => send({ id, r: {} });
+        return;
+      }
       if (m === "browser.open") r = { port: 8081 };
       if (m === "prefs.get") r = prefs;
       if (m === "prefs.set") { Object.assign(prefs, p); sessionStorage.setItem("prefs", JSON.stringify(prefs)); }
@@ -88,9 +96,10 @@
         map = id;
         const { instance, contexts } = p.request;
         active.set(id, p.method);
-        return queueMicrotask(() => {
+        const snapshot = () => {
           if (!active.has(id)) return;
           if (instance === "waiting") return;
+          if (instance === "signals") return fixture.signals.snapshot();
           if (instance === "old") {
             active.delete(id);
             return send({ id, e: { code: "Unimplemented", message: "unknown method" } });
@@ -100,8 +109,27 @@
             groups: [{ id: "shop", kind: "kubernetes", name: "tools", where: "Staging" }],
           });
           frame(variants[instance] ?? { ...empty(), groups, nodes, edges });
-        });
+        };
+        if (fixture.delayWatch) {
+          fixture.delayWatch = false;
+          fixture.resumeWatch = snapshot;
+          return;
+        }
+        return queueMicrotask(snapshot);
       }
+      if (p?.method === "QueryApplicationTelemetry") {
+        if (fixture.delayHistory && !p.request.traceId && p.request.kind === "traces") {
+          fixture.delayHistory = false;
+          fixture.resumeHistory = () => send({ id, r: fixture.signals.query(p.request) });
+          return;
+        }
+        if (fixture.failTrace && p.request.traceId && p.request.kind === "traces") {
+          fixture.failTrace = false;
+          return queueMicrotask(() => send({ id, e: { code: "Unavailable", message: "Trace lookup interrupted" } }));
+        }
+        r = fixture.signals.query(p.request);
+      }
+      if (p?.method === "SetApplicationTelemetry") fixture.signals.turn(p.request.enabled);
       if (p?.method === "ApplicationLogs") {
         active.set(id, p.method);
         return queueMicrotask(() => lines(id, p.request.node, 100));
@@ -134,6 +162,19 @@
   };
   window.fixture = {
     calls, prefs, frame, sources, connected, cluster,
+    remote(gen) {
+      push("conn", { state: "connected", gen, remote: true, ssh: true, endpoint: { key: "ssh:legacy", kind: "ssh" } });
+      push("stateChanged", { state });
+    },
+    replaceApi() {
+      nodes[0].actionToken = "new-api";
+      frame({ nodes: [nodes[0]] });
+    },
+    rebuildBox() {
+      rows.find((i) => i.name === "box").containerId = "rebuilt";
+      Object.assign(nodes.find((n) => n.id === "worker"), { name: "new worker", status: "running", restarts: 0 });
+      push("stateChanged", { state });
+    },
     stopWaiting() {
       const next = structuredClone(state);
       next.fleets.shop.instances.find((i) => i.name === "waiting").status = "INSTANCE_STATUS_STOPPED";
@@ -147,6 +188,12 @@
     },
     subscriptions: () => [...active.values()].sort(),
     visible: (visible) => listeners.forEach((fn) => fn({ visible })),
+    stack() {
+      for (const [id, method] of active) if (method === "ApplicationLogs") {
+        const text = "Request failed" + "\n at process()".repeat(14) + "\n at finalProcess()";
+        send({ id, ev: { dropped: 0, lines: [{ node: "api", time: String(Date.now() + ++nextLine), level: "error", text }] } });
+      }
+    },
     interruptLogs: () => {
       for (const [id, method] of active) if (method === "ApplicationLogs") {
         send({ id, ev: { dropped: 2, lines: [] } });

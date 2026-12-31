@@ -1,5 +1,6 @@
 // How much a map shows at once. The numbers come from looking at samples of 12
 // to 60 containers in the panel's usual sizes.
+import { isFailing } from "../shared/words";
 import { fitWorld } from "./boxes";
 import { FAR, HOME, viewOf } from "./camera";
 import { tidy } from "./layout";
@@ -21,10 +22,13 @@ export function isBusy(scene: Scene, world: World, plumbing: boolean): boolean {
   return lines.length > 20 && long > CROWDED * world.plates.reduce((s, p) => s + p.w * p.h, 0);
 }
 
-/** A crowded map draws only the dependencies at the pointer or selection. */
+/** Above this many lines, always draw just the immediate neighbourhood. */
+export const MOST_LINES = 200;
+
+/** Keep failures visible even when a busy map hides other connections. */
 export function shownLines(lines: readonly Line[], quiet: boolean, pointed: { item?: string; line?: string }, lit?: ReadonlySet<string>): readonly Line[] {
   if (!quiet) return lines;
-  return lines.filter((l) => lit?.has(l.id) || l.from === pointed.item || l.to === pointed.item || l.id === pointed.line);
+  return lines.filter((l) => (lines.length <= MOST_LINES && isFailing(l)) || lit?.has(l.id) || l.from === pointed.item || l.to === pointed.item || l.id === pointed.line);
 }
 
 /** Up to this many containers there is room to say how each of them does. */

@@ -4,6 +4,7 @@
 import { useImperativeHandle, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { KeyboardEventHandler, ReactNode, Ref } from "react";
 import { cx } from "../shared/kit";
+import { usePanelResize } from "../visibility";
 import { useDetail, type Anchor } from "./context";
 import { useKeptFocus } from "./parts";
 
@@ -52,21 +53,14 @@ export function VirtualList<T>({ items, keyOf, estimate, children, follow, onFol
   const anchor = useRef<Anchor | undefined>(remember ? places.get(remember) : undefined);
   const last = useRef(0);
 
-  useLayoutEffect(() => {
-    const el = root.current!;
-    const look = () => {
-      const { clientWidth: width, clientHeight: height, scrollTop: top } = el;
-      if (width && height) setView((v) => v.height === height && v.width === width ? v : { top, height, width });
-    };
-    const Observer = el.ownerDocument.defaultView?.ResizeObserver ?? ResizeObserver;
-    const observer = new Observer(look);
-    observer.observe(el);
-    look();
-    return () => {
-      observer.disconnect();
-      if (remember && anchor.current) places.set(remember, anchor.current);
-    };
-  }, []);
+  usePanelResize(root, ({ clientWidth: width, clientHeight: height, scrollTop: top }) => {
+    if (width && height) setView((v) => v.height === height && v.width === width ? v : { top, height, width });
+  });
+  useLayoutEffect(() => () => {
+    if (!remember) return;
+    if (anchor.current) places.set(remember, anchor.current);
+    else places.delete(remember);
+  }, [remember, places]);
 
   const offsets = useMemo(() => {
     const s = sizes.current;
@@ -138,7 +132,9 @@ export function VirtualList<T>({ items, keyOf, estimate, children, follow, onFol
         if (!root.current?.isConnected || !root.current.clientHeight) return;
         const { offsets: o, scroll: to, items: current } = latest.current;
         if (index < 0 || index >= o.length - 1) return;
-        const y = Math.max(0, (o[index]! + o[index + 1]! - root.current!.clientHeight) / 2);
+        // A long span inspector can exceed the viewport. Keep the heading
+        // and first attribute in view instead of centring a wall of text.
+        const y = Math.max(0, Math.min(o[index]!, (o[index]! + o[index + 1]! - root.current.clientHeight) / 2));
         to(y);
         const first = rowAt(o, root.current!.scrollTop);
         if (current[first] !== undefined) anchor.current = { key: keyOf(current[first]!), within: root.current!.scrollTop - o[first]! };

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { LogLine } from "../../model";
 import { LOGS, manyLogs } from "../../../../test/application/shop";
 import { cleanLogs } from "../../shared/clean";
-import { filterLogs, lastProblem, rowsOf, searchParts } from "./logs";
+import { filterLogs, lastProblem, logsFor, rowsOf, searchParts } from "./logs";
 
 const line = (text: string, more: Partial<LogLine> = {}): LogLine => ({ time: 0, node: "a", level: "info", text, ...more });
 
@@ -39,10 +39,10 @@ describe("filterLogs", () => {
     expect(texts({ level: "error" })).toEqual(["broke"]);
   });
   it("takes several containers together, or one trace", () => {
-    expect(texts({ nodes: new Set(["b"]) })).toEqual(["slow", "broke"]);
-    expect(texts({ nodes: new Set(["a", "b"]) })).toHaveLength(4);
-    expect(texts({ nodes: new Set() })).toEqual([]);
-    expect(texts({ traceId: "t" })).toEqual(["broke"]);
+    expect(logsFor(lines, new Set(["b"])).map((l) => l.text)).toEqual(["slow", "broke"]);
+    expect(logsFor(lines, new Set(["a", "b"]))).toHaveLength(4);
+    expect(logsFor(lines, new Set())).toEqual([]);
+    expect(logsFor(lines, "t").map((l) => l.text)).toEqual(["broke"]);
   });
   it("searches in any case, without the spaces around", () => expect(texts({ query: " READY " })).toEqual(["Ready"]));
   it("does not find a hidden secret", () => {
@@ -52,15 +52,18 @@ describe("filterLogs", () => {
   });
   it("finds the lines of the sample's traces", () => {
     const linked = LOGS.find((l) => l.level === "error" && l.traceId)!;
-    expect(filterLogs(LOGS, { level: "debug", query: "", traceId: linked.traceId }).length).toBeGreaterThan(2);
+    expect(logsFor(LOGS, linked.traceId!).length).toBeGreaterThan(2);
   });
   it("is quick with 10,000 lines", () => {
     const many = manyLogs(10_000);
     expect(many).toHaveLength(10_000);
     filterLogs(many, { level: "debug", query: "x" });
     const start = performance.now();
-    filterLogs(many, { level: "debug", query: "checkout" });
+    const hits = filterLogs(many, { level: "debug", query: "checkout" });
     expect(performance.now() - start).toBeLessThan(60);
+    expect(hits.length).toBeGreaterThan(0);
+    expect(hits.length).toBeLessThan(many.length);
+    expect(hits.every((l) => /checkout/i.test(l.text))).toBe(true);
   });
 });
 
@@ -71,7 +74,10 @@ describe("what a line shows", () => {
 describe("searchParts", () => {
   it("marks every hit", () => expect(searchParts("aXbxc", "x")).toEqual([{ text: "a", hit: false }, { text: "X", hit: true }, { text: "b", hit: false }, { text: "x", hit: true }, { text: "c", hit: false }]));
   it("is one piece without a search", () => expect(searchParts("abc", "  ")).toEqual([{ text: "abc", hit: false }]));
-  it("puts the text back together", () => expect(searchParts("İstanbul ist", "ist").map((p) => p.text).join("")).toBe("İstanbul ist"));
+  it("marks only the match when lowercasing changes the length of the text", () => {
+    expect(searchParts("İstanbul ist", "ist")).toEqual([{ text: "İstanbul ", hit: false }, { text: "ist", hit: true }]);
+    expect(searchParts("İxİ", "i")).toEqual([{ text: "İ", hit: true }, { text: "x", hit: false }, { text: "İ", hit: true }]);
+  });
 });
 
 describe("rowsOf", () => {

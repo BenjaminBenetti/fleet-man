@@ -31,7 +31,7 @@ export function troubleOf(n: AppNode, called = false): Trouble | undefined {
 }
 /** The nodes that want a look, by id, in the order in which to look at them. */
 export function troubles(app: App): Map<string, Trouble> {
-  const called = new Set(app.edges.filter((e) => e.source === "traces" && (e.rps ?? 0) > 0).map((e) => e.to));
+  const called = new Set(app.edges.filter((e) => !e.plumbing && e.from !== e.to && e.source === "traces" && (e.rps ?? 0) > 0).map((e) => e.to));
   return new Map(app.nodes.flatMap((n) => { const t = troubleOf(n, called.has(n.id)); return t ? [[n.id, t] as const] : []; }).sort((a, b) => WORST[a[1]] - WORST[b[1]]));
 }
 
@@ -44,7 +44,6 @@ export function worst(states: readonly State[]): Sign {
   if (!states.includes("running")) return states[0] ?? "unknown";
   return states.some((s) => s === "stopped" || s === "absent") ? "partly" : "running";
 }
-export const wordOf = (s: Sign): string => (s === "partly" ? "Partly running" : STATE[s].word);
 
 /** From this share of failed calls on, a line is drawn as failing. */
 const MANY = 0.01;
@@ -109,9 +108,9 @@ export function whatIs(n: AppNode): string {
 
 /** Why it is in trouble, in at most three words. */
 export function causeOf(n: AppNode, trouble?: Trouble): string {
-  if (n.cause) return n.cause;
   const s = stateOf(n), r = n.reason ?? "";
   if (trouble === "called") return `${STATE[s].word}, still called`;
+  if (n.cause) return n.cause;
   if (trouble === "ended") return `Exit code ${n.exitCode}`;
   for (const [is, words] of CAUSES) { const m = is.exec(r); if (m) return words.replace("$1", m[1] ?? ""); }
   return r && r.length <= 24 && r.split(/\s+/).length <= 3 ? sentence(r) : STATE[s].word;
@@ -132,6 +131,10 @@ export const primaryPort = (n: AppNode) => n.published?.[0] ?? n.ports?.[0];
 export function noteOf(n: AppNode, trouble?: Trouble): { text: string; port?: string; /** The whole sentence, for a closer look. */ full?: string } {
   const s = stateOf(n), full = n.reason && sentence(n.reason);
   if (n.kind === "external") return { text: n.product ? `${nameOf(n.product)}, outside` : "Outside this instance", full };
+  if (trouble === "called") {
+    const text = causeOf(n, trouble);
+    return { text, full: full ? `${text}. ${full}` : text };
+  }
   if (trouble) return { text: causeOf(n, trouble), full };
   if (s === "starting") return { text: n.replicas ? `${n.replicas.ready} of ${n.replicas.want} ready` : STATE[s].word, full };
   if (s !== "running") return { text: STATE[s].word, full };
@@ -142,14 +145,17 @@ export function noteOf(n: AppNode, trouble?: Trouble): { text: string; port?: st
 /** All of it for a screen reader. */
 export function describe(n: AppNode, app: App): string {
   const name = (id: string) => app.nodes.find((x) => x.id === id)?.name ?? id, group = app.groups.find((g) => g.id === n.group)?.name, s = stateOf(n);
-  const others = (at: "from" | "to", other: "from" | "to") => [...new Set(app.edges.filter((e) => e[at] === n.id && !e.plumbing && e.source !== "declared").map((e) => name(e[other])))];
+  const others = (at: "from" | "to", other: "from" | "to") => [...new Set(app.edges.filter((e) => e[at] === n.id && !e.plumbing && e.source === "traces").map((e) => name(e[other])))];
   const calls = others("from", "to"), by = others("to", "from");
+  const connected = app.edges.filter((e) => e.source === "sockets" && !e.plumbing && (e.from === n.id || e.to === n.id))
+    .map((e) => name(e.from === n.id ? e.to : e.from));
   const depends = app.edges.filter((e) => e.source === "declared" && e.from === n.id).map((e) => name(e.to));
   return [
     `${n.name}, ${whatIs(n)}${n.kind === "external" ? ", outside this instance" : group ? ` in ${group}` : ""}`,
     n.kind === "external" ? "" : STATE[s].word + (n.reason && s !== "running" ? `: ${n.reason}` : ""),
     depends.length ? `Depends on ${short(depends)}` : "",
-    calls.length ? `Calls ${short(calls)}` : "", by.length ? `Called by ${short(by)}` : "", n.telemetry ? "Sends telemetry" : "",
+    calls.length ? `Calls ${short(calls)}` : "", by.length ? `Called by ${short(by)}` : "",
+    connected.length ? `Connection seen with ${short(connected)}, call rate unknown` : "", n.telemetry ? "Sends telemetry" : "",
   ].filter(Boolean).join(". ");
 }
 
@@ -158,9 +164,6 @@ export function isPast(e: { from: string; to: string; source: EdgeSource }, node
   const off = (id: string) => { const n = nodes.get(id); return !!n && n.kind !== "external" && isOff(stateOf(n)); };
   return e.source === "sockets" && (off(e.from) || off(e.to));
 }
-
-/** How fleet knows about a line of the map. */
-export const SOURCE: Record<EdgeSource, string> = { traces: "Seen in traces", sockets: "Open connection", declared: "Declared only" };
 
 const NO_PAGE: ReadonlySet<number> = new Set([5432, 5433, 3306, 27017, 6379, 5672, 9092, 4222, 1025, 4317, 4318]);
 /** Whether a port is likely to answer a browser. */
@@ -192,8 +195,6 @@ export function share(x: number): string {
   if (x < 0.001) return "< 0.1%";
   return x < 0.0995 ? `${Number((x * 100).toFixed(1))}%` : `${Math.round(x * 100)}%`;
 }
-
-export const percent = (v: number): string => `${v < 10 ? v.toFixed(1) : Math.round(v)}%`;
 
 /** How long something has been so: "6 min", "3 h". */
 export function lasting(from: number, now: number): string {

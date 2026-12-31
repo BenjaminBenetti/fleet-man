@@ -33,9 +33,11 @@ export const openWorkflow = (fleet: string, name: string, draft?: string) => ope
 export const openRuns = (fleet: string, workflow: string, run?: string) => openPanel("runs", { fleet, workflow, run, at: run ? ++n : undefined }, `${workflow || fleet} runs`);
 export const openLogs = (r: Ref, o?: OpenOptions) => openPanel("logs", { fleet: r.fleet, instance: r.instance }, `${r.instance} logs`, o);
 export const openTriggerLogs = (fleet: string, trigger: string) => openPanel("triggerLogs", { fleet, trigger }, `${trigger} events`);
-export const openShell = (r: Ref, o?: OpenOptions, target?: { name: string; shell: ShellTarget }) =>
-  openPanel("shell", { fleet: r.fleet, instance: r.instance, n: ++n, ...(target && { application: target.shell }) },
-    target ? `${target.name} · ${r.instance}` : `${r.instance} shell`, o);
+export const openShell = (r: Ref, o?: OpenOptions, target?: { name: string; shell?: ShellTarget; endpoint: string; containerId?: string }) =>
+  openPanel("shell", {
+    fleet: r.fleet, instance: r.instance, n: ++n,
+    ...(target && { application: target.shell, applicationTarget: { endpoint: target.endpoint, containerId: target.containerId } }),
+  }, target?.shell ? `${target.name} · ${r.instance}` : `${r.instance} shell`, o);
 /** Opens VS Code on the instance in a panel of its own, beside any it has. */
 export const openEditorPanel = (r: Ref, o?: OpenOptions) => openPanel("editor", { fleet: r.fleet, instance: r.instance, n: ++n }, `${r.instance} VS Code`, o);
 

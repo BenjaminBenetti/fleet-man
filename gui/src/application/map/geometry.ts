@@ -32,6 +32,13 @@ export class View {
     const a = px / UNIT, b = py / UNIT / this.up;
     return { x: a * this.c + b * this.s, y: b * this.c - a * this.s };
   }
+  /** The image of the two ground-plane axes of another camera. While
+   * turning, an entire set of ground paths can follow this one matrix. */
+  groundFrom(from: View): readonly [number, number, number, number] {
+    const u = from.ground(1, 0), v = from.ground(0, 1);
+    const x = this.at(u.x, u.y), y = this.at(v.x, v.y);
+    return [x.x, x.y, y.x, y.y];
+  }
   /** How near something is: what is nearer is drawn over the rest. */
   near(x: number, y: number): number {
     return x * this.s + y * this.c;

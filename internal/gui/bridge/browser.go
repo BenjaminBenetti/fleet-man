@@ -133,7 +133,10 @@ func browserPortURL(port, forwardedFrom *int) (string, error) {
 }
 
 // open prepares the proxy and opens (or, with replace, restarts) the browser.
-func (br *browsers) open(ctx context.Context, ref instanceRef, replace bool, target string) (int, error) {
+func (br *browsers) open(ctx context.Context, ref instanceRef, replace bool, target string, version *instanceVersion) (int, error) {
+	if err := br.b.link.checkInstance(version, ref); err != nil {
+		return 0, err
+	}
 	if err := br.running(ref); err != nil {
 		return 0, err
 	}
@@ -152,20 +155,25 @@ func (br *browsers) open(ctx context.Context, ref instanceRef, replace bool, tar
 		req.TargetUrl = &target
 	}
 	initialURL := ""
+	var dial portforward.TargetDialer
 	err := br.b.link.call(ctx, browserPrepareTimeout, func(ctx context.Context, svc fleetgrpc.FleetServiceClient) error {
+		if err := br.b.link.checkInstance(version, ref); err != nil {
+			return err
+		}
 		reply, err := svc.PrepareBrowser(ctx, req)
 		initialURL = reply.GetInitialUrl()
+		// Use the same connection even if a switch races the reply.
+		dial = portforward.NewGRPCTarget(svc, ref.Fleet, ref.Instance, tui.BrowserProxyPort, portforward.TargetOptions{})
 		return err
 	})
 	if err != nil {
 		return 0, err
 	}
+	if err := br.b.link.checkInstance(version, ref); err != nil {
+		return 0, err
+	}
 	port, found := br.s.forwards.FindBrowserProxy(ref.key())
 	if !found {
-		dial, err := br.s.dialer(ctx, ref, tui.BrowserProxyPort, false)
-		if err != nil {
-			return 0, fmt.Errorf("port forward: %w", err)
-		}
 		if port, err = br.s.forwards.AddBrowserProxy(ref.key(), tui.BrowserProxyPort, dial); err != nil {
 			return 0, fmt.Errorf("port forward: %w", err)
 		}
@@ -193,7 +201,7 @@ func (s *services) browserOpen(ev *fleetgrpc.BrowserOpen) {
 		owner := s.browsers.active[dataDir]
 		s.browsers.mu.Unlock()
 		replace := tui.BrowserRunning(dataDir) && owner != ref.key()
-		if port, err := s.browsers.open(s.ctx, ref, replace, ev.GetUrl()); err != nil {
+		if port, err := s.browsers.open(s.ctx, ref, replace, ev.GetUrl(), nil); err != nil {
 			s.b.Notify("error", "Browser proxy error: %s", toWireError(err).Message)
 		} else {
 			s.b.Notify("success", "Browser opened (proxy on localhost:%d)", port)

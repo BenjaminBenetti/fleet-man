@@ -487,6 +487,92 @@ func TestRPCRelay(t *testing.T) {
 	}
 }
 
+// The bridge can rebind before the renderer receives the connection push.
+// The new daemon has the same fleet and instance names and no Application
+// methods: Unimplemented means the stale request reached that daemon.
+func TestApplicationTarget(t *testing.T) {
+	d := startDaemon(t)
+	d.state.Fleets["alpha"].Instances = []*fleetgrpc.Instance{{
+		Name: "box", ContainerId: proto.String("current"), Status: fleetgrpc.InstanceStatus_INSTANCE_STATUS_RUNNING,
+	}}
+	b, url := startBridge(t)
+	c := dial(t, b, url)
+	c.push("stateChanged", nil)
+	old := b.link.generation()
+	b.link.rebind()
+	c.push("stateChanged", nil)
+	for _, tc := range []struct {
+		gen       int
+		container string
+		want      string
+	}{
+		{old, "current", "Aborted"},
+		{b.link.generation(), "replaced", "Aborted"},
+		{b.link.generation(), "current", "Unimplemented"},
+	} {
+		target := map[string]any{"gen": tc.gen, "containerId": tc.container}
+		_, err := c.call("browser.open", map[string]any{
+			"fleet": "alpha", "instance": "box", "targetPort": 8080, "target": target,
+		})
+		if err == nil || err.Code != tc.want {
+			t.Errorf("browser.open with %v: got %v, want %s", target, err, tc.want)
+		}
+		_, err = c.call("pty.attach", map[string]any{
+			"fleet": "alpha", "instance": "box", "target": target, "command": []string{"sh"},
+		})
+		if err == nil || err.Code != tc.want {
+			t.Errorf("Application shell with %v: got %v, want %s", target, err, tc.want)
+		}
+		for _, method := range []string{"ApplicationAction", "SetApplicationTelemetry", "QueryApplicationTelemetry", "WatchApplication", "ApplicationLogs", "ApplicationForward"} {
+			relay := "rpc"
+			if method == "WatchApplication" || method == "ApplicationLogs" || method == "ApplicationForward" {
+				relay = "rpcStream"
+			}
+			_, err := c.call(relay, map[string]any{
+				"method": method, "target": target, "request": instanceRef{Fleet: "alpha", Instance: "box"},
+			})
+			if err == nil || err.Code != tc.want {
+				t.Errorf("%s with %v: got %v, want %s", method, target, err, tc.want)
+			}
+		}
+	}
+}
+
+func TestApplicationShellTarget(t *testing.T) {
+	d := startDaemon(t)
+	d.state.Fleets["alpha"].Instances = []*fleetgrpc.Instance{{
+		Name: "box", ContainerId: proto.String("original"), Status: fleetgrpc.InstanceStatus_INSTANCE_STATUS_RUNNING,
+	}}
+	b, url := startBridge(t)
+	c := dial(t, b, url)
+	c.push("stateChanged", nil)
+	attach := func(endpoint string) {
+		t.Helper()
+		_, err := c.call("pty.attach", map[string]any{
+			"fleet": "alpha", "instance": "box", "command": []string{"sh"},
+			"target": map[string]any{"endpoint": endpoint, "gen": b.link.generation(), "containerId": "original"},
+		})
+		if err == nil || err.Code != "Aborted" {
+			t.Fatalf("saved Application shell on %q: got %v, want Aborted", endpoint, err)
+		}
+	}
+	// A saved layout carries its original endpoint even after a restart
+	// gives both connections the same generation number.
+	attach("another-endpoint")
+	d.mu.Lock()
+	d.resolveExec = func(*fleetgrpc.ResolveExecCommandRequest) (*fleetgrpc.ResolveExecCommandReply, error) {
+		// The new instance snapshot overtakes the command reply.
+		b.link.mu.Lock()
+		defer b.link.mu.Unlock()
+		next := proto.Clone(b.link.state).(*fleetgrpc.State)
+		next.Fleets["alpha"].Instances[0].ContainerId = proto.String("replacement")
+		b.link.state = next
+		return &fleetgrpc.ResolveExecCommandReply{}, nil
+	}
+	d.mu.Unlock()
+	attach(endpointKey())
+}
+
 func TestRPCStreamEndsWhenCancelled(t *testing.T) {
 	startDaemon(t)
 	b, url := startBridge(t)

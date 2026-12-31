@@ -25,7 +25,12 @@ export interface PanelParams {
   group: Ref & { group: string; grouped: boolean };
   /** The immutable id of a running desktop, independent of its label. */
   desktop: Ref & { desktop: string };
-  shell: Ref & { n: number; application?: ShellTarget; question?: ResolveWorkflowQuestionReply & { questionId: string; runId: string; workflow: string; stage: string; round: number } };
+  shell: Ref & {
+    n: number;
+    application?: ShellTarget;
+    applicationTarget?: { endpoint: string; containerId?: string };
+    question?: ResolveWorkflowQuestionReply & { questionId: string; runId: string; workflow: string; stage: string; round: number };
+  };
   local: { kind: string; arg?: string; title: string; n: number };
   logs: Ref;
   /** VS Code in the instance; `n` tells panels of one instance apart. */

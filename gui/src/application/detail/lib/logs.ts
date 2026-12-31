@@ -1,21 +1,17 @@
 import type { LogLine } from "../../model";
 
 export type Level = LogLine["level"];
-export const LEVELS: readonly Level[] = ["debug", "info", "warn", "error"];
+const LEVELS: readonly Level[] = ["debug", "info", "warn", "error"];
 
-export interface LogFilter {
-  /** Lines of these containers only. */
-  nodes?: ReadonlySet<string>;
-  /** Lines of this level and worse. */
-  level: Level;
-  query: string;
-  traceId?: string;
+/** The same scope supplies the counts and the rows, before search and level. */
+export function logsFor(lines: readonly LogLine[], scope: ReadonlySet<string> | string): LogLine[] {
+  return typeof scope === "string" ? lines.filter((l) => l.traceId === scope) : lines.filter((l) => scope.has(l.node));
 }
 
-export function filterLogs(lines: readonly LogLine[], f: LogFilter): LogLine[] {
+export function filterLogs(lines: readonly LogLine[], f: { level: Level; query: string }): LogLine[] {
   const least = LEVELS.indexOf(f.level);
   const query = f.query.trim().toLowerCase();
-  return lines.filter((l) => (!f.nodes || f.nodes.has(l.node)) && (!f.traceId || l.traceId === f.traceId) && LEVELS.indexOf(l.level) >= least && (!query || l.text.toLowerCase().includes(query)));
+  return lines.filter((l) => LEVELS.indexOf(l.level) >= least && (!query || l.text.toLowerCase().includes(query)));
 }
 
 /** Keep the exception beside the error even when the engine split the stack
@@ -48,13 +44,22 @@ export function searchParts(text: string, query: string): Part[] {
   const q = query.trim().toLowerCase();
   if (!q) return [{ text, hit: false }];
   const low = text.toLowerCase(), parts: Part[] = [];
-  // Letters whose lower case has another length would shift every hit.
-  if (low.length !== text.length) return [{ text, hit: low.includes(q) }];
+  // Lowercasing can expand a letter (İ → i + combining dot). Only then
+  // do search positions need translating back into the original line.
+  const offsets = low.length !== text.length ? [] as number[] : undefined;
+  if (offsets) {
+    for (let i = 0; i < text.length; i++) {
+      const size = text[i]!.toLowerCase().length;
+      for (let j = 0; j < size; j++) offsets.push(i);
+    }
+  }
   let from = 0;
-  for (let at = low.indexOf(q); at >= 0; at = low.indexOf(q, from)) {
-    if (at > from) parts.push({ text: text.slice(from, at), hit: false });
-    parts.push({ text: text.slice(at, at + q.length), hit: true });
-    from = at + q.length;
+  for (let at = low.indexOf(q); at >= 0; at = low.indexOf(q, at + q.length)) {
+    const start = offsets?.[at] ?? at;
+    const end = offsets ? offsets[at + q.length - 1]! + 1 : at + q.length;
+    if (start > from) parts.push({ text: text.slice(from, start), hit: false });
+    parts.push({ text: text.slice(start, end), hit: true });
+    from = end;
   }
   if (from < text.length) parts.push({ text: text.slice(from), hit: false });
   return parts;
