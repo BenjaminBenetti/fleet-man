@@ -182,7 +182,12 @@ third-party repositories.
    Saving the setting never starts a rebuild. Turning off the setting also
    takes effect at the next create or rebuild.
 
-![Instances settings with Attach an accelerator enabled and a choice of Auto or two AMD render devices](desktops/accelerator.png)
+![The accelerator picker offers Auto, AMD Radeon RX 9070 XT with 16 GiB and AMD Radeon 610M with 2 GiB](desktops/accelerator.png)
+
+Fleet shows the GPU model and memory size when the Docker host reports
+enough information. If two choices would look identical, Fleet adds the
+Linux device name (for example, `renderD128`) to each. The setting still
+uses the device ID, so an existing selection keeps working after an update.
 
 <details>
 <summary>Find the setting and apply it to an existing instance</summary>
@@ -239,7 +244,7 @@ right arrows to change devices, and **r** to refresh.
 
 | New session | Edit fleet |
 | --- | --- |
-| ![KDE Plasma selected for a new session called design](desktops/tui-new.png) | ![Attach an accelerator set to Auto](desktops/tui-accelerator.png) |
+| ![KDE Plasma selected for a new session called design](desktops/tui-new.png) | ![Radeon RX 9070 XT selected, with the full model and 16 GiB shown below](desktops/tui-accelerator.png) |
 
 ![The TUI lists all eight running sessions with hyprland-2 selected](desktops/tui-sessions.png)
 

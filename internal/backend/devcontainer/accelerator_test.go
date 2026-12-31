@@ -32,7 +32,7 @@ esac
 func TestAcceleratorDiscovery(t *testing.T) {
 	fakeDockerGPU(t, "linux runc nvidia")
 	ds, reason := Accelerators(context.Background())
-	if reason != "" || len(ds) != 1 || ds[0].ID != "nvidia" {
+	if reason != "" || len(ds) != 1 || ds[0].ID != "nvidia" || ds[0].Name != "NVIDIA GPU (Docker runtime)" {
 		t.Fatalf("devices = %v (%s)", ds, reason)
 	}
 	for _, info := range []string{"", "linux runc", "windows nvidia"} {

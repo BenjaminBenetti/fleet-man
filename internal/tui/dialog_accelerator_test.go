@@ -71,14 +71,28 @@ func TestFleetAcceleratorToggleCycleAndSave(t *testing.T) {
 		{key('l'), "renderD128", "Intel Graphics"},
 		{tea.KeyMsg{Type: tea.KeyRight}, "nvidia", "NVIDIA GPU"},
 		{key('l'), "", "[ Off ]"},
-		{tea.KeyMsg{Type: tea.KeyLeft}, "nvidia", "[ nvidia ]"},
-		{key('h'), "renderD128", "[ renderD128 ]"},
+		{tea.KeyMsg{Type: tea.KeyLeft}, "nvidia", "[ NVIDIA GPU ]"},
+		{key('h'), "renderD128", "[ Intel Graphics ]"},
 		{tea.KeyMsg{Type: tea.KeyEnter}, "", "[ Off ]"},
 	} {
 		p.Update(m, test.key)
 		if saves != i+1 || f.Settings.Accelerator != test.want || !strings.Contains(view(), test.display) {
 			t.Fatalf("step %d saved %q after %d writes, want %q:\n%s", i, f.Settings.Accelerator, saves, test.want, view())
 		}
+	}
+}
+
+func TestFleetAcceleratorShowsModelAndKeepsDeviceID(t *testing.T) {
+	const name = "AMD Radeon RX 9070 XT · 16 GiB"
+	m, p, f := openAcceleratorDialog(t, "renderD128", &fleetgrpc.ListAcceleratorsReply{
+		Devices: []*fleetgrpc.Accelerator{{Id: "renderD128", Name: name}},
+	})
+	view := ansi.Strip(p.renderEditFleetDialog(m))
+	if !strings.Contains(view, "[ Radeon RX 9070 XT ]") || !strings.Contains(view, name) || strings.Contains(view, "renderD128") {
+		t.Fatalf("expected a short model in the row and full detail below:\n%s", view)
+	}
+	if f.Settings.Accelerator != "renderD128" {
+		t.Fatal("rendering changed the saved device ID")
 	}
 }
 

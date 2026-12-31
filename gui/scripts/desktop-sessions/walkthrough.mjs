@@ -117,6 +117,11 @@ await walkthrough(new URL("./browser-fixture.js", import.meta.url), async ({ pro
   await evaluate("fixture.finishProbe()");
   await click(toggle + ':enabled[aria-checked="false"]');
   await shown(choice + ":enabled");
+  assert.deepEqual(await evaluate(`[...document.querySelector('${choice}').options].map(o => [o.value, o.label])`), [
+    ["auto", "Auto"],
+    ["renderD128", "AMD Radeon RX 9070 XT · 16 GiB"],
+    ["renderD129", "AMD Radeon 610M · 2 GiB"],
+  ]);
   await choose(choice, "renderD128");
   await wait("fixture.patches.length === 2");
   await evaluate(`document.querySelector('${choice}').scrollIntoView({ block: 'center' })`);

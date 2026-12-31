@@ -15,7 +15,10 @@
     { id: "gnome", name: "GNOME", unavailableReason: "Unsupported compositor" },
     { id: "hyprland", name: "Hyprland", unavailableReason: "No GPU render device", canRequestAccelerator: true },
   ];
-  const devices = [{ id: "renderD128", name: "Intel (renderD128)" }, { id: "nvidia", name: "NVIDIA GPU" }];
+  const devices = [
+    { id: "renderD128", name: "AMD Radeon RX 9070 XT · 16 GiB" },
+    { id: "renderD129", name: "AMD Radeon 610M · 2 GiB" },
+  ];
   const fixture = window.fixture = { calls: [], attaches: [], problems: [], patches: [] };
   let active;
 
