@@ -42,7 +42,7 @@ func TestStandInAck(t *testing.T) {
 		r.Header.Set("Content-Type", tc.content)
 		r.ProtoMajor = 2
 		w := httptest.NewRecorder()
-		receive(w, r)
+		receive(w, r, func() bool { return true })
 		if tc.status != w.Code || w.Body.String() != tc.reply {
 			t.Errorf("bad response for %s: %d %q", tc.path, w.Code, w.Body.String())
 		}
@@ -52,9 +52,43 @@ func TestStandInAck(t *testing.T) {
 	}
 }
 
+func TestStandInHandover(t *testing.T) {
+	for _, path := range []string{"/v1/traces", "/opentelemetry.proto.collector.trace.v1.TraceService/Export"} {
+		hasName := true
+		owner := aliasOwner{check: func() bool { return hasName }, retire: make(chan struct{})}
+		if !owner.confirm() {
+			t.Fatal("expected fresh ownership")
+		}
+		r := httptest.NewRequest(http.MethodPost, path, strings.NewReader("data"))
+		if strings.HasSuffix(path, "Export") {
+			r.ProtoMajor = 2
+			r.Header.Set("Content-Type", "application/grpc")
+		}
+		hasName = false // takeover inside the 40ms polling interval
+		w := httptest.NewRecorder()
+		receive(w, r, owner.confirm)
+		if r.ProtoMajor == 2 {
+			if w.Result().Trailer.Get("Grpc-Status") != "14" || w.Body.Len() != 0 {
+				t.Fatalf("expected gRPC Unavailable after takeover: %v", w)
+			}
+		} else if w.Code != http.StatusServiceUnavailable || w.Header().Get("Connection") != "close" {
+			t.Fatalf("expected HTTP retry on a fresh connection: %v", w)
+		}
+		select {
+		case <-owner.retire:
+		default:
+			t.Fatal("did not withdraw immediately")
+		}
+		hasName = true
+		if owner.confirm() {
+			t.Fatal("brief DNS collision did not retire the receiver")
+		}
+	}
+}
+
 func TestQueueBounds(t *testing.T) {
 	q := NewQueue()
-	rec := Record{Body: make([]byte, MaxBody)}
+	rec := Record{Body: make([]byte, 1, MaxBody)}
 	for range 6 {
 		q.Push(rec)
 	}

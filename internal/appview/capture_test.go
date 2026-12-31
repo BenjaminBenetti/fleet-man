@@ -58,6 +58,31 @@ func TestCapturePlan(t *testing.T) {
 	}
 }
 
+func TestCollectorListeners(t *testing.T) {
+	now := time.Now()
+	app := socketContainer("a", "api", "10.0.0.2", now)
+	app.Exporter = exporterConfig{endpoints: []endpoint{{host: "collector", port: 4317, alias: true}}}
+	old := socketContainer("b", "collector", "10.0.0.3", now)
+	old.Node.Kind, old.Node.Status = "collector", "stopped"
+	replica := socketContainer("c", "collector", "10.0.0.4", now)
+	replica.Node.Kind = "collector"
+	cs := []container{app, old, replica}
+	drivers := map[string]string{app.Networks["shop_default"].NetworkID: "bridge"}
+	for listener, missing := range map[string]bool{
+		"": false, "127.0.0.1:4317": true, "10.0.0.4:4318": true,
+		"10.0.0.4:4317": false, "[::]:4317": false, "0.0.0.0:4317": false,
+	} {
+		tables := make([]socketTable, len(cs))
+		if listener != "" {
+			tables[2].listeners = map[netip.AddrPort]bool{netip.MustParseAddrPort(listener): true}
+		}
+		p := captureFor(cs, tables, drivers, nil, now)
+		if p.missing != missing || len(p.specs) != 1 || p.specs["host"].alias != "" {
+			t.Errorf("listener %q produced missing=%t with %d helpers", listener, p.missing, len(p.specs))
+		}
+	}
+}
+
 func TestLocalCapture(t *testing.T) {
 	now := time.Now()
 	app := socketContainer("a", "app", "10.0.0.2", now)
@@ -174,10 +199,12 @@ func TestNoStandInWhileDraining(t *testing.T) {
 	if g.draining(receiver) {
 		t.Fatal("held a restarted app")
 	}
-	kill.Actor.Attributes["signal"] = "1"
-	g.event(t.Context(), nil, kill)
-	if g.draining(receiver) {
-		t.Fatal("treated a reload as termination")
+	for _, name := range []string{"1", "SIGUSR1", "19", "CONT", "SIGSTOP"} {
+		kill.Actor.Attributes["signal"] = name
+		g.event(t.Context(), nil, kill)
+		if g.draining(receiver) {
+			t.Fatalf("treated signal %s as termination", name)
+		}
 	}
 }
 

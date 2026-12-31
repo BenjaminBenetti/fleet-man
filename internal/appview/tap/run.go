@@ -34,7 +34,7 @@ type Queue struct {
 func NewQueue() *Queue { return &Queue{Records: make(chan Record, 1024)} }
 
 func (q *Queue) Push(r Record) {
-	if q.size.Add(int64(len(r.Body))) <= 64<<20 {
+	if q.size.Add(int64(cap(r.Body))) <= 64<<20 {
 		select {
 		case q.Records <- r:
 			return
@@ -45,7 +45,7 @@ func (q *Queue) Push(r Record) {
 	q.missed.Store(true)
 }
 
-func (q *Queue) Done(r Record) { q.size.Add(-int64(len(r.Body))) }
+func (q *Queue) Done(r Record) { q.size.Add(-int64(cap(r.Body))) }
 func (q *Queue) Lost() bool    { return q.missed.Swap(false) }
 
 // Run owns stdin/stdout inside a disposable helper container. Either EOF,

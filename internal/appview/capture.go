@@ -28,8 +28,9 @@ type withdrawalGuard struct {
 }
 
 func reloadSignal(e dockerEvent) bool {
-	switch e.Actor.Attributes["signal"] {
-	case "1", "10", "12", "HUP", "USR1", "USR2":
+	switch strings.TrimPrefix(e.Actor.Attributes["signal"], "SIG") {
+	case "1", "10", "12", "HUP", "USR1", "USR2",
+		"18", "19", "20", "21", "22", "CONT", "STOP", "TSTP", "TTIN", "TTOU":
 		return true
 	}
 	return false

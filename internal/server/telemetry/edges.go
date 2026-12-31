@@ -127,10 +127,17 @@ func (s *statistics) snapshot(now time.Time) ([]*fleetgrpc.AppEdge, bool) {
 	var ms []latency
 	for k, h := range s.edges {
 		var count, failed int64
+		future := false
 		ms = ms[:0]
 		for i := range h {
 			b := &h[i]
-			if age := epoch(now) - b.epoch; age >= buckets || age < 0 || b.count == 0 {
+			age := epoch(now) - b.epoch
+			if age >= buckets || b.count == 0 {
+				continue
+			}
+			if age < 0 {
+				// A batch can win the lock after the snapshot timer fired.
+				future = true
 				continue
 			}
 			count += b.count
@@ -140,7 +147,9 @@ func (s *statistics) snapshot(now time.Time) ([]*fleetgrpc.AppEdge, bool) {
 			}
 		}
 		if count == 0 {
-			delete(s.edges, k)
+			if !future {
+				delete(s.edges, k)
+			}
 			continue
 		}
 		sampled = sampled || int64(len(ms)) < count

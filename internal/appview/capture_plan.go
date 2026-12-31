@@ -87,7 +87,7 @@ func captureFor(cs []container, tables []socketTable, drivers map[string]string,
 					p.missing = true
 				}
 			} else if e.alias {
-				p.receiver(cs, c, e, drivers)
+				p.receiver(cs, tables, c, e, drivers)
 			}
 		}
 		if c.Mode == "host" {
@@ -163,27 +163,45 @@ func (t socketTable) loopback(port uint16) bool {
 		t.listens(netip.AddrPortFrom(netip.IPv6Loopback(), port))
 }
 
+// Don't infer an outage if the process or its network isn't visible.
+func (t socketTable) closed(n dockerNetwork, port uint16) bool {
+	if t.listeners == nil {
+		return false
+	}
+	found := false
+	for _, addr := range []string{n.IPAddress, n.GlobalIPv6Address} {
+		if ip, err := netip.ParseAddr(addr); err == nil {
+			if t.listens(netip.AddrPortFrom(ip.Unmap(), port)) {
+				return false
+			}
+			found = true
+		}
+	}
+	return found
+}
+
 // An existing name, even on a stopped container, belongs to the user.
 // Never take the address during an outage or race a collector's restart.
 // A Docker network alias cannot help with a host port, external DNS or IP.
-func (p *capturePlan) receiver(cs []container, sender container, e endpoint, drivers map[string]string) {
+func (p *capturePlan) receiver(cs []container, tables []socketTable, sender container, e endpoint, drivers map[string]string) {
 	var eligible []string
+	found := false
 	for network, n := range sender.Networks {
-		for _, other := range cs {
+		for i, other := range cs {
 			dst, ok := other.Networks[network]
 			if !ok || !(dst.named(e.host) || strings.EqualFold(other.Node.Name, e.host) || strings.EqualFold(other.Service, e.host)) {
 				continue
 			}
-			if !isLive(other.Node) {
-				p.missing = true
+			found = true
+			if isLive(other.Node) && !tables[i].closed(dst, e.port) {
+				return
 			}
-			return
 		}
 		if network != "bridge" && network != "default" && n.NetworkID != "" && drivers[n.NetworkID] == "bridge" {
 			eligible = append(eligible, network)
 		}
 	}
-	if len(eligible) == 0 {
+	if found || len(eligible) == 0 {
 		p.missing = true
 		return
 	}
