@@ -415,7 +415,7 @@ func (v *dockerView) refresh(ctx context.Context, dirty map[string]bool) error {
 			return errors.New("Docker list and inspect disagree about the instance")
 		}
 		if self >= 0 {
-			networks := all[self].NetworkSettings.Networks
+			networks := v.scope.instanceNetworks(all, all[self].NetworkSettings.Networks)
 			// Forward actions depend on both endpoints. A connect event
 			// on the workspace alone leaves the service inspections clean.
 			if !sameEndpoints(v.scope.networks, networks) {

@@ -33,10 +33,16 @@ printf '{"remote_mcp_settings":{"fleet_enabled":true,"gateway_url":"%s"}}\n' "${
 itest_config_written
 
 dir="${FIXTURE_REPO_DIR}/.devcontainer"
-for mode in host mounted restricted; do
+for mode in joined host mounted restricted; do
   project="av-prov-${mode}-${RANDOM}-$$"
   image=docker:29-dind
   user=root
+  network=bridge
+  if [ "${mode}" = joined ]; then
+    # Docker now mounts web's hostname file in dev, and lists all of
+    # dev's network attachments under web instead.
+    network=service:web
+  fi
   if [ "${mode}" = restricted ]; then
     image=node:22-alpine
     user=node
@@ -57,13 +63,13 @@ services:
   dev:
     image: ${image}
     user: ${user}
-    network_mode: bridge
+    network_mode: ${network}
     command: ["sleep", "infinity"]
     depends_on: [web]
     volumes:
       - ..:/workspaces/${FIXTURE_REPO_NAME}
 YAML
-  if [ "${mode}" = mounted ]; then
+  if [ "${mode}" = mounted ] || [ "${mode}" = joined ]; then
     # No default socket. Check the route the panel needs for Docker exec.
     echo '      - /var/run/docker.sock:/var/run/docker-host.sock' >>"${dir}/compose.yaml"
   elif [ "${mode}" = restricted ]; then
@@ -74,7 +80,7 @@ YAML
   fleet_up "${mode}"
   if [ "${mode}" = restricted ]; then
     "${FLEET_BIN}" exec "${FIXTURE_REPO_NAME}/${mode}" -- sh -ec 'test "$(id -u)" != 0; ! command -v sudo; ! command -v docker; test ! -w /var/run/docker.sock'
-  elif [ "${mode}" = mounted ]; then
+  elif [ "${mode}" = mounted ] || [ "${mode}" = joined ]; then
     "${FLEET_BIN}" exec "${FIXTURE_REPO_NAME}/${mode}" -- docker --host=unix:///var/run/docker-host.sock exec -- "${project}-web" sh -c true
   fi
   # A matching project name alone must never grant access to another checkout.

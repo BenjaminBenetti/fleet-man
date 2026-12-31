@@ -50,13 +50,14 @@ func TestApplicationSiblings(t *testing.T) {
 	}
 	wait("running")
 	n := v.Nodes[id]
-	if !strings.Contains(v.Sources.TelemetryDetail, "shared") || (instance == "mounted") != slices.Contains(n.Actions, "shell") {
+	mounted := instance == "mounted" || instance == "joined"
+	if !strings.Contains(v.Sources.TelemetryDetail, "shared") || mounted != slices.Contains(n.Actions, "shell") {
 		t.Fatalf("wrong permissions: %v, %v", v.Sources, n.Actions)
 	}
-	if instance == "mounted" && n.GetShell().GetDockerSocket() != "host" {
+	if mounted && n.GetShell().GetDockerSocket() != "host" {
 		t.Fatal("the terminal would miss the mounted Docker socket")
 	}
-	if instance != "mounted" && !strings.Contains(v.Sources.Detail, "shell") {
+	if !mounted && !strings.Contains(v.Sources.Detail, "shell") {
 		t.Fatalf("missing shell explanation: %s", v.Sources.Detail)
 	}
 	checkEmpty := func(want string) {

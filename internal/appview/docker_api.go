@@ -227,11 +227,15 @@ func (d *dockerAPI) target(scope dockerScope, source *dockerInspect, stop *atomi
 			filter := map[string][]string{}
 			if now.host || !filepath.IsAbs(now.workspace) {
 				filter["id"] = []string{id}
+				if owner := now.networkOwner; owner != "" && owner != id {
+					filter["id"] = append(filter["id"], owner)
+				}
 			}
 			if d.get(ctx, "/containers/json?all=1&filters="+dockerFilters(filter), &all) != nil {
 				return nil, now
 			}
 			now.checkWorkspace(all)
+			now.networks = now.instanceNetworks(all, now.networks)
 			if !slices.ContainsFunc(all, func(c dockerSummary) bool {
 				return c.ID == id && now.includes(c) && !c.hidden() && c.Labels[tapLabel] == ""
 			}) {

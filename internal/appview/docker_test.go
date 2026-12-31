@@ -192,6 +192,41 @@ func TestDockerSiblingProjectDirectory(t *testing.T) {
 	}
 }
 
+func TestDockerJoinedNetworkRequiresScopedOwner(t *testing.T) {
+	const project, dir = dockerComposeLabel + "project", dockerComposeLabel + "project.working_dir"
+	self := dockerInspect{}
+	self.ID = strings.Repeat("a", 64)
+	self.Config.Labels = map[string]string{project: "shop", dir: "/checkout"}
+	db := dockerSummary{State: "running", Labels: map[string]string{project: "shop", dir: "/checkout"}}
+	db.ID = strings.Repeat("b", 64)
+	db.NetworkSettings.Networks = map[string]dockerNetwork{"app": {NetworkID: "internal"}}
+	api := dockerInspect{}
+	api.NetworkSettings.Networks = map[string]dockerNetwork{"app": {NetworkID: "internal", IPAddress: "172.23.0.4"}}
+	for _, host := range []bool{false, true} {
+		scope := dockerScope{host: host}
+		self.HostConfig.NetworkMode = "container:" + db.ID
+		scope.setSelf(&self)
+		check := func(want string, all ...dockerSummary) {
+			t.Helper()
+			scope.networks = scope.instanceNetworks(all, nil)
+			if got := api.forwardHost(scope); got != want {
+				t.Errorf("host=%t: got %q, want %q", host, got, want)
+			}
+		}
+		check("172.23.0.4", db)
+		check("")
+		db.Labels[dir] = "/other"
+		check("", db)
+		db.Labels[dir] = "/checkout"
+		db.State = "exited"
+		check("", db)
+		db.State = "running"
+		self.HostConfig.NetworkMode = db.ID // a network name, not a joined container
+		scope.setSelf(&self)
+		check("", db)
+	}
+}
+
 func TestDockerClusters(t *testing.T) {
 	for _, label := range []string{dockerComposeLabel + "hook", dockerComposeLabel + "relay", "org.testcontainers", "io.kubernetes.container.name"} {
 		if !(dockerSummary{Labels: map[string]string{label: "true"}}).hidden() {

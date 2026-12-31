@@ -112,6 +112,7 @@ type dockerScope struct {
 	ambiguous                         bool
 	self, project, service, workspace string
 	projectDir, shellSocket           string
+	networkOwner                      string
 	binds                             []string
 	networks                          map[string]dockerNetwork
 }
@@ -132,6 +133,10 @@ func (s *dockerScope) setSelf(self *dockerInspect) {
 	s.projectDir = self.Config.Labels[dockerComposeLabel+"project.working_dir"]
 	s.service = self.Config.Labels[dockerComposeLabel+"service"]
 	s.localPorts = !s.host && self.HostConfig.NetworkMode == "host"
+	s.networkOwner = ""
+	if id, ok := strings.CutPrefix(self.HostConfig.NetworkMode, "container:"); ok && len(id) == 64 && dockerID.MatchString(id) {
+		s.networkOwner = id
+	}
 	s.networks = self.NetworkSettings.Networks
 	s.binds = nil
 	for _, m := range self.Mounts {
@@ -139,6 +144,21 @@ func (s *dockerScope) setSelf(self *dockerInspect) {
 			s.binds = append(s.binds, src)
 		}
 	}
+}
+
+// In network_mode: service:db, Docker lists the instance's attachments
+// on db. Use its networks only after establishing ownership independently.
+// Never inspect a container just because the workspace joined its network.
+func (s dockerScope) instanceNetworks(all []dockerSummary, direct map[string]dockerNetwork) map[string]dockerNetwork {
+	if s.networkOwner == "" {
+		return direct
+	}
+	for _, c := range all {
+		if c.ID == s.networkOwner && c.State == "running" && s.includes(c) && !c.hidden() && c.Labels[tapLabel] == "" {
+			return c.NetworkSettings.Networks
+		}
+	}
+	return nil
 }
 
 func (m dockerMount) checkout(workspace string) string {
