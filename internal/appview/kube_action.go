@@ -123,7 +123,7 @@ func (t kubeTarget) action(restore uint32) func(context.Context, string) error {
 			return errors.New("unsupported workload action")
 		}
 		if err := t.endpoint.kubectl(ctx, args...).Run(); err != nil {
-			return fmt.Errorf("Kubernetes could not %s the workload, check its state and your permissions", action)
+			return fmt.Errorf("could not %s the workload, check its state and your permissions", action)
 		}
 		return nil
 	}

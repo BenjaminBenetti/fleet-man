@@ -153,5 +153,5 @@ func (t kubeTarget) forward(ctx context.Context, port uint32, ready func(uint32)
 	if opened {
 		return errors.New("the pod port forward ended")
 	}
-	return errors.New("Kubernetes could not forward the port, check the pod and your permissions")
+	return errors.New("could not forward the port, check the pod and your permissions")
 }

@@ -131,7 +131,7 @@ func (s clusterStart) run(ctx context.Context, action string) error {
 		for _, id := range s.ids {
 			r, err := d.request(ctx, http.MethodPost, "/containers/"+id+"/start")
 			if err != nil {
-				return errors.New("Docker could not start the kind nodes")
+				return errors.New("could not start the kind nodes in Docker")
 			}
 			r.Body.Close()
 		}

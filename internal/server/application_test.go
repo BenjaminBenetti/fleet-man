@@ -834,5 +834,11 @@ func TestSiblingForwardUsesInstanceListener(t *testing.T) {
 		if err := <-end; !errors.Is(err, context.Canceled) {
 			t.Fatal(err)
 		}
+		go func() { end <- cfg.ForwardSibling(t.Context(), "172.19.1.9:80", func(uint32) {}) }()
+		cmd = p.next(t, "forward")
+		p.send(t, appview.Event{ID: cmd.ID, Done: true, Error: "The local port closed."})
+		if err := <-end; err == nil || err.Error() != "The local port closed." {
+			t.Fatalf("sibling error leaked the transport: %v", err)
+		}
 	})
 }
