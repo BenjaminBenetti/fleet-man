@@ -198,7 +198,7 @@ func (d *dockerAPI) describe(ctx context.Context, i *dockerInspect, scope docker
 	}
 	i.State.apply(n, exit)
 	i.ports(n, scope.localPorts)
-	t := d.target(i.ID, i.Config.Tty)
+	t := d.target(scope, i.ID, i.Config.Tty, i.State.Status, i.State.StartedAt)
 	if i.HostConfig.LogConfig.Type == "none" {
 		t.Logs = nil
 	} else {

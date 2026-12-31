@@ -197,6 +197,12 @@ func (v *dockerView) subscribe(ctx context.Context) (<-chan dockerEvent, func())
 		"create", "start", "restart", "die", "stop", "kill", "oom",
 		"pause", "unpause", "destroy", "remove", "rename", "health_status", "update",
 	}
+	if v.scope.shared && !v.scope.host {
+		// Network membership grants visibility and can change on either
+		// end without a container event.
+		filters["type"] = append(filters["type"], "network")
+		filters["event"] = append(filters["event"], "connect", "disconnect")
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	// Bound the handshake without imposing a deadline on the stream.
 	timer := time.AfterFunc(5*time.Second, cancel)
@@ -273,6 +279,13 @@ func (v *dockerView) refresh(ctx context.Context, dirty map[string]bool) error {
 	}
 	slices.SortFunc(all, func(a, b dockerSummary) int { return strings.Compare(a.ID, b.ID) })
 	all = slices.CompactFunc(all, func(a, b dockerSummary) bool { return a.ID == b.ID })
+	if v.scope.shared && !v.scope.host {
+		self := slices.IndexFunc(all, func(c dockerSummary) bool { return c.ID == v.scope.self })
+		if self < 0 {
+			return errors.New("missing instance on shared Docker engine")
+		}
+		v.scope.networks = all[self].NetworkSettings.Networks
+	}
 	v.update.Other, v.update.Finished = 0, 0
 	v.update.Containers, v.update.Clusters = nil, nil
 	var ids []string
