@@ -132,6 +132,11 @@ func (s *dockerScope) setSelf(self *dockerInspect) {
 	s.project = self.Config.Labels[dockerComposeLabel+"project"]
 	s.projectDir = self.Config.Labels[dockerComposeLabel+"project.working_dir"]
 	s.service = self.Config.Labels[dockerComposeLabel+"service"]
+	if self.Config.Labels[devmeta.CloneImageLabel] != "" {
+		// A clone runs outside Compose. The original project's siblings
+		// still belong to the source, even when both use the same socket.
+		s.project, s.projectDir, s.service = "", "", ""
+	}
 	s.localPorts = !s.host && self.HostConfig.NetworkMode == "host"
 	s.networkOwner = ""
 	if id, ok := strings.CutPrefix(self.HostConfig.NetworkMode, "container:"); ok && len(id) == 64 && dockerID.MatchString(id) {

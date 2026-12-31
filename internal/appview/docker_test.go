@@ -192,6 +192,27 @@ func TestDockerSiblingProjectDirectory(t *testing.T) {
 	}
 }
 
+func TestDockerCloneDoesNotOwnSourceSiblings(t *testing.T) {
+	// docker commit carries the original Compose labels into fleet clone.
+	const project, dir = dockerComposeLabel + "project", dockerComposeLabel + "project.working_dir"
+	self := dockerInspect{}
+	self.ID = "clone"
+	self.Config.Labels = map[string]string{
+		devmeta.LocalFolderLabel: "/two/shop", "fleet.clone.image": "fleet-clone",
+		project: "shop", dir: "/one/shop/.devcontainer", dockerComposeLabel + "service": "dev",
+	}
+	self.Mounts = []dockerMount{{Type: "bind", Source: "/two/shop", Destination: "/workspaces/shop"}}
+	db := dockerSummary{Labels: map[string]string{project: "shop", dir: "/one/shop/.devcontainer"}}
+	db.ID = "source-db"
+	for _, host := range []bool{true, false} {
+		s := dockerScope{host: host, workspace: "/workspaces/shop"}
+		s.setSelf(&self)
+		if s.project != "" || s.service != "" || s.includes(db) {
+			t.Errorf("host=%t: inherited the source's Compose project", host)
+		}
+	}
+}
+
 func TestDockerJoinedNetworkRequiresScopedOwner(t *testing.T) {
 	const project, dir = dockerComposeLabel + "project", dockerComposeLabel + "project.working_dir"
 	self := dockerInspect{}

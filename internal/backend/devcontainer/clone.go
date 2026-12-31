@@ -15,11 +15,6 @@ import (
 	"github.com/BenjaminBenetti/fleet-man/internal/devmeta"
 )
 
-// cloneImageLabel marks the docker image produced by `docker commit`
-// during Clone. Down uses this label to identify and remove the
-// committed image so cloned-instance teardown does not leak images.
-const cloneImageLabel = "fleet.clone.image"
-
 // devcontainerLocalFolderLabel and devcontainerConfigFileLabel are the
 // two labels the devcontainer CLI uses to locate an existing container
 // for a given workspace. Both must match the destination paths on the
@@ -240,7 +235,7 @@ func findWorkspaceMountTarget(inspected *inspectedContainer) string {
 func buildCloneRunArgs(imageTag, destWorkspaceDir, workspaceTarget string, inspected *inspectedContainer, mounts []backend.Mount) ([]string, error) {
 	args := []string{"run", "-d",
 		"--label", devcontainerLocalFolderLabel + "=" + destWorkspaceDir,
-		"--label", cloneImageLabel + "=" + imageTag,
+		"--label", devmeta.CloneImageLabel + "=" + imageTag,
 		"--mount", "type=bind,source=" + destWorkspaceDir + ",target=" + workspaceTarget,
 	}
 
@@ -358,7 +353,7 @@ func volumesForContainer(containerID string) []string {
 // committed images.
 func cloneImageForContainer(containerID string) string {
 	cmd := exec.Command("docker", "inspect", "--format",
-		"{{ index .Config.Labels \""+cloneImageLabel+"\" }}", containerID)
+		"{{ index .Config.Labels \""+devmeta.CloneImageLabel+"\" }}", containerID)
 	out, err := cmd.Output()
 	if err != nil {
 		return ""
