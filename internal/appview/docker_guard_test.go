@@ -122,3 +122,78 @@ func TestIndependentReceiverGuard(t *testing.T) {
 		})
 	}
 }
+
+func TestReceiverGuardRemovesFrozenOrphan(t *testing.T) {
+	id := strings.Repeat("b", 64)
+	c := creation{Network: strings.Repeat("a", 64), Token: strings.Repeat("9", 24), Name: tapPrefix + "receive-" + strings.Repeat("a", 24)}
+	var removed atomic.Bool
+	c.Socket = testDockerSocket(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/_ping":
+		case "/containers/" + c.Name + "/json", "/containers/" + id + "/json":
+			fmt.Fprintf(w, `{"ID":%q,"Name":%q,"Config":{"Labels":{%q:%q}},"HostConfig":{"AutoRemove":true},"State":{"Status":"paused"}}`, id, "/"+c.Name, tapLabel, c.Token)
+		case "/containers/" + id:
+			if r.Method != "DELETE" || r.URL.Query().Get("force") != "1" {
+				t.Error("expected forced removal")
+			}
+			removed.Store(true)
+		default:
+			t.Error(r.URL.Path)
+		}
+	})
+	if err := c.cleanup(t.Context()); err != nil || !removed.Load() {
+		t.Fatal("paused relay retained the network", err)
+	}
+}
+
+func TestGuardWakesOnlyItsOwnReceiver(t *testing.T) {
+	id := strings.Repeat("b", 64)
+	c := creation{Network: strings.Repeat("a", 64), Token: strings.Repeat("9", 24), Name: tapPrefix + "receive-" + strings.Repeat("a", 24)}
+	for _, mode := range []string{"pause", "stop", "changed name", "other observer", "terminating", "already resumed"} {
+		t.Run(mode, func(t *testing.T) {
+			var requests atomic.Int32
+			c.Socket = testDockerSocket(t, func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/_ping":
+				case "/events":
+					token, action, sig := c.Token, "pause", ""
+					switch mode {
+					case "other observer":
+						token = "other"
+					case "stop":
+						action, sig = "kill", "19"
+					case "terminating":
+						action, sig = "kill", "9"
+					}
+					for range 2 {
+						fmt.Fprintf(w, `{"ID":%q,"Type":"container","Action":%q,"Actor":{"Attributes":{%q:%q,"signal":%q}}}`+"\n", id, action, tapLabel, token, sig)
+					}
+				case "/containers/" + id + "/json":
+					name := c.Name
+					if mode == "changed name" {
+						name = "other"
+					}
+					fmt.Fprintf(w, `{"ID":%q,"Name":%q,"Config":{"Labels":{%q:%q}},"HostConfig":{"AutoRemove":true},"State":{"Status":"running","Paused":%t}}`,
+						id, "/"+name, tapLabel, c.Token, mode == "pause" || mode == "changed name")
+				default:
+					want := "/containers/" + id + "/unpause"
+					if mode == "stop" {
+						want = "/containers/" + id + "/kill?signal=CONT"
+					}
+					if r.Method != "POST" || r.RequestURI != want {
+						t.Error("unexpected request", r.Method, r.RequestURI)
+					}
+					requests.Add(1)
+				}
+			})
+			c.shutdown(t.Context())
+			want := int32(0)
+			if mode == "pause" || mode == "stop" {
+				want = 1
+			}
+			if requests.Load() != want {
+				t.Fatalf("sent %d resume requests, want %d", requests.Load(), want)
+			}
+		})
+	}
+}

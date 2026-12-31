@@ -120,10 +120,44 @@ func (c creation) valid() bool {
 }
 
 type guardedTap struct {
-	ID, Name   string
-	State      struct{ Status string }
+	ID, Name string
+	State    struct {
+		Status string
+		Paused bool
+	}
 	Config     struct{ Labels map[string]string }
 	HostConfig struct{ AutoRemove bool }
+}
+
+func (d *dockerAPI) resumeTap(ctx context.Context, id string, paused bool) bool {
+	path := "/kill?signal=CONT"
+	if paused {
+		path = "/unpause"
+	}
+	r, err := d.request(ctx, http.MethodPost, "/containers/"+id+path)
+	if err != nil {
+		return false
+	}
+	r.Body.Close()
+	return true
+}
+
+// A paused relay holds both halves of its clients' connections. Docker
+// reports a pause even when the observer has also stopped reading.
+// Only resume this guard's own disposable process, at most once.
+func (c creation) resume(ctx context.Context, d *dockerAPI, e dockerEvent) bool {
+	if e.Actor.Attributes[tapLabel] != c.Token {
+		return false
+	}
+	sig := strings.TrimPrefix(e.Actor.Attributes["signal"], "SIG")
+	if e.Action != "pause" && !(e.Action == "kill" && (sig == "19" || sig == "STOP")) {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	defer cancel()
+	var i guardedTap
+	return d.get(ctx, "/containers/"+e.ID+"/json", &i) == nil && i.ID == e.ID && c.owns(&i) &&
+		(i.State.Paused || e.Action == "kill" && i.State.Status == "running") && d.resumeTap(ctx, i.ID, i.State.Paused)
 }
 
 func (c creation) owns(i *guardedTap) bool {
@@ -146,7 +180,11 @@ func (c creation) shutdown(ctx context.Context) {
 	if events == nil {
 		return
 	}
+	woke := false
 	for e := range events {
+		if !woke && c.resume(ctx, d, e) {
+			woke = true
+		}
 		if e.Action != "kill" || e.Actor.Attributes[tapLabel] != "" || reloadSignal(e) {
 			continue
 		}
@@ -191,7 +229,20 @@ func (c creation) cleanup(ctx context.Context) error {
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
-	if !c.owns(&i) || i.State.Status != "created" {
+	if !c.owns(&i) {
+		return nil
+	}
+	if i.State.Status != "created" {
+		if c.Network != "" {
+			// A frozen receiver cannot notice EOF or expire its lease.
+			// Give a live one time to close its clients before enforcing
+			// the independent lease if the observer stopped too.
+			select {
+			case <-ctx.Done():
+			case <-time.After(250 * time.Millisecond):
+				d.removeTap(i.ID, c.Token)
+			}
+		}
 		return nil
 	}
 	// No force. If Docker already started the process, its lease wins.

@@ -214,6 +214,8 @@ func TestApplicationTelemetryLifecycle(t *testing.T) {
 		}
 		compose("up", "-d", "api", "db", "cache")
 		fresh("up again with a new network")
+		// Prevent Docker reusing the address from hiding a broken handover.
+		old := compose("exec", "-T", "api", "/fixture", "resolve")
 		compose("up", "-d", "receiver")
 		view("with real collector", func(v *appview.View) bool {
 			return v.Nodes[group+"receiver"].GetStatus() == "running" && v.Sources.StandIn == ""
@@ -223,6 +225,10 @@ func TestApplicationTelemetryLifecycle(t *testing.T) {
 			out := compose("logs", "receiver")
 			return strings.Contains(out, "received /v1/traces") && strings.Contains(out, "received /v1/logs")
 		})
+		if current := compose("exec", "-T", "api", "/fixture", "resolve"); old == current || current != "10.199.253.222" {
+			t.Fatalf("unexpected handover from %q to %q", old, current)
+		}
+		compose("exec", "-T", "api", "/fixture", "cached", old)
 		set(false)
 		wait("passive tap removed", noHelpers)
 		compose("down", "-t", "1")
