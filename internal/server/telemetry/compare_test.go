@@ -8,6 +8,7 @@ import (
 
 	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
 	"github.com/BenjaminBenetti/fleet-man/internal/appview"
+	"github.com/BenjaminBenetti/fleet-man/internal/appview/tap"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -515,5 +516,42 @@ func TestComparisonsReuseCountersAcrossRoutes(t *testing.T) {
 	// labels that pass the repeated-value screen.
 	if n >= 6000 {
 		t.Fatalf("%.0f allocations across three comparisons", n)
+	}
+}
+
+func TestComparisonSkipsCutOperations(t *testing.T) {
+	for _, field := range []string{"name", "route", "oversize route"} {
+		s := New(DefaultBytes, now)
+		for i := 1; i <= 20; i++ {
+			// Two operations with no failures in common. They can have
+			// identical display text once a long shared prefix is cut.
+			market, code := "US", 1
+			if i <= 5 {
+				market, code = "EU", 2
+			}
+			name, route := "POST", "/"
+			switch field {
+			case "name":
+				name = strings.Repeat("a", 1024) + market
+			case "route":
+				route += strings.Repeat("a", 1024) + market
+			case "oversize route":
+				route += strings.Repeat(market, 2400)
+			}
+			body := fmt.Sprintf(`{"resourceSpans":[{"scopeSpans":[{"spans":[{
+				"traceId":"%032x","spanId":"%016x","name":%q,"startTimeUnixNano":"100","endTimeUnixNano":"200",
+				"status":{"code":%d},"attributes":[{"key":"http.route","value":{"stringValue":%q}},{"key":"market","value":{"stringValue":%q}}]
+			}]}]}]}`, i, i, name, code, route, market)
+			s.Add(appview.DecodeOTLP(&tap.Record{Node: "api", Body: []byte(body)}, nil, now), now)
+		}
+		got := read(t, s, &fleetgrpc.QueryApplicationTelemetryRequest{GroupByRoot: proto.Bool(true), Limit: 1})
+		if got.GetMatchingTraces() != 20 || got.GetMatchingFailedTraces() != 5 {
+			t.Fatalf("%s: lost requests", field)
+		}
+		for _, g := range got.ByRoot.Groups {
+			if g.Comparison != nil {
+				t.Errorf("%s: cross-operation difference after clipping: %v", field, g.Comparison)
+			}
+		}
 	}
 }

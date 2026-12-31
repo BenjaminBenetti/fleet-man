@@ -56,6 +56,13 @@ func (w *selection) consider(e *entry) {
 	}
 }
 
+// OTLP display text can end at the 1024-byte boundary (rounded down
+// to a whole rune) or be replaced by an ellipsis. Two operations can
+// then share a displayed key without being valid controls for each other.
+func cutOperationField(v string) bool {
+	return v == "…" || len(v) >= 1024 && strings.HasSuffix(v, "…")
+}
+
 func (q *query) byRoot(ctx context.Context, rows []groupRow, controls []*entry) (*fleetgrpc.AppTraceGroups, error) {
 	top, err := topGroups(ctx, rows)
 	if err != nil {
@@ -69,7 +76,8 @@ func (q *query) byRoot(ctx context.Context, rows []groupRow, controls []*entry) 
 			q.page.record(g.failure)
 			q.page.record(g.slow)
 		}
-		if q.req.Cursor != "" || !q.req.ErrorsOnly && g.total < 2*minExamples {
+		if q.req.Cursor != "" || !q.req.ErrorsOnly && g.total < 2*minExamples ||
+			cutOperationField(g.root.name) || cutOperationField(g.root.route) {
 			continue
 		}
 		w := &selection{through: math.MaxUint64}
