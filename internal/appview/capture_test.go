@@ -58,6 +58,37 @@ func TestCapturePlan(t *testing.T) {
 	}
 }
 
+func TestCaptureProbesBeforeExporterDiscovery(t *testing.T) {
+	now := time.Now()
+	app := socketContainer("a", "api", "10.0.0.2", now)
+	cs := []container{app}
+	tables := make([]socketTable, len(cs))
+	scope := func() tap.Scope {
+		return captureFor(cs, tables, nil, nil, now).specs["host"].scope
+	}
+	idle := scope()
+	if !idle.Probing || !slices.Equal(idle.Ports, []uint16{4317, 4318}) || len(idle.Sources) != 1 {
+		t.Fatal("default OTLP ports must still be watched", idle)
+	}
+	cs[0].Exporter.endpoints = []endpoint{{host: "receiver", port: 4318}}
+	if configured := scope(); configured.Probing || configured.Equal(idle) {
+		t.Fatal("an exporter on a standard port did not update the scope", configured)
+	}
+	cs[0].Exporter.endpoints = nil
+	tables[0].listeners = map[netip.AddrPort]bool{netip.MustParseAddrPort("[::]:4317"): true}
+	if scope().Probing {
+		t.Fatal("ignored an OTLP listener")
+	}
+	tables[0].listeners = nil
+	collector := socketContainer("c", "receiver", "10.0.0.3", now)
+	collector.Node.Kind = "collector"
+	cs = append(cs, collector)
+	tables = append(tables, socketTable{})
+	if scope().Probing {
+		t.Fatal("ignored a collector")
+	}
+}
+
 func TestCollectorListeners(t *testing.T) {
 	now := time.Now()
 	app := socketContainer("a", "api", "10.0.0.2", now)

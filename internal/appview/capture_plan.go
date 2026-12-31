@@ -59,9 +59,19 @@ func captureFor(cs []container, tables []socketTable, drivers map[string]string,
 	p.specs = make(map[string]tapSpec)
 	p.routes = []Route{}
 	peers := make(map[string][]int)
+	probing := true
 	for i, c := range cs {
 		if !isLive(c.Node) {
 			continue
+		}
+		if len(c.Exporter.endpoints) > 0 || isCollector(c) {
+			probing = false
+		}
+		for addr := range tables[i].listeners {
+			if addr.Port() == 4317 || addr.Port() == 4318 {
+				probing = false
+				break
+			}
 		}
 		if id, ok := strings.CutPrefix(c.Mode, "container:"); ok {
 			peers[id] = append(peers[id], i)
@@ -134,7 +144,7 @@ func captureFor(cs []container, tables []socketTable, drivers map[string]string,
 		}
 		s := p.specs[key]
 		if s.scope.Sources == nil {
-			s = tapSpec{mode: mode, scope: tap.Scope{Sources: make(map[netip.Addr]string)}}
+			s = tapSpec{mode: mode, scope: tap.Scope{Sources: make(map[netip.Addr]string), Probing: probing}}
 			if mode == "host" {
 				s.scope.Host = true
 				s.scope.BySource = make(map[netip.Addr][]uint16)
@@ -160,13 +170,17 @@ func captureFor(cs []container, tables []socketTable, drivers map[string]string,
 	return p
 }
 
+func isCollector(c container) bool {
+	return c.Node.Kind == "collector" || c.Node.Product == "jaeger" || c.Node.Product == "tempo"
+}
+
 // Never attribute a shared address to a random container. A lone app
 // beside a collector (or the only declared exporter) is unambiguous.
 func namespaceSender(cs []container, members []int) int {
 	app, exporter := -1, -1
 	for _, i := range members {
 		c := cs[i]
-		if c.Node.Kind == "collector" || c.Node.Product == "jaeger" || c.Node.Product == "tempo" {
+		if isCollector(c) {
 			continue
 		}
 		if app == -1 {

@@ -82,6 +82,7 @@ type ring struct {
 	fd            int
 	data          []byte
 	index, blocks int
+	active        bool
 }
 
 func (r *ring) setScope(s Scope) error {
@@ -107,7 +108,20 @@ func (r *ring) close() {
 	_ = unix.Close(r.fd)
 }
 
-const blockSize = 1 << 20
+const (
+	blockSize    = 1 << 20
+	normalBlocks = 64
+)
+
+// A packet ring reserves all its pages at creation, even if the instance
+// never exports anything. Keep watching the default ports with a smaller
+// ring until discovery finds an exporter or a receiver.
+func initialBlocks(s Scope) int {
+	if s.Probing {
+		return 16
+	}
+	return normalBlocks
+}
 
 func openRing(s Scope, blocks int) (*ring, error) {
 	// Protocol zero receives nothing until the scope and ring are in place.
@@ -166,8 +180,50 @@ func (r *ring) step(c *capture, now time.Time) error {
 	return nil
 }
 
+// Reading PACKET_STATISTICS resets the counters. Remember whether the
+// ring has ever received packets, including a block still in the kernel.
+func (r *ring) drops() bool {
+	stats, err := unix.GetsockoptTpacketStatsV3(r.fd, unix.SOL_PACKET, unix.PACKET_STATISTICS)
+	r.active = r.active || err != nil || stats.Packets != 0
+	return err == nil && stats.Drops != 0
+}
+
+func (r *ring) targetBlocks(s Scope, dropped bool) int {
+	if dropped {
+		return min(256, max(normalBlocks, 2*r.blocks))
+	}
+	if r.active {
+		return r.blocks
+	}
+	return max(r.blocks, initialBlocks(s))
+}
+
+func (r *ring) grow(c *capture, dropped bool) *ring {
+	blocks := r.targetBlocks(c.scope, dropped)
+	if blocks == r.blocks {
+		return r
+	}
+	next, err := openRing(c.scope, blocks)
+	if err != nil {
+		return r
+	}
+	// A newly discovered exporter can upgrade an unused ring, but never
+	// discard a live stream for that upgrade. Check the old ring after
+	// the new socket is listening, so the two overlap.
+	if !dropped {
+		if r.drops() {
+			c.miss()
+		} else if r.active {
+			next.close()
+			return r
+		}
+	}
+	r.close()
+	return next
+}
+
 func sniff(ctx context.Context, c *capture, changes <-chan Scope, ready func()) error {
-	r, err := openRing(c.scope, 64)
+	r, err := openRing(c.scope, initialBlocks(c.scope))
 	if err != nil {
 		return err
 	}
@@ -181,6 +237,7 @@ func sniff(ctx context.Context, c *capture, changes <-chan Scope, ready func()) 
 				return err
 			}
 			c.configure(s)
+			r = r.grow(c, false)
 		default:
 		}
 		now := time.Now()
@@ -192,16 +249,9 @@ func sniff(ctx context.Context, c *capture, changes <-chan Scope, ready func()) 
 		}
 		check = now
 		c.sweep(now)
-		// PACKET_STATISTICS resets its counters on read. Grow only a
-		// busy ring, and keep the old one if the kernel refuses the new.
-		if stats, err := unix.GetsockoptTpacketStatsV3(r.fd, unix.SOL_PACKET, unix.PACKET_STATISTICS); err == nil && stats.Drops > 0 {
+		if r.drops() {
 			c.miss()
-			if r.blocks < 256 {
-				if bigger, err := openRing(c.scope, r.blocks*2); err == nil {
-					r.close()
-					r = bigger
-				}
-			}
+			r = r.grow(c, true)
 		}
 	}
 	return nil
