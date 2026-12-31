@@ -33,7 +33,7 @@ func TestDockerLogFrames(t *testing.T) {
 	frame(1, stamp+"partial")
 
 	var lines []*fleetgrpc.AppLogLine
-	err := readLogStream(t.Context(), iotest.OneByteReader(&body), true, func(l *fleetgrpc.AppLogLine) { lines = append(lines, l) })
+	err := readLogStream(t.Context(), iotest.OneByteReader(&body), logSource{multiplex: true}, func(l *fleetgrpc.AppLogLine) { lines = append(lines, l) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +63,7 @@ func TestPlainContainerLogs(t *testing.T) {
 		"2026-02-02T01:23:49Z fatal: missing config\n" +
 		"{\"level\":40,\"msg\":\"slow\"}"
 	var lines []string
-	err := readLogStream(t.Context(), strings.NewReader(logs), false, func(l *fleetgrpc.AppLogLine) {
+	err := readLogStream(t.Context(), strings.NewReader(logs), logSource{}, func(l *fleetgrpc.AppLogLine) {
 		lines = append(lines, l.Level+" "+l.Text)
 	})
 	if err != nil {
@@ -79,7 +79,7 @@ func TestPrivateKeyMarkerAfterLogLimit(t *testing.T) {
 	// still belongs to the private key.
 	input := strings.Repeat("x", (5<<14)-10) + "-----BEGIN PRIVATE KEY-----\nMIIE\n-----END PRIVATE KEY-----\nafter"
 	var lines []string
-	err := readLogStream(t.Context(), strings.NewReader(input), false, func(l *fleetgrpc.AppLogLine) {
+	err := readLogStream(t.Context(), strings.NewReader(input), logSource{}, func(l *fleetgrpc.AppLogLine) {
 		lines = append(lines, l.Text)
 	})
 	if err != nil || len(lines) != 2 || lines[1] != "after" {
@@ -92,7 +92,7 @@ func TestLongContainerLog(t *testing.T) {
 		const size = 1_000_000
 		input := "2026-02-02T01:23:45Z " + strings.Repeat(char, size) + "\nnext\n"
 		var lines []*fleetgrpc.AppLogLine
-		err := readLogStream(t.Context(), strings.NewReader(input), false, func(l *fleetgrpc.AppLogLine) { lines = append(lines, l) })
+		err := readLogStream(t.Context(), strings.NewReader(input), logSource{}, func(l *fleetgrpc.AppLogLine) { lines = append(lines, l) })
 		if err != nil || len(lines) != 2 || lines[1].Text != "next" {
 			t.Fatalf("long %s log: got %d lines, err = %v", char, len(lines), err)
 		}
@@ -109,11 +109,11 @@ func TestLongContainerLog(t *testing.T) {
 func TestLogErrorsAreOpaque(t *testing.T) {
 	emit := func(*fleetgrpc.AppLogLine) { t.Error("malformed log emitted") }
 	for _, input := range []string{"\x01\x00", "\x03\x00\x00\x00\x00\x00\x00\x06secret", "\x01\x00\x00\x00\xff\xff\xff\xffsecret"} {
-		if err := readLogStream(t.Context(), strings.NewReader(input), true, emit); err == nil || strings.Contains(err.Error(), "secret") {
+		if err := readLogStream(t.Context(), strings.NewReader(input), logSource{multiplex: true}, emit); err == nil || strings.Contains(err.Error(), "secret") {
 			t.Errorf("malformed frame returned %v", err)
 		}
 	}
-	if err := readLogStream(t.Context(), iotest.ErrReader(errors.New("secret")), false, emit); err == nil || strings.Contains(err.Error(), "secret") {
+	if err := readLogStream(t.Context(), iotest.ErrReader(errors.New("secret")), logSource{}, emit); err == nil || strings.Contains(err.Error(), "secret") {
 		t.Errorf("read failure returned %v", err)
 	}
 }
@@ -122,11 +122,21 @@ func TestLogCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	n := 0
-	err := readLogStream(ctx, strings.NewReader("first\nsecond\n"), false, func(*fleetgrpc.AppLogLine) {
+	err := readLogStream(ctx, strings.NewReader("first\nsecond\n"), logSource{}, func(*fleetgrpc.AppLogLine) {
 		n++
 		cancel()
 	})
 	if n != 1 || !errors.Is(err, context.Canceled) {
 		t.Fatalf("got %d lines, err = %v", n, err)
+	}
+}
+
+func TestDockerPreviousLogBoundary(t *testing.T) {
+	started := time.Date(2026, 1, 2, 3, 4, 5, 900, time.UTC)
+	logs := "2026-01-02T03:04:05.000000899Z last\n2026-01-02T03:04:05.000000900Z first\n"
+	var lines []*fleetgrpc.AppLogLine
+	err := readLogStream(t.Context(), strings.NewReader(logs), logSource{started: started}, func(l *fleetgrpc.AppLogLine) { lines = append(lines, l) })
+	if err != nil || len(lines) != 2 || !lines[0].Previous || lines[1].Previous {
+		t.Fatalf("two runs in a millisecond: %v, %v", lines, err)
 	}
 }
