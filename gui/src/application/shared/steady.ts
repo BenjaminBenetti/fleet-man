@@ -6,7 +6,10 @@ import type { App, AppNode } from "../model";
 /** How long it has to stay up after its last failure, in ms. */
 export const SETTLED = 30_000;
 
-export interface Fall { at: number; restarts?: number; since?: number; asked?: boolean }
+export interface Fall extends Pick<AppNode, "restarts" | "since" | "reason" | "cause" | "exitCode"> {
+  at: number;
+  asked?: boolean;
+}
 
 /** The application with those that only just came up again still failing.
  * `falls` is what was seen before; the next one comes back. `asked` are those
@@ -21,7 +24,7 @@ export function steady(app: App, now: number, falls: ReadonlyMap<string, Fall>, 
       // Seeing that same failure again must not start a new crash loop.
       if (asked.has(n.id)) next.set(n.id, { at: now, restarts: n.restarts, since: n.since, asked: true });
       else if (fall?.asked && fall.since === n.since && fall.restarts === n.restarts && now - fall.at < SETTLED) next.set(n.id, fall);
-      else next.set(n.id, { at: now, restarts: n.restarts });
+      else next.set(n.id, { at: now, restarts: n.restarts, since: n.since, reason: n.reason, cause: n.cause, exitCode: n.exitCode });
       return n;
     }
     if (asked.has(n.id) || fall?.asked) return n;
@@ -29,7 +32,13 @@ export function steady(app: App, now: number, falls: ReadonlyMap<string, Fall>, 
     next.set(n.id, fall);
     changed = true;
     const tries = n.restarts ?? fall.restarts;
-    return { ...n, status: "failing", reason: `starting again${tries === undefined ? "" : `, try ${tries + 1}`}: it failed ${Math.max(1, Math.round((now - fall.at) / 1000))} s ago`, cause: tries === undefined ? "Starting again" : `Restarting, try ${tries + 1}` };
+    // A running snapshot describes the new attempt. Keep the last diagnosis
+    // and the age of the failure for as long as we show that failure.
+    return {
+      ...n, status: "failing", since: fall.since ?? fall.at, exitCode: fall.exitCode, restarts: tries,
+      reason: fall.reason || fall.cause || `starting again${tries === undefined ? "" : `, try ${tries + 1}`}: it failed ${Math.max(1, Math.round((now - fall.at) / 1000))} s ago`,
+      cause: fall.cause || (fall.reason ? undefined : tries === undefined ? "Starting again" : `Restarting, try ${tries + 1}`),
+    };
   });
   return { app: changed ? { ...app, nodes } : app, falls: next };
 }

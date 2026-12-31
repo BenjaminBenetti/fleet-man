@@ -141,7 +141,8 @@ export function Detail({
       badge = doing ? <Badge tone="info"><Spinner size={11} /> {doing}</Badge>
         : halted ? <Badge tone="neutral" title={`At ${clock(halted.at)}`}><Mark state={state} size={10} /> Was {s.word.toLowerCase()}</Badge>
         : <Badge tone={s.tone}><Mark state={state} size={10} /> {s.word}</Badge>;
-      why = !doing && n.reason && n.status !== "running" && <Why tone={s.tone} mark={<Mark state={state} />}>{sentence(n.reason)}</Why>;
+      const reason = n.reason || n.cause;
+      why = !doing && reason && n.status !== "running" && <Why tone={s.tone} mark={<Mark state={state} />}>{sentence(reason)}</Why>;
     }
     const controls = left === undefined && !halted && actionsFor(n, data);
     if (hasLog || controls) bar = <>

@@ -76,7 +76,8 @@ export function Panel({ instances, at, onInstance, live, actions, visible, situa
   const now = live.lost ?? time;
   const falls = useRef(new Map<string, ReadonlyMap<string, Fall>>());
   const app = useMemo(() => {
-    const s = steady(live.app, now, falls.current.get(at) ?? new Map(), new Set(Object.keys(live.busy)));
+    const started = Object.keys(live.busy).filter((id) => live.busy[id] === "Starting" || live.busy[id] === "Restarting");
+    const s = steady(live.app, now, falls.current.get(at) ?? new Map(), new Set(started));
     if (live.sources.helper === "ready") falls.current.set(at, s.falls);
     return s.app;
   }, [at, live.app, live.busy, live.sources.helper, now]);

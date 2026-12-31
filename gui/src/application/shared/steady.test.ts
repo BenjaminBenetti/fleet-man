@@ -14,6 +14,17 @@ test("one in a crash loop stays failing while it is started again", () => {
   expect(all[1]).toMatchObject({ cause: "Restarting, try 13", reason: "starting again, try 13: it failed 2 s ago" });
 });
 test("until it has run for a while", () => expect(seen([[0, "failing"], [SETTLED - 1, "running"], [SETTLED, "running"]]).map((n) => n.status)).toEqual(["failing", "failing", "running"]));
+test("a restart keeps the last exit and the age of the failure until recovery", () => {
+  const failed = app("failing");
+  const diagnosis = { reason: "out of memory at 512 MiB", cause: "Out of memory", exitCode: 137, since: 100 };
+  Object.assign(failed.nodes[0]!, diagnosis);
+  const { falls } = steady(failed, 2000, new Map());
+  const next = app("starting");
+  next.nodes[0]!.since = 3000;
+  const restarting = steady(next, 3100, falls);
+  expect(restarting.app.nodes[0]).toMatchObject({ ...diagnosis, status: "failing" });
+  expect(steady(next, 3000 + SETTLED, restarting.falls).app.nodes[0]).toBe(next.nodes[0]);
+});
 test("one the user started again gets a new beginning", () => expect(seen([[0, "failing"], [2000, "starting"]], new Set(["a"]))[1]!.status).toBe("starting"));
 test("a manual start can finish before the next state update", () => {
   const started = steady(app("failing"), 100, new Map(), new Set(["a"]));
