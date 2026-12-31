@@ -41,17 +41,27 @@ func TestServiceLogLevels(t *testing.T) {
 		{"redis", []string{
 			"1:C 31 Dec 2026 15:34:53.769 # Warning: no config file specified",
 			"1:M 31 Dec 2026 15:34:53.770 * Ready to accept connections tcp",
+			"1:C 31 Dec 2026 16:04:16.295 # Fatal error, can't open config file '/tmp/missing.conf': No such file or directory",
 			"*** FATAL CONFIG FILE ERROR (Redis 7.4.12) ***",
 			"Reading the configuration file, at line 2",
 			`>>> 'port "invalid"'`,
 			"argument couldn't be parsed into an integer",
 			"restarted",
-		}, "warn info error error error error info"},
+		}, "warn info error error error error error info"},
 		{"rabbitmq", []string{
 			"2026-12-31 15:35:53.393099+00:00 [info] <0.872.0> accepting AMQP connection",
 			"\x1b[38;5;160m2026-12-31 15:35:53.393226+00:00 [error] <0.872.0> closing AMQP connection\x1b[0m",
 			"2026-12-31 15:35:53.393226+00:00 [notice] <0.872.0> log level changed",
 		}, "info error info"},
+		{"rabbitmq startup", []string{
+			"BOOT FAILED",
+			"===========",
+			"Error during startup: {error,failed_to_prepare_configuration}",
+			"{exit,terminating,[{application_controller,call,2,[]}]}",
+			"Kernel pid terminated (application_controller) (application_start_failure)",
+			"",
+			"Crash dump is being written to: erl_crash.dump...",
+		}, "error error error error error info error"},
 		{"python", []string{
 			"DEBUG:root:started",
 			`127.0.0.1 - - [31/Dec/2026 15:40:22] "GET / HTTP/1.1" 200 -`,
