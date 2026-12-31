@@ -609,13 +609,14 @@ func (b *Bridge) registerSystem() {
 	b.on("browser.open", func(c *Call, raw json.RawMessage) (any, error) {
 		var p struct {
 			instanceRef
-			Replace    bool `json:"replace"`
-			TargetPort *int `json:"targetPort"`
+			Replace       bool `json:"replace"`
+			TargetPort    *int `json:"targetPort"`
+			ForwardedFrom *int `json:"forwardedFrom"`
 		}
 		if err := bind(raw, &p); err != nil {
 			return nil, err
 		}
-		target, err := browserPortURL(p.TargetPort)
+		target, err := browserPortURL(p.TargetPort, p.ForwardedFrom)
 		if err != nil {
 			return nil, err
 		}

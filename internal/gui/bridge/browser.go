@@ -110,15 +110,23 @@ func (br *browsers) running(ref instanceRef) error {
 // browserPortURL leaves the configured landing page alone unless the user
 // clicked a specific application port. The browser proxy resolves localhost
 // inside the instance.
-func browserPortURL(port *int) (string, error) {
+func browserPortURL(port, forwardedFrom *int) (string, error) {
 	if port == nil {
 		return "", nil
 	}
 	if *port < 1 || *port > 65535 {
 		return "", fmt.Errorf("invalid application port %d", *port)
 	}
+	// The ephemeral loopback port tells us nothing about the protocol.
+	service := *port
+	if forwardedFrom != nil {
+		service = *forwardedFrom
+		if service < 1 || service > 65535 {
+			return "", fmt.Errorf("invalid forwarded port %d", service)
+		}
+	}
 	scheme := "http"
-	if *port == 443 || *port == 8443 {
+	if service == 443 || service == 8443 {
 		scheme = "https"
 	}
 	return fmt.Sprintf("%s://localhost:%d", scheme, *port), nil

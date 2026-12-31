@@ -72,6 +72,9 @@ export interface AppEdge {
 
 export interface App { groups: AppGroup[]; nodes: AppNode[]; edges: AppEdge[] }
 
+/** A forward is starting until the daemon supplies the loopback port. */
+export interface ForwardedPort { node: string; port: number; instancePort?: number }
+
 export interface LogLine {
   time: number;
   node: string;

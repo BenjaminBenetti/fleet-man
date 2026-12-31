@@ -159,7 +159,7 @@ export function Panel({ instances, at, onInstance, live, actions, visible, situa
           logs={live.logs} onLogs={actions.onLogs} loadingLogs={live.loadingLogs} pollingLogs={live.pollingLogs} logError={live.logError}
           retryLogs={actions.retryLogs} droppedLogs={live.droppedLogs} now={now} selection={selection} among={mine.among}
           onSelect={(s) => change({ selection: s, among: s?.type === "edge" && mine.among?.includes(s.id) ? mine.among : undefined, whole: !s })}
-          onClose={onClose} actions={actions} busy={live.busy} halted={halted} />
+          onClose={onClose} actions={actions} busy={live.busy} forwards={live.forwards} halted={halted} />
       )}
     </Beside>
   );

@@ -206,6 +206,76 @@ describe("a visible Application panel", () => {
   });
 });
 
+describe("internal port forwards", () => {
+  const service = {
+    ...node("api"), actionToken: "one", actions: ["forward"], ports: [80, 443, 8080], forwardable: [80, 443], published: [8080],
+  };
+  const frame = { ...picture, nodes: [service] };
+
+  it("opens only an offered internal port, waits for the reply and releases it on request", async () => {
+    d.frame(frame);
+    for (const p of [-1, 0, 42, 8080, 65536]) await w.forward("api", p, "one");
+    await expect(w.forward("api", 80, "other")).rejects.toThrow(/changed/);
+    expect(d.by("ApplicationForward")).toHaveLength(0);
+    const open = vi.fn();
+    const done = w.forward("api", 80, "one", open);
+    await w.forward("api", 80, "one", open);
+    expect(w.get().forwards).toEqual([{ node: "api", port: 80 }]);
+    expect(d.by("ApplicationForward")).toHaveLength(1);
+    const call = d.by("ApplicationForward")[0]!;
+    expect(call.p.request).toEqual({ ...ref, node: "api", port: 80, actionToken: "one" });
+    expect(open).not.toHaveBeenCalled();
+    d.reply(call, { ev: { port: 49701 } });
+    d.reply(call, { ev: { port: 49702 } });
+    expect(open).toHaveBeenCalledExactlyOnceWith(49701);
+    expect(w.get().forwards).toEqual([{ node: "api", port: 80, instancePort: 49701 }]);
+    w.closeForward("api", 80);
+    expect(w.get().forwards).toEqual([]);
+    expect(d.cancelled(call)).toBe(true);
+    d.reply(call, { r: {} });
+    await done;
+  });
+
+  it("cancels on replacement, removal and hiding, ignoring a late port from an earlier viewer", async () => {
+    d.frame(frame);
+    const open = vi.fn();
+    for (const stop of [
+      () => d.frame({ nodes: [{ ...service, actionToken: "two" }] }),
+      () => d.frame({ removedNodes: ["api"] }),
+      () => d.frame({ nodes: [{ ...service, actions: [] }] }),
+      () => d.frame({ nodes: [{ ...service, status: "stopped" }] }),
+      () => close(),
+    ]) {
+      d.frame(frame);
+      const done = w.forward("api", 443, "one", open);
+      const call = d.by("ApplicationForward").at(-1)!;
+      stop();
+      expect(d.cancelled(call)).toBe(true);
+      d.reply(call, { ev: { port: 43120 } });
+      d.reply(call, { r: {} });
+      await done;
+      expect(open).not.toHaveBeenCalled();
+      expect(w.get().forwards).toEqual([]);
+    }
+  });
+
+  it("clears only the ended forward and rejects a malformed loopback port", async () => {
+    d.frame(frame);
+    const open = vi.fn();
+    const first = w.forward("api", 80, "one", open), second = w.forward("api", 443, "one", open);
+    const [a, b] = d.by("ApplicationForward");
+    d.reply(a!, { ev: { port: 65536 } });
+    expect(d.cancelled(a!)).toBe(true);
+    d.reply(a!, { r: {} });
+    await expect(first).rejects.toThrow(/ended/);
+    expect(open).not.toHaveBeenCalled();
+    expect(w.get().forwards).toEqual([{ node: "api", port: 443 }]);
+    d.fail(b!, "FailedPrecondition");
+    await expect(second).rejects.toThrow();
+    expect(w.get().forwards).toEqual([]);
+  });
+});
+
 describe("log subscriptions", () => {
   it("keeps every log live for a 60-service project", () => {
     const ids = Array.from({ length: 60 }, (_, i) => String(i));

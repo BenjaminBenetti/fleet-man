@@ -3,7 +3,7 @@
 import { BridgeError, errorText, rpc, rpcStream, type Stream } from "../api/client";
 import type { Ref } from "../lib/instance";
 import { ApplicationFrames, EMPTY, logLines, STARTING, type Snapshot } from "./messages";
-import type { AppNode, Kind, LogLine } from "./model";
+import type { AppNode, ForwardedPort, Kind, LogLine } from "./model";
 import { cleanText } from "./shared/clean";
 import { isOff } from "./shared/words";
 
@@ -13,6 +13,7 @@ export interface Live extends Snapshot {
   contexts: readonly string[];
   trying: boolean;
   busy: Readonly<Record<string, string>>;
+  forwards: readonly ForwardedPort[];
   logs: readonly LogLine[];
   loadingLogs: boolean;
   pollingLogs?: boolean;
@@ -56,9 +57,20 @@ interface Poll {
   timer?: ReturnType<typeof setTimeout>;
 }
 
+interface Forward {
+  target: ForwardedPort;
+  actionToken?: string;
+  stream: Stream;
+}
+
+export function canForward(n: AppNode, port: number): boolean {
+  return Number.isInteger(port) && port > 0 && port <= 65535 && !!n.actions?.includes("forward")
+    && !!n.forwardable?.includes(port) && !n.published?.includes(port) && !isOff(n.status);
+}
+
 export class ApplicationWatch {
   private value: Live = {
-    app: EMPTY, sources: STARTING, contexts: [], trying: false, busy: {},
+    app: EMPTY, sources: STARTING, contexts: [], trying: false, busy: {}, forwards: [],
     logs: [], loadingLogs: false, droppedLogs: 0,
   };
   private listeners = new Set<() => void>();
@@ -68,6 +80,7 @@ export class ApplicationWatch {
   private online = false;
   private wanted: readonly string[] = [];
   private following = new Map<string, Follow>();
+  private forwards = new Set<Forward>();
   private maxFollows = MAX_FOLLOWS;
   private poll?: Poll;
   private pending: LogLine[] = [];
@@ -96,6 +109,7 @@ export class ApplicationWatch {
     return () => {
       this.online = false;
       this.cancel();
+      this.stopForwards();
     };
   }
 
@@ -119,6 +133,7 @@ export class ApplicationWatch {
       // While a helper is being replaced it has no fresh map to offer yet.
       if (next.sources.helper !== "ready" && !next.app.nodes.length) next.app = this.value.app;
       this.update({ ...next, lost: undefined, trying: false });
+      this.checkForwards();
       this.follow();
     });
     this.stream = stream;
@@ -126,6 +141,7 @@ export class ApplicationWatch {
       if (this.stream !== stream) return;
       this.stream = undefined;
       this.stopLogs();
+      this.stopForwards();
       const code = err instanceof BridgeError ? err.code : "";
       if (code === "Unimplemented") {
         this.update({ unsupported: true, trying: false, lost: undefined });
@@ -181,6 +197,64 @@ export class ApplicationWatch {
     } finally {
       const { [key]: _done, ...remaining } = this.value.busy;
       this.update({ busy: remaining });
+    }
+  }
+
+  /** One stream keeps one loopback listener alive in the instance. Keep it
+   * across detail and log tab changes, never across instances or windows. */
+  async forward(node: string, port: number, actionToken?: string, onReady?: (instancePort: number) => void) {
+    const n = this.value.app.nodes.find((n) => n.id === node);
+    if (!this.ready || !n || !canForward(n, port)) return;
+    if (n.actionToken !== actionToken) throw new Error("The workload changed. Check its details and try again.");
+    if (this.value.forwards.some((f) => f.node === node && f.port === port)) return;
+    const stream = rpcStream("ApplicationForward", { ...this.ref, node, port, actionToken }, (reply) => {
+      if (!this.forwards.has(f) || f.target.instancePort) return;
+      if (!Number.isInteger(reply.port) || reply.port < 1 || reply.port > 65535) {
+        stream.cancel();
+        return;
+      }
+      f.target = { node, port, instancePort: reply.port };
+      this.publishForwards();
+      onReady?.(reply.port);
+    });
+    const f: Forward = { stream, target: { node, port }, actionToken };
+    this.forwards.add(f);
+    this.publishForwards();
+    try {
+      await stream.done;
+      if (this.forwards.has(f) && !f.target.instancePort) throw new Error("The forward ended before a port was available.");
+    } finally {
+      if (this.forwards.delete(f)) this.publishForwards();
+    }
+  }
+
+  closeForward = (node: string, port: number) => {
+    for (const f of this.forwards) {
+      if (f.target.node === node && f.target.port === port) this.release(f);
+    }
+  };
+
+  private publishForwards() {
+    this.update({ forwards: Array.from(this.forwards, (f) => f.target) });
+  }
+
+  private release(f: Forward) {
+    this.forwards.delete(f);
+    f.stream.cancel();
+    this.publishForwards();
+  }
+
+  private stopForwards() {
+    if (!this.forwards.size) return;
+    for (const f of this.forwards) f.stream.cancel();
+    this.forwards.clear();
+    this.publishForwards();
+  }
+
+  private checkForwards() {
+    for (const f of this.forwards) {
+      const n = this.value.app.nodes.find((n) => n.id === f.target.node);
+      if (!this.ready || !n || n.actionToken !== f.actionToken || !canForward(n, f.target.port)) this.release(f);
     }
   }
 

@@ -10,7 +10,8 @@ import { Panel, type PanelActions } from "../application/Panel";
 import type { InstanceChoice } from "../application/panel/InstancePicker";
 import { situationOf } from "../application/panel/situation";
 import { cleanText } from "../application/shared/clean";
-import { ApplicationWatch } from "../application/streams";
+import { hasPage } from "../application/shared/words";
+import { ApplicationWatch, canForward } from "../application/streams";
 import { useApplicationVisible } from "../application/visibility";
 import { makeActive } from "../dock/active";
 import { openShell, openWorkspaceFile } from "../dock/open";
@@ -74,7 +75,9 @@ export function ApplicationPanel({ api }: IDockviewPanelProps) {
       if (!n) return false;
       if (action === "logs") return !!n.actions?.includes(action);
       if (!watch.ready) return false;
-      if (action === "openPort") return !!port && port <= 65535 && !!n.published?.includes(port);
+      if (action === "openPort") return !!port && port <= 65535 && (!!n.published?.includes(port) ||
+        watch.get().forwards.some((f) => f.node === id && f.port === port && f.instancePort));
+      if (action === "forwardPort") return !!port && canForward(n, port);
       if (action === "setKind") return !!n.actions?.includes("set-kind");
       // Only a native listener should fall back to the instance shell.
       if (action === "shell" && !n.shell && !watch.get().app.groups.some((g) => g.id === n.group && g.kind === "instance")) return false;
@@ -87,8 +90,19 @@ export function ApplicationPanel({ api }: IDockviewPanelProps) {
       else plainShell(ref);
     },
     openPort(id, port) {
-      if (actions.can?.(id, "openPort", port)) void openBrowserAt(ref, port).catch(failed);
+      if (!actions.can?.(id, "openPort", port)) return;
+      const forward = watch.get().forwards.find((f) => f.node === id && f.port === port);
+      if (forward?.instancePort) {
+        void openBrowserAt(ref, forward.instancePort, { port, active: () => watch.get().forwards.includes(forward) }).catch(failed);
+      } else void openBrowserAt(ref, port).catch(failed);
     },
+    forwardPort(id, port) {
+      const n = snapshot.app.nodes.find((n) => n.id === id);
+      if (!n) return;
+      const open = hasPage(n, port) ? () => actions.openPort!(id, port) : undefined;
+      void watch.forward(id, port, n.actionToken, open).catch(failed);
+    },
+    closeForward: watch.closeForward,
     setKind(id, kind, product) {
       void watch.act("set-kind", id, { kind, product, actionToken: token(id) }).catch(failed);
     },

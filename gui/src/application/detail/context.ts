@@ -1,5 +1,5 @@
 import { createContext, useContext } from "react";
-import type { App, AppNode, Kind, LogLine, Selection } from "../model";
+import type { App, AppNode, ForwardedPort, Kind, LogLine, Selection } from "../model";
 
 export type DetailAction = "logs" | "start" | "stop" | "restart" | "shell" | "openPort" | "forwardPort" | "setKind";
 
@@ -12,6 +12,7 @@ export interface DetailActions {
   shell?(id: string): void;
   openPort?(id: string, port: number): void;
   forwardPort?(id: string, port: number): void;
+  closeForward?(id: string, port: number): void;
   /** With no kind, use what the detector found again. */
   setKind?(id: string, kind?: Kind, product?: string): void;
   forget?(group: string): void;
@@ -19,6 +20,7 @@ export interface DetailActions {
 
 export interface DetailData {
   app: App;
+  forwards?: readonly ForwardedPort[];
   logs: readonly LogLine[];
   loadingLogs?: boolean;
   pollingLogs?: boolean;

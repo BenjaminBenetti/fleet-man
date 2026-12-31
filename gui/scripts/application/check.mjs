@@ -107,6 +107,15 @@ try {
   const browser = await p.evaluate(() => fixture.calls.find((c) => c.m === "browser.open").p);
   assert.equal(browser.targetPort, 8080);
   assert.equal(browser.instance, "box");
+  await click(".av-d-ports button:has-text('Forward')");
+  await active("ApplicationForward", "ApplicationLogs", "WatchApplication");
+  await p.waitForFunction(() => fixture.calls.some((c) => c.m === "browser.open" && c.p.targetPort === 50001 && c.p.forwardedFrom === 80));
+  const request = await p.evaluate(() => fixture.calls.find((c) => c.p?.method === "ApplicationForward").p.request);
+  assert.deepEqual([request.node, request.port, request.actionToken], ["api", 80, "api-version"]);
+  assert.match(await p.locator(".av-d-ports").innerText(), /localhost:50001/);
+  await click("[data-tip='Stop forwarding port 80']");
+  await active("ApplicationLogs", "WatchApplication");
+  await wait(".av-d-ports button:has-text('Forward')");
   await click(".av-detail [role=radio]:has-text('Logs')");
   await wait(".av-d-line");
   await clean();
@@ -265,8 +274,17 @@ try {
     ["indexer", "stop"], ["indexer", "start"], ["indexer", "restart"],
   ]);
   assert.ok((await mutations()).slice(-3).every((m) => m.actionToken === "replacement"));
+  await select("box");
+  await click(label("db"));
+  const opens = () => p.evaluate(() => fixture.calls.filter((c) => c.m === "browser.open").length);
+  const beforeForward = await opens();
+  await click(".av-d-ports button:has-text('Forward')");
+  await wait("[data-tip='Stop forwarding port 5432']");
+  assert.equal(await opens(), beforeForward);
+  assert.equal(await p.getByText("Open in browser", { exact: true }).count(), 0);
   await select("quiet");
   await wait(label("new-value"));
+  await active("WatchApplication");
   await click(label("new-value"));
   assert.match(await body(), /unknown/i);
   assert.equal(await p.locator(".av-p-whole, .av-detail [aria-label=Shell]").count(), 0);
@@ -293,6 +311,11 @@ try {
   await active("WatchApplication");
   await select("box");
   await sameMap();
+  // Selection is remembered. A forward from the previous viewer is not.
+  await p.locator(".av-detail h2").filter({ hasText: "db" }).waitFor();
+  await wait(".av-d-ports button:has-text('Forward')");
+  assert.doesNotMatch(await p.locator(".av-d-ports").innerText(), /localhost:50001/);
+  await click(".av-detail [data-tip=Close]");
   await p.locator(".tab[data-tip=Application]").click({ button: "right" });
   const popup = p.waitForEvent("popup");
   await click(".menu :text('Move to a window')");

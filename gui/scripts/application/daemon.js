@@ -15,10 +15,11 @@
     shell: { dockerId: "123abc" }, ports: [], published: [], since: String(Date.now() - 10_000), ...extra,
   });
   const nodes = [
-    node("api", { ports: [80, 8080], published: [8080], status: "unhealthy", since: String(Date.now() - 360_000),
+    node("api", { ports: [80, 8080], published: [8080], forwardable: [80], actionToken: "api-version",
+      actions: ["stop", "restart", "logs", "shell", "forward"], status: "unhealthy", since: String(Date.now() - 360_000),
       reason: "health check failing: GET /healthz returned 503 password=redacted_value", cause: "Health check 503" }),
     node("worker", { status: "failing", restarts: 2 }),
-    node("db", { kind: "database", product: "postgresql", ports: [5432] }),
+    node("db", { kind: "database", product: "postgresql", ports: [5432], forwardable: [5432], actions: ["stop", "restart", "logs", "shell", "forward"] }),
     node("one-off", { status: "completed", actions: ["start", "logs"] }),
     node("cache", { kind: "cache", product: "redis", status: "stopped", actions: ["start", "logs"] }),
     node("pending", { status: "absent", actions: ["start"] }),
@@ -103,6 +104,10 @@
       if (p?.method === "ApplicationLogs") {
         active.set(id, p.method);
         return queueMicrotask(() => lines(id, p.request.node, 100));
+      }
+      if (p?.method === "ApplicationForward") {
+        active.set(id, p.method);
+        return queueMicrotask(() => send({ id, ev: { port: 50001 } }));
       }
       if (p?.method === "ApplicationAction") {
         const { action, target, kind, product } = p.request;

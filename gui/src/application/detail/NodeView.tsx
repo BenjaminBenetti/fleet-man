@@ -1,4 +1,4 @@
-import { Copy, FileCode2, Globe, Link2 } from "lucide-react";
+import { Copy, FileCode2, Globe, Link2, X } from "lucide-react";
 import { useMemo } from "react";
 import type { AppEdge, AppNode } from "../model";
 import { Button, confirm, copyText, cpuOf, IconButton, KeyValue, memoryOf, notify } from "../shared/kit";
@@ -58,7 +58,7 @@ export function NodeView({ n, gone }: { n: AppNode; gone: boolean }) {
           process && ["Where", "In this instance"],
           !!group && !process && [kubernetes ? "Namespace" : group.kind === "compose" ? "Project" : "Group", <span key="g">{group.name}{group.where && <span className="muted"> ({group.where})</span>}</span>],
           !!n.image && ["Image", <span key="i" className="mono">{n.image.split(/(?<=[/:@])/).map((part, i) => <span key={i}><wbr />{part}</span>)}</span>],
-          !!n.ports?.length && [n.ports.length > 1 ? "Ports" : "Port", <Ports key="p" n={n} open={up && !d.halted} kubernetes={kubernetes} />],
+          !!n.ports?.length && [n.ports.length > 1 ? "Ports" : "Port", <Ports key="p" n={n} open={up && !d.halted} />],
           !!n.replicas && [kubernetes ? "Pods" : "Replicas", `${n.replicas.ready} of ${n.replicas.want} ready`],
           n.restarts !== undefined && ["Restarts", n.restarts === 0 ? "none" : String(n.restarts)],
           n.exitCode !== undefined && ["Exit code", String(n.exitCode)],
@@ -73,23 +73,30 @@ export function NodeView({ n, gone }: { n: AppNode; gone: boolean }) {
   );
 }
 
-/** A published port answers at localhost inside the instance. */
-function Ports({ n, open, kubernetes }: { n: AppNode; open: boolean; kubernetes: boolean }) {
-  const { actions } = useDetail();
+/** Both kinds of address are on localhost inside the instance. */
+function Ports({ n, open }: { n: AppNode; open: boolean }) {
+  const { actions, forwards } = useDetail();
   return (
     <span className="av-d-ports">
       {n.ports!.map((p) => {
-        const here = n.published?.includes(p);
+        const forward = forwards?.find((f) => f.node === n.id && f.port === p);
+        const here = n.published?.includes(p) ? p : forward?.instancePort;
         const page = hasPage(n, p);
+        const copy = () => void copyText(`localhost:${here}`).then(() => notify("success", "Instance address copied to clipboard"));
         return (
           <span key={p}>
             <span className="mono">{p}</span>
+            {forward && here && <button type="button" className="link mono" data-tip="Copy the address in this instance" onClick={copy}>→ localhost:{here}</button>}
             {here && open && page && actions.openPort && actions.can?.(n.id, "openPort", p) && (
               <Button size="sm" variant="soft" icon={<Globe size={12} />} onClick={() => actions.openPort!(n.id, p)}>Open in browser</Button>
             )}
-            {here && open && !page && <IconButton size="sm" tip={`Copy localhost:${p}`} icon={<Copy size={12} />} onClick={() => void copyText(`localhost:${p}`).then(() => notify("success", "Address copied to clipboard"))} />}
-            {n.published && !here && (open && kubernetes && actions.forwardPort && actions.can?.(n.id, "forwardPort", p)
-              ? <Button size="sm" variant="soft" icon={<Link2 size={12} />} tip={`Forward to localhost:${p} in this instance`} onClick={() => actions.forwardPort!(n.id, p)}>Forward</Button>
+            {here && open && !page && !forward && <IconButton size="sm" tip={`Copy localhost:${p}`} icon={<Copy size={12} />} onClick={copy} />}
+            {forward && !here && <Button size="sm" busy>Forwarding</Button>}
+            {forward && actions.closeForward && (
+              <IconButton size="sm" icon={<X size={13} />} tip={`Stop forwarding port ${p}`} onClick={() => actions.closeForward!(n.id, p)} />
+            )}
+            {!here && !forward && n.published && (open && actions.forwardPort && actions.can?.(n.id, "forwardPort", p)
+              ? <Button size="sm" variant="soft" icon={<Link2 size={12} />} tip={`Forward to localhost in this instance${page ? " and open in browser" : ""}`} onClick={() => actions.forwardPort!(n.id, p)}>Forward</Button>
               : <span className="muted">internal</span>)}
           </span>
         );

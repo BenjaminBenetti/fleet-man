@@ -316,8 +316,9 @@ export function openBrowser(r: Ref): Promise<void> {
   return openBrowserAt(r);
 }
 
-/** A published port opens through the instance browser's existing proxy. */
-export async function openBrowserAt(r: Ref, targetPort?: number): Promise<void> {
+/** Use the instance browser's existing proxy. A temporary forward may end
+ * while the user is deciding whether to switch browser profiles. */
+export async function openBrowserAt(r: Ref, targetPort?: number, forward?: { port: number; active(): boolean }): Promise<void> {
   const i = found(r);
   if (!i) return;
   if (!isRunning(i)) return notify("warning", "Instance must be running to open browser");
@@ -343,8 +344,9 @@ export async function openBrowserAt(r: Ref, targetPort?: number): Promise<void> 
       }));
       if (!replace) return;
     }
+    if (forward && !forward.active()) return;
     notify("info", replace ? `Switching browser to ${refKey(r)}...` : `Starting browser proxy for ${refKey(r)}...`);
-    const { port } = await bridge().call<{ port: number }>("browser.open", { ...ref(r), replace, targetPort });
+    const { port } = await bridge().call<{ port: number }>("browser.open", { ...ref(r), replace, targetPort, forwardedFrom: forward?.port });
     notify("success", `Browser opened (proxy on localhost:${port})`);
   } catch (e) {
     notify("error", `Browser proxy error: ${errorText(e)}`);

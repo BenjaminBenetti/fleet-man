@@ -45,7 +45,7 @@ function useKept<T>(key: string, value: T | undefined, now: number): { value?: T
 
 export function Detail({
   selection, onSelect, onClose, among = ALONE, actions = NO_ACTIONS, busy = IDLE,
-  now = Date.now(), mode = "beside", expanded, onExpand, app, logs, halted, onLogs, loadingLogs, pollingLogs, logError, retryLogs, droppedLogs,
+  now = Date.now(), mode = "beside", expanded, onExpand, app, forwards, logs, halted, onLogs, loadingLogs, pollingLogs, logError, retryLogs, droppedLogs,
 }: DetailProps) {
   const [tab, setTab] = useState<Tab>("overview");
   const [trail, setTrail] = useState<Place[]>([]);
@@ -118,7 +118,7 @@ export function Detail({
   useEffect(() => () => onLogs?.([]), [onLogs]);
 
   const data: Data = {
-    app, logs: lines, loadingLogs, pollingLogs, logError, retryLogs, droppedLogs, now, halted,
+    app, forwards, logs: lines, loadingLogs, pollingLogs, logError, retryLogs, droppedLogs, now, halted,
     actions: halted ? NO_ACTIONS : actions, busy, nodes, hue, name, go, places,
   };
 
