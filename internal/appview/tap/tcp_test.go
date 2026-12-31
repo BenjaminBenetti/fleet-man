@@ -145,3 +145,52 @@ func FuzzParser(f *testing.F) {
 		p.feed(data)
 	})
 }
+
+func TestMultiplexedLargeBodies(t *testing.T) {
+	// Together these exceed two maximum-sized messages. An individual
+	// unary request still has the usual body limit.
+	const streams, size, chunk = 9, 4 << 20, 512 << 10
+	received := 0
+	p := parser{emit: func(r Record) {
+		if len(r.Body) != size || r.Body[0] != 42 || r.Body[size-1] != 42 {
+			t.Fatal("truncated export")
+		}
+		received++
+	}, miss: func() { t.Fatal("dropped interleaved requests") }}
+	p.feed([]byte(preface))
+	for i := range streams {
+		id := uint32(2*i + 1)
+		p.feed(frame(1, 4, id, []byte("h")))
+		p.feed(frame(0, 0, id, binary.BigEndian.AppendUint32([]byte{0}, size)))
+	}
+	if p.buffered != streams*(size+5) {
+		t.Fatal("body reservations not charged")
+	}
+	data := bytes.Repeat([]byte{42}, chunk)
+	for part := range size / chunk {
+		var flags byte
+		if part == size/chunk-1 {
+			flags = 1
+		}
+		for i := range streams {
+			b := frame(0, flags, uint32(2*i+1), data)
+			p.feed(b)
+			clear(b) // packet memory can be reused immediately
+		}
+	}
+	if received != streams || p.buffered != 0 {
+		t.Fatalf("received %d, buffered %d", received, p.buffered)
+	}
+}
+
+func TestBorrowedInput(t *testing.T) {
+	var got []Record
+	p := parser{emit: func(r Record) { got = append(got, r) }, miss: func() { t.Fatal("unexpected gap") }}
+	b := []byte(post + post[:17])
+	p.feed(b)
+	clear(b)
+	p.feed([]byte(post[17:]))
+	if len(got) != 2 || string(got[0].Body) != "one" || string(got[1].Body) != "one" {
+		t.Fatal("retained packet buffer")
+	}
+}

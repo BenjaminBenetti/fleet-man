@@ -167,7 +167,7 @@ func (r *ring) step(c *capture, now time.Time) error {
 }
 
 func sniff(ctx context.Context, c *capture, changes <-chan Scope, ready func()) error {
-	r, err := openRing(c.scope, 32)
+	r, err := openRing(c.scope, 64)
 	if err != nil {
 		return err
 	}

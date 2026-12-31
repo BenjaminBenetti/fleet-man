@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
+	"github.com/BenjaminBenetti/fleet-man/internal/appview/tap"
 )
 
 func workspaceDir() string {
@@ -110,7 +111,12 @@ func observe(parent context.Context, cfg Config, saved []byte, contexts []string
 			capture.changed(progress, docker)
 		case record := <-capture.queue.Records:
 			capture.queue.Done(record)
-			if cfg.Collect && capture.valid(record) {
+			if cfg.Collect {
+				if !capture.valid(record) {
+					// The sender disappeared or its address changed while
+					// this record was queued. Report the gap, never guess.
+					record = tap.Record{Missed: true}
+				}
 				record.Missed = record.Missed || capture.queue.Lost()
 				if err := send(Event{Export: &record}); err != nil {
 					return err

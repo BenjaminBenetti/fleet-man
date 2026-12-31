@@ -17,7 +17,7 @@ type parser struct {
 	buf      []byte
 	http1    *request
 	streams  map[uint32][]byte
-	buffered int // assembled HTTP bodies, in addition to buf
+	buffered int // allocated body capacities, across every active HTTP/2 stream
 
 	endpoints Record
 	emit      func(Record)
@@ -61,9 +61,20 @@ func (p *parser) feed(data []byte) {
 	if p.mode == encrypted {
 		return
 	}
-	p.buf = append(p.buf, data...)
+	if len(p.buf) == 0 {
+		// Parse directly out of the packet ring, owning only a partial
+		// header or frame that has to survive the return to the kernel.
+		p.buf = data
+		defer func() {
+			if len(p.buf) != 0 {
+				p.buf = bytes.Clone(p.buf)
+			}
+		}()
+	} else {
+		p.buf = append(p.buf, data...)
+	}
 	for len(p.buf) > 0 {
-		if len(p.buf)+p.buffered > 2*MaxBody {
+		if len(p.buf)+p.buffered > maxBuffered {
 			p.gap()
 			return
 		}
@@ -182,11 +193,18 @@ func (p *parser) readRequest() bool {
 			p.gap()
 			return false
 		}
-		if len(p.buf) < q.length {
+		if q.body == nil {
+			q.body = make([]byte, 0, q.length)
+			p.buffered = cap(q.body)
+		}
+		take := min(q.length-len(q.body), len(p.buf))
+		q.body = append(q.body, p.buf[:take]...)
+		p.buf = p.buf[take:]
+		if len(q.body) < q.length {
 			return false
 		}
-		p.export(q.signal, bytes.Clone(p.buf[:q.length]))
-		p.buf, p.http1 = p.buf[q.length:], nil
+		p.export(q.signal, q.body)
+		p.http1, p.buffered = nil, 0
 		return true
 	}
 	end := bytes.Index(p.buf, []byte("\r\n"))
@@ -225,7 +243,7 @@ func (p *parser) readRequest() bool {
 		return false
 	}
 	q.body = append(q.body, p.buf[end+2:next]...)
-	p.buffered = len(q.body)
+	p.buffered = cap(q.body)
 	p.buf = p.buf[next+2:]
 	return true
 }
@@ -304,17 +322,31 @@ func (p *parser) readFrame() bool {
 		}
 		if len(body)+len(data) > MaxBody+5 {
 			p.miss()
-			p.buffered -= len(body)
+			p.buffered -= cap(body)
 			delete(p.streams, id)
 			return true
 		}
+		// Large unary exports are interleaved. Growing each body on every
+		// DATA frame can cost many times its size in copying and GC. Charge
+		// the entire reservation to the same budget as all other flows.
+		p.buffered -= cap(body)
+		if len(body) == 0 && len(data) >= 5 && data[0] <= 1 {
+			n := binary.BigEndian.Uint32(data[1:5])
+			if n <= MaxBody && int(n)+5 >= len(data) {
+				if p.buffered+int(n)+5 > maxBuffered {
+					p.gap()
+					return false
+				}
+				body = make([]byte, 0, int(n)+5)
+			}
+		}
 		body = append(body, data...)
-		p.buffered += len(data)
+		p.buffered += cap(body)
 		p.streams[id] = body
 	}
 	if t == 3 || (t == 0 || t == 1) && flags&1 != 0 {
 		body := p.streams[id]
-		p.buffered -= len(body)
+		p.buffered -= cap(body)
 		delete(p.streams, id)
 		if t != 3 && len(body) > 0 {
 			switch {
