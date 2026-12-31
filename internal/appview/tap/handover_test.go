@@ -24,8 +24,12 @@ func TestWaitForRoute(t *testing.T) {
 				ctx, cancel := context.WithTimeout(t.Context(), Lease)
 				defer cancel()
 				result := make(chan *Drain, 1)
-				go func() { result <- r.waitForRoute(ctx) }()
+				prepared := false
+				go func() { result <- r.waitForRoute(ctx, func() { prepared = true }) }()
 				synctest.Wait()
+				if prepared {
+					t.Fatal("prepared a relay before releasing the name")
+				}
 				if mode != "observer frozen" {
 					close(detached)
 				}
@@ -37,7 +41,7 @@ func TestWaitForRoute(t *testing.T) {
 					}
 					return
 				}
-				if len(result) != 0 {
+				if !prepared || len(result) != 0 {
 					t.Fatal("exited during a slow collector start after releasing the name")
 				}
 				if mode == "lease expired" {
