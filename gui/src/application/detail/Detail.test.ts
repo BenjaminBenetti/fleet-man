@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, describe, expect, it, vi } from "vitest";
-import type { App, AppNode, Sources, Trace } from "../model";
+import type { App, AppEdge, AppNode, Sources, Trace } from "../model";
 import { Detail, type DetailProps } from "./Detail";
 
 // The UI store and host read these on import. Rendering the real controls
@@ -164,5 +164,72 @@ describe("Trace details", () => {
     expect(empty({ telemetry: "none-seen" })).toContain("None have arrived");
     expect(empty({ telemetry: "off" })).toContain("Turn on telemetry");
     expect(empty({ telemetry: "off" })).not.toContain("Collect telemetry");
+  });
+});
+
+describe("Call measurements and connection details", () => {
+  const measured: AppEdge = { ...app.edges[0]!, source: "traces", rps: 1.5, errors: 0.1, p50: 8, p95: 21 };
+  const socket: AppEdge = { ...app.edges[0]!, source: "sockets" };
+  const withEdges = (...edges: AppEdge[]): App => ({ ...app, nodes: [api, { ...db, status: "running" }], edges });
+  const line = { selection: { type: "edge" as const, id: measured.id } };
+  const database = { selection: { type: "node" as const, id: db.id } };
+
+  it("shows measured rates and latency on both services and recent calls on the line", () => {
+    const active = { sources: receiving, app: withEdges(measured), traces: [trace] };
+    const from = render(active), to = render({ ...database, ...active }), edge = render({ ...line, ...active });
+    expect(from).toContain("Calls");
+    expect(to).toContain("Called by");
+    expect(to).toContain("Calls to it");
+    for (const html of [from, to, edge]) {
+      expect(html).toContain("1.5/s");
+      expect(html).toContain("10%");
+      expect(html).toContain("8.0 ms");
+      expect(html).toContain("21 ms");
+    }
+    expect(edge).toContain("How long each call took");
+    expect(edge).toContain("Recent calls");
+    expect(edge).toContain("lock timeout");
+    expect(edge).toContain("1 failed");
+  });
+
+  it("does not fill in missing measurements or hide a measured zero", () => {
+    const partial = withEdges({ ...measured, errors: undefined, p50: undefined, p95: undefined });
+    expect(render({ ...database, app: partial })).not.toContain("0%");
+    const html = render({ ...line, app: partial });
+    expect(html.match(/not known/g)).toHaveLength(3);
+    expect(html).not.toMatch(/0%|0 ms/);
+    expect(html).toContain("no matching steps");
+    const empty = render({ ...line, app: withEdges({ ...measured, errors: 0, rps: 0 }) });
+    expect(empty).toContain("0%");
+    expect(empty).toContain(">0/s<");
+  });
+
+  it("distinguishes open and past connections without claiming a rate, duration or failure share", () => {
+    const open = withEdges({ ...socket, rps: 0, errors: 0, p95: 0 });
+    expect(render({ ...database, app: open })).toContain("open, call rate unknown");
+    const html = render({ ...line, app: open, sources: { ...receiving, telemetry: "off" }, actions: { collectTelemetry: noop } });
+    expect(html).toContain("Open connection, call rate unknown");
+    expect(html).toContain("Turn on telemetry");
+    expect(html).not.toMatch(/0%|0 ms|>0\/s<|Recent calls/);
+    expect(render({ ...line, app: { ...app, edges: [socket] } })).toContain("Was connected");
+  });
+
+  it("describes a sender's collector separately from application callers", () => {
+    const active: App = {
+      ...app, nodes: [{ ...api, telemetry: true }, { ...db, kind: "collector", name: "otel", status: "running" }],
+      edges: [{ ...socket, plumbing: true }],
+    };
+    const sender = render({ app: active, sources: receiving });
+    expect(sender).toContain("sent to");
+    expect(sender).toContain("otel");
+    expect(sender).not.toContain("open, call rate unknown");
+    expect(render({ ...line, app: active, sources: receiving })).toContain("it carries telemetry");
+  });
+
+  it("keeps showing calls to a stopped service and gives no health claim for external services", () => {
+    expect(render({ ...database, app: { ...app, edges: [measured] } })).toContain("Calls to it");
+    const external = render({ ...database, app: { ...app, nodes: [api, { ...db, kind: "external", status: "running", actions: [] }] } });
+    expect(external).toContain("Outside this instance");
+    expect(external).not.toContain("Running");
   });
 });

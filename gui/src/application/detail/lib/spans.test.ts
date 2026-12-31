@@ -145,6 +145,12 @@ describe("callsOn", () => {
     const both = trace([span("a", undefined, "x", 0, 9), span("b", "a", "x", 1, 5, { kind: "client", peer: "y" }), span("c", "b", "y", 2, 3)]);
     expect(callsOn({ id: "", from: "x", to: "y", source: "traces" }, [both])).toHaveLength(1);
   });
+  it("keeps the client's time and the server's failure without double counting", () => {
+    const both = trace([span("a", undefined, "x", 0, 9, { kind: "client", peer: "y" }), span("b", "a", "y", 1, 5, { error: "timeout" })]);
+    const link = { id: "x>y", from: "x", to: "y", source: "traces" as const };
+    expect(callsOn(link, [both])).toMatchObject([{ duration: 9, error: "timeout" }]);
+    expect(tracePath(both, { groups: [], nodes: [], edges: [link] })).toMatchObject({ wrong: { edge: "x>y" }, notes: { "x>y": "9.0 ms" } });
+  });
   it("has the newest first, with what failed", () => {
     const calls = callsOn(edge("payments/payments-api>payments/ledger-db"), TRACES);
     expect(calls[0]!.time).toBeGreaterThan(calls[1]!.time);
