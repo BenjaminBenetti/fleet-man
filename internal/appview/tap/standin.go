@@ -15,20 +15,23 @@ import (
 	"time"
 )
 
-// Use Docker's embedded DNS on this network, never a search path or a
+// Use the engine's DNS on this network, never a search path or a
 // resolver in fleetd's own namespace. A positive answer can belong to a
 // service outside the visible Docker inventory.
-func resolveAlias(ctx context.Context, alias string) ([]netip.Addr, error) {
+func resolveAlias(ctx context.Context, alias string, dns netip.Addr) ([]netip.Addr, error) {
+	if !dns.IsValid() {
+		dns = netip.MustParseAddr("127.0.0.11")
+	}
 	resolver := &net.Resolver{PreferGo: true, StrictErrors: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, network, "127.0.0.11:53")
+		return (&net.Dialer{}).DialContext(ctx, network, netip.AddrPortFrom(dns, 53).String())
 	}}
 	return resolver.LookupNetIP(ctx, "ip", alias+".")
 }
 
-func aliasMissing(ctx context.Context, alias string) bool {
+func aliasMissing(ctx context.Context, alias string, server netip.Addr) bool {
 	check, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	ips, err := resolveAlias(check, alias)
+	ips, err := resolveAlias(check, alias, server)
 	var dns *net.DNSError
 	return len(ips) == 0 && (err == nil || errors.As(err, &dns) && dns.IsNotFound)
 }
@@ -65,7 +68,7 @@ func (o *aliasOwner) confirm() bool {
 // This process lives on the application's network with a missing Docker
 // alias. The passive tap copies the requests as usual. Acknowledgements are
 // local to the namespace and never depend on fleetd reading its pipe.
-func standIn(ctx context.Context, alias string, scope Scope, changes <-chan Scope, ready func()) error {
+func standIn(ctx context.Context, alias string, server netip.Addr, scope Scope, changes <-chan Scope, ready func()) error {
 	own := make(map[netip.Addr]bool)
 	addrs, err := net.InterfaceAddrs()
 	if err != nil {
@@ -79,7 +82,7 @@ func standIn(ctx context.Context, alias string, scope Scope, changes <-chan Scop
 	ownsName := func() bool {
 		check, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
 		defer cancel()
-		ips, err := resolveAlias(check, alias)
+		ips, err := resolveAlias(check, alias, server)
 		if err != nil || len(ips) == 0 {
 			return false
 		}

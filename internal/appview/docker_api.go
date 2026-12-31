@@ -89,6 +89,7 @@ type dockerAPI struct {
 	client *http.Client
 	prefix string
 	socket string
+	libpod *dockerAPI
 }
 
 var errDockerDenied = errors.New("Docker denied the request")
@@ -152,6 +153,9 @@ func (d *dockerAPI) ping(ctx context.Context) error {
 		return err
 	}
 	r.Body.Close()
+	if v := r.Header.Get("Libpod-API-Version"); podmanVersion.MatchString(v) {
+		d.libpod = &dockerAPI{client: d.client, prefix: "/v" + v + "/libpod", socket: d.socket}
+	}
 	if v := r.Header.Get("API-Version"); strings.HasPrefix(v, "1.") {
 		if _, err := strconv.ParseUint(v[2:], 10, 16); err == nil {
 			d.prefix = "/v" + v

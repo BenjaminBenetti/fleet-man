@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"time"
@@ -28,6 +29,7 @@ var tapPrefix = "fleet-app-"
 
 type tapSpec struct {
 	mode, alias, network string
+	resolver             netip.Addr
 	scope                tap.Scope
 	members              map[string]bool
 }
@@ -152,7 +154,20 @@ func (d *dockerAPI) withTap(ctx context.Context, s tapSpec, userns bool, run fun
 		return errTap
 	}
 	token := fmt.Sprintf("%x", b)
-	body, err := json.Marshal(s.config(token, userns))
+	creator, config := d, s.config(token, userns)
+	if d.libpod != nil {
+		creator = d.libpod
+		var err error
+		config, err = creator.podmanConfig(ctx, s, token)
+		if err != nil {
+			return err
+		}
+		if os.Mkdir(podmanRoot(token), 0700) != nil {
+			return errTap
+		}
+		defer os.RemoveAll(podmanRoot(token))
+	}
+	body, err := json.Marshal(config)
 	if err != nil {
 		return errTap
 	}
@@ -161,11 +176,16 @@ func (d *dockerAPI) withTap(ctx context.Context, s tapSpec, userns bool, run fun
 		return err
 	}
 	defer disarm()
+	if d.libpod != nil {
+		if err := stagePodman(token); err != nil {
+			return err
+		}
+	}
 	// Finish the create handshake even on cancellation to learn the id
 	// of the disposable rootfs that we must clean up.
 	create, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer stop()
-	r, err := d.tapRequest(create, http.MethodPost, "/containers/create?name="+url.QueryEscape(s.name(token)), "application/json", bytes.NewReader(body))
+	r, err := creator.tapRequest(create, http.MethodPost, "/containers/create?name="+url.QueryEscape(s.name(token)), "application/json", bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
@@ -180,8 +200,10 @@ func (d *dockerAPI) withTap(ctx context.Context, s tapSpec, userns bool, run fun
 	path := "/containers/" + made.ID
 	start, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	if err := d.stageTap(start, path); err != nil {
-		return err
+	if d.libpod == nil {
+		if err := d.stageTap(start, path); err != nil {
+			return err
+		}
 	}
 	r, err = d.tapRequest(ctx, http.MethodPost, path+"/attach?stream=1&stdin=1&stdout=1", "upgrade", nil)
 	if err != nil {
@@ -214,6 +236,10 @@ func (d *dockerAPI) withTap(ctx context.Context, s tapSpec, userns bool, run fun
 	}
 	r.Body.Close()
 	cancel()
+	if d.libpod != nil {
+		// The running process holds its executable open.
+		_ = os.RemoveAll(podmanRoot(token))
+	}
 	// A passive tap holds no network. Its own lease and AutoRemove
 	// suffice as soon as the process has started.
 	if s.alias == "" {
@@ -223,6 +249,12 @@ func (d *dockerAPI) withTap(ctx context.Context, s tapSpec, userns bool, run fun
 }
 
 func (d *dockerAPI) runTap(ctx context.Context, s tapSpec, userns bool, changes <-chan tap.Scope, emit func(tap.Record)) error {
+	if d.libpod != nil && s.alias != "" {
+		s.resolver = d.libpod.podmanResolver(ctx, s.mode)
+		if !s.resolver.IsValid() {
+			return errDNS
+		}
+	}
 	return d.withTap(ctx, s, userns, func(pipe io.ReadWriteCloser, id string) error {
 		return streamTap(ctx, pipe, s, changes, func() error {
 			return d.assignAlias(ctx, s, id)
@@ -257,7 +289,7 @@ func streamTap(ctx context.Context, pipe io.ReadWriteCloser, s tapSpec, changes 
 	commands := json.NewEncoder(pipe)
 	counter := tap.NewCounter(&dockerStdout{r: bufio.NewReaderSize(pipe, 32<<10)})
 	if s.alias != "" {
-		if commands.Encode(tap.Control{Probe: s.alias}) != nil {
+		if commands.Encode(tap.Control{Probe: s.alias, Resolver: s.resolver}) != nil {
 			return errTap
 		}
 		answer, err := tap.Read(counter)

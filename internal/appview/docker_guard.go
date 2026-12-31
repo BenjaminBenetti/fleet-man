@@ -20,7 +20,10 @@ import (
 // AutoRemove does not apply between Docker create and start. During
 // this short interval a second process owns cleanup if the observer
 // dies (including SIGKILL). No journal or engine-wide sweeper is needed.
-type creation struct{ Socket, Name, Token, Network string }
+type creation struct {
+	Socket, Name, Token, Network string
+	Podman                       bool
+}
 
 func (d *dockerAPI) guardCreation(s tapSpec, token string) (func(), error) {
 	cmd := exec.Command("/proc/self/exe", "appview", "guard")
@@ -42,7 +45,7 @@ func (d *dockerAPI) guardCreation(s tapSpec, token string) (func(), error) {
 		w.Close()
 		_ = cmd.Wait()
 	})
-	c := creation{Socket: d.socket, Name: s.name(token), Token: token}
+	c := creation{Socket: d.socket, Name: s.name(token), Token: token, Podman: d.libpod != nil}
 	if s.alias != "" {
 		c.Network = s.mode
 	}
@@ -90,6 +93,9 @@ func GuardCreation(ctx context.Context, in *os.File) error {
 	for {
 		var disarm bool
 		if !dec.Scan() || json.Unmarshal(dec.Bytes(), &disarm) != nil {
+			if c.Podman {
+				_ = os.RemoveAll(podmanRoot(c.Token))
+			}
 			return c.cleanup(ctx)
 		}
 		if disarm {

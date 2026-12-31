@@ -1,0 +1,60 @@
+package appview
+
+import (
+	"fmt"
+	"net/http"
+	"net/netip"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
+)
+
+func TestPodmanTap(t *testing.T) {
+	id := strings.Repeat("c", 64)
+	for _, enabled := range []bool{true, false} {
+		var socket string
+		ready := make(chan struct{})
+		socket = testDockerSocket(t, func(w http.ResponseWriter, r *http.Request) {
+			<-ready
+			switch r.URL.Path {
+			case "/_ping":
+				w.Header().Set("API-Version", "1.44")
+				w.Header().Set("Libpod-API-Version", "6.2.1")
+			case "/v6.2.1/libpod/info":
+				fmt.Fprintf(w, `{"host":{"security":{"rootless":true},"remoteSocket":{"path":%q}},"store":{"runRoot":"/run/user/1000/containers"}}`, "unix://"+socket)
+			case "/v6.2.1/libpod/networks/" + id + "/json":
+				fmt.Fprintf(w, `{"id":%q,"dns_enabled":%t,"subnets":[{"gateway":"10.89.0.1","subnet":"10.89.0.0/24"}]}`, id, enabled)
+			default:
+				t.Errorf("unexpected request: %s", r.URL)
+				w.WriteHeader(http.StatusNotFound)
+			}
+		})
+		close(ready)
+		d := newDockerAPI(socket)
+		t.Cleanup(d.client.CloseIdleConnections)
+		if d.ping(t.Context()) != nil || d.libpod == nil || d.prefix != "/v1.44" {
+			t.Fatal("did not negotiate both API versions")
+		}
+		cfg, err := d.libpod.podmanConfig(t.Context(), tapSpec{mode: "host"}, "abc")
+		if err != nil || cfg["image"] != nil || cfg["rootfs"] != podmanRoot("abc") || cfg["remove"] != true || cfg["no_new_privileges"] != true || cfg["cap_add"].([]string)[0] != "NET_RAW" ||
+			cfg["netns"].(map[string]string)["value"] != "/run/user/1000/containers/networks/rootless-netns/rootless-netns" {
+			t.Fatal("unsafe passive tap", cfg, err)
+		}
+		cfg, err = d.libpod.podmanConfig(t.Context(), tapSpec{mode: id, alias: "otel"}, "abc")
+		if err != nil || cfg["cap_add"] != nil || cfg["netns"].(map[string]string)["nsmode"] != "bridge" {
+			t.Fatal("unsafe receiver", cfg, err)
+		}
+		gateway := d.libpod.podmanResolver(t.Context(), id)
+		if gateway.IsValid() != enabled || enabled && gateway != netip.MustParseAddr("10.89.0.1") {
+			t.Fatal("wrong network resolver", gateway)
+		}
+		w := captureWatch{plan: capturePlan{specs: map[string]tapSpec{"host": {mode: "host"}}}, retry: map[string]captureRetry{"host": {after: time.Now().Add(time.Minute)}}}
+		v := NewView(&fleetgrpc.AppSources{})
+		w.apply(v, engineUpdate{api: d, Engine: "own"})
+		if !strings.Contains(v.Sources.TelemetryDetail, "Podman") {
+			t.Error("wrong engine in capture diagnostic", v.Sources.TelemetryDetail)
+		}
+	}
+}

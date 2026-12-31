@@ -359,6 +359,9 @@ func (w *captureWatch) apply(v *View, engine engineUpdate) {
 		if spec.alias == "" {
 			if !w.retry[key].after.IsZero() {
 				s.TelemetryDetail = "Fleet could not capture some traffic. Docker must allow NET_RAW."
+				if engine.api != nil && engine.api.libpod != nil {
+					s.TelemetryDetail = "Podman could not start capture. Fleet needs access to the bridge network and NET_RAW."
+				}
 			}
 			continue
 		}

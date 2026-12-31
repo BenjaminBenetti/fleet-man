@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/netip"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -16,11 +17,12 @@ const Lease = 15 * time.Second
 // Control travels down stdin. A stand-in first probes its name before
 // the parent assigns the alias. Only a ping renews the lease.
 type Control struct {
-	Probe string `json:",omitempty"`
-	Scope *Scope `json:",omitempty"`
-	Alias string `json:",omitempty"`
-	Ack   uint64 `json:",omitempty"`
-	Ping  bool   `json:",omitempty"`
+	Probe    string     `json:",omitempty"`
+	Resolver netip.Addr `json:",omitzero"`
+	Scope    *Scope     `json:",omitempty"`
+	Alias    string     `json:",omitempty"`
+	Ack      uint64     `json:",omitempty"`
+	Ping     bool       `json:",omitempty"`
 }
 
 // Queue bounds both the record count and bytes queued for a slower pipe.
@@ -70,6 +72,7 @@ func Run(parent context.Context, input io.ReadCloser, output io.WriteCloser) err
 		in.Buffer(nil, 1<<20)
 		first := true
 		var probed string
+		var resolver netip.Addr
 		for in.Scan() {
 			var cmd Control
 			if json.Unmarshal(in.Bytes(), &cmd) != nil {
@@ -78,7 +81,8 @@ func Run(parent context.Context, input io.ReadCloser, output io.WriteCloser) err
 			if first {
 				if cmd.Probe != "" && probed == "" {
 					probed = cmd.Probe
-					missing := aliasMissing(ctx, probed)
+					resolver = cmd.Resolver
+					missing := aliasMissing(ctx, probed, resolver)
 					if Write(w, &Record{Ready: missing}) != nil || !missing {
 						return
 					}
@@ -87,6 +91,7 @@ func Run(parent context.Context, input io.ReadCloser, output io.WriteCloser) err
 				if cmd.Scope == nil || cmd.Alias != probed {
 					return
 				}
+				cmd.Resolver = resolver
 				open <- cmd
 				first = false
 				continue
@@ -131,7 +136,7 @@ func Run(parent context.Context, input io.ReadCloser, output io.WriteCloser) err
 	})
 	ready := func() { q.Push(Record{Ready: true}) }
 	if config.Alias != "" {
-		return standIn(ctx, config.Alias, *config.Scope, changes, ready)
+		return standIn(ctx, config.Alias, config.Resolver, *config.Scope, changes, ready)
 	}
 	if len(config.Scope.Sources) == 0 {
 		return errors.New("empty sender list")

@@ -30,9 +30,13 @@ func TestApplicationTelemetryLifecycle(t *testing.T) {
 	client := cc.Service()
 	group := "compose/" + project + "/"
 	api := group + "api"
+	engine := "docker"
+	if os.Getenv("FLEET_TELEMETRY_ENGINE") == "podman" {
+		engine = "podman"
+	}
 	docker := func(args ...string) string {
 		t.Helper()
-		cmd := append([]string{"exec", ref, "--", "docker"}, args...)
+		cmd := append([]string{"exec", ref, "--", engine}, args...)
 		out, err := exec.CommandContext(ctx, os.Getenv("FLEET_BIN"), cmd...).CombinedOutput()
 		if err != nil {
 			t.Fatalf("docker %v failed: %v: %s", args, err, out)
@@ -129,7 +133,7 @@ func TestApplicationTelemetryLifecycle(t *testing.T) {
 		return v.Sources.Telemetry == "receiving" && v.Sources.StandIn == "receiver:4318" && v.Nodes[api].GetTelemetry()
 	}
 	switch os.Getenv("FLEET_TELEMETRY_PHASE") {
-	case "first":
+	case "first", "rootless":
 		if r := query("traces", "", 0); len(r.Traces) != 0 || r.Sources.Telemetry != "none-seen" || !noHelpers() {
 			t.Fatal("collected before first open")
 		}
@@ -150,6 +154,20 @@ func TestApplicationTelemetryLifecycle(t *testing.T) {
 		})
 		time.Sleep(6 * time.Second) // past the last-viewer linger
 		fresh("collecting with the panel closed")
+		if os.Getenv("FLEET_TELEMETRY_PHASE") == "rootless" {
+			docker("run", "-d", "--network", project, "--network-alias", "receiver", "--name", project+"-receiver",
+				"--label", "com.docker.compose.project="+project, "--label", "com.docker.compose.service=receiver",
+				project+":test", "/fixture", "collector")
+			view("with real collector", func(v *appview.View) bool {
+				return v.Nodes[group+"receiver"].GetStatus() == "running" && v.Sources.StandIn == ""
+			})
+			fresh("passive capture")
+			wait("collector receiving", func() bool {
+				return strings.Contains(docker("logs", project+"-receiver"), "received /v1/traces")
+			})
+			set(false)
+			wait("off removes helpers", noHelpers)
+		}
 	case "resumed":
 		fresh("resumed after fleetd restart without a viewer")
 		set(false)
