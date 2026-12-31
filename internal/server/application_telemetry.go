@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"time"
 
 	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
@@ -181,6 +182,8 @@ func (s *service) SetApplicationTelemetry(_ context.Context, r *fleetgrpc.SetApp
 	return &fleetgrpc.SetApplicationTelemetryReply{}, nil
 }
 
+var queryTraceID = regexp.MustCompile(`^[a-fA-F0-9]{32}$`)
+
 func (s *service) QueryApplicationTelemetry(ctx context.Context, r *fleetgrpc.QueryApplicationTelemetryRequest) (*fleetgrpc.QueryApplicationTelemetryReply, error) {
 	key := applicationKey{r.GetFleet(), r.GetInstance()}
 	inst, err := resolveServerInstance(key.fleet, key.instance)
@@ -191,7 +194,21 @@ func (s *service) QueryApplicationTelemetry(ctx context.Context, r *fleetgrpc.Qu
 	h.mu.Lock()
 	history := h.histories[key]
 	h.mu.Unlock()
-	if !history.matches(inst) {
+	if id := r.TraceId; id != "" && (!queryTraceID.MatchString(id) || id == "00000000000000000000000000000000") {
+		return nil, status.Error(codes.InvalidArgument, "Use a nonzero 32-digit hexadecimal trace id.")
+	}
+	var store *telemetry.Store
+	if history.matches(inst) {
+		store = history.store
+	}
+	reply, err := store.Query(ctx, r)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	if store == nil {
 		h.preferenceMu.Lock()
 		p, err := preference(key, inst)
 		h.preferenceMu.Unlock()
@@ -205,13 +222,6 @@ func (s *service) QueryApplicationTelemetry(ctx context.Context, r *fleetgrpc.Qu
 			sources.TelemetryDetail = "The instance is stopped."
 		}
 		return &fleetgrpc.QueryApplicationTelemetryReply{Sources: sources}, nil
-	}
-	reply, err := history.store.Query(ctx, r)
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
 	// The watcher may have gone idle while the search was running.
 	// Only a stop or replacement invalidates the history itself.
