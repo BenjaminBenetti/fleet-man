@@ -24,6 +24,12 @@ var (
 		"signature", "sessionid", "auth", "authz", "passcode", "clientsecret",
 		"accesstoken", "refreshtoken", "authtoken", "privatekey", "signingkey",
 	}
+	// In JSON log text these fields may be nested instead of qualified
+	// (e.g. http.request.headers). Their parents can be on earlier lines.
+	// Require a quoted key so ordinary messages like "command: not found"
+	// and PostgreSQL's STATEMENT label keep their meaning.
+	privateJSONFields = []string{"header", "headers", "command", "statement", "query", "connection_string"}
+
 	camelRE    = regexp.MustCompile(`([a-z0-9])([A-Z])`)
 	acronymRE  = regexp.MustCompile(`([A-Z])([A-Z][a-z])`)
 	pemRE      = regexp.MustCompile(`(?i)-----(BEGIN|END) [A-Z0-9 ]{0,40}PRIVATE KEY-----`)
@@ -43,6 +49,13 @@ var (
 // no field parsing unless a credential name or scheme occurs.
 func hasSecretHint(text string) bool {
 	s := strings.ToLower(text)
+	if strings.Contains(s, `"`) {
+		for _, field := range privateJSONFields {
+			if strings.Contains(s, `"`+field) {
+				return true
+			}
+		}
+	}
 	for _, word := range secretWords {
 		if strings.Contains(s, word) {
 			return true
@@ -254,7 +267,8 @@ func (s *logSecrets) maskPairs(text string, rule *regexp.Regexp) string {
 		key := fieldName(text[m[2]:m[3]])
 		name := strings.ToLower(key)
 		scheme := rule == optionRE && !strings.HasPrefix(name, "-")
-		if !scheme && !privateAttribute(key) {
+		privateJSON := m[2] > 0 && text[m[2]-1] == '"' && strings.Contains(text[m[3]:m[1]], `"`) && slices.Contains(privateJSONFields, name)
+		if !scheme && !privateJSON && !privateAttribute(key) {
 			continue
 		}
 		rest := text[m[1]:]

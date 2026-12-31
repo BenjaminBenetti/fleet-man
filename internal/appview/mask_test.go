@@ -21,6 +21,7 @@ func TestMaskText(t *testing.T) {
 		{`body "{\"password\":\"hun\\\"ter2\"}"`, `body "{\"password\":\"…\"}"`},
 		{`{"Authorization":["Token first","Token second"],"id":4}`, `{"Authorization":"…","id":4}`},
 		{`{"secret":{"value":"abc"},"id":4}`, `{"secret":"…","id":4}`},
+		{`{"http":{"request":{"headers":{"X-Custom":"abc"},"method":"GET"}},"status":503}`, `{"http":{"request":{"headers":"…","method":"GET"}},"status":503}`},
 		{`{"password": "hun\"ter2", "id": 4}`, `{"password": "…", "id": 4}`},
 		{`{"token": "abc def", "id": 4}`, `{"token": "…", "id": 4}`},
 		{`access_token="abc", ip="1.2.3.4"`, `access_token="…", ip="1.2.3.4"`},
@@ -66,6 +67,7 @@ func TestMaskTextPreservesOrdinaryLines(t *testing.T) {
 	for _, s := range []string{
 		"POST /checkout 201 163ms user=1054",
 		"input_tokens=512 output_tokens=90 token_count=2 token_type=api",
+		"command: not found", "[83] STATEMENT: SELECT 1", `{"msg":"command: not found","header_count":2}`,
 		"password: null", "token expired", "basic authentication failed",
 		"pass: 12, fail: 3", "GET https://shop.test:8443/p?mail=a@b.example",
 		"at 1767177750000 took 16 ms", "order 4242424242424241 shipped",

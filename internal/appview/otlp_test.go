@@ -496,6 +496,15 @@ func TestTelemetryEscapedAndFlattenedCredentials(t *testing.T) {
 		"PRAGMA key='" + marker + "'",
 		"db.query.parameter.0=" + marker,
 		"http.request.header.X-Custom=" + marker,
+		`{"http":{"request":{"headers":{"X-Feature":"` + marker + `"}}},"level":"error"}`,
+		`{"process":{"command":"` + marker + `","pid":123}}`,
+		`{"db":{"statement":"` + marker + `","system":"postgres"}}`,
+		`{"db":{"query":{"text":"` + marker + `"}}}`,
+		`{"request": {
+   "headers": {
+      "X-Feature": "` + marker + `"
+   }
+}}`,
 		"messaging.message.body=" + marker,
 		"authz=" + marker,
 		`{"password":
