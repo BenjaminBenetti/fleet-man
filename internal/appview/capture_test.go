@@ -134,6 +134,33 @@ func TestWithdrawImmediately(t *testing.T) {
 	}
 }
 
+func TestReceiverStatus(t *testing.T) {
+	var wg sync.WaitGroup
+	w := newCaptureWatch(t.Context(), &wg)
+	s := tapSpec{alias: "collector", mode: "network", scope: tap.Scope{Ports: []uint16{4317}}}
+	w.plan.specs = map[string]tapSpec{"r": s}
+	// The engine lists a running helper during the DNS probe and for
+	// a short time after its failure, before the next refresh.
+	d := engineUpdate{receivers: map[string]bool{s.name(""): true}}
+	v := NewView(&fleetgrpc.AppSources{})
+	w.jobs["r"] = &captureJob{spec: s}
+	w.apply(v, d)
+	if v.Sources.StandIn != "" {
+		t.Fatal("announced an unverified receiver")
+	}
+	delete(w.jobs, "r")
+	w.retry["r"] = captureRetry{dns: true}
+	w.apply(v, d)
+	if v.Sources.StandIn != "" || v.Sources.TelemetryDetail == "" {
+		t.Fatal("announced a failed DNS probe")
+	}
+	delete(w.retry, "r")
+	w.apply(v, d)
+	if v.Sources.StandIn != "collector:4317" {
+		t.Fatal("lost another fleet's receiver")
+	}
+}
+
 func TestNoStandInWhileDraining(t *testing.T) {
 	var g withdrawalGuard
 	receiver := tapSpec{alias: "collector", members: map[string]bool{"api": true}}

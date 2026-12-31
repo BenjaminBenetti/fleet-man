@@ -151,7 +151,7 @@ func (d *dockerAPI) runTap(ctx context.Context, s tapSpec, userns bool, changes 
 	if err != nil {
 		return errTap
 	}
-	disarm, err := d.guardCreation(s.name(token), token)
+	disarm, err := d.guardCreation(s, token)
 	if err != nil {
 		return err
 	}
@@ -209,7 +209,11 @@ func (d *dockerAPI) runTap(ctx context.Context, s tapSpec, userns bool, changes 
 	}
 	r.Body.Close()
 	cancel()
-	disarm() // AutoRemove, StdinOnce and the tap lease now cover parent loss.
+	// A passive tap holds no network. Its own lease and AutoRemove
+	// suffice as soon as the process has started.
+	if s.alias == "" {
+		disarm()
+	}
 	return streamTap(ctx, pipe, s, changes, func() error {
 		return d.assignAlias(ctx, s, made.ID)
 	}, emit)

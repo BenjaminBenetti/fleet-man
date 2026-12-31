@@ -296,6 +296,18 @@ func TestSnapshot(t *testing.T) {
 	}
 }
 
+func TestMixedSources(t *testing.T) {
+	m := Summary{active: map[string]bool{"api": true}}
+	for _, src := range []*fleetgrpc.AppSources{
+		{Telemetry: "nothing-listening"}, {Telemetry: "encrypted"}, {StandIn: "collector:4317"},
+	} {
+		m.applySources(src)
+		if src.Telemetry != "receiving" || src.TelemetryDetail == "" {
+			t.Fatalf("missing context: %v", src)
+		}
+	}
+}
+
 func TestConcurrentRead(t *testing.T) {
 	s := New(1<<16, now)
 	var wg sync.WaitGroup

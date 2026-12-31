@@ -12,7 +12,7 @@ import (
 
 func TestGuardCreation(t *testing.T) {
 	const token = "00112233445566778899aabb"
-	name := tapPrefix + "receive-" + strings.Repeat("a", 24)
+	name := tapPrefix + "tap-" + token
 	id := strings.Repeat("b", 64)
 	for _, test := range []struct {
 		name, label, status string
@@ -50,7 +50,7 @@ func TestGuardCreation(t *testing.T) {
 			}
 			defer r.Close()
 			enc := json.NewEncoder(w)
-			if err := enc.Encode(creation{path, name, token}); err != nil {
+			if err := enc.Encode(creation{Socket: path, Name: name, Token: token}); err != nil {
 				t.Fatal(err)
 			}
 			if test.disarm {
@@ -61,6 +61,63 @@ func TestGuardCreation(t *testing.T) {
 			w.Close()
 			if err := GuardCreation(t.Context(), r); err != nil || removed.Load() != test.remove {
 				t.Fatalf("removed=%t err=%v", removed.Load(), err)
+			}
+		})
+	}
+}
+
+func TestIndependentReceiverGuard(t *testing.T) {
+	id, app := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	for _, action := range []string{"kill", "reload", "unrelated", "replaced"} {
+		t.Run(action, func(t *testing.T) {
+			var calls atomic.Int32
+			c := creation{Token: strings.Repeat("9", 24), Network: strings.Repeat("c", 64)}
+			c.Name = tapPrefix + "receive-" + strings.Repeat("a", 24)
+			if !c.valid() {
+				t.Fatal("rejected a valid receiver")
+			}
+			c.Socket = testDockerSocket(t, func(w http.ResponseWriter, req *http.Request) {
+				switch req.URL.Path {
+				case "/_ping":
+				case "/events":
+					sig := "15"
+					if action == "reload" {
+						sig = "1"
+					}
+					fmt.Fprintf(w, `{"ID":%q,"Type":"container","Action":"kill","Actor":{"Attributes":{"signal":%q}}}`, app, sig)
+				case "/networks/" + c.Network:
+					member := app
+					if action == "unrelated" {
+						member = "other"
+					}
+					fmt.Fprintf(w, `{"Containers":{%q:{}}}`, member)
+				case "/containers/" + c.Name + "/json":
+					owner := c.Token
+					if action == "replaced" {
+						owner = "other"
+					}
+					fmt.Fprintf(w, `{"ID":%q,"Name":%q,"Config":{"Labels":{%q:%q}},"HostConfig":{"AutoRemove":true}}`,
+						id, "/"+c.Name, tapLabel, owner)
+				case "/networks/" + c.Network + "/disconnect":
+					var body struct {
+						Container string
+						Force     bool
+					}
+					if req.Method != "POST" || json.NewDecoder(req.Body).Decode(&body) != nil || body.Container != id || body.Force {
+						t.Error("unsafe disconnect")
+					}
+					calls.Add(1)
+				default:
+					t.Errorf("unexpected %s %s", req.Method, req.URL.Path)
+				}
+			})
+			c.shutdown(t.Context())
+			want := int32(0)
+			if action == "kill" {
+				want = 1
+			}
+			if calls.Load() != want {
+				t.Fatalf("disconnects=%d want %d", calls.Load(), want)
 			}
 		})
 	}

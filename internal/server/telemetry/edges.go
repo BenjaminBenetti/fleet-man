@@ -199,11 +199,17 @@ func (m Summary) applySources(s *fleetgrpc.AppSources) {
 		if (s.Telemetry == "encrypted" || m.encrypted) && s.TelemetryDetail == "" {
 			s.TelemetryDetail = "Some telemetry is encrypted."
 		}
+		if s.Telemetry == "nothing-listening" && s.TelemetryDetail == "" {
+			s.TelemetryDetail = "Some apps have no telemetry listener."
+		}
 		s.Telemetry = "receiving"
 	case m.encrypted:
 		s.Telemetry = "encrypted"
 	case s.Telemetry == "":
 		s.Telemetry = "none-seen"
+	}
+	if s.StandIn != "" && s.TelemetryDetail == "" {
+		s.TelemetryDetail = "Apps that cache this address may miss exports when your collector starts."
 	}
 }
 

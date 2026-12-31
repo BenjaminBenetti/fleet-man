@@ -27,15 +27,22 @@ type withdrawalGuard struct {
 	stopping map[string]bool
 }
 
+func reloadSignal(e dockerEvent) bool {
+	switch e.Actor.Attributes["signal"] {
+	case "1", "10", "12", "HUP", "USR1", "USR2":
+		return true
+	}
+	return false
+}
+
 func (g *withdrawalGuard) event(ctx context.Context, d *dockerAPI, e dockerEvent) {
 	// Compose can remove the collector while an app is still flushing
 	// its last batch. Remember termination even when there is no stand-in
 	// yet. An inspect can still report "running" during this interval.
 	switch e.Action {
 	case "kill":
-		switch e.Actor.Attributes["signal"] {
-		case "1", "10", "12", "HUP", "USR1", "USR2":
-			return // common reload signals
+		if reloadSignal(e) {
+			return
 		}
 		g.mu.Lock()
 		if g.stopping == nil {
@@ -333,11 +340,13 @@ func (w *captureWatch) apply(v *View, engine engineUpdate) {
 			}
 			continue
 		}
+		// A cached list can still include our own failed probe. It
+		// never acquired the name, so do not report it as a receiver.
+		if w.retry[key].dns {
+			s.TelemetryDetail = "Fleet could not confirm that the receiver name is unused."
+			continue
+		}
 		if j != nil && !j.ready || j == nil && !engine.receivers[spec.name("")] {
-			if w.retry[key].dns {
-				s.TelemetryDetail = "Fleet could not confirm that the receiver name is unused."
-				continue
-			}
 			missing = true
 			continue
 		}
