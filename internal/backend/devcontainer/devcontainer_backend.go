@@ -820,8 +820,8 @@ func (devcontainerBackend *DevcontainerBackend) ForwardStdioCommand(containerID 
 		args = append(args, "-u", user)
 	}
 	const bridge = `if command -v socat >/dev/null 2>&1; then exec socat STDIO "TCP:localhost:$1"; fi
-if [ -x /usr/bin/fleet ] && ! [ "$HOME/.fleet/bin/fleet" -nt /usr/bin/fleet ]; then exec /usr/bin/fleet appview stdio "$1"; fi
-exec "$HOME/.fleet/bin/fleet" appview stdio "$1"`
+set -- stdio "$1"
+` + fleetlaunch.UserApplicationScript
 	args = append(args, containerID, "sh", "-c", bridge, "sh", strconv.Itoa(remotePort))
 	return exec.Command("docker", args...), true
 }

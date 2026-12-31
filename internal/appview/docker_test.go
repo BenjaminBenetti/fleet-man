@@ -178,15 +178,24 @@ func TestDockerSiblingProjectDirectory(t *testing.T) {
 	self.ID = "self"
 	self.Config.Labels = map[string]string{project: "shop", dir: "/checkout/.devcontainer"}
 	scope := dockerScope{workspace: "/workspaces/shop"}
-	scope.setSelf(&self)
 	c := dockerSummary{Labels: map[string]string{project: "shop"}}
 	c.ID = "sibling"
 	for _, host := range []bool{false, true} {
 		scope.host = host
+		scope.setSelf(&self)
 		for _, root := range []string{"/checkout/.devcontainer", "/unrelated/.devcontainer", ""} {
 			c.Labels[dir] = root
 			if scope.includes(c) != (root == self.Config.Labels[dir]) {
 				t.Errorf("host=%t: same Compose name with directory %q", host, root)
+			}
+		}
+		for _, root := range []string{"/", "/checkout/..", ".devcontainer"} {
+			c.Labels[dir] = root
+			other := dockerInspect{}
+			other.ID, other.Config.Labels = "other", c.Labels
+			scope.setSelf(&other)
+			if scope.includes(c) || !scope.missingProjectDir() {
+				t.Errorf("host=%t: %q scoped two instances with the same project name", host, root)
 			}
 		}
 	}
@@ -345,10 +354,12 @@ func TestDockerIdentityAndSockets(t *testing.T) {
 
 func TestDockerShellSocketKinds(t *testing.T) {
 	locations := localSockets("/home/test", "/tmp/private run dir")
+	// A system Podman unit can leave /run/podman inaccessible even
+	// when it is off. It must not mask either rootless service.
 	want := []localSocket{
 		{"/var/run/docker.sock", ""}, {"/var/run/docker-host.sock", "host"},
-		{"/run/podman/podman.sock", "podman"}, {"/tmp/private run dir/docker.sock", "runtime"},
-		{"/tmp/private run dir/podman/podman.sock", "runtime-podman"}, {"/home/test/.docker/run/docker.sock", "home"},
+		{"/tmp/private run dir/docker.sock", "runtime"}, {"/tmp/private run dir/podman/podman.sock", "runtime-podman"},
+		{"/home/test/.docker/run/docker.sock", "home"}, {"/run/podman/podman.sock", "podman"},
 	}
 	if !slices.Equal(locations, want) {
 		t.Fatalf("unexpected local endpoints or shell kinds: %v", locations)

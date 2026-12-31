@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -329,13 +330,20 @@ func TestApplicationRetriesInterruptedInstall(t *testing.T) {
 		frames, stop := a.watch(t)
 		defer stop()
 		deadline := time.After(time.Minute)
+		var advice string
 		for {
 			select {
 			case p := <-a.opens:
 				p.hello(t)
 				p.send(t, appSnapshot("own"))
 			case f := <-frames:
+				if f.Sources.GetHelper() == "failed" {
+					advice = f.Sources.GetDetail()
+				}
 				if f.Sources.GetHelper() == "ready" {
+					if !strings.Contains(advice, "running") || !strings.Contains(advice, "free space") {
+						t.Errorf("missing advice for a stopped instance or failed install: %q", advice)
+					}
 					return
 				}
 			case <-deadline:
@@ -653,6 +661,70 @@ printf '%s\n' "$@"
 	args, err := io.ReadAll(pipe)
 	if err != nil || !strings.Contains(string(args), "--container-id\nrecorded\n") {
 		t.Fatalf("exec not bound to instance: %q, %v", args, err)
+	}
+}
+
+func TestApplicationUsesNewerUserInstall(t *testing.T) {
+	dir := t.TempDir()
+	system, user := filepath.Join(dir, "system"), filepath.Join(dir, ".fleet/bin/fleet")
+	if err := os.MkdirAll(filepath.Dir(user), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{system, user} {
+		if err := os.WriteFile(path, []byte("#!/bin/sh\necho \"$0\" \"$@\"\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	older := time.Unix(1, 0)
+	if err := os.Chtimes(system, older, older); err != nil {
+		t.Fatal(err)
+	}
+	check := func(launch applicationLaunch, want string) {
+		t.Helper()
+		for _, args := range [][]string{nil, {"attach", "/control", "socket"}} {
+			argv := launch.userArgv(args...)
+			for i := range argv {
+				argv[i] = strings.ReplaceAll(argv[i], "/usr/bin/fleet", system)
+			}
+			cmd := exec.Command(argv[0], argv[1:]...)
+			cmd.Env = []string{"HOME=" + dir}
+			expected := strings.Join(append([]string{want, "appview"}, args...), " ")
+			if out, err := cmd.Output(); err != nil || strings.TrimSpace(string(out)) != expected {
+				t.Errorf("helper for %+v: got %q, %v, want %q", launch, out, err, expected)
+			}
+		}
+	}
+	check(applicationLaunch{}, user)
+	check(applicationLaunch{staged: true}, system)
+	check(applicationLaunch{staged: true, home: true}, user)
+	if err := os.Chmod(user, 0600); err != nil {
+		t.Fatal(err)
+	}
+	check(applicationLaunch{}, system)
+}
+
+func TestApplicationCoderDoesNotStartStoppedWorkspace(t *testing.T) {
+	dir := t.TempDir()
+	for name, script := range map[string]string{
+		"coder": `[ "$1" = ssh ] && [ "$2" = --disable-autostart ] && [ "$3" = workspace.main ]`,
+		"scp":   `case "$*" in *"ProxyCommand=coder ssh --disable-autostart --stdio %h"*) exit 0;; *) exit 1;; esac`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+script+"\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", dir)
+	t.Setenv("SSH_AUTH_SOCK", "")
+	inst := &fleet.Instance{Backend: fleet.BackendCoder, WorkspaceDir: dir, ContainerID: "workspace.main"}
+	b := applicationBackend(t.Context(), inst)
+	if err := b.ExecCommandQuiet(dir, []string{"fleet", "appview"}).Run(); err != nil {
+		t.Error("reconnecting the observer could start a stopped workspace")
+	}
+	if err := b.ExecCommand(dir, []string{"uname", "-m"}).Run(); err != nil {
+		t.Error("probing the installation could start a stopped workspace")
+	}
+	if err := b.CopyFile(dir, strings.NewReader("helper"), "/tmp/fleet", 0700); err != nil {
+		t.Errorf("the helper transfer could start a stopped workspace: %v", err)
 	}
 }
 

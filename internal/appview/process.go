@@ -157,6 +157,7 @@ func infrastructure(exe string) bool {
 	}
 	for _, dir := range []string{
 		"/.vscode-server/", "/.vscode-server-insiders/", "/.cursor-server/", "/code-server/", "/.fleet/bin/",
+		"/vscode/vscode-server/", "/vscode/vscode-server-insiders/",
 		"/.local/share/claude/versions/", "/node_modules/@anthropic-ai/claude-code/", "/node_modules/@openai/codex/",
 		"/node_modules/@github/copilot/", "/node_modules/@google/gemini-cli/",
 	} {
@@ -185,6 +186,28 @@ func infrastructureScript(dir, exe string) bool {
 	if _, err := r.ReadSlice(0); err != nil {
 		return false
 	}
-	script, err := r.ReadSlice(0)
-	return err == nil && len(script) > 1 && script[0] != '-' && infrastructure(string(script[:len(script)-1]))
+	// Editors often pass Node flags before the script. Stop at the
+	// entry point, never search a user's arguments for tool names.
+	for range 32 {
+		raw, err := r.ReadSlice(0)
+		if err != nil || len(raw) <= 1 {
+			return false
+		}
+		word := string(raw[:len(raw)-1])
+		if word[0] != '-' {
+			return infrastructure(word)
+		}
+		option, _, inline := strings.Cut(word, "=")
+		switch option {
+		case "-", "-e", "--eval", "-p", "--print":
+			return false
+		case "-r", "--require", "--import", "--loader", "--experimental-loader":
+			if !inline {
+				if _, err := r.ReadSlice(0); err != nil {
+					return false
+				}
+			}
+		}
+	}
+	return false
 }

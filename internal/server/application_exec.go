@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/BenjaminBenetti/fleet-man/internal/backend"
-	"github.com/BenjaminBenetti/fleet-man/internal/backend/devcontainer"
 	"github.com/BenjaminBenetti/fleet-man/internal/backendutil"
 	"github.com/BenjaminBenetti/fleet-man/internal/fleet"
 	"github.com/BenjaminBenetti/fleet-man/internal/fleetlaunch"
@@ -18,12 +17,15 @@ import (
 type applicationLaunch struct {
 	fleet  string // local background exec only
 	home   bool
+	staged bool
 	socket string // only on the privileged socket retry
 }
 
 func applicationBackend(ctx context.Context, inst *fleet.Instance) backend.Backend {
 	b := backendutil.NewForInstance(inst, false)
-	if d, ok := b.(*devcontainer.DevcontainerBackend); ok {
+	if d, ok := b.(interface {
+		ForApplication(context.Context, string) backend.Backend
+	}); ok {
 		return d.ForApplication(ctx, inst.ContainerID)
 	}
 	return b
@@ -38,13 +40,21 @@ func stageApplication(ctx context.Context, inst *fleet.Instance) (bool, error) {
 	return true, fleetlaunch.StageUserBinary(ctx, b, inst.WorkspaceDir)
 }
 
+func (launch applicationLaunch) userArgv(args ...string) []string {
+	// After repair trust the verified install, even if a different
+	// version in the user's home has a more recent timestamp.
+	script := fleetlaunch.UserApplicationScript
+	if launch.home {
+		script = `exec "$HOME/.fleet/bin/fleet" appview "$@"`
+	} else if launch.staged {
+		return append([]string{fleetlaunch.RemotePath, "appview"}, args...)
+	}
+	// sh consumes $0 before forwarding the attach arguments.
+	return append([]string{"sh", "-c", script, "sh"}, args...)
+}
+
 func openApplication(ctx context.Context, inst *fleet.Instance, launch applicationLaunch) (io.ReadWriteCloser, error) {
 	b := applicationBackend(ctx, inst)
-	argv := []string{"sh", "-c", `if [ -x /usr/bin/fleet ]; then exec /usr/bin/fleet appview "$@"; fi
-exec "$HOME/.fleet/bin/fleet" appview "$@"`}
-	if launch.home {
-		argv = []string{"sh", "-c", `exec "$HOME/.fleet/bin/fleet" appview "$@"`}
-	}
 	if ex, ok := b.(backend.StreamExecer); ok {
 		req := backend.ExecRequest{
 			Class: backend.ExecClassExec, WorkspaceDir: inst.WorkspaceDir, ContainerID: inst.ContainerID,
@@ -87,11 +97,11 @@ exec "$HOME/.fleet/bin/fleet" appview "$@"`}
 		return nil, errors.New("no root helper")
 	}
 	if launch.fleet != "" && instanceSocketsSupported {
-		if c := localApplication(ctx, inst, launch.fleet, argv); c != nil {
+		if c := localApplication(ctx, inst, launch); c != nil {
 			return c, nil
 		}
 	}
-	return startApplicationPipe(backend.PipeCommand(b, inst.WorkspaceDir, argv).Cmd)
+	return startApplicationPipe(backend.PipeCommand(b, inst.WorkspaceDir, launch.userArgv()).Cmd)
 }
 
 type applicationPipe struct {

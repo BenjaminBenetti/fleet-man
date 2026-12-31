@@ -160,12 +160,12 @@ func (w *applicationWatch) supervise() {
 			// after backoff without copying a binary on every failed exec.
 			repairAfter = time.Now().Add(30 * time.Second)
 			if err == nil {
-				launch.home = home
+				launch.home, launch.staged = home, true
 				continue
 			}
 			fallthrough
 		default:
-			w.progress("failed", "Fleet could not start the application helper. Check the instance connection and free space. Retrying…")
+			w.progress("failed", "Fleet could not start the application helper. Check that the instance is running, reachable and has free space. Retrying…")
 		}
 		select {
 		case <-w.ctx.Done():

@@ -111,11 +111,16 @@ func TestListeningProcesses(t *testing.T) {
 		{"/tmp/coder-agent", ""}, {"/opt/fleet/fleet-pod", ""},
 		{"/bin/codex", ""}, {"/bin/claude", ""}, {"/home/a/.local/share/claude/versions/2.1.0", ""},
 		{"/usr/bin/node", "/home/a/.vscode-server/bin/123/out/server-main.js"},
+		{"/vscode/vscode-server/bin/linux-x64-abc/node", ""},
+		{"/vscode/vscode-server-insiders/bin/linux-x64-abc/node", ""},
+		{"/usr/bin/node", "--no-warnings\x00--dns-result-order=ipv4first\x00/home/a/.vscode-server/bin/123/out/server-main.js"},
+		{"/usr/bin/node", "--enable-source-maps\x00/usr/lib/node_modules/@github/copilot/index.js"},
+		{"/usr/bin/node", "--require\x00/preload.js\x00/usr/lib/node_modules/@github/copilot/index.js"},
 		{"/usr/bin/node", "/usr/lib/node_modules/@google/gemini-cli/dist/index.js"},
 		{"/usr/bin/node", "/usr/lib/node_modules/@github/copilot/index.js"},
 		{"/usr/bin/node", "/home/a/.fleet/code-server/1.0/out/node/entry.js"},
 		{"/home/a/.vscode-server-example/app", ""},
-		{"/usr/bin/node", "/workspace/app.js"},
+		{"/usr/bin/node", "--no-warnings\x00-r\x00/home/a/.vscode-server/preload.js\x00/workspace/app.js"},
 	} {
 		pid := strconv.Itoa(100 + i)
 		process(pid, "mnt:[1]", p.exe, 600+i)

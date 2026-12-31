@@ -393,17 +393,7 @@ func (d *dockerAPI) describe(ctx context.Context, i *dockerInspect, scope docker
 		c.PID = i.State.PID
 		c.checkWorker("/proc", time.Now())
 	}
-	for _, path := range strings.Split(l[dockerComposeLabel+"project.config_files"], ",") {
-		if path == "" || path == "-" {
-			continue
-		}
-		if !filepath.IsAbs(path) {
-			path = filepath.Join(c.Dir, path)
-		}
-		if filepath.IsAbs(path) {
-			c.Files = append(c.Files, scope.workspacePath(filepath.Clean(path)))
-		}
-	}
+	c.Files = scope.composeFiles(c.Dir, l[dockerComposeLabel+"project.config_files"])
 	c.Dir = scope.workspacePath(c.Dir)
 	return c
 }

@@ -61,7 +61,10 @@ func dockerEndpoint() (socket string, selected bool, shellSocket string) {
 	}
 	if name == "" && host == "" {
 		host = os.Getenv("CONTAINER_HOST")
-		if host == "" && os.Getenv("CONTAINER_CONNECTION") != "" {
+		if host != "" {
+			// Docker's CLI ignores Podman's endpoint selection.
+			shellSocket = "container-host"
+		} else if os.Getenv("CONTAINER_CONNECTION") != "" {
 			return "", true, ""
 		}
 	}
@@ -70,7 +73,7 @@ func dockerEndpoint() (socket string, selected bool, shellSocket string) {
 		if !ok || !filepath.IsAbs(sock) {
 			return "", true, ""
 		}
-		return sock, true, ""
+		return sock, true, shellSocket
 	}
 	runtime := os.Getenv("XDG_RUNTIME_DIR")
 	if !filepath.IsAbs(runtime) {
@@ -90,14 +93,15 @@ func localSockets(home, runtime string) []localSocket {
 	paths := []localSocket{
 		{"/var/run/docker.sock", ""},
 		{"/var/run/docker-host.sock", "host"},
-		{"/run/podman/podman.sock", "podman"},
 		{filepath.Join(runtime, "docker.sock"), "runtime"},
 		{filepath.Join(runtime, "podman/podman.sock"), "runtime-podman"},
 	}
 	if filepath.IsAbs(home) {
 		paths = append(paths, localSocket{filepath.Join(home, ".docker/run/docker.sock"), "home"})
 	}
-	return paths
+	// A system Podman socket belongs to a different store from the
+	// session user's, and even its parent may be private to root.
+	return append(paths, localSocket{"/run/podman/podman.sock", "podman"})
 }
 
 func readDockerConfig(path string, v any) bool {
