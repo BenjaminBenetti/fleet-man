@@ -66,11 +66,14 @@ func registerApplicationTools(srv *mcp.Server, s *service) {
 		return &mcp.Tool{Name: name, Description: help + " " + appDataNotice,
 			Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}
 	}
+	paged := func(name, help string) *mcp.Tool {
+		return read(name, help+" Even a short page can have more results. Pass next_cursor as cursor with the same filters.")
+	}
 	mcp.AddTool(srv, read("fleet_app_summary", "Summarize failures by root operation, service paths, slow successes and error logs. A failed span counts even if a retry succeeded."), s.mcpAppSummary)
-	mcp.AddTool(srv, read("fleet_app_map", "List node IDs, state and connections. Measured calls include rates, error fractions and latency over roughly the last minute."), s.mcpAppMap)
-	mcp.AddTool(srv, read("fleet_app_traces", "Find requests by service, route, errors or time. Return trace IDs and notable spans, newest or slowest first. Counts update live. Cursors skip new requests."), s.mcpAppTraces)
-	mcp.AddTool(srv, read("fleet_app_trace", "Read one request's spans, timings, attributes, correlated logs and nearby peer errors by trace_id."), s.mcpAppTrace)
-	mcp.AddTool(srv, read("fleet_app_logs", "Search collected container and OTLP logs by node or trace_id, newest first."), s.mcpAppLogs)
+	mcp.AddTool(srv, paged("fleet_app_map", "List node IDs, state and connections. Measured calls include rates, error fractions and latency over roughly the last minute."), s.mcpAppMap)
+	mcp.AddTool(srv, paged("fleet_app_traces", "Find requests by service, route, errors or time. Return trace IDs and notable spans, newest or slowest first. Counts update live. Cursors skip new requests."), s.mcpAppTraces)
+	mcp.AddTool(srv, paged("fleet_app_trace", "Read one request's spans, timings, attributes, correlated logs and nearby peer errors by trace_id."), s.mcpAppTrace)
+	mcp.AddTool(srv, paged("fleet_app_logs", "Search collected container and OTLP logs by node or trace_id, newest first."), s.mcpAppLogs)
 }
 
 // The same status accompanies every answer, even a page of old records.
