@@ -184,8 +184,8 @@ export function Panel({ instances, at, onInstance, live, actions, visible, situa
     return mergeLogs(live.logs, history.lines.filter((l) => wanted.has(l.node)));
   }, [live.logs, history.lines, logNodes]);
   const body = (
-    <Beside open={open} expanded={!!mine.expanded} map={
-      <AppMap key={at} ref={map} app={app} view={view} query={query} selection={selection} onSelect={onSelect} details={open} visible={visible} stale={!!halted}
+    <Beside open={open} expanded={!!mine.expanded} map={(covered) =>
+      <AppMap key={at} ref={map} app={app} view={view} query={query} selection={selection} onSelect={onSelect} details={open} visible={visible} covered={covered} stale={!!halted}
         path={route?.at === at && route.traceId === traceId ? route.path : undefined} collecting={collecting} memory={memory} onMemory={onMemory} />
     }>
       {(mode) => (

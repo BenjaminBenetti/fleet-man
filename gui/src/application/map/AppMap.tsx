@@ -42,6 +42,8 @@ export interface AppMapProps {
   path?: Highlight;
   /** False while nobody can see it: nothing moves then. */
   visible?: boolean;
+  /** Full-size details cover the map, but keep its element and camera. */
+  covered?: boolean;
   /** It is how things were, not how they are: grey, and nothing moves. */
   stale?: boolean;
   /** Collection is an instance setting, independent of map preferences. */
@@ -67,7 +69,7 @@ export function AppMap(props: AppMapProps) {
 }
 
 // A burst of logs in the details must not redraw the map or every list row.
-const MapView = memo(function MapView({ app, view, query = "", selection, onSelect, details = false, path, visible = true, stale = false, collecting, memory: saved, onMemory, ref }: AppMapProps) {
+const MapView = memo(function MapView({ app, view, query = "", selection, onSelect, details = false, path, visible = true, covered, stale = false, collecting, memory: saved, onMemory, ref }: AppMapProps) {
   const [before] = useState(() => restore(saved));
   const root = useRef<HTMLDivElement>(null), canvas = useRef<CanvasHandle>(null);
   // Only the first real size and a change to or from narrow re-render: dragging the panel's edge is the canvas's own affair.
@@ -98,7 +100,7 @@ const MapView = memo(function MapView({ app, view, query = "", selection, onSele
   // Let the first search finish through live updates. settle() adds any
   // arrivals to those places, just as it does for a restored map.
   useLayoutEffect(() => {
-    if (!showing || closed) return;
+    if (!showing || covered || closed) return;
     const { w, h } = panel.current;
     const install = (first: ReturnType<typeof firstLayout>) => {
       kept.current ??= first.places;
@@ -118,7 +120,7 @@ const MapView = memo(function MapView({ app, view, query = "", selection, onSele
     worker.onerror = here;
     worker.postMessage({ scene: open, w, h });
     return () => worker.terminate();
-  }, [showing, shape, closed]);
+  }, [showing, shape, closed, covered]);
   const scene = useMemo(() => closed?.size ? prepare(model, closed) : open, [model, open, closed]);
   const places = useMemo(() => showing && closed ? settle(scene, kept.current, wide()) : undefined, [scene, showing, closed]);
   const world = useMemo(() => (places ? layout(scene, places) : undefined), [scene, places]);
@@ -282,7 +284,7 @@ const MapView = memo(function MapView({ app, view, query = "", selection, onSele
       ) : world && (
         <>
           <div className="av-field">
-            <Canvas ref={canvas} draw={phase !== "viewport"} scene={scene} world={world} lines={lines} routes={routes} selected={selected} lit={lit} look={look} quiet={quiet} still={!visible || stale} stale={stale} camera={memory.current.camera} onCamera={onCamera} onAngle={setAngle} describe={say}
+            <Canvas ref={canvas} draw={phase !== "viewport"} scene={scene} world={world} lines={lines} routes={routes} selected={selected} lit={lit} look={look} quiet={quiet} still={!visible || !!covered || stale} stale={stale} camera={memory.current.camera} onCamera={onCamera} onAngle={setAngle} describe={say}
               onItem={pick} onLine={pickLine} onNothing={nothing} onCollapse={collapse} onPoint={setPointed} pointed={pointed} />
             <div className="av-tools" role="toolbar" aria-label="The map">
               <Segmented value={isFlat(angle) ? "flat" : "3d"} onChange={(v) => canvas.current?.flat(v === "flat")} options={[{ value: "3d", label: "3D", tip: "Tilted\nTurn it by dragging with the right button, or with Shift" }, { value: "flat", label: "Flat", tip: "From straight above" }]} />

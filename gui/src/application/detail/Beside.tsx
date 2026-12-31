@@ -9,7 +9,7 @@ import { placeFor, sizeFor, type Mode } from "./lib/place";
 const SHARE = { beside: 0.4, below: 0.54 };
 
 export interface BesideProps {
-  map: ReactNode;
+  map: (covered: boolean) => ReactNode;
   open: boolean;
   /** The detail has the whole panel. */
   expanded: boolean;
@@ -67,7 +67,7 @@ export function Beside({ map, open, expanded, children }: BesideProps) {
     <div ref={root} {...kept} tabIndex={-1} className={cx("av-beside", `is-${mode}`, open && "is-open", open && alone && "is-alone")} style={{ "--av-size": `${px}px` } as CSSProperties}>
       <div ref={under} className="av-d-map" inert={open && alone} onPointerDownCapture={(e) => {
         if (!open) opening.current = { x: e.clientX, y: e.clientY, time: e.timeStamp };
-      }}>{map}</div>
+      }}>{map(open && alone)}</div>
       {open && !alone && (
         <div className="av-d-gutter" role="separator" tabIndex={0} aria-label="Size of the details" aria-orientation={across ? "vertical" : "horizontal"} aria-valuenow={Math.round((px / (whole || 1)) * 100)}
           onPointerDown={drag} onDoubleClick={() => setShare(SHARE)}

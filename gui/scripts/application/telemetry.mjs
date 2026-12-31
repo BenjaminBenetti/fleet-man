@@ -96,6 +96,21 @@ export async function checkTelemetry(p, { select, click, wait, key, active }) {
   await banner("Fleet is collecting telemetry");
   await wait(".av-dots i");
   await wait(".av-d-trace");
+  // Keep the map and its camera behind full-size details, without running
+  // an animation for every dot the reader can't see.
+  const motion = (moving) => p.waitForFunction((moving) => {
+    const runs = document.querySelector(".av-dots")?.getAnimations({ subtree: true });
+    return runs?.length && runs.every((a) => a.playState === (moving ? "running" : "paused"));
+  }, moving);
+  await motion(true);
+  await click(".av-detail [data-tip='Use the whole panel']");
+  await motion(false);
+  await click(".av-detail [data-tip='Show the map again']");
+  await motion(true);
+  await p.emulateMedia({ reducedMotion: "reduce" });
+  await p.locator(".av-dots").waitFor({ state: "detached" });
+  await p.emulateMedia({ reducedMotion: "no-preference" });
+  await motion(true);
   await update({ telemetry: "receiving", sampled: true, missed: true, telemetryDetail: "A gap password=redacted_value" }, "calls");
   await banner(/missed.*sampled.*gap/s);
   assert.doesNotMatch(await panel.innerText(), /redacted_value/);
