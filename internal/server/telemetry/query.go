@@ -10,6 +10,7 @@ import (
 	"hash/maphash"
 	"maps"
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
@@ -22,6 +23,7 @@ const pageBytes = 128 << 10
 // Sequence breaks ties between log lines with identical timestamps. A
 // trace-id lookup instead uses the start and id of the last span returned.
 type cursor struct {
+	Through   uint64 `json:"u,omitempty"`
 	Duration  int64  `json:"d,omitempty"`
 	Time      int64  `json:"t"`
 	Sequence  uint64 `json:"s"`
@@ -55,10 +57,19 @@ func (k cursor) compare(b cursor) int {
 	return cmp.Or(cmp.Compare(k.Duration, b.Duration), cmp.Compare(k.Time, b.Time), cmp.Compare(k.Sequence, b.Sequence))
 }
 
-func (e *entry) key(slowest bool) cursor {
-	k := cursor{Time: e.at, Sequence: e.seq}
-	if slowest && e.trace != nil {
-		k.Duration = e.trace.end - e.at
+// Keep the order of the first page, even if late spans have since
+// moved a trace across the cursor. Filters and totals still see live data.
+func (h selection) key(e *entry) cursor {
+	k := cursor{Time: e.at, Sequence: e.seq, Through: h.through}
+	if t := e.trace; t != nil {
+		end := t.end
+		if v := t.previous; len(v) != 0 && v[len(v)-1].through >= h.through {
+			i := sort.Search(len(v), func(i int) bool { return v[i].through >= h.through })
+			k.Time, end = v[i].at, v[i].end
+		}
+		if h.slowest {
+			k.Duration = end - k.Time
+		}
 	}
 	return k
 }
@@ -164,11 +175,12 @@ func (q query) matchTrace(t *trace) bool {
 type selection struct {
 	items   []*entry
 	slowest bool
+	through uint64
 }
 
 func (h selection) Len() int { return len(h.items) }
 func (h selection) Less(i, j int) bool {
-	return h.items[i].key(h.slowest).compare(h.items[j].key(h.slowest)) < 0
+	return h.key(h.items[i]).compare(h.key(h.items[j])) < 0
 }
 func (h selection) Swap(i, j int) { h.items[i], h.items[j] = h.items[j], h.items[i] }
 func (h *selection) Push(x any)   { h.items = append(h.items, x.(*entry)) }
@@ -215,7 +227,7 @@ func (s *Store) Query(ctx context.Context, req *fleetgrpc.QueryApplicationTeleme
 	if limit == 0 {
 		limit = 100
 	}
-	best := selection{slowest: req.Slowest, items: make([]*entry, 0, min(len(s.history), limit+1))}
+	best := selection{slowest: req.Slowest, through: cmp.Or(q.after.Through, s.sequence), items: make([]*entry, 0, min(len(s.history), limit+1))}
 	var total, failed, matching uint32
 	// Most recent entries tend to be near the back of the eviction heap.
 	for _, e := range slices.Backward(s.history) {
@@ -237,10 +249,10 @@ func (s *Store) Query(ctx context.Context, req *fleetgrpc.QueryApplicationTeleme
 			}
 			matching++
 		}
-		if q.after.Sequence != 0 && e.key(req.Slowest).compare(q.after) >= 0 {
+		if e.seq > best.through || q.after.Sequence != 0 && best.key(e).compare(q.after) >= 0 {
 			continue
 		}
-		if best.Len() > limit && e.key(req.Slowest).compare(best.items[0].key(req.Slowest)) <= 0 {
+		if best.Len() > limit && best.key(e).compare(best.key(best.items[0])) <= 0 {
 			continue
 		}
 		if e.log != nil && (!q.inScope(e) || !q.matchLog(e.log)) {
@@ -257,7 +269,7 @@ func (s *Store) Query(ctx context.Context, req *fleetgrpc.QueryApplicationTeleme
 		out.TotalTraces, out.FailedTraces, out.MatchingTraces = &total, &failed, &matching
 	}
 	matched := best.items
-	slices.SortFunc(matched, func(a, b *entry) int { return b.key(req.Slowest).compare(a.key(req.Slowest)) })
+	slices.SortFunc(matched, func(a, b *entry) int { return best.key(b).compare(best.key(a)) })
 	left := pageBytes
 	var last *entry
 	for i, e := range matched {
@@ -285,7 +297,7 @@ func (s *Store) Query(ctx context.Context, req *fleetgrpc.QueryApplicationTeleme
 		last = e
 	}
 	if last != nil && last != matched[len(matched)-1] {
-		out.NextCursor = q.encode(s.cursorSeed, last.key(req.Slowest))
+		out.NextCursor = q.encode(s.cursorSeed, best.key(last))
 	}
 	return out, nil
 }
