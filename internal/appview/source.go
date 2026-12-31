@@ -49,6 +49,7 @@ type target struct {
 
 type engineUpdate struct {
 	ambiguous                        bool
+	noStats                          bool
 	sidecar                          bool
 	events                           bool
 	receivers                        map[string]bool

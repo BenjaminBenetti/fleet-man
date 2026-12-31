@@ -195,6 +195,7 @@ func (d *dockerAPI) watch(ctx context.Context, cfg Config, scope *dockerScope, p
 	}
 	var info struct {
 		ID              string
+		CgroupDriver    string
 		SecurityOptions []string
 	}
 	if err := d.get(ctx, "/info", &info); err != nil {
@@ -207,6 +208,9 @@ func (d *dockerAPI) watch(ctx context.Context, cfg Config, scope *dockerScope, p
 		}
 	}
 	v.update = engineUpdate{api: d, userns: slices.Contains(info.SecurityOptions, "name=userns"), ID: info.ID, Engine: "own", SelfProject: v.scope.project, SelfService: v.scope.service}
+	// Without separate cgroups Docker may return the whole workspace's
+	// counters for every container. Podman can instead reject each call.
+	v.update.noStats = info.CgroupDriver == "none"
 	if v.scope.shared {
 		v.update.Engine = "shared"
 	} else {
@@ -479,6 +483,9 @@ func (v *dockerView) refresh(ctx context.Context, dirty map[string]bool) error {
 	if slices.Contains(failed, true) {
 		v.update.Detail = "Some containers could not be inspected."
 	}
+	if v.update.noStats && len(ids) != 0 {
+		v.update.Detail = strings.TrimSpace(v.update.Detail + " This engine does not measure CPU and memory separately for each container.")
+	}
 	v.entries = make(map[string]*dockerEntry, len(ids))
 	for j, e := range next {
 		if e == nil {
@@ -543,6 +550,9 @@ func (v *dockerView) sample(ctx context.Context) {
 		c.Node = n
 		c.checkWorker("/proc", time.Now())
 		e.Node = n
+		if v.update.noStats {
+			return
+		}
 		if v.api.get(ctx, "/containers/"+c.ID+"/stats?stream=false&one-shot=true", &stats) != nil {
 			return
 		}

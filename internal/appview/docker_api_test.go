@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -662,5 +663,39 @@ func TestDockerDuplicateWorkspace(t *testing.T) {
 	h.dockerPart(cfg, engineUpdate{Engine: "shared", ID: u.ID, Containers: []container{serviceContainer(file, "app", now)}}, true, now)
 	if p := h.dockerPart(cfg, u, true, now); len(p.Nodes) != 1 || len(h.Projects) != 1 {
 		t.Errorf("ambiguous history exposed as stopped or lost: %d nodes, %d saved", len(p.Nodes), len(h.Projects))
+	}
+}
+
+func TestDockerWithoutCgroups(t *testing.T) {
+	id := strings.Repeat("b", 64)
+	var queried atomic.Bool
+	socket := testDockerSocket(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/_ping":
+		case "/info":
+			io.WriteString(w, `{"CgroupDriver":"none","SecurityOptions":["name=rootless"]}`)
+		case "/events":
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+		case "/containers/json":
+			fmt.Fprintf(w, `[{"Id":%q}]`, id)
+		case "/containers/" + id + "/json":
+			fmt.Fprintf(w, `{"Id":%q,"Path":"postgres","State":{"Status":"running"}}`, id)
+		case "/containers/" + id + "/stats":
+			queried.Store(true)
+			io.WriteString(w, `{"memory_stats":{"usage":123456789}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	u := testDockerWatch(t, Config{Private: true, Socket: socket})()
+	if len(u.Containers) != 1 {
+		t.Fatal("missing service")
+	}
+	c := u.Containers[0]
+	v := dockerView{api: u.api, update: u, entries: map[string]*dockerEntry{id: {container: c}}}
+	v.sample(t.Context())
+	if queried.Load() || v.update.Containers[0].Node.Memory != nil || !strings.Contains(u.Detail, "CPU") {
+		t.Error("showed instance totals as per-container stats or did not explain their absence")
 	}
 }
