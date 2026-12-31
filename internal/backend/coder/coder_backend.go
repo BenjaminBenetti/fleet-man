@@ -220,7 +220,12 @@ func (coderBackend *CoderBackend) Exec(workspaceDir string, command []string) er
 // single timed "container exec" event when the caller runs it via
 // Run/Output/CombinedOutput. Hot polling loops should use ExecCommandQuiet.
 func (coderBackend *CoderBackend) ExecCommand(workspaceDir string, command []string) *backend.Cmd {
-	return backend.NewCmd(coderBackend.rawExec(workspaceDir, command), func(d time.Duration, err error) {
+	return execOnAgent(workspaceDir, coderBackend.workspaceTarget(workspaceDir), command)
+}
+
+func execOnAgent(workspaceDir, target string, command []string) *backend.Cmd {
+	cmd := exec.Command("coder", sshArgs(target, command)...)
+	return backend.NewCmd(cmd, func(d time.Duration, err error) {
 		flog.ContainerExec("coder", workspaceDir, command, d, err)
 	})
 }
@@ -233,16 +238,15 @@ func (coderBackend *CoderBackend) ExecCommandQuiet(workspaceDir string, command 
 // TerminalExecCommand asks Coder for a remote PTY. Unlike a login shell,
 // a command such as "docker exec -it" does not get one by default.
 func (coderBackend *CoderBackend) TerminalExecCommand(workspaceDir string, command []string) *backend.Cmd {
-	target := coderBackend.resolveSSHTarget(coderBackend.resolveWorkspaceName(workspaceDir))
-	return backend.NewCmd(exec.Command("coder", sshArgs(target, command, "-t")...), nil)
+	return backend.NewCmd(coderBackend.rawExec(workspaceDir, command, "-t"), nil)
 }
 
-// rawExec builds the underlying `coder ssh` *exec.Cmd shared by ExecCommand
-// and ExecCommandQuiet.
-func (coderBackend *CoderBackend) rawExec(workspaceDir string, command []string) *exec.Cmd {
-	name := coderBackend.resolveWorkspaceName(workspaceDir)
-	target := coderBackend.resolveSSHTarget(name)
-	args := sshArgs(target, command)
+func (coderBackend *CoderBackend) workspaceTarget(workspaceDir string) string {
+	return coderBackend.resolveSSHTarget(coderBackend.resolveWorkspaceName(workspaceDir))
+}
+
+func (coderBackend *CoderBackend) rawExec(workspaceDir string, command []string, flags ...string) *exec.Cmd {
+	args := sshArgs(coderBackend.workspaceTarget(workspaceDir), command, flags...)
 	return exec.Command("coder", args...)
 }
 

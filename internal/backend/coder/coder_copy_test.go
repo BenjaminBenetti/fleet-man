@@ -79,22 +79,32 @@ func TestLocalFileForCopyReader(t *testing.T) {
 
 func TestCopyFileTargetsRegisteredWorkspace(t *testing.T) {
 	dir := t.TempDir()
-	// The install commands and scp must land on the same workspace agent,
-	// even if its name bears no relation to the local checkout.
+	// The devcontainer agent goes offline after the lookup. Do not
+	// run any of this transfer's commands on the parent workspace.
 	for name, body := range map[string]string{
-		"coder": `[ "$1" = ssh ] && [ "$2" = custom.dev ]`,
-		"scp":   `for dest do :; done; case "$dest" in custom.dev:/tmp/.fleet-scp.*) ;; *) exit 1 ;; esac`,
+		"coder": `case "$1" in
+list)
+  [ ! -e "$MARK" ] || exit 1
+  : >"$MARK"
+  echo '[{"name":"custom","latest_build":{"resources":[{"agents":[{"name":"dev","parent_id":"main","status":"connected"}]}]}}]' ;;
+ssh) [ "$2" = custom.dev ] ;;
+*) exit 1 ;;
+esac`,
+		"scp": `for dest do :; done; case "$dest" in custom.dev:/tmp/.fleet-scp.*) ;; *) exit 1 ;; esac`,
 	} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+body+"\n"), 0700); err != nil {
 			t.Fatal(err)
 		}
 	}
 	t.Setenv("PATH", dir)
+	t.Setenv("MARK", filepath.Join(dir, "resolved"))
 	t.Setenv("SSH_AUTH_SOCK", "")
 	const workspace = "/workspaces/shop/alpha/shop"
-	b := New()
-	b.RegisterName(workspace, "custom.dev")
-	if err := b.CopyFile(workspace, strings.NewReader("helper"), "/tmp/fleet", 0600); err != nil {
-		t.Fatal(err)
+	for _, id := range []string{"custom.dev", "custom"} {
+		b := New()
+		b.RegisterName(workspace, id)
+		if err := b.CopyFile(workspace, strings.NewReader("helper"), "/tmp/fleet", 0600); err != nil {
+			t.Fatalf("registered %s: %v", id, err)
+		}
 	}
 }

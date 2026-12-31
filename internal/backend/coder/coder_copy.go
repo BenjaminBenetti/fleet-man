@@ -102,13 +102,17 @@ func (coderBackend *CoderBackend) CopyFile(workspaceDir string, src io.Reader, r
 	}
 	defer cleanup()
 
-	name := coderBackend.resolveWorkspaceName(workspaceDir)
-	target := coderBackend.resolveSSHTarget(name)
+	// A nested agent can connect or disconnect while scp is in flight.
+	// Never prepare, install or remove a file on a different agent.
+	target := coderBackend.workspaceTarget(workspaceDir)
+	run := func(script string) ([]byte, error) {
+		return execOnAgent(workspaceDir, target, []string{"sh", "-c", script}).CombinedOutputWithTimeout(coderPrepTimeout)
+	}
 	remoteTmp := remoteStageName()
 
 	// scp cannot create the destination directory; make sure it exists first.
 	mkdir := fmt.Sprintf(`mkdir -p "$(dirname %s)"`, backend.ShellQuote(remotePath))
-	if out, err := coderBackend.ExecCommand(workspaceDir, []string{"sh", "-c", mkdir}).CombinedOutputWithTimeout(coderPrepTimeout); err != nil {
+	if out, err := run(mkdir); err != nil {
 		return fmt.Errorf("copy into %q: prepare dir: %w (%s)", remotePath, err, strings.TrimSpace(string(out)))
 	}
 
@@ -141,7 +145,7 @@ func (coderBackend *CoderBackend) CopyFile(workspaceDir string, src io.Reader, r
 	scp.WaitDelay = coderScpWaitDelay
 	if out, err := scp.CombinedOutput(); err != nil {
 		// scp may have written a partial remote temp before failing.
-		coderBackend.removeRemote(workspaceDir, remoteTmp)
+		_, _ = run("rm -f " + backend.ShellQuote(remoteTmp))
 		return fmt.Errorf("copy into %q: scp: %w (%s)", remotePath, err, strings.TrimSpace(string(out)))
 	}
 
@@ -149,19 +153,12 @@ func (coderBackend *CoderBackend) CopyFile(workspaceDir string, src io.Reader, r
 	// command reads stdin, so they are immune to the coder stdin-EOF hang.
 	install := fmt.Sprintf(`set -e; chmod %o %[2]s; mv -f %[2]s %[3]s`,
 		mode, backend.ShellQuote(remoteTmp), backend.ShellQuote(remotePath))
-	if out, err := coderBackend.ExecCommand(workspaceDir, []string{"sh", "-c", install}).CombinedOutputWithTimeout(coderPrepTimeout); err != nil {
+	if out, err := run(install); err != nil {
 		// The rename did not complete; don't leave the staged temp behind.
-		coderBackend.removeRemote(workspaceDir, remoteTmp)
+		_, _ = run("rm -f " + backend.ShellQuote(remoteTmp))
 		return fmt.Errorf("copy into %q: install: %w (%s)", remotePath, err, strings.TrimSpace(string(out)))
 	}
 	return nil
-}
-
-// removeRemote best-effort deletes a leftover staging file inside the workspace
-// after a failed transfer, so repeated failures don't accumulate orphans.
-func (coderBackend *CoderBackend) removeRemote(workspaceDir, path string) {
-	rm := fmt.Sprintf(`rm -f %s`, backend.ShellQuote(path))
-	_, _ = coderBackend.ExecCommand(workspaceDir, []string{"sh", "-c", rm}).CombinedOutputWithTimeout(coderPrepTimeout)
 }
 
 // localFileForCopy yields a host filesystem path for src that scp can read. When
