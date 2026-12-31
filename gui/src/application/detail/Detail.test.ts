@@ -164,6 +164,18 @@ describe("Trace details", () => {
     expect(render({ selection })).toContain("This trace is no longer kept");
     expect(render({ selection, traces: [{ ...trace, moreSpans: true }] })).not.toContain("Steps of this trace");
   });
+  it("names a retained external destination after its live edge has expired", () => {
+    const destination = (peer: string) => ({ ...trace, spans: [trace.spans[0]!, { ...trace.spans[1]!, peer }] });
+    const traces = [destination("external/customers.test")];
+    const sources: Sources = { ...receiving, telemetry: "off", hasTraces: true };
+    expect(render({ ...all, traces, sources })).toContain("api → customers.test");
+    expect(render({ selection, traces, sources })).toContain("in its call to customers.test");
+    for (const peer of ["external/user:secret@customers.test", "external/customers.test/secret", "removed/secret"]) {
+      const html = render({ selection, traces: [destination(peer)], sources });
+      expect(html).toContain("in its call to Removed");
+      expect(html).not.toContain("secret");
+    }
+  });
   it("distinguishes receiving without traces, listening, encrypted, missing and off", () => {
     const empty = (sources: Partial<Sources>) => render({ ...all, sources: { ...receiving, ...sources }, actions: { collectTelemetry: noop } });
     expect(empty({})).toContain("No traces yet");

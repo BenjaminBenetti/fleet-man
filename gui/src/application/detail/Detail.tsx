@@ -47,6 +47,10 @@ export interface DetailProps extends Omit<DetailData, "actions" | "busy" | "now"
 const IDLE = {}, NO_ACTIONS: DetailActions = {}, ALONE: readonly string[] = [];
 const keyOf = (s: Selection) => (s ? `${s.type}:${s.id}` : "");
 
+// Outside nodes live only as long as their measured edges. The daemon
+// records their public host in the ID, including on older retained spans.
+const outsideHost = /^external\/([a-z0-9_][a-z0-9_.-]{0,251}[a-z0-9_])$/;
+
 /** What was selected stays to be read if it disappears from the map. */
 function useKept<T>(key: string, value: T | undefined, now: number): { value?: T; gone?: number } {
   const last = useRef<{ key: string; value: T; gone?: number }>(undefined);
@@ -172,7 +176,7 @@ export function Detail({
   const hues = useMemo(() => (given.current = huesOf(app, given.current)), [app]);
   const hue = useCallback((id: string) => hues.get(id) ?? "var(--av-hue-0)", [hues]);
   const name = (id: string) => names.get(id) ??
-    (pair?.edge.from === id ? pair.from : pair?.edge.to === id ? pair.to : undefined) ?? "Removed";
+    (pair?.edge.from === id ? pair.from : pair?.edge.to === id ? pair.to : undefined) ?? outsideHost.exec(id)?.[1] ?? "Removed";
 
   const highlighted = useRef(onHighlight);
   highlighted.current = onHighlight;
