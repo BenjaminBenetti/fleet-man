@@ -391,6 +391,38 @@ describe("log subscriptions", () => {
     expect(d.by("ApplicationLogs")).toHaveLength(201);
   });
 
+  it("discards only the replaced workload's displayed and in-flight tails in a large project", async () => {
+    const ids = Array.from({ length: 65 }, (_, i) => String(i));
+    const first = { ...node("0"), actionToken: "old" };
+    d.frame({ snapshot: true, sources, nodes: [first, ...ids.slice(1).map(node)] });
+    w.requestLogs(ids);
+    const finish = async (start: number) => {
+      for (let i = start; i < start + ids.length; i += 8) {
+        const batch = d.by("ApplicationLogs").slice(i);
+        expect(batch).toHaveLength(Math.min(start + ids.length - i, 8));
+        for (const read of batch) {
+          d.lines(read, start + 1);
+          d.reply(read, { end: true });
+        }
+        await vi.advanceTimersByTimeAsync(0);
+      }
+    };
+    await finish(0);
+    expect(w.get().logs).toHaveLength(65);
+    await vi.advanceTimersByTimeAsync(3_000);
+    const old = d.log("0");
+    d.lines(old, 20);
+    d.frame({ nodes: [{ ...first, actionToken: "new" }] });
+    expect(w.get().logs.some((l) => l.node === "0")).toBe(false);
+    expect(d.cancelled(old)).toBe(true);
+    expect(d.cancelled(d.log("1"))).toBe(false);
+    await finish(65);
+    expect(w.get().logs.map((l) => l.node)).toEqual(ids.slice(1));
+    await vi.advanceTimersByTimeAsync(3_000);
+    await finish(130);
+    expect(w.get().logs.find((l) => l.node === "0")?.time).toBe(131);
+  });
+
   it("leaves the empty state visible while following a quiet container", () => {
     d.frame(picture);
     w.requestLogs(["api"]);

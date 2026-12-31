@@ -101,20 +101,19 @@ export function reuseLines(before: readonly LogLine[], lines: readonly LogLine[]
   return next.length === before.length && next.every((l, i) => l === before[i]) ? before : next;
 }
 
-interface Follow {
+type Run = Pick<AppNode, "actionToken" | "since" | "restarts" | "status">;
+
+interface Follow extends Run {
   stream: Stream;
   first: boolean;
   ended: boolean;
-  actionToken?: string;
-  since?: number;
-  restarts?: number;
-  status: AppNode["status"];
   error?: string;
 }
 
 interface Poll {
-  ids: Set<string>;
-  active: Set<Stream>;
+  runs: Map<string, Run>;
+  active: Map<string, Stream>;
+  errors: Map<string, string>;
   timer?: ReturnType<typeof setTimeout>;
 }
 
@@ -358,7 +357,7 @@ export class ApplicationWatch {
   private stopLogs() {
     if (this.poll) {
       clearTimeout(this.poll.timer);
-      for (const stream of this.poll.active) stream.cancel();
+      for (const stream of this.poll.active.values()) stream.cancel();
       this.poll = undefined;
     }
     for (const f of this.following.values()) f.stream.cancel();
@@ -387,9 +386,27 @@ export class ApplicationWatch {
       return;
     }
     if (want.size > this.maxFollows) {
-      if (this.poll?.ids.size === want.size && [...want].every((id) => this.poll!.ids.has(id))) return;
+      const poll = this.poll;
+      if (poll?.runs.size === want.size && [...want].every((id) => poll.runs.has(id))) {
+        // A busy project may restart several containers during one pass.
+        // Retire their old tails without restarting the whole queue.
+        const replaced = new Set<string>();
+        for (const [id, run] of poll.runs) {
+          const n = nodes.get(id)!;
+          if (!this.restarted(run, n)) continue;
+          replaced.add(id);
+          poll.runs.set(id, n);
+          poll.active.get(id)?.cancel();
+          poll.errors.delete(id);
+        }
+        if (replaced.size) this.update({
+          logs: this.value.logs.filter((l) => !replaced.has(l.node)),
+          logError: poll.errors.values().next().value,
+        });
+        return;
+      }
       this.stopLogs();
-      this.poll = { ids: want, active: new Set() };
+      this.poll = { runs: new Map([...want].map((id) => [id, nodes.get(id)!])), active: new Map(), errors: new Map() };
       this.update({ loadingLogs: true, pollingLogs: true, logError: undefined, droppedLogs: 0 });
       void this.readTails(this.poll);
       return;
@@ -425,45 +442,48 @@ export class ApplicationWatch {
   }
 
   private async readTails(poll: Poll) {
-    const tail = Math.max(1, Math.floor(MAX_LINES / poll.ids.size));
-    const queue = poll.ids.values();
+    const tail = Math.max(1, Math.floor(MAX_LINES / poll.runs.size));
+    const queue = poll.runs.entries(), started = new Map<string, Run>();
     const batch = new LogBatch();
-    let error: string | undefined;
     const read = async () => {
       while (this.poll === poll) {
         const next = queue.next();
         if (next.done) return;
-        const node = next.value;
+        const [node, run] = next.value;
+        started.set(node, run);
         const stream = rpcStream("ApplicationLogs", { ...this.ref, node, follow: false, tail }, (reply) => {
           if (this.poll === poll) batch.add(node, reply);
         }, { timeoutMs: 10_000, target: this.target });
-        poll.active.add(stream);
+        poll.active.set(node, stream);
         try {
           await stream.done;
+          poll.errors.delete(node);
         } catch (e) {
+          if (poll.runs.get(node) !== run) continue;
           const name = this.value.app.nodes.find((n) => n.id === node)?.name;
-          error ??= `${name ?? "Logs"}: ${applicationError(e, "Application logs")}`;
+          poll.errors.set(node, `${name ?? "Logs"}: ${applicationError(e, "Application logs")}`);
         } finally {
-          poll.active.delete(stream);
+          poll.active.delete(node);
         }
       }
     };
     await Promise.all(Array.from({ length: 8 }, read));
     if (this.poll !== poll) return;
+    batch.keep(batch.lines.filter((l) => started.get(l.node) === poll.runs.get(l.node)));
     batch.trim();
     const logs = reuseLines(this.value.logs, recent(batch.lines));
-    this.update({ logs, loadingLogs: false, logError: error, droppedLogs: batch.dropped });
+    this.update({ logs, loadingLogs: false, logError: poll.errors.values().next().value, droppedLogs: batch.dropped });
     if (this.poll === poll) poll.timer = setTimeout(() => void this.readTails(poll), 3000);
   }
 
-  private restarted(f: Follow, n: AppNode): boolean {
+  private restarted(f: Run & { ended?: boolean }, n: AppNode): boolean {
     // A manual Docker restart can leave RestartCount at zero and the
     // helper's stream open. Only a fresh tail labels the previous attempt.
     if (n.actionToken !== f.actionToken) return true;
     if (isOff(n.status)) return false;
     if (n.restarts !== f.restarts || isOff(f.status)) return true;
     if (!n.actionToken && n.status === "running" && f.status === "running" && n.since !== f.since) return true;
-    return f.ended && (n.status !== f.status || n.since !== f.since);
+    return !!f.ended && (n.status !== f.status || n.since !== f.since);
   }
 
   private startLog(n: AppNode, tail: number) {
