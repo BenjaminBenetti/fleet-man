@@ -44,7 +44,7 @@
 .av-wire { stroke: currentColor; }
 .av-head { fill: currentColor; stroke: currentColor; stroke-width: 1.5; }
 .av-head.is-open { fill: none; stroke-width: 1.7; }
-.av-hit { stroke: transparent; stroke-width: 14; fill: none; pointer-events: stroke; cursor: pointer; }
+.av-hit { stroke: transparent; stroke-width: 14; stroke-linecap: round; stroke-linejoin: round; fill: none; pointer-events: stroke; cursor: pointer; }
 .av-line.is-declared .av-wire { stroke-dasharray: 0.1 5; }
 .av-line.is-declared { opacity: 0.75; }
 .av-line.is-plumbing .av-wire { stroke-dasharray: 9 3 1 3; }

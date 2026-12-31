@@ -5,7 +5,7 @@ import { hull, path, rect, UNIT, type P, type View } from "./geometry";
 import type { World } from "./world";
 import type { Line, Scene } from "./prepare";
 import { isFailing } from "../shared/words";
-import { crossings, trace, type Route } from "./routing";
+import { crossings, hitOrder, trace, type Route } from "./routing";
 import { FOOT, footprint, shadow, solidOf } from "./shapes";
 import { cx } from "../shared/kit";
 
@@ -75,21 +75,27 @@ export const Lines = memo(function Lines({ world, lines, routes, view, lit, onPo
     }
     return out;
   }, [sorted, routes, world, view]);
-  return order.map(({ key, lines: group }) => (
+  // Hover changes the paint order. It must not change what a click will pick.
+  const targets = useMemo(() => hitOrder(sorted.flatMap((g) => g.lines), routes), [sorted, routes]);
+  const paths = useMemo(() => new Map(targets.map((l) => [l.id, trace(routes.get(l.id)!.points, view)])), [targets, routes, view]);
+  const ink = order.map(({ key, lines: group }) => (
     <g key={key}>
       {group.map((l) => (!lit || lit.lines.has(l.id)) && beds.get(l.id)?.map((b, i) => <path key={`${l.id} ${i}`} className={cx("av-bed", b.street && "is-street")} d={b.d} style={thick(lineWidth(l) + 5)} />))}
       {(lit ? [...group].sort((a, b) => Number(lit.lines.has(a.id)) - Number(lit.lines.has(b.id))) : group).map((l) => {
-        const r = routes.get(l.id)!, d = trace(r.points, view), hot = lit?.lines.has(l.id);
+        const r = routes.get(l.id)!, hot = lit?.lines.has(l.id);
         return (
           <g key={`${l.id}:${r.rev}`} className={cx("av-line", `is-${l.source}`, fails(l, lit) && "is-failing", l.plumbing && "is-plumbing", l.past && "is-past", hot && "is-hot", lit && !hot && (lit.soft ? "is-quiet" : "is-faded"))}>
-            <path className="av-wire" d={d} style={thick(lineWidth(l))} />
+            <path className="av-wire" d={paths.get(l.id)} style={thick(lineWidth(l))} />
             <Head points={r.points} view={view} line={l} />
-            <path className="av-hit" d={d} data-line={l.id} onPointerEnter={() => onPoint(l.id)} onPointerLeave={() => onPoint(undefined)} onClick={(e) => onPick(l, e)} />
           </g>
         );
       })}
     </g>
   ));
+  return <>{ink}{targets.map((l) => (
+    <path key={l.id} className="av-hit" d={paths.get(l.id)} data-line={l.id}
+      onPointerEnter={() => onPoint(l.id)} onPointerLeave={() => onPoint(undefined)} onClick={(e) => onPick(l, e)} />
+  ))}</>;
 });
 
 /** Traffic has a full arrowhead; a connection that is only open, or only

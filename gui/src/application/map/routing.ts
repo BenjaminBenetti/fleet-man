@@ -21,6 +21,20 @@ const enum Cell { block = 1, label = 2, hidden = 4, flat = 8, title = 16 }
 
 /** `rev` changes when the way does; `cells` is the same way, step by step. */
 export interface Route { id: string; from: string; to: string; points: P[]; rev: number; cells: readonly P[]; /** How many of them are where a line should not be: under a name, behind a block. */ bad: number }
+
+/** A short connection can share its whole path with longer routes. Give
+ * connections with the least space of their own first claim on shared parts
+ * by drawing their transparent hit targets last. */
+export function hitOrder(lines: readonly Line[], routes: ReadonlyMap<string, Route>): Line[] {
+  const seen = new Set<string>(), shared = new Set<string>();
+  const paths = lines.map((line) => {
+    const cells = routes.get(line.id)!.cells.map(({ x, y }) => `${x},${y}`);
+    for (const p of cells) (seen.has(p) ? shared : seen).add(p);
+    return { line, cells };
+  });
+  return paths.map(({ line, cells }) => ({ line, length: cells.length, free: cells.filter((p) => !shared.has(p)).length }))
+    .sort((a, b) => b.free - a.free || b.length - a.length).map(({ line }) => line);
+}
 interface Kept extends Route { keys: Int32Array; grid: string; /** x1 y1 x2 y2 of its ends */ ends: string; /** Comes in beside the lines that do well. */ apart: boolean }
 
 const HOME_VIEW = viewOf(HOME);

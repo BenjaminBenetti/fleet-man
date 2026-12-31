@@ -10,12 +10,20 @@ import { around, HALF, meet } from "./geometry";
 import { settle, tidy } from "./layout";
 import { prepare } from "./prepare";
 import { isFailing } from "../shared/words";
-import { crossings, lengthOf, pieces, Router, STEP, trace, type Route } from "./routing";
+import { crossings, hitOrder, lengthOf, pieces, Router, STEP, trace, type Route } from "./routing";
 import { layout } from "./world";
 import { body, extent, labelBox, titleBox } from "./boxes";
 import { chipBox, placeChips } from "./chips";
 
 const home = viewOf(HOME);
+test("a route buried between two other paths gets the first click on their shared stretch", () => {
+  const { lines, routes } = routed(SHOP);
+  const cells = [[0, 1, 2, 3], [0, 1, 4], [2, 3, 5]];
+  const paths = new Map(cells.map((xs, i) => [routes[i]!.id, { ...routes[i]!, cells: xs.map((x) => ({ x, y: 0 })) }]));
+  const order = hitOrder(lines.slice(0, 3), paths);
+  expect(order.at(-1)).toBe(lines[0]);
+});
+
 function routed(app: App, wide = 1.3) {
   const scene = prepare(app), places = tidy(scene, wide), world = layout(scene, places), lines = scene.lines.filter((l) => !l.plumbing), router = new Router();
   return { scene, places, world, lines, router, routes: router.route(world, lines) };
