@@ -531,3 +531,55 @@ printf '%s\n' "$@"
 		t.Fatalf("exec not bound to instance: %q, %v", args, err)
 	}
 }
+
+func TestApplicationRootRetryIsOneConnection(t *testing.T) {
+	appTest(t, func(t *testing.T, a *testApplication) {
+		frames, stop := a.watch(t)
+		defer stop()
+		<-frames
+		p := <-a.opens
+		p.hello(t)
+		denied := appSnapshot("denied")
+		denied.Frame.Sources.Socket = "/var/run/docker.sock"
+		p.send(t, denied)
+		elevated := <-a.opens
+		if elevated.hello(t).Config.Socket == "" {
+			t.Fatal("missing privileged retry")
+		}
+		elevated.send(t, appSnapshot("shared"))
+		<-frames
+		elevated.Close()
+		synctest.Wait()
+		<-frames
+		time.Sleep(a.applications.retry)
+		if next := <-a.opens; next.launch.socket != "" {
+			t.Error("reconnected as root without retrying the user's socket access")
+		}
+	})
+}
+
+func TestApplicationRefusesUntrustedRootRetry(t *testing.T) {
+	for _, tc := range []struct{ socket, user string }{
+		{"/tmp/user.sock", "dev"}, {"/run/../root/private.sock", "dev"},
+		{"/var/run/docker.sock", "root"}, {"/run/docker.sock", "0"},
+	} {
+		appTest(t, func(t *testing.T, a *testApplication) {
+			frames, stop := a.watch(t)
+			defer stop()
+			<-frames
+			p := <-a.opens
+			p.hello(t)
+			denied := appSnapshot("denied")
+			denied.Frame.Sources.Socket, denied.Frame.Sources.User = tc.socket, tc.user
+			p.send(t, denied)
+			select {
+			case <-a.opens:
+				t.Errorf("attempted privileged retry for %q as %s", tc.socket, tc.user)
+			case f := <-frames:
+				if f.Sources.GetEngine() != "denied" {
+					t.Fatal("lost denial")
+				}
+			}
+		})
+	}
+}

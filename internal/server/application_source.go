@@ -122,8 +122,10 @@ func (w *applicationWatch) supervise() {
 			continue
 		case result.ready:
 			if launch.socket != "" {
-				launch.home = false // a verified system copy is now installed
+				// Recheck the session user's access on each new connection.
+				launch = applicationLaunch{}
 			}
+			triedRoot = false
 			delay, repaired = w.hub.retry, false
 			w.progress("failed", "The application helper stopped. Reconnecting…")
 		case !repaired:
@@ -150,6 +152,21 @@ func (w *applicationWatch) supervise() {
 type applicationExit struct {
 	ready             bool
 	workspace, denied string
+}
+
+// A home install and its reports are controlled by the session user.
+// Never turn an arbitrary path or a rootless user's Docker context into
+// a privileged connection. These are the system and pod engine sockets.
+func retryApplicationSocket(socket, user string) bool {
+	if user == "root" || user == "0" {
+		return false
+	}
+	switch socket {
+	case "/run/docker.sock", "/var/run/docker.sock", "/var/run/docker-host.sock",
+		"/run/podman/podman.sock", "/opt/fleet/docker/docker.sock":
+		return true
+	}
+	return false
 }
 
 func (s *applicationSource) serve(launch applicationLaunch, tryRoot bool) (out applicationExit) {
@@ -184,8 +201,8 @@ func (s *applicationSource) serve(launch applicationLaunch, tryRoot bool) (out a
 			timeout.Reset(appview.Lease + 5*time.Second)
 			continue
 		}
-		if f := e.Frame; tryRoot && f.GetSources().GetEngine() == "denied" && f.Sources.Socket != "" {
-			out.denied = f.Sources.Socket
+		if src := e.Frame.GetSources(); tryRoot && src.GetEngine() == "denied" && retryApplicationSocket(src.Socket, src.User) {
+			out.denied = src.Socket
 			break
 		}
 		if src := e.Frame.GetSources(); launch.socket != "" && src != nil && src.Engine != "own" && src.Engine != "shared" {

@@ -56,8 +56,13 @@ func watchDocker(ctx context.Context, config Config, publish func(engineUpdate))
 			switch {
 			case config.Host:
 				update = engineUpdate{}
-			case errors.Is(err, os.ErrPermission):
-				update.Engine, update.Socket = "denied", maskText(socket)
+			case errors.Is(err, os.ErrPermission), errors.Is(err, errDockerDenied):
+				update.Engine = "denied"
+				if errors.Is(err, os.ErrPermission) {
+					update.Socket = maskText(socket)
+				} else {
+					update.Detail = "Docker denied the request."
+				}
 				update.User = strconv.Itoa(os.Getuid())
 				if u, err := user.Current(); err == nil {
 					update.User = maskText(u.Username)
