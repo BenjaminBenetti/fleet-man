@@ -87,6 +87,25 @@ func TestKubeWorkloadMap(t *testing.T) {
 	}
 }
 
+func TestKubeCreatedAtZero(t *testing.T) {
+	var w kubeWorkload
+	w.kubeObject = &kubeObject{}
+	if err := json.Unmarshal([]byte(`{"kind":"Deployment","metadata":{"generation":1,"creationTimestamp":"2026-01-02T00:00:00Z"},"spec":{"replicas":0}}`), w.kubeObject); err != nil {
+		t.Fatal(err)
+	}
+	n := &fleetgrpc.AppNode{}
+	w.fill(n, nil)
+	if n.Status != "stopped" || n.GetSince() != w.Metadata.CreationTimestamp.UnixMilli() {
+		t.Fatalf("created at zero: %v", n)
+	}
+	w.Metadata.Generation++
+	n = &fleetgrpc.AppNode{}
+	w.fill(n, nil)
+	if n.Since != nil {
+		t.Fatalf("a later scale-down cannot use creation time: %v", n)
+	}
+}
+
 func TestKubeDeploymentReadiness(t *testing.T) {
 	var deployment kubeObject
 	if err := json.Unmarshal([]byte(`{
