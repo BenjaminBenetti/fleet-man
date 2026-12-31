@@ -155,7 +155,7 @@ export function Panel({ instances, at, onInstance, live, actions, visible, situa
     }>
       {(mode) => (
         <Detail key={at} mode={mode} expanded={mine.expanded} onExpand={(expanded) => change({ expanded })} app={app}
-          logs={live.logs} onLogs={actions.onLogs} loadingLogs={live.loadingLogs} logError={live.logError}
+          logs={live.logs} onLogs={actions.onLogs} loadingLogs={live.loadingLogs} pollingLogs={live.pollingLogs} logError={live.logError}
           retryLogs={actions.retryLogs} droppedLogs={live.droppedLogs} now={now} selection={selection} among={mine.among}
           onSelect={(s) => change({ selection: s, among: s?.type === "edge" && mine.among?.includes(s.id) ? mine.among : undefined, whole: !s })}
           onClose={onClose} actions={actions} busy={live.busy} corrected={corrected} halted={halted} />

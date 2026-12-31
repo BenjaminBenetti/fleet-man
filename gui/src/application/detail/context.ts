@@ -21,6 +21,7 @@ export interface DetailData {
   app: App;
   logs: readonly LogLine[];
   loadingLogs?: boolean;
+  pollingLogs?: boolean;
   logError?: string;
   droppedLogs?: number;
   retryLogs?(): void;

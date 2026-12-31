@@ -134,6 +134,7 @@ export function Logs({ of, shown, available, onPick, remember, frozen, settings,
         <div className="av-d-tools-end">
           <Find value={settings.query} onValue={(q) => set({ query: q })} label="Search the log" />
           <span className="muted av-d-tally">{filtered ? `${lines.length.toLocaleString("en-US")} of ${count(inScope.length, "line")}` : count(inScope.length, "line")}</span>
+          {d.pollingLogs && live && <span className="muted">Recent lines, refreshed every few seconds</span>}
           <span className="spacer" />
           <IconButton size="sm" tip={settings.wrap ? "Keep each line on one row" : "Wrap long lines"} active={settings.wrap} aria-pressed={settings.wrap} icon={<WrapText size={14} />} onClick={() => set({ wrap: !settings.wrap })} />
           <IconButton size="sm" tip="Copy these lines" icon={<Copy size={14} />} disabled={!lines.length} onClick={copy} />

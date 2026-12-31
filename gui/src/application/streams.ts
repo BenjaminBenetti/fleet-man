@@ -15,6 +15,7 @@ export interface Live extends Snapshot {
   busy: Readonly<Record<string, string>>;
   logs: readonly LogLine[];
   loadingLogs: boolean;
+  pollingLogs?: boolean;
   logError?: string;
   droppedLogs: number;
 }
@@ -22,6 +23,9 @@ export interface Live extends Snapshot {
 const WORK = { start: "Starting", restart: "Restarting", stop: "Stopping", "start-file": "Starting", forget: "Forgetting" };
 type Action = keyof typeof WORK;
 const MAX_LINES = 4000, MAX_CHARS = 2_000_000;
+// An observer accepts 32 requests, including actions. Leave room for those
+// and read finite tails in small batches for an unusually large selection.
+const MAX_FOLLOWS = 24;
 
 /** Keep the newest lines across all the containers. A fresh tail replaces
  * the old one from that node, including after a restart or a tab switch. */
@@ -42,6 +46,12 @@ interface Follow {
   error?: string;
 }
 
+interface Poll {
+  ids: Set<string>;
+  active: Set<Stream>;
+  timer?: ReturnType<typeof setTimeout>;
+}
+
 export class ApplicationWatch {
   private value: Live = {
     app: EMPTY, sources: STARTING, contexts: [], trying: false, busy: {},
@@ -54,6 +64,7 @@ export class ApplicationWatch {
   private online = false;
   private wanted: readonly string[] = [];
   private following = new Map<string, Follow>();
+  private poll?: Poll;
   private pending: LogLine[] = [];
   private replace = new Set<string>();
   private dropped = 0;
@@ -165,6 +176,11 @@ export class ApplicationWatch {
   };
 
   private stopLogs() {
+    if (this.poll) {
+      clearTimeout(this.poll.timer);
+      for (const stream of this.poll.active) stream.cancel();
+      this.poll = undefined;
+    }
     for (const f of this.following.values()) f.stream.cancel();
     this.following.clear();
     clearTimeout(this.flush);
@@ -182,6 +198,15 @@ export class ApplicationWatch {
     }
     const nodes = new Map(this.value.app.nodes.map((n) => [n.id, n]));
     const want = new Set(this.wanted.filter((id) => nodes.get(id)?.actions?.includes("logs")));
+    if (want.size > MAX_FOLLOWS) {
+      if (this.poll?.ids.size === want.size && [...want].every((id) => this.poll!.ids.has(id))) return;
+      this.stopLogs();
+      this.poll = { ids: want, active: new Set() };
+      this.update({ loadingLogs: true, pollingLogs: true, logError: undefined, droppedLogs: 0 });
+      void this.readTails(this.poll);
+      return;
+    }
+    if (this.poll) this.stopLogs();
     let changed = false;
     for (const [id, f] of this.following) {
       const n = nodes.get(id);
@@ -197,7 +222,7 @@ export class ApplicationWatch {
       changed = true;
     }
     if (changed) {
-      this.update({ loadingLogs: true, logError: undefined, droppedLogs: 0 });
+      this.update({ loadingLogs: true, pollingLogs: false, logError: undefined, droppedLogs: 0 });
       // An empty tail may be silent until the first line is written.
       clearTimeout(this.quiet);
       this.quiet = setTimeout(() => {
@@ -205,6 +230,50 @@ export class ApplicationWatch {
       }, 1500);
       this.batch();
     }
+  }
+
+  private async readTails(poll: Poll) {
+    const tail = Math.max(1, Math.floor(MAX_LINES / poll.ids.size));
+    const queue = poll.ids.values();
+    const lines: LogLine[] = [];
+    let error: string | undefined, dropped = 0;
+    const read = async () => {
+      while (this.poll === poll) {
+        const next = queue.next();
+        if (next.done) return;
+        const node = next.value;
+        const stream = rpcStream("ApplicationLogs", { ...this.ref, node, follow: false, tail }, (reply) => {
+          dropped += reply.dropped;
+          for (const l of logLines(reply)) if (l.node === node) lines.push(l);
+        }, { timeoutMs: 10_000 });
+        poll.active.add(stream);
+        try {
+          await stream.done;
+        } catch (e) {
+          const name = this.value.app.nodes.find((n) => n.id === node)?.name;
+          error ??= `${name ?? "Logs"}: ${cleanText(errorText(e))}`;
+        } finally {
+          poll.active.delete(stream);
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: 8 }, read));
+    if (this.poll !== poll) return;
+    // Keep the scroll anchors of overlapping lines. Equal timestamps can be
+    // shared by several containers and by consecutive lines in one burst.
+    const before = new Map<number, LogLine[]>();
+    for (const l of this.value.logs) {
+      const same = before.get(l.time) ?? [];
+      same.push(l);
+      before.set(l.time, same);
+    }
+    const logs = recent(lines).map((l) => {
+      const same = before.get(l.time);
+      const index = same?.findIndex((old) => old.node === l.node && old.text === l.text && old.level === l.level && old.cut === l.cut);
+      return index !== undefined && index >= 0 ? same!.splice(index, 1)[0]! : l;
+    });
+    this.update({ logs, loadingLogs: false, logError: error, droppedLogs: dropped });
+    poll.timer = setTimeout(() => void this.readTails(poll), 3000);
   }
 
   private restarted(f: Follow, n: AppNode): boolean {

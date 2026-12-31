@@ -159,6 +159,44 @@ describe("a visible Application panel", () => {
 });
 
 describe("log subscriptions", () => {
+  it("reads all 60 tails with bounded concurrency, then resumes individual streams", async () => {
+    const ids = Array.from({ length: 60 }, (_, i) => String(i));
+    d.frame({ snapshot: true, sources, nodes: ids.map(node) });
+    w.requestLogs(ids);
+    let served = 0;
+    const cycle = async (end: number) => {
+      while (served < end) {
+        const pending = d.by("ApplicationLogs").slice(served);
+        expect(pending.length).toBeGreaterThan(0);
+        expect(pending.length).toBeLessThanOrEqual(8);
+        for (const c of pending) {
+          expect(c.p.request.follow).toBe(false);
+          d.lines(c, 12);
+          d.reply(c, { end: true });
+          served++;
+        }
+        await vi.advanceTimersByTimeAsync(1);
+      }
+    };
+    await cycle(60);
+    const first = w.get().logs;
+    expect(new Set(first.map((l) => l.node))).toEqual(new Set(ids));
+    expect(w.get().pollingLogs).toBe(true);
+    d.frame({ nodes: [node("1")] });
+    expect(d.by("ApplicationLogs")).toHaveLength(60);
+    await vi.advanceTimersByTimeAsync(3000);
+    await cycle(120);
+    expect(w.get().logs[0]).toBe(first[0]);
+    await vi.advanceTimersByTimeAsync(3000);
+    const last = d.by("ApplicationLogs").slice(120);
+    w.requestLogs(["1"]);
+    expect(last.every((c) => d.cancelled(c))).toBe(true);
+    expect(d.log("1").p.request.follow).toBe(true);
+    expect(w.get().pollingLogs).toBe(false);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(d.by("ApplicationLogs")).toHaveLength(129);
+  });
+
   it("leaves the empty state visible while following a quiet container", () => {
     d.frame(picture);
     w.requestLogs(["api"]);
