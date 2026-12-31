@@ -32,15 +32,19 @@ export function lastProblem(lines: readonly LogLine[], node: string): LogLine | 
   const last = lines[at]!;
   const sameRun = (l: LogLine) => l.node === node && !!l.previous === !!last.previous;
   const gap = (i: number) => {
-    const next = lines[i + 1];
-    return !lines[i]!.text && next && sameRun(next) && next.text.startsWith("goroutine ");
+    // A panic or a startup diagnostic can span paragraphs. Never
+    // make a blank line the start of a preview from a truncated log.
+    const before = lines[i - 1], next = lines[i + 1];
+    return !lines[i]!.text && before && sameRun(before) && before.level === last.level
+      && next && sameRun(next) && next.level === last.level && /^(?:\s|goroutine \d+ \[)/.test(next.text);
   };
   const continues = (i: number) => {
     const l = lines[i]!;
     if (!sameRun(l)) return false;
     // Older daemons can send these with a different level.
     if (/^(?:\s+at\s|Caused by: |[\w.$]+(?:Error|Exception)\b)/.test(l.text)) return true;
-    if (l.level !== last.level) return gap(i);
+    if (!l.text) return gap(i);
+    if (l.level !== last.level) return false;
     return l.text === HIDDEN || /^(?:\s|Traceback \(most recent call last\)|goroutine \d+ \[|created by )/.test(l.text)
       || (l.text.endsWith(")") && /^(?:panic\(|[^\s.]+\.\S*\()/.test(l.text))
       || /(?:^|\] )(?:DETAIL|HINT|CONTEXT|STATEMENT|QUERY|LOCATION):/.test(l.text);
