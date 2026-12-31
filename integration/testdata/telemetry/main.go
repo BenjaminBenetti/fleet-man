@@ -21,11 +21,13 @@ func main() {
 				continue
 			}
 			now := time.Now().UnixNano()
-			fmt.Printf("order placed trace_id=%032x token=qa-console-secret\n", now)
+			fmt.Printf("order placed trace_id=%032x token=qa-console-secret argv=\"worker\" qa-console-secret\n", now)
 			endpoint := os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT")
 			send(endpoint+"/v1/traces", fmt.Sprintf(`{"resourceSpans":[{"scopeSpans":[{"spans":[{
 "traceId":"%032x","spanId":"%016x","name":"read order","kind":3,"startTimeUnixNano":"%d","endTimeUnixNano":"%d",
-"attributes":[{"key":"server.address","value":{"stringValue":"db"}},{"key":"authorization","value":{"stringValue":"qa-trace-secret"}}]
+"attributes":[{"key":"server.address","value":{"stringValue":"db"}},{"key":"authorization","value":{"stringValue":"qa-trace-secret"}},
+{"key":"process.env.REGION","value":{"stringValue":"qa-trace-secret"}},
+{"key":"http.request","value":{"kvlistValue":{"values":[{"key":"headers","value":{"stringValue":"qa-header-secret"}}]}}}]
 }]}]}]}`, now, now, now-12_000_000, now))
 			send(endpoint+"/v1/logs", fmt.Sprintf(`{"resourceLogs":[{"scopeLogs":[{"logRecords":[{
 "traceId":"%032x","spanId":"%016x","timeUnixNano":"%d","severityNumber":13,"body":{"stringValue":"read order password=qa-log-secret"}

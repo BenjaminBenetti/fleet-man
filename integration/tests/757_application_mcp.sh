@@ -14,13 +14,17 @@ fleet_up alpha
 inst="${FIXTURE_REPO_NAME}/alpha"
 in_instance() { "${FLEET_BIN}" exec "${inst}" -- "$@"; }
 target="\"fleet\":\"${FIXTURE_REPO_NAME}\",\"instance\":\"alpha\""
+check_masking() {
+  local secret
+  for secret in qa-trace-secret qa-console-secret qa-log-secret qa-header-secret; do
+    assert_not_contains "$1" "${secret}" "unmasked application data"
+  done
+}
 app() {
   local extra="${2:-}" out
   out=$(itest_mcp_call "fleet_app_$1" "{${target}${extra:+,${extra}}}" structuredContent)
   assert_contains "${out}" "untrusted data" "missing application text warning"
-  assert_not_contains "${out}" "qa-trace-secret" "trace attribute leaked"
-  assert_not_contains "${out}" "qa-console-secret" "console secret leaked"
-  assert_not_contains "${out}" "qa-log-secret" "log secret leaked"
+  check_masking "${out}"
   printf '%s' "${out}"
 }
 setting() {
@@ -31,7 +35,9 @@ toggle() {
     structuredContent.settings.auto_start_telemetry
 }
 assert_equals false "$(setting)" "collection should be opt-in"
-assert_contains "$(app traces)" "auto_start_telemetry" "missing instructions for an unopened instance"
+unopened=$(app traces)
+assert_contains "${unopened}" "auto_start_telemetry" "missing instructions for an unopened instance"
+assert_not_contains "${unopened}" "failed_traces" "unmeasured traffic has a failure count"
 
 # No SDK, registry or Compose dependency in the instance. A real listener
 # receives the exports. Each API call has a console line and an OTLP log.
@@ -57,12 +63,18 @@ in_instance sh -ec '
 
 # A history search must succeed before any client asks for a map.
 await_traces() {
-  local deadline traces
+  local deadline traces cursor first next
+  local search='"route":"read order","since":"last 5m","slowest":true,"limit":1'
   deadline=$(( $(date +%s) + $(_scale_timeout 90) ))
   while [ "$(date +%s)" -lt "${deadline}" ]; do
-    traces=$(app traces '"route":"read order","since":"last 5m","slowest":true,"limit":1')
-    if [ -n "$(itest_json_field next_cursor <<<"${traces}")" ]; then
-      itest_json_field traces.0.trace_id <<<"${traces}"
+    traces=$(app traces "${search}")
+    cursor=$(itest_json_field next_cursor <<<"${traces}")
+    if [ -n "${cursor}" ]; then
+      first=$(itest_json_field traces.0.trace_id <<<"${traces}")
+      next=$(app traces "${search},\"cursor\":\"${cursor}\"")
+      next=$(itest_json_field traces.0.trace_id <<<"${next}")
+      [ -n "${next}" ] && [ "${next}" != "${first}" ] || fail "missing or repeated trace on page two"
+      printf '%s' "${first}"
       return
     fi
     sleep 1
@@ -78,8 +90,16 @@ assert_equals "read order" "$(itest_json_field spans.0.name <<<"${trace}")" "wro
 assert_contains "${trace}" "••••••" "missing masked attribute"
 map=$(app map '"wait":true')
 assert_contains "${map}" "${node}" "trace node missing from the map"
-assert_contains "${map}" '"rps":' "missing request rate"
-assert_contains "$(app summary)" "total_traces" "summary did not see requests"
+python3 -c '
+import json, sys
+edges = [e for e in json.load(sys.stdin)["connections"] if e["from"] == sys.argv[1] and e["source"] == "traces"]
+assert len(edges) == 1 and edges[0]["rps"] > 0, "expected a measured API to DB edge"
+e = edges[0]
+assert e["error_rate"] == 0 and e["p50_ms"] == e["p95_ms"] == 12, "wrong fixture call statistics"
+' "${node}" <<<"${map}"
+summary=$(app summary)
+assert_equals 0 "$(itest_json_field failed_traces <<<"${summary}")" "unexpected failure count"
+assert_equals "$(itest_json_field total_traces <<<"${summary}")" "$(itest_json_field requests.0.total <<<"${summary}")" "wrong route count"
 for _ in $(seq 1 30); do
   logs=$(app logs "\"nodes\":[\"${node}\"],\"trace_id\":\"${id}\"")
   if [ -n "$(itest_json_field lines.1.trace_id <<<"${logs}")" ]; then break; fi
@@ -90,21 +110,29 @@ assert_contains "${logs}" "order placed" "missing correlated console line"
 
 # The same daemon and trace ID through the in-instance agent's stdio server.
 itest_control_test "${inst}" -S mcp.sock || fail "MCP bridge socket missing"
-reply=$({
+# The bridge drains outstanding requests on EOF.
+reply=$(
   printf '%s\n' \
     '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"itest","version":"1"}}}' \
     '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
-    "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"fleet_app_trace\",\"arguments\":{${target},\"trace_id\":\"${id}\"}}}"
-  sleep 3
-} | in_instance /usr/bin/fleet mcp-bridge)
-assert_contains "${reply}" "${id}" "bridge did not find the same trace"
-assert_contains "${reply}" "read order" "bridge did not return the span"
-assert_not_contains "${reply}" "qa-trace-secret" "secret through the bridge"
+    "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"fleet_app_trace\",\"arguments\":{${target},\"trace_id\":\"${id}\"}}}" |
+    in_instance /usr/bin/fleet mcp-bridge
+)
+check_masking "${reply}"
+python3 -c '
+import json, sys
+result = next(r["result"] for r in map(json.loads, sys.stdin) if r.get("id") == 2)
+trace = result["structuredContent"]
+assert json.loads(result["content"][0]["text"]) == trace, "inconsistent bridge copies"
+assert trace["trace_id"] == sys.argv[1] and trace["spans"][0]["name"] == "read order"
+assert {l["text"].split()[0] for l in trace["trace_logs"]} == {"read", "order"}, "missing correlated logs"
+' "${id}" <<<"${reply}"
 
 itest_stop_daemons 30
 in_instance true
 next=$(await_traces)
 [ "${id}" != "${next}" ] || fail "expected new traces after restart"
+assert_equals true "$(itest_mcp_call fleet_app_trace "{${target},\"trace_id\":\"${id}\"}" isError)" "old trace survived restart"
 assert_equals false "$(toggle false)" "could not disable auto-start"
 for _ in $(seq 1 30); do
   paused=$(app trace "\"trace_id\":\"${next}\"")
