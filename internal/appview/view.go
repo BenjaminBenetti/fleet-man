@@ -33,16 +33,30 @@ func (v *View) AllowsCommand(cmd Command) bool {
 	switch cmd.Op {
 	case "logs":
 		return v.Allows("logs", cmd.Target)
+	case "forward":
+		if !v.Allows("forward", cmd.Target) {
+			return false
+		}
+		n := v.Nodes[cmd.Target]
+		return n.ActionToken != "" && cmd.ActionToken == n.ActionToken && cmd.Port > 0 && cmd.Port <= 65535 && slices.Contains(n.Forwardable, cmd.Port)
 	case "action":
 		if cmd.Action == "start-cluster" {
 			c := v.cluster(cmd.Target)
 			return c.GetCanStart() && !c.Starting && c.State == "off" && c.ActionToken != "" && c.ActionToken == cmd.ActionToken
 		}
-		if cmd.Action == "logs" || !v.Allows(cmd.Action, cmd.Target) {
+		if cmd.Action == "logs" || cmd.Action == "forward" || !v.Allows(cmd.Action, cmd.Target) {
 			return false
 		}
-		token := v.Nodes[cmd.Target].GetActionToken()
-		return token == cmd.ActionToken
+		n := v.Nodes[cmd.Target]
+		if cmd.ActionToken == "" && (cmd.Action == "start" || cmd.Action == "stop" || cmd.Action == "restart") {
+			// Older Docker clients predate tokens. Docker still checks
+			// the full ID and start time immediately before the action.
+			kind := v.Groups[n.GetGroup()].GetKind()
+			if kind == "compose" || kind == "containers" {
+				return true
+			}
+		}
+		return n.GetActionToken() == cmd.ActionToken
 	}
 	return false
 }
@@ -184,7 +198,7 @@ func (v *View) Allows(action, id string) bool {
 		}
 	case "forget":
 		return v.Groups[id].GetCanForget()
-	case "start", "stop", "restart", "logs":
+	case "start", "stop", "restart", "logs", "forward":
 		return slices.Contains(v.Nodes[id].GetActions(), action)
 	}
 	return false
@@ -210,6 +224,7 @@ func boundedNode(n *fleetgrpc.AppNode) *fleetgrpc.AppNode {
 	n.Cause, n.Reason = display(n.Cause), display(n.Reason)
 	n.Ports = n.Ports[:min(len(n.Ports), maxNodePorts)]
 	n.Published = n.Published[:min(len(n.Published), maxNodePorts)]
+	n.Forwardable = n.Forwardable[:min(len(n.Forwardable), maxNodePorts)]
 	return n
 }
 

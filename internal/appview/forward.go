@@ -1,0 +1,144 @@
+package appview
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"maps"
+	"net"
+	"net/netip"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/BenjaminBenetti/fleet-man/internal/hostrelay"
+)
+
+// A published host port and a port on a container's bridge have different
+// destinations. Only the helper inside the instance binds the listener.
+func (i *dockerInspect) forwardHost(scope dockerScope) string {
+	if scope.host || i.HostConfig.NetworkMode == "host" || i.HostConfig.NetworkMode == "none" {
+		return ""
+	}
+	networks := i.NetworkSettings.Networks
+	for _, name := range slices.Sorted(maps.Keys(networks)) {
+		if _, ok := scope.networks[name]; scope.shared && !scope.localPorts && !ok {
+			continue
+		}
+		n := networks[name]
+		for _, addr := range []string{n.IPAddress, n.GlobalIPv6Address} {
+			if ip, err := netip.ParseAddr(addr); err == nil && ip.IsGlobalUnicast() {
+				return ip.String()
+			}
+		}
+	}
+	return ""
+}
+
+func forwardDocker(parent context.Context, address func() string, ready func(uint32)) error {
+	addr := address()
+	if addr == "" {
+		return errors.New("the container or port changed")
+	}
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		return errors.New("could not open a local port in the instance")
+	}
+	ctx, cancel := context.WithCancel(parent)
+	var wg sync.WaitGroup
+	defer func() { cancel(); wg.Wait() }()
+	context.AfterFunc(ctx, func() { ln.Close() })
+	ready(uint32(ln.Addr().(*net.TCPAddr).Port))
+	slots := make(chan struct{}, 64)
+	for {
+		local, err := ln.Accept()
+		if err != nil {
+			if parent.Err() != nil {
+				return parent.Err()
+			}
+			return errors.New("the local port closed")
+		}
+		select {
+		case slots <- struct{}{}:
+		case <-ctx.Done():
+			local.Close()
+			return ctx.Err()
+		}
+		wg.Go(func() {
+			defer func() { <-slots }()
+			defer local.Close()
+			// Don't dial a recycled address while Docker's event stream
+			// is catching up with a restart or network change.
+			if address() != addr {
+				return
+			}
+			up, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "tcp", addr)
+			if err != nil {
+				return
+			}
+			stop := context.AfterFunc(ctx, func() { local.Close(); up.Close() })
+			defer stop()
+			hostrelay.Splice(local, up)
+		})
+	}
+}
+
+func (o *kubeObject) tcpPorts() []uint32 {
+	var ports []uint32
+	for _, container := range o.Spec.Containers {
+		for _, p := range container.Ports {
+			if p.ContainerPort > 0 && p.ContainerPort <= 65535 && (p.Protocol == "" || p.Protocol == "TCP") {
+				ports = append(ports, p.ContainerPort)
+			}
+		}
+	}
+	slices.Sort(ports)
+	return slices.Compact(ports)
+}
+
+func (t kubeTarget) forward(ctx context.Context, port uint32, ready func(uint32)) error {
+	pod, err := t.current(ctx)
+	if err != nil || pod.Status.Phase != "Running" || !slices.Contains(pod.tcpPorts(), port) {
+		return errKubeChanged
+	}
+	child, cancel := context.WithCancel(ctx)
+	defer cancel()
+	cmd := t.endpoint.kubectl(child, "--namespace="+t.namespace, "port-forward", "--address=127.0.0.1", "pod/"+t.name, ":"+strconv.Itoa(int(port)))
+	stdout, err := cmd.StdoutPipe()
+	if err != nil || cmd.Start() != nil {
+		return errors.New("could not start kubectl port-forward")
+	}
+	timeout := time.AfterFunc(20*time.Second, cancel)
+	defer timeout.Stop()
+	opened := false
+	// kubectl lets the kernel choose a free port. Keep draining its
+	// per-connection messages until the viewer closes the stream.
+	scan := bufio.NewScanner(stdout)
+	for scan.Scan() {
+		if opened {
+			continue
+		}
+		rest, ok := strings.CutPrefix(scan.Text(), "Forwarding from 127.0.0.1:")
+		if !ok {
+			continue
+		}
+		local, remote, ok := strings.Cut(rest, " -> ")
+		p, err := strconv.ParseUint(local, 10, 16)
+		if !ok || remote != strconv.Itoa(int(port)) || err != nil || p == 0 || !timeout.Stop() {
+			break
+		}
+		opened = true
+		ready(uint32(p))
+	}
+	cancel()
+	_ = cmd.Wait()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if opened {
+		return errors.New("the pod port forward ended")
+	}
+	return errors.New("Kubernetes could not forward the port, check the pod and your permissions")
+}

@@ -338,6 +338,7 @@ func kubeMemory(last ClusterMemory, name string, v kubeResult) ClusterMemory {
 		n.Status, n.Reason, n.Cause = "stopped", "Cluster stopped", ""
 		n.Actions, n.Shell, n.ExitCode, n.Since = nil, nil, nil, nil
 		n.ActionToken = ""
+		n.Forwardable = nil
 		n.Cpu, n.Memory, n.Restarts = nil, nil, nil
 		if n.Replicas != nil {
 			n.Replicas.Ready = 0
