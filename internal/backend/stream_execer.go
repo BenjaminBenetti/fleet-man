@@ -23,7 +23,7 @@ type StreamExecer interface {
 }
 
 // ExecClass says whom a StreamExecer runs a command as, and with which
-// environment: the two ways fleet already reaches into an instance.
+// environment: the same identities used for individual commands.
 type ExecClass uint8
 
 const (
@@ -35,6 +35,8 @@ const (
 	// session user, straight against the container (`docker exec -u`), with
 	// no devcontainer environment.
 	ExecClassScript
+	// ExecClassRoot runs a trusted system helper in a root-capable instance.
+	ExecClassRoot
 )
 
 // ExecRequest is one command for a StreamExecer.
@@ -68,6 +70,9 @@ type ExecRequest struct {
 	// that brings its in-instance fleet binary to the daemon's build lazily
 	// does so at its open, as at a start.
 	Audio bool
+	// NonResumable ends a leased command on transport loss. A subsequent
+	// open starts a new command instead of resuming the old stream.
+	NonResumable bool
 }
 
 // ExecStream is a command a StreamExecer started. Its methods may be called

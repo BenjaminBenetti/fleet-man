@@ -11,8 +11,11 @@ import (
 	"github.com/BenjaminBenetti/fleet-man/internal/execas"
 )
 
-// execClass maps the backend's two exec classes to execas's.
+// execClass maps the backend's exec classes to execas's.
 func TestExecClassMapping(t *testing.T) {
+	if execClass(backend.ExecClassRoot) != execas.ClassRoot {
+		t.Error("root class")
+	}
 	if execClass(backend.ExecClassExec) != execas.ClassExec {
 		t.Error("exec class")
 	}

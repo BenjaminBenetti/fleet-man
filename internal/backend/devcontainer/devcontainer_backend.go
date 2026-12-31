@@ -833,6 +833,13 @@ func (devcontainerBackend *DevcontainerBackend) OutputSourceCommand(containerID 
 	return exec.Command("docker", args...), true
 }
 
+// ApplicationRootCommand is the socket-permission retry only. Its command
+// is fixed and may never come from a viewer, the workspace or a user install.
+func (*DevcontainerBackend) ApplicationRootCommand(containerID string) *exec.Cmd {
+	args := []string{"exec", "-i", "-u", "0", containerID}
+	return exec.Command("docker", append(args, fleetlaunch.RootApplicationArgv()...)...)
+}
+
 // Status reports the live state of a docker container by reading
 // `docker inspect --format {{.State.Status}}` (see inspectLiveStatus).
 func (devcontainerBackend *DevcontainerBackend) Status(containerID string) backend.LiveStatus {
