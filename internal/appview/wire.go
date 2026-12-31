@@ -35,6 +35,7 @@ type Command struct {
 	Action      string          `json:"action,omitempty"`
 	ActionToken string          `json:"action_token,omitempty"`
 	Port        uint32          `json:"port,omitempty"`
+	Peer        string          `json:"peer,omitempty"` // daemon-verified Compose sibling, never an RPC argument
 	Tail        uint32          `json:"tail,omitempty"`
 	Follow      bool            `json:"follow,omitempty"`
 }

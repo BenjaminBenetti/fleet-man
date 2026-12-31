@@ -102,6 +102,7 @@ type dockerSummary struct {
 }
 
 type dockerScope struct {
+	forwardSibling                    func(context.Context, string, func(uint32)) error
 	host, shared, shell, localPorts   bool
 	self, project, service, workspace string
 	binds                             []string
