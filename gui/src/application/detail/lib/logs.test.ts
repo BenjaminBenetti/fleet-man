@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { LogLine } from "../../model";
 import { LOGS, manyLogs } from "../../../../test/application/shop";
 import { cleanLogs } from "../../shared/clean";
+import { HIDDEN } from "../../shared/secrets";
 import { filterLogs, lastProblem, logsFor, rowsOf, searchParts } from "./logs";
 
 const line = (text: string, more: Partial<LogLine> = {}): LogLine => ({ time: 0, node: "a", level: "info", text, ...more });
@@ -13,6 +14,20 @@ describe("lastProblem", () => {
     const stack = ["java.lang.OutOfMemoryError: Java heap space", "\tat CatalogReader.reserve(CatalogReader.java:11)"];
     const problem = lastProblem([error, ...stack.map((t) => line(t, { previous: true })), retry], "a");
     expect(problem).toEqual({ ...error, text: [error.text, ...stack].join("\n") });
+  });
+  it("starts at the failed operation when the entire stack has its severity", () => {
+    const stack = ["java.lang.IllegalStateException: missing id", "\tat App.fail(App.java:8)", "Caused by: java.lang.IllegalArgumentException: missing id", "\t... 12 more"];
+    const problem = lastProblem([error, ...stack.map((text) => ({ ...error, text })), retry], "a");
+    expect(problem).toEqual({ ...error, text: [error.text, ...stack].join("\n") });
+  });
+  it("keeps a Go panic before its goroutines and a database error before a masked statement", () => {
+    for (const text of [
+      ["panic: offline", "", "goroutine 1 [running]:", "main.main()", "\t/tmp/app.go:34 +0x338"],
+      ["[79] ERROR: column does not exist", "[79] HINT: check the spelling", HIDDEN],
+    ]) {
+      const rows = text.map((s) => line(s, { level: s ? "error" : "info" }));
+      expect(lastProblem([error, ...rows], "a")?.text).toEqual(text.join("\n"));
+    }
   });
   it("keeps the most recent run's warning ahead of an earlier run's error", () => {
     const current = line("Degraded", { level: "warn" });
