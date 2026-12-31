@@ -393,6 +393,50 @@ describe("log subscriptions", () => {
     expect(w.get().logs[0]?.time).toBe(60);
   });
 
+  it("clears Docker errors and poll state when the next log is from the SDK only", async () => {
+    const ids = Array.from({ length: 65 }, (_, i) => String(i));
+    d.frame({ ...picture, nodes: [...ids.map(node), { ...node("sdk"), actions: [], telemetry: true }] });
+    w.requestLogs(["0"]);
+    d.lines(d.log("0"), 1, 3);
+    d.fail(d.log("0"), "NotFound");
+    await vi.advanceTimersByTimeAsync(60);
+    expect(w.get().logError).toBeDefined();
+    w.requestLogs([]);
+    w.requestLogs(["sdk"]);
+    expect(w.get()).toMatchObject({ logError: undefined, droppedLogs: 0, logs: [], loadingLogs: false });
+    w.requestLogs(ids);
+    const poll = d.by("ApplicationLogs").slice(1);
+    expect(poll).toHaveLength(8);
+    w.requestLogs(["sdk"]);
+    expect(poll.every((c) => d.cancelled(c))).toBe(true);
+    expect(w.get()).toMatchObject({ pollingLogs: false, loadingLogs: false });
+  });
+
+  it("counts skipped incoming lines by size and number, without counting normal history eviction", () => {
+    d.frame(picture);
+    w.requestLogs(["api"]);
+    const stream = d.log("api");
+    let time = 0;
+    function burst(count: number, length: number) {
+      const text = "x".repeat(length);
+      for (let i = 0; i < count; i += 100) {
+        const lines = Array.from({ length: 100 }, () => ({ node: "api", text, time: String(++time), level: "info" }));
+        d.reply(stream, { ev: { lines, dropped: i === 0 ? 2 : 0 } });
+      }
+      vi.advanceTimersByTime(60);
+    }
+    burst(4100, 5);
+    expect(w.get().logs[0]?.time).toBe(101);
+    expect(w.get().droppedLogs).toBe(102);
+    d.lines(stream, ++time);
+    vi.advanceTimersByTime(60);
+    expect(w.get().droppedLogs).toBe(102);
+    burst(1100, 2000);
+    expect(w.get().logs).toHaveLength(1000);
+    expect(w.get().logs.at(-1)?.time).toBe(time);
+    expect(w.get().droppedLogs).toBe(204);
+  });
+
   it("batches, sorts and bounds lines and reports drops and stream errors", async () => {
     d.frame(picture);
     w.requestLogs(["api", "worker", "other"]);

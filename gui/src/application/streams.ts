@@ -1,6 +1,7 @@
 // One viewer for the lifetime of a running instance. The map and log streams
 // share the GUI bridge with terminals, so batch log updates and bound history.
 import { BridgeError, errorText, rpc, rpcStream, type RpcOptions, type Stream } from "../api/client";
+import type { ApplicationLogsReply } from "../api/proto.gen";
 import type { Ref } from "../lib/instance";
 import { ApplicationFrames, EMPTY, logLines, STARTING, type Snapshot } from "./messages";
 import type { AppNode, ForwardedPort, Kind, LogLine } from "./model";
@@ -42,6 +43,37 @@ export function recent(lines: LogLine[]): LogLine[] {
   let from = lines.length, room = MAX_CHARS;
   while (from && lines.length - from < MAX_LINES && (room -= lines[from - 1]!.text.length) >= 0) from--;
   return from ? lines.slice(from) : lines;
+}
+
+/** Limit the burst between paints too. Only drops before the first paint
+ * are losses, rolling old lines out of the displayed history is expected. */
+class LogBatch {
+  lines: LogLine[] = [];
+  dropped = 0;
+  private chars = 0;
+
+  add(node: string, reply: ApplicationLogsReply) {
+    this.dropped += reply.dropped;
+    for (const l of logLines(reply)) {
+      if (l.node !== node) continue;
+      this.lines.push(l);
+      this.chars += l.text.length;
+    }
+    // Leave headroom so a busy stream doesn't sort the tail on every line.
+    if (this.lines.length >= MAX_LINES * 2 || this.chars >= MAX_CHARS * 2) this.trim();
+  }
+
+  keep(lines: LogLine[]) {
+    this.lines = lines;
+    this.chars = lines.reduce((n, l) => n + l.text.length, 0);
+  }
+
+  trim() {
+    if (this.lines.length <= MAX_LINES && this.chars <= MAX_CHARS) return;
+    const kept = recent(this.lines);
+    this.dropped += this.lines.length - kept.length;
+    this.keep(kept);
+  }
 }
 
 /** Match each occurrence once. Equal timestamps can be shared by several
@@ -113,9 +145,8 @@ export class ApplicationWatch {
   private forwards = new Set<Forward>();
   private maxFollows = MAX_FOLLOWS;
   private poll?: Poll;
-  private pending: LogLine[] = [];
+  private pending = new LogBatch();
   private replace = new Set<string>();
-  private dropped = 0;
   private flush?: ReturnType<typeof setTimeout>;
   private quiet?: ReturnType<typeof setTimeout>;
 
@@ -328,9 +359,8 @@ export class ApplicationWatch {
     clearTimeout(this.flush);
     clearTimeout(this.quiet);
     this.flush = undefined;
-    this.pending = [];
+    this.pending = new LogBatch();
     this.replace.clear();
-    this.dropped = 0;
   }
 
   private follow() {
@@ -340,6 +370,15 @@ export class ApplicationWatch {
     }
     const nodes = new Map(this.value.app.nodes.map((n) => [n.id, n]));
     const want = new Set(this.value.logNodes.filter((id) => nodes.get(id)?.actions?.includes("logs")));
+    if (!want.size) {
+      // SDK-only selections read history, with no Docker tail or retry.
+      this.stopLogs();
+      const { logs, loadingLogs, pollingLogs, logError, droppedLogs } = this.value;
+      if (logs.length || loadingLogs || pollingLogs || logError || droppedLogs) {
+        this.update({ logs: [], loadingLogs: false, pollingLogs: false, logError: undefined, droppedLogs: 0 });
+      }
+      return;
+    }
     if (want.size > this.maxFollows) {
       if (this.poll?.ids.size === want.size && [...want].every((id) => this.poll!.ids.has(id))) return;
       this.stopLogs();
@@ -360,7 +399,7 @@ export class ApplicationWatch {
     }
     // The helper may see a pod restart before the map does. Discard the old
     // subscription's queued lines before a fresh tail reuses the same node ID.
-    if (changed) this.pending = this.pending.filter((l) => this.following.has(l.node));
+    if (changed) this.pending.keep(this.pending.lines.filter((l) => this.following.has(l.node)));
     const tail = Math.min(500, Math.max(20, Math.floor(MAX_LINES / want.size)));
     for (const id of want) {
       if (this.following.has(id)) continue;
@@ -381,16 +420,15 @@ export class ApplicationWatch {
   private async readTails(poll: Poll) {
     const tail = Math.max(1, Math.floor(MAX_LINES / poll.ids.size));
     const queue = poll.ids.values();
-    const lines: LogLine[] = [];
-    let error: string | undefined, dropped = 0;
+    const batch = new LogBatch();
+    let error: string | undefined;
     const read = async () => {
       while (this.poll === poll) {
         const next = queue.next();
         if (next.done) return;
         const node = next.value;
         const stream = rpcStream("ApplicationLogs", { ...this.ref, node, follow: false, tail }, (reply) => {
-          dropped += reply.dropped;
-          for (const l of logLines(reply)) if (l.node === node) lines.push(l);
+          if (this.poll === poll) batch.add(node, reply);
         }, { timeoutMs: 10_000, target: this.target });
         poll.active.add(stream);
         try {
@@ -405,9 +443,10 @@ export class ApplicationWatch {
     };
     await Promise.all(Array.from({ length: 8 }, read));
     if (this.poll !== poll) return;
-    const logs = reuseLines(this.value.logs, recent(lines));
-    this.update({ logs, loadingLogs: false, logError: error, droppedLogs: dropped });
-    poll.timer = setTimeout(() => void this.readTails(poll), 3000);
+    batch.trim();
+    const logs = reuseLines(this.value.logs, recent(batch.lines));
+    this.update({ logs, loadingLogs: false, logError: error, droppedLogs: batch.dropped });
+    if (this.poll === poll) poll.timer = setTimeout(() => void this.readTails(poll), 3000);
   }
 
   private restarted(f: Follow, n: AppNode): boolean {
@@ -427,9 +466,7 @@ export class ApplicationWatch {
     const stream = rpcStream("ApplicationLogs", { ...this.ref, node: id, follow: true, tail }, (reply) => {
       if (this.following.get(id) !== f) return;
       f.first = false;
-      this.dropped += reply.dropped;
-      for (const l of logLines(reply)) if (l.node === id) this.pending.push(l);
-      if (this.pending.length > MAX_LINES) this.pending = recent(this.pending);
+      this.pending.add(id, reply);
       this.batch();
     }, { target: this.target });
     const f: Follow = { stream, first: true, ended: false, actionToken: n.actionToken, since: n.since, restarts: n.restarts, status: n.status };
@@ -456,15 +493,16 @@ export class ApplicationWatch {
       this.flush = undefined;
       const following = [...this.following.values()];
       const keep = this.value.logs.filter((l) => this.following.has(l.node) && !this.replace.has(l.node));
-      const logs = recent(keep.concat(this.pending.filter((l) => this.following.has(l.node))));
-      this.pending = [];
+      const batch = this.pending;
+      this.pending = new LogBatch();
+      batch.trim();
+      const logs = recent(keep.concat(batch.lines));
       this.replace.clear();
       this.update({
-        logs, droppedLogs: this.value.droppedLogs + this.dropped,
+        logs, droppedLogs: this.value.droppedLogs + batch.dropped,
         loadingLogs: this.value.loadingLogs && !logs.length && following.some((f) => f.first && !f.ended),
         logError: following.find((f) => f.error)?.error,
       });
-      this.dropped = 0;
     }, 60);
   }
 }
