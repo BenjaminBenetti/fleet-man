@@ -288,7 +288,7 @@ func TestRelayWatchdogRearmsOnlyAfterRecovery(t *testing.T) {
 }
 
 func TestRelayReopensWithoutAlias(t *testing.T) {
-	for _, completed := range []bool{true, false} {
+	for _, end := range []tap.Record{{Drained: true}, {Alive: true}, {Drained: true, DrainFailed: true}} {
 		client, server := net.Pipe()
 		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 		_ = server.SetDeadline(time.Now().Add(3 * time.Second))
@@ -310,14 +310,14 @@ func TestRelayReopensWithoutAlias(t *testing.T) {
 			open.Drain.Alias != route.Alias || !slices.Equal(open.Drain.Target, route.Target) {
 			t.Errorf("unsafe relay restart: %+v (%v)", open, err)
 		}
-		if _, err := server.Write(dockerTapRecord(t, tap.Record{Alive: !completed, Drained: completed})); err != nil {
+		if _, err := server.Write(dockerTapRecord(t, end)); err != nil {
 			t.Error(err)
 		}
 		server.Close()
 		err := <-done
 		cancel()
-		if (err == nil) != completed {
-			t.Errorf("drained=%t: %v", completed, err)
+		if (err == nil) != (end.Drained && !end.DrainFailed) || errors.Is(err, errDrain) != end.DrainFailed {
+			t.Errorf("drained=%t, failed=%t: %v", end.Drained, end.DrainFailed, err)
 		}
 	}
 }

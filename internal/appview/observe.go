@@ -218,10 +218,9 @@ func observe(parent context.Context, cfg Config, saved []byte, contexts []string
 		}
 		v.setSources(d, kube, discovered)
 		if !cfg.Host {
-			v.sockets(capture.socketLinks(docker))
+			capture.apply(v, docker)
 		}
 		if !cfg.Host && cfg.Collect {
-			capture.apply(v, docker)
 			if !reflect.DeepEqual(routes, capture.plan.routes) {
 				routes = capture.plan.routes
 				if err := send(Event{Routes: routes}); err != nil {

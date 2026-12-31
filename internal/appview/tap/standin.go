@@ -77,7 +77,7 @@ func (a receiver) forward(ctx context.Context, route *Drain, scope Scope, prepar
 	err := route.serve(ctx, scope, prepared)
 	// Distinguish an orderly exit from a killed process. A stuck
 	// observer cannot prevent the exit.
-	a.emit(Record{Drained: true})
+	a.emit(Record{Drained: true, DrainFailed: err != nil})
 	select {
 	case <-ctx.Done():
 	case <-time.After(ReceiverHeartbeat):

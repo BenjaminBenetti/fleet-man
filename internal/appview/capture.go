@@ -140,6 +140,44 @@ type captureWatch struct {
 	reader    *socketReader
 	readAfter time.Time
 	samples   chan socketResult
+	risk      handoverRisk
+}
+
+const InterruptedHandover = "The old telemetry address closed early. Apps still using it may miss exports until they look it up again."
+
+// A warning is relevant only to live exporters on the affected bridge
+// and only for the remainder of the cached-address drain window.
+type handoverRisk struct {
+	network, alias string
+	until          time.Time
+}
+
+func (w *captureWatch) interrupted(j *captureJob) {
+	if !j.ready || j.spec.alias == "" {
+		return
+	}
+	until := j.until
+	if until.IsZero() {
+		until = time.Now().Add(tap.DrainLimit)
+	}
+	w.risk = handoverRisk{network: j.spec.mode, alias: j.spec.alias, until: until}
+}
+
+func (r handoverRisk) applies(engine engineUpdate) bool {
+	if !time.Now().Before(r.until) {
+		return false
+	}
+	for _, c := range engine.Containers {
+		if !isLive(c.Node) || !slices.ContainsFunc(c.Exporter.endpoints, func(e endpoint) bool { return e.alias && e.host == r.alias }) {
+			continue
+		}
+		for _, n := range c.Networks {
+			if n.NetworkID == r.network {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 type captureRetry struct {
@@ -155,6 +193,7 @@ type captureJob struct {
 	handover
 	collector string
 	addresses []netip.Addr
+	until     time.Time
 }
 
 type captureProgress struct {
@@ -175,9 +214,13 @@ func (w *captureWatch) update(enabled bool, engine engineUpdate) {
 	if switched {
 		previous = nil
 		w.sampleSidecar(engineUpdate{})
+		w.risk = handoverRisk{}
 	}
 	if switched || !enabled && w.plan.specs != nil {
 		for key, job := range w.jobs {
+			if !switched && !job.until.IsZero() {
+				w.interrupted(job)
+			}
 			job.cancel()
 			delete(w.jobs, key)
 		}
@@ -270,6 +313,7 @@ func (w *captureWatch) reconcile(engine engineUpdate) {
 			continue
 		}
 		if !ok || j.collector != "" || next.alias != "" && (!slices.Equal(j.spec.scope.Ports, next.scope.Ports) || !engine.events) {
+			w.interrupted(j)
 			j.cancel()
 			delete(w.jobs, key)
 			continue
@@ -344,6 +388,9 @@ func (j *captureJob) canDrain(engine engineUpdate) bool {
 	if j.collector != "" {
 		return j.collector == id && slices.Equal(j.addresses, ips)
 	}
+	if j.until.IsZero() {
+		j.until = time.Now().Add(tap.DrainLimit)
+	}
 	j.request()
 	if dst.NetworkID == s.mode && len(ips) != 0 {
 		j.collector, j.addresses = id, ips
@@ -406,6 +453,9 @@ func (w *captureWatch) changed(c captureProgress, engine engineUpdate) {
 		delete(w.retry, c.key)
 	} else {
 		delete(w.jobs, c.key)
+		if c.err != nil || c.canceled {
+			w.interrupted(c.job)
+		}
 		// Relisting the engine after the event will establish whether the
 		// endpoint is still missing. Never race a user start on stale data.
 		retry := captureRetry{after: time.Now().Add(2 * time.Second)}
@@ -434,6 +484,7 @@ func (w *captureWatch) valid(r tap.Record) bool {
 
 func (w *captureWatch) apply(v *View, engine engineUpdate) {
 	p := &w.plan
+	v.sockets(w.socketLinks(engine))
 	s := v.Sources
 	s.Telemetry = "none-seen"
 	s.Sampled = p.sampled
@@ -484,4 +535,7 @@ func (w *captureWatch) apply(v *View, engine engineUpdate) {
 		s.Telemetry = "nothing-listening"
 	}
 	s.Waiting = proto.Bool(listening && s.Telemetry == "none-seen")
+	if s.TelemetryDetail == "" && w.risk.applies(engine) {
+		s.TelemetryDetail = InterruptedHandover
+	}
 }
