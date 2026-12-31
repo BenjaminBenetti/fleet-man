@@ -228,11 +228,17 @@ func TestStoppedDockerWorker(t *testing.T) {
 	before := container{Started: started, Node: &fleetgrpc.AppNode{Kind: "worker", Runtime: "nodejs"}}
 	i := dockerInspect{Path: "node", State: dockerState{Status: "exited", StartedAt: started}}
 	d := newDockerAPI("")
+	// Docker can still report "running" while the PID is disappearing
+	// between the kill and die events.
+	i.State.Status = "running"
+	stopping := d.describe(t.Context(), &i, dockerScope{}, before, exitUnobserved)
+	i.State.Status = "exited"
 	for _, tc := range []struct {
 		previous container
 		want     string
 	}{
 		{before, "worker"},
+		{stopping, "worker"},
 		{container{}, "service"},
 		{container{Started: started.Add(-time.Hour), Node: before.Node}, "service"},
 	} {
