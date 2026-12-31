@@ -15,6 +15,8 @@ import (
 // after GOAWAY. Only help clients that still dial the old address.
 const DrainLimit = 45 * time.Second
 
+var errAliasLost = errors.New("collector no longer owns the alias")
+
 // A relay that replaces a failed one receives the same fixed addresses
 // and deadline. It cannot claim a name or send its own acknowledgements.
 type Drain struct {
@@ -64,7 +66,7 @@ func (r *Drain) serve(parent context.Context, scope Scope, prepared relayListene
 	defer cancel()
 	owner := &aliasOwner{check: func() bool { return matchesAlias(ctx, r.Alias, r.Target) }, retire: make(chan struct{})}
 	if !owner.confirm() {
-		return errors.New("collector no longer owns the alias")
+		return errAliasLost
 	}
 	return r.relay(ctx, scope, owner, prepared)
 }
@@ -136,10 +138,10 @@ func (r *Drain) relay(parent context.Context, scope Scope, owner *aliasOwner, pr
 		case <-ctx.Done():
 			return nil
 		case <-owner.retire:
-			return nil
+			return errAliasLost
 		case <-check.C:
 			if !owner.confirm() {
-				return nil
+				return errAliasLost
 			}
 		case <-first:
 			if active == 0 {

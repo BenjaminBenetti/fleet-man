@@ -27,6 +27,7 @@ type Record struct {
 	Ready       bool   `json:",omitempty"`
 	Alive       bool   `json:",omitempty"`
 	Drained     bool   `json:",omitempty"`
+	DrainFailed bool   `json:",omitempty"`
 	LostAlias   int64  `json:",omitempty"`
 	DrainUntil  int64  `json:",omitempty"`
 	TLS         bool   `json:",omitempty"`

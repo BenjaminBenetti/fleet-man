@@ -46,6 +46,7 @@ var (
 	errNoReply  = fmt.Errorf("%w: no reply from Docker", errTap)
 	errReserved = errors.New("telemetry name already in use")
 	errDNS      = errors.New("could not confirm that the telemetry name is missing")
+	errDrain    = errors.New("telemetry handover interrupted")
 )
 
 // The engine create API with an empty image is equivalent to FROM scratch
@@ -169,7 +170,10 @@ func (d *dockerAPI) removeTap(id, token string) {
 func (d *dockerAPI) runTap(ctx context.Context, s tapSpec, userns bool, changes <-chan tap.Scope, h handover, emit func(tap.Record)) error {
 	session := &tapSession{changes: changes, handover: h, tapSpec: s, api: d}
 	err := session.launch(ctx, userns, emit)
-	if err == nil || ctx.Err() != nil || s.alias == "" || time.Since(session.renewed) >= tap.Lease {
+	if session.reused {
+		return nil
+	}
+	if err == nil || errors.Is(err, errDrain) || ctx.Err() != nil || s.alias == "" || time.Since(session.renewed) >= tap.Lease {
 		return err
 	}
 	// The receiver can give up the alias on its own while this
@@ -180,6 +184,9 @@ func (d *dockerAPI) runTap(ctx context.Context, s tapSpec, userns bool, changes 
 		wait, cancel := context.WithDeadline(ctx, session.renewed.Add(tap.Lease))
 		session.route = session.approved(wait, session.lost.Add(tap.DrainLimit))
 		cancel()
+		if session.reused {
+			return nil
+		}
 	}
 	// A frozen or killed relay can strand clients until their next DNS
 	// lookup. Replace it once, without the alias or a fresh deadline.
@@ -274,7 +281,7 @@ func (session *tapSession) launch(ctx context.Context, userns bool, emit func(ta
 		disarm()
 	}
 	err = session.stream(ctx, pipe, emit)
-	if err != nil && session.route != nil && ctx.Err() == nil {
+	if err != nil && !errors.Is(err, errDrain) && session.route != nil && ctx.Err() == nil {
 		d.releaseReceiver(s.mode, id)
 	}
 	return err
@@ -312,6 +319,7 @@ type tapSession struct {
 	id, token     string
 	changes       <-chan tap.Scope
 	local         []netip.Addr
+	reused        bool
 	lost, renewed time.Time
 	route         *tap.Drain
 }
@@ -384,6 +392,9 @@ func (session *tapSession) stream(ctx context.Context, pipe io.ReadWriteCloser, 
 				session.request()
 			}
 			if record.Drained {
+				if record.DrainFailed {
+					return errDrain
+				}
 				return nil
 			}
 			if record.DrainUntil != 0 && !retired {

@@ -426,12 +426,23 @@ func TestSnapshot(t *testing.T) {
 func TestMixedSources(t *testing.T) {
 	m := Summary{active: map[string]bool{"api": true}}
 	for _, src := range []*fleetgrpc.AppSources{
-		{Telemetry: "nothing-listening"}, {Telemetry: "encrypted"}, {StandIn: "collector:4317"},
+		{Telemetry: "nothing-listening"}, {Telemetry: "encrypted"},
 	} {
 		m.applySources(src)
 		if src.Telemetry != "receiving" || src.TelemetryDetail == "" {
 			t.Fatalf("missing context: %v", src)
 		}
+	}
+	src := &fleetgrpc.AppSources{StandIn: "collector:4317"}
+	m.applySources(src)
+	if src.Telemetry != "receiving" || src.TelemetryDetail != "" {
+		t.Fatal("warned for a healthy receiver", src)
+	}
+	src.TelemetryDetail = appview.InterruptedHandover
+	m.applySources(src)
+	m.Off(src)
+	if src.TelemetryDetail != appview.InterruptedHandover {
+		t.Fatal("hid an interrupted handover", src)
 	}
 }
 

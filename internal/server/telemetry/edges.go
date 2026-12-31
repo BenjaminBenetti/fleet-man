@@ -232,7 +232,10 @@ func (s *Store) Resume(now time.Time) {
 }
 
 func (m Summary) Off(s *fleetgrpc.AppSources) {
-	s.Telemetry, s.StandIn, s.TelemetryDetail = "off", "", ""
+	s.Telemetry, s.StandIn = "off", ""
+	if s.TelemetryDetail != appview.InterruptedHandover {
+		s.TelemetryDetail = ""
+	}
 	s.UnservedTarget, s.Waiting, s.HasTraces = nil, proto.Bool(false), proto.Bool(m.hasTraces)
 	s.Sampled, s.Missed = m.sampled, m.missed
 }
@@ -259,9 +262,6 @@ func (m Summary) applySources(s *fleetgrpc.AppSources) {
 		s.Telemetry = "encrypted"
 	case s.Telemetry == "":
 		s.Telemetry = "none-seen"
-	}
-	if s.StandIn != "" && s.TelemetryDetail == "" {
-		s.TelemetryDetail = "Apps that cache this address may miss exports when your collector starts."
 	}
 }
 

@@ -132,7 +132,8 @@ func TestApplicationTelemetryLifecycle(t *testing.T) {
 		}
 	}
 	standIn := func(v *appview.View) bool {
-		return v.Sources.Telemetry == "receiving" && v.Sources.StandIn == "receiver:4318" && v.Nodes[api].GetTelemetry()
+		return v.Sources.Telemetry == "receiving" && v.Sources.StandIn == "receiver:4318" &&
+			v.Sources.TelemetryDetail == "" && v.Nodes[api].GetTelemetry()
 	}
 	offSockets := func(cache bool) func(*appview.View) bool {
 		return func(v *appview.View) bool {
@@ -221,6 +222,9 @@ func TestApplicationTelemetryLifecycle(t *testing.T) {
 			t.Fatalf("unexpected handover from %q to %q", old, current)
 		}
 		compose("exec", "-T", "api", "/fixture", "cached", old)
+		if src := query("traces", "", 0).Sources; src.TelemetryDetail == appview.InterruptedHandover {
+			t.Fatal("warned during a successful handover")
+		}
 		set(false)
 		wait("passive tap removed", noHelpers)
 		compose("down", "-t", "1")
