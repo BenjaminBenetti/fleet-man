@@ -156,3 +156,22 @@ func FuzzDecodeOTLP(f *testing.F) {
 	f.Add([]byte{10, 2, 18, 0})
 	f.Fuzz(func(t *testing.T, data []byte) { DecodeOTLP(&tap.Record{Node: "source", Body: data}, nil, time.Now()) })
 }
+
+func TestMaskedTelemetryValues(t *testing.T) {
+	for _, key := range []string{"clientSecret", "refreshToken", "HTTP.REQuest.Header.foo", "sessionId", "db.query.parameter.1", "process.command_args", "process.environment", "rpc.grpc.request.metadata.e", "messaging.message.body"} {
+		if attributeValue(field(key, "marker-secret"), 0) != hidden {
+			t.Errorf("unmasked %s", key)
+		}
+	}
+	body := "query failed: SELECT account\nFROM users WHERE code='marker-secret'"
+	if text, _ := logBody(&logs.LogRecord{Body: field("", body).Value}); text != hidden {
+		t.Errorf("unmasked SQL: %s", text)
+	}
+	large := strings.Repeat("q", 8192)
+	if text := attributeValue(field("opaque", large), 0); text != "…" {
+		t.Error("large attribute was retained")
+	}
+	if text := attributeValue(field("URL.FULL", "http://example.test/item?private=marker-secret"), 0); text != "http://example.test/item" {
+		t.Error("query in URL")
+	}
+}

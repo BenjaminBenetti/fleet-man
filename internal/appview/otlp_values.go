@@ -15,14 +15,14 @@ import (
 // SQL, raw headers, query parameters and commands can hold credentials
 // without any helpful key name. Never rely on free-text masking for them.
 func privateAttribute(key string) bool {
-	key = strings.ToLower(key)
 	if hasSecretHint(key) && secretName(key) {
 		return true
 	}
+	key = strings.ToLower(key)
 	switch key {
-	case "authorization", "auth", "db.statement", "db.query.text", "db.connection_string", "db.redis.args",
+	case "authorization", "auth", "db.statement", "db.query.text", "db.connection_string", "db.redis.args", "db.mongodb.command",
 		"url.query", "url.fragment", "url.user", "url.password", "process.command", "process.command_line", "process.command_args",
-		"http.request.body", "http.response.body", "http.request.headers", "http.response.headers", "exception.stacktrace":
+		"http.request.body", "http.response.body", "process.environment", "messaging.message.body", "http.request.headers", "http.response.headers", "exception.stacktrace":
 		return true
 	}
 	for _, prefix := range []string{"db.query.parameter.", "http.request.header.", "http.response.header.",
@@ -34,7 +34,7 @@ func privateAttribute(key string) bool {
 	return false
 }
 
-var sqlLiteral = regexp.MustCompile("(?i)\\b(select|insert|update|delete|alter|create|exec|call)\\b.*['`\"]")
+var sqlLiteral = regexp.MustCompile("(?is)\\b(select|insert|update|delete|alter|create|exec|call)\\b.*['`\"]")
 
 func telemetryText(s string) string {
 	if len(s) > 8192 {
@@ -72,7 +72,7 @@ func attributeValue(a *common.KeyValue, depth int) string {
 		return hidden
 	}
 	s := valueText(a.Value, depth)
-	switch a.Key {
+	switch strings.ToLower(a.Key) {
 	case "http.url", "url.full", "http.target", "http.route", "url.original":
 		if i := strings.IndexAny(s, "?#"); i >= 0 {
 			s = s[:i]
@@ -89,6 +89,11 @@ func valueText(v *common.AnyValue, depth int) string {
 	}
 	switch x := v.GetValue().(type) {
 	case *common.AnyValue_StringValue:
+		// Opaque payloads and oversized attribute values should neither
+		// pin the original allocation nor dominate masking work.
+		if len(x.StringValue) > 4096 {
+			return "…"
+		}
 		return telemetryText(x.StringValue)
 	case *common.AnyValue_BoolValue:
 		return strconv.FormatBool(x.BoolValue)
@@ -138,6 +143,9 @@ func logBody(r *logs.LogRecord) (string, uint32) {
 		tail := text[maxLogChars*4:]
 		cut = utf8.RuneCountInString(tail)
 		text = text[:maxLogChars*4]
+	}
+	if strings.ContainsAny(text, "'`\"") && sqlLiteral.MatchString(text) {
+		return hidden, 0
 	}
 	text = maskText(text)
 	if n := utf8.RuneCountInString(text); n > maxLogChars {
