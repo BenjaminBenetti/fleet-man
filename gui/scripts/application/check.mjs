@@ -108,6 +108,7 @@ try {
   const browser = await p.evaluate(() => fixture.calls.find((c) => c.m === "browser.open").p);
   assert.equal(browser.targetPort, 8080);
   assert.equal(browser.instance, "box");
+  assert.deepEqual(browser.target, { gen: 1, containerId: "box-id" });
   await click(".av-d-ports button:has-text('Forward')");
   await active("ApplicationForward", "ApplicationLogs", "WatchApplication");
   await p.waitForFunction(() => fixture.calls.some((c) => c.m === "browser.open" && c.p.targetPort === 50001 && c.p.forwardedFrom === 80));
@@ -360,6 +361,11 @@ try {
   await active("WatchApplication");
   await clean();
   await checkTelemetry(p, { select, click, wait, key, active });
+  const requests = await p.evaluate(() => fixture.calls.filter((c) => c.p?.method?.includes("Application")).map((c) => c.p));
+  for (const { method, request, target } of requests) {
+    assert.deepEqual(target, { gen: 1, containerId: request.instance + "-id" }, method);
+    assert.ok(!("target" in request) || method === "ApplicationAction");
+  }
   assert.deepEqual(errors, []);
   console.log("Application browser checks passed");
 } catch (error) {

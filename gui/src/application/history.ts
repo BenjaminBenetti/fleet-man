@@ -2,11 +2,10 @@
 // of current measurements and collection state, even with no detail open.
 import { createContext, useContext, useEffect, useMemo, useSyncExternalStore } from "react";
 import { errorText, rpc } from "../api/client";
-import type { Ref } from "../lib/instance";
 import { logLines, tracesOf } from "./messages";
 import type { LogLine, Trace } from "./model";
 import { cleanText } from "./shared/clean";
-import { logMatches, MAX_LINES, recent, reuseLines } from "./streams";
+import { logMatches, MAX_LINES, recent, reuseLines, type ApplicationRef } from "./streams";
 
 export interface HistoryQuery {
   /** Connections need individual calls, including steps beyond a list preview. */
@@ -36,7 +35,7 @@ interface HistoryResult extends Pick<Page, "traces" | "lines"> {
 }
 
 const EMPTY: HistoryResult = { traces: [], lines: [], loading: false, fetching: false, retry() {} };
-const Context = createContext<{ ref: Ref; active: boolean } | undefined>(undefined);
+const Context = createContext<{ ref: ApplicationRef; active: boolean } | undefined>(undefined);
 export const HistoryProvider = Context.Provider;
 
 /** A Docker line can also be in the daemon's retained history. Keep the live
@@ -53,16 +52,16 @@ const isRecent = (t: Trace) => Date.now() - (t.time + t.duration) < 10_000;
 
 /** A trace list cursor addresses the next trace. Only a query for a specific
  * trace has a span cursor. Never draw a partial waterfall as a complete one. */
-export async function readPage(ref: Ref, query: HistoryQuery, signal: AbortSignal, cursor?: string, previous?: readonly Trace[]): Promise<Page> {
+export async function readPage(ref: ApplicationRef, query: HistoryQuery, signal: AbortSignal, cursor?: string, previous?: readonly Trace[]): Promise<Page> {
   const logs = query.kind === "logs";
   const request = {
-    ...ref, ...query, kind: logs ? "logs" : "traces", nodes: query.nodes ? [...query.nodes] : undefined,
+    fleet: ref.fleet, instance: ref.instance, ...query, kind: logs ? "logs" : "traces", nodes: query.nodes ? [...query.nodes] : undefined,
     since: query.since?.toString(), until: query.until?.toString(), limit: query.limit ?? (logs ? 500 : 100),
   };
   const lines: LogLine[] = [], visited = new Set<string>();
   let trace: Trace | undefined;
   for (;;) {
-    const reply = await rpc("QueryApplicationTelemetry", { ...request, cursor }, { timeoutMs: 15_000, signal });
+    const reply = await rpc("QueryApplicationTelemetry", { ...request, cursor }, { timeoutMs: 15_000, signal, target: ref.target });
     signal.throwIfAborted();
     const next = reply.nextCursor || undefined;
     if (logs) {
@@ -115,7 +114,7 @@ export class History {
   private lookups = 0;
   private active = false;
 
-  constructor(private readonly ref: Ref, private readonly query: HistoryQuery) {}
+  constructor(private readonly ref: ApplicationRef, private readonly query: HistoryQuery) {}
 
   get = () => this.value;
   subscribe = (listener: () => void) => {

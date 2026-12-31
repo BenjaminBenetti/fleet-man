@@ -1,5 +1,5 @@
 // Instance actions, with the TUI's gates and messages.
-import { bridge, BridgeError, errorText, rpc } from "../api/client";
+import { bridge, BridgeError, errorText, rpc, type RpcOptions } from "../api/client";
 import type { Fleet, Instance, InstanceStatus, PrRef } from "../api/proto.gen";
 import { closePanels, openPanel, type OpenOptions } from "../dock/dock";
 import { openEditorPanel, openLogs, openShell } from "../dock/open";
@@ -321,7 +321,7 @@ export function openBrowser(r: Ref): Promise<void> {
 
 /** A published port can change owners and a temporary forward can end
  * while planning the launch or asking to switch browser profiles. */
-export async function openBrowserAt(r: Ref, targetPort?: number, target?: { forwardedFrom?: number; active(): boolean }): Promise<void> {
+export async function openBrowserAt(r: Ref, targetPort?: number, target?: { version: RpcOptions["target"]; forwardedFrom?: number; active(): boolean }): Promise<void> {
   const i = found(r);
   if (!i) return;
   if (!isRunning(i)) return notify("warning", "Instance must be running to open browser");
@@ -350,7 +350,9 @@ export async function openBrowserAt(r: Ref, targetPort?: number, target?: { forw
     }
     if (target && !target.active()) return;
     notify("info", replace ? `Switching browser to ${refKey(r)}...` : `Starting browser proxy for ${refKey(r)}...`);
-    const { port } = await bridge().call<{ port: number }>("browser.open", { ...ref(r), replace, targetPort, forwardedFrom: target?.forwardedFrom });
+    const { port } = await bridge().call<{ port: number }>("browser.open", {
+      ...ref(r), replace, targetPort, forwardedFrom: target?.forwardedFrom, target: target?.version,
+    });
     notify("success", `Browser opened (proxy on localhost:${port})`);
   } catch (e) {
     notify("error", `Browser proxy error: ${errorText(e)}`);

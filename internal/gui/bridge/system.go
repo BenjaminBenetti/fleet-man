@@ -609,9 +609,10 @@ func (b *Bridge) registerSystem() {
 	b.on("browser.open", func(c *Call, raw json.RawMessage) (any, error) {
 		var p struct {
 			instanceRef
-			Replace       bool `json:"replace"`
-			TargetPort    *int `json:"targetPort"`
-			ForwardedFrom *int `json:"forwardedFrom"`
+			Replace       bool             `json:"replace"`
+			TargetPort    *int             `json:"targetPort"`
+			ForwardedFrom *int             `json:"forwardedFrom"`
+			Target        *instanceVersion `json:"target"`
 		}
 		if err := bind(raw, &p); err != nil {
 			return nil, err
@@ -620,7 +621,7 @@ func (b *Bridge) registerSystem() {
 		if err != nil {
 			return nil, err
 		}
-		port, err := b.svc.browsers.open(c.ctx, p.instanceRef, p.Replace, target)
+		port, err := b.svc.browsers.open(c.ctx, p.instanceRef, p.Replace, target, p.Target)
 		return map[string]int{"port": port}, err
 	})
 

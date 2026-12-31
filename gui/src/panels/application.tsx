@@ -55,14 +55,16 @@ export function ApplicationPanel({ api }: IDockviewPanelProps) {
   // A stopped instance can come back with the same container ID. End its
   // watch even if a refresh is still pending, so Start stays available.
   const running = isRunning(instance);
-  const watch = useMemo(() => new ApplicationWatch(ref), [ref, conn?.gen, instance?.containerId, running]);
+  const viewer = useMemo(() => ({ ...ref, target: { gen: conn?.gen ?? 0, containerId: instance?.containerId } }),
+    [ref, conn?.gen, instance?.containerId]);
+  const watch = useMemo(() => new ApplicationWatch(viewer), [viewer, running]);
   const watching = visible && running;
   useEffect(() => watching ? watch.attach(connected) : undefined, [watch, watching, connected]);
   const snapshot = useSyncExternalStore(watch.subscribe, watch.get);
   const telemetry = snapshot.sources.telemetry;
   const collect = useCallback((on: boolean) => void watch.setTelemetry(on).catch(failed), [watch]);
   const reading = watching && connected && watch.ready;
-  const history = useMemo(() => telemetry && telemetry !== "off" ? { ref, active: reading } : undefined, [ref, reading, telemetry]);
+  const history = useMemo(() => telemetry && telemetry !== "off" ? { ref: viewer, active: reading } : undefined, [viewer, reading, telemetry]);
   const token = (id: string) => snapshot.app.nodes.find((n) => n.id === id)?.actionToken;
   const act = (action: "start" | "stop" | "restart", id: string) => void watch.act(action, id, { actionToken: token(id) }).catch(failed);
   const actions: PanelActions = {
@@ -104,6 +106,7 @@ export function ApplicationPanel({ api }: IDockviewPanelProps) {
       const forward = watch.get().forwards.find((f) => f.node === id && f.port === port);
       const version = token(id);
       void openBrowserAt(ref, forward?.instancePort ?? port, {
+        version: viewer.target,
         forwardedFrom: forward?.instancePort ? port : undefined,
         active: () => watch.ready && (forward ? watch.get().forwards.includes(forward)
           : watch.get().app.nodes.some((n) => n.id === id && n.actionToken === version && n.published?.includes(port))),

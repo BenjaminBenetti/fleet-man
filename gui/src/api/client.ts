@@ -187,6 +187,8 @@ export interface RpcOptions {
   /** Ask the local daemon, whatever daemon the GUI is on. */
   local?: boolean;
   timeoutMs?: number;
+  /** Reject if the bridge has switched daemons or the instance has changed. */
+  target?: { gen: number; containerId?: string };
 }
 
 /** Calls a unary FleetService RPC. */

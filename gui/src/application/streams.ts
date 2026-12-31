@@ -1,6 +1,6 @@
 // One viewer for the lifetime of a running instance. The map and log streams
 // share the GUI bridge with terminals, so batch log updates and bound history.
-import { BridgeError, errorText, rpc, rpcStream, type Stream } from "../api/client";
+import { BridgeError, errorText, rpc, rpcStream, type RpcOptions, type Stream } from "../api/client";
 import type { Ref } from "../lib/instance";
 import { ApplicationFrames, EMPTY, logLines, STARTING, type Snapshot } from "./messages";
 import type { AppNode, ForwardedPort, Kind, LogLine } from "./model";
@@ -76,7 +76,7 @@ interface Follow {
   actionToken?: string;
   since?: number;
   restarts?: number;
-  status: string;
+  status: AppNode["status"];
   error?: string;
 }
 
@@ -96,6 +96,8 @@ export function canForward(n: AppNode, port: number): boolean {
   return Number.isInteger(port) && port > 0 && port <= 65535 && !!n.actions?.includes("forward")
     && !!n.forwardable?.includes(port) && !n.published?.includes(port) && !isOff(n.status);
 }
+
+export type ApplicationRef = Ref & Pick<RpcOptions, "target">;
 
 export class ApplicationWatch {
   private value: Live = {
@@ -117,7 +119,13 @@ export class ApplicationWatch {
   private flush?: ReturnType<typeof setTimeout>;
   private quiet?: ReturnType<typeof setTimeout>;
 
-  constructor(private readonly ref: Ref) {}
+  private readonly ref: Ref;
+  private readonly target: RpcOptions["target"];
+
+  constructor({ target, ...ref }: ApplicationRef) {
+    this.ref = ref;
+    this.target = target;
+  }
 
   subscribe = (fn: () => void) => {
     this.listeners.add(fn);
@@ -163,7 +171,7 @@ export class ApplicationWatch {
       this.update({ ...next, lost: undefined, trying: false });
       this.checkForwards();
       this.follow();
-    });
+    }, { target: this.target });
     this.stream = stream;
     const end = (err?: unknown) => {
       if (this.stream !== stream) return;
@@ -204,7 +212,7 @@ export class ApplicationWatch {
     if (!this.ready || changingTelemetry || !sources.telemetry || enabled === (sources.telemetry !== "off")) return;
     this.update({ changingTelemetry: true });
     try {
-      await rpc("SetApplicationTelemetry", { ...this.ref, enabled }, { timeoutMs: 15_000 });
+      await rpc("SetApplicationTelemetry", { ...this.ref, enabled }, { timeoutMs: 15_000, target: this.target });
     } finally {
       this.update({ changingTelemetry: false });
     }
@@ -234,7 +242,7 @@ export class ApplicationWatch {
     this.update({ busy: { ...busy, [key]: WORK[action] } });
     try {
       const timeoutMs = action === "start-cluster" ? 300_000 : action === "start-file" ? 180_000 : 60_000;
-      await rpc("ApplicationAction", { ...this.ref, action, target, ...options }, { timeoutMs });
+      await rpc("ApplicationAction", { ...this.ref, action, target, ...options }, { timeoutMs, target: this.target });
     } finally {
       const { [key]: _done, ...remaining } = this.value.busy;
       this.update({ busy: remaining });
@@ -257,7 +265,7 @@ export class ApplicationWatch {
       f.target = { node, port, instancePort: reply.port };
       this.publishForwards();
       onReady?.(reply.port);
-    });
+    }, { target: this.target });
     const f: Forward = { stream, target: { node, port }, actionToken };
     this.forwards.add(f);
     this.publishForwards();
@@ -383,7 +391,7 @@ export class ApplicationWatch {
         const stream = rpcStream("ApplicationLogs", { ...this.ref, node, follow: false, tail }, (reply) => {
           dropped += reply.dropped;
           for (const l of logLines(reply)) if (l.node === node) lines.push(l);
-        }, { timeoutMs: 10_000 });
+        }, { timeoutMs: 10_000, target: this.target });
         poll.active.add(stream);
         try {
           await stream.done;
@@ -423,7 +431,7 @@ export class ApplicationWatch {
       for (const l of logLines(reply)) if (l.node === id) this.pending.push(l);
       if (this.pending.length > MAX_LINES) this.pending = recent(this.pending);
       this.batch();
-    });
+    }, { target: this.target });
     const f: Follow = { stream, first: true, ended: false, actionToken: n.actionToken, since: n.since, restarts: n.restarts, status: n.status };
     this.following.set(id, f);
     const end = (err?: unknown) => {
