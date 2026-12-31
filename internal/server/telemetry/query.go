@@ -267,8 +267,9 @@ func (s *Store) QueryPage(ctx context.Context, req *fleetgrpc.QueryApplicationTe
 		return nil, err
 	}
 	// Score the snapshots without holding up ingestion or other readers.
+	var counts comparisonCounts
 	for _, c := range q.comparisons {
-		if err := c.compare(ctx); err != nil {
+		if err := c.compare(ctx, &counts); err != nil {
 			return nil, err
 		}
 	}

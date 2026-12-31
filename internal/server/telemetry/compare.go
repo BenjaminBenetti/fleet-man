@@ -119,10 +119,10 @@ func snapshot(g *fleetgrpc.AppTraceGroup, entries []*entry) comparison {
 	return c
 }
 
-func (c comparison) compare(ctx context.Context) error {
+func (c comparison) compare(ctx context.Context, counts *comparisonCounts) error {
 	out := &fleetgrpc.AppTraceComparison{Limited: c.limited}
-	var successes []request
-	var durations []int64
+	successes := make([]request, 0, len(c.rows))
+	durations := make([]int64, 0, len(c.rows))
 	for _, r := range c.rows {
 		if !r.failed {
 			successes = append(successes, r)
@@ -130,10 +130,10 @@ func (c comparison) compare(ctx context.Context) error {
 		}
 	}
 	if len(c.rows)-len(successes) >= minExamples && len(successes) >= minExamples {
-		out.Differences = differences(ctx, c.rows, 0)
+		out.Differences = counts.differences(ctx, c.rows, 0)
 	}
 	if at := slowThreshold(durations); at > 0 {
-		out.Differences = append(out.Differences, differences(ctx, successes, at)...)
+		out.Differences = append(out.Differences, counts.differences(ctx, successes, at)...)
 	}
 	if out.Limited || len(out.Differences) != 0 {
 		c.group.Comparison = out
@@ -202,6 +202,14 @@ type frequency struct {
 	example               string
 }
 
+// Reuse one table for every operation and outcome on the page. The
+// counters are contiguous and none of them escape into the response.
+type comparisonCounts struct {
+	index   map[feature]int
+	values  []frequency
+	support []uint8
+}
+
 type difference struct {
 	feature
 	frequency
@@ -212,10 +220,15 @@ type difference struct {
 // On high-cardinality traces, discard single-use labels before allocating
 // a counter for each. Collisions can only admit extra candidates to the
 // exact count. They cannot affect the numbers or exclude a repeated value.
-func repeatedValues(ctx context.Context, rows []request) func(feature) bool {
+func (c *comparisonCounts) repeatedValues(ctx context.Context, rows []request) func(feature) bool {
 	seed := maphash.MakeSeed()
 	bucket := func(f feature) uint16 { return uint16(maphash.Comparable(seed, f)) }
-	var support [1 << 16]uint8
+	if c.support == nil {
+		c.support = make([]uint8, 1<<16)
+	} else {
+		clear(c.support)
+	}
+	support := c.support
 	for _, r := range rows {
 		if ctx.Err() != nil {
 			break
@@ -230,10 +243,15 @@ func repeatedValues(ctx context.Context, rows []request) func(feature) bool {
 
 // Per-trace presence, so retries and propagated attributes never multiply
 // the sample size. The slow comparison uses only successful requests.
-func differences(ctx context.Context, rows []request, slowAt int64) []*fleetgrpc.AppTraceDifference {
-	counts := make(map[feature]*frequency)
+func (c *comparisonCounts) differences(ctx context.Context, rows []request, slowAt int64) []*fleetgrpc.AppTraceDifference {
+	if c.index == nil {
+		c.index = make(map[feature]int)
+	} else {
+		clear(c.index)
+	}
+	c.values = c.values[:0]
 	var repeated func(feature) bool
-	var controls []request
+	controls := make([]request, 0, len(rows))
 	for i, r := range rows {
 		if ctx.Err() != nil {
 			return nil
@@ -243,17 +261,19 @@ func differences(ctx context.Context, rows []request, slowAt int64) []*fleetgrpc
 			controls = append(controls, r)
 		}
 		for f := range r.features {
-			n := counts[f]
-			if n == nil {
-				if len(counts) == 512 && repeated == nil {
-					repeated = repeatedValues(ctx, rows)
+			idx, ok := c.index[f]
+			if !ok {
+				if len(c.index) == 512 && repeated == nil {
+					repeated = c.repeatedValues(ctx, rows)
 				}
 				if repeated != nil && !repeated(f) || !f.comparable() {
 					continue
 				}
-				n = &frequency{last: -1}
-				counts[f] = n
+				idx = len(c.values)
+				c.index[f] = idx
+				c.values = append(c.values, frequency{last: -1})
 			}
+			n := &c.values[idx]
 			if n.last == i {
 				continue
 			}
@@ -270,13 +290,14 @@ func differences(ctx context.Context, rows []request, slowAt int64) []*fleetgrpc
 
 	total, affected := len(rows), len(rows)-len(controls)
 	tested := 0
-	for _, n := range counts {
+	for _, n := range c.values {
 		if n.total >= minExamples && total-n.total >= minExamples {
 			tested++
 		}
 	}
 	var best []difference
-	for f, n := range counts {
+	for f, idx := range c.index {
+		n := c.values[idx]
 		other, otherAffected := total-n.total, affected-n.affected
 		if n.affected < minExamples || other-otherAffected < minExamples {
 			continue
@@ -290,7 +311,7 @@ func differences(ctx context.Context, rows []request, slowAt int64) []*fleetgrpc
 		}
 		// Phi rewards both separation and coverage of the affected group.
 		score := float64(delta) / math.Sqrt(float64(n.total*other)*float64(affected*(total-affected)))
-		best = append(best, difference{f, *n, score, f.priority()})
+		best = append(best, difference{f, n, score, f.priority()})
 	}
 	slices.SortFunc(best, func(a, b difference) int {
 		// A status and error type can echo every failure, hiding both

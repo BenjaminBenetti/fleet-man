@@ -124,7 +124,7 @@ func TestComparedValues(t *testing.T) {
 				r.spans = []spanValues{sp}
 				rows = append(rows, r)
 			}
-			ds := differences(t.Context(), rows, 0)
+			ds := new(comparisonCounts).differences(t.Context(), rows, 0)
 			if len(ds) != 1 || ds[0].Kind != tc.kind || ds[0].Attribute != tc.key || ds[0].Value != tc.value {
 				t.Fatal(ds)
 			}
@@ -159,7 +159,7 @@ func TestComparisonRequiresEvidence(t *testing.T) {
 			r.spans = []spanValues{{node: "app", attributes: attr}}
 			rows = append(rows, r)
 		}
-		ds := differences(t.Context(), rows, 0)
+		ds := new(comparisonCounts).differences(t.Context(), rows, 0)
 		if (len(ds) > 0) != tc.want || tc.want && (len(ds) != 1 || ds[0].Attribute != "region" ||
 			int(ds[0].OthersAffected) != tc.failed-tc.both || int(ds[0].OthersTotal) != tc.n-tc.with) {
 			t.Errorf("%+v: %v", tc, ds)
@@ -242,7 +242,7 @@ func TestRepeatedValuesAmongUniqueLabels(t *testing.T) {
 		rows = append(rows, request{id: fmt.Sprint(i), failed: i >= 155, spans: []spanValues{{node: "api", attributes: attrs}}})
 	}
 	for range 5 {
-		ds := differences(t.Context(), rows, 0)
+		ds := new(comparisonCounts).differences(t.Context(), rows, 0)
 		if len(ds) != 1 || ds[0].Value != "cold" || ds[0].Affected != 5 || ds[0].Total != 5 || ds[0].OthersTotal != 155 {
 			t.Fatal(ds)
 		}
@@ -265,7 +265,7 @@ func TestFailureSymptomsDoNotHideRequestContext(t *testing.T) {
 		}
 		rows = append(rows, request{id: fmt.Sprint(i), failed: i < 40, spans: []spanValues{{node: "api", attributes: a}}})
 	}
-	ds := differences(t.Context(), rows, 0)
+	ds := new(comparisonCounts).differences(t.Context(), rows, 0)
 	if len(ds) != 2 || ds[0].Attribute != "market" || ds[0].Value != "EU" || ds[0].Affected != 20 || ds[0].Total != 20 ||
 		ds[1].Attribute != "service.version" || ds[1].Value != "2" || ds[1].Affected != 20 || ds[1].Total != 22 {
 		t.Fatalf("lost the two distinct associations: %v", ds)
@@ -288,7 +288,7 @@ func TestComparisonSeparatesRolloutsOnDifferentServices(t *testing.T) {
 		}
 		rows = append(rows, r)
 	}
-	ds := differences(t.Context(), rows, 0)
+	ds := new(comparisonCounts).differences(t.Context(), rows, 0)
 	if len(ds) != 2 || ds[0].Node != "api" || ds[1].Node != "tax" {
 		t.Fatalf("independent rollouts collapsed or propagated value repeated: %v", ds)
 	}
@@ -322,7 +322,7 @@ func TestSlowComparisonBoundaries(t *testing.T) {
 			}
 			c.rows = append(c.rows, r)
 		}
-		if err := c.compare(t.Context()); err != nil {
+		if err := c.compare(t.Context(), new(comparisonCounts)); err != nil {
 			t.Fatal(err)
 		}
 		ds := g.GetComparison().GetDifferences()
@@ -472,5 +472,45 @@ func TestRouteSearchLowercase(t *testing.T) {
 				t.Errorf("changed case-insensitive match for %q in %q", lower, text)
 			}
 		}
+	}
+}
+
+func TestComparisonsReuseCountersAcrossRoutes(t *testing.T) {
+	s := New(DefaultBytes, now)
+	for i := range 900 {
+		route := fmt.Sprintf("/route/%d", i%3)
+		sp := observed(fmt.Sprint(i), "s", "", "api", "", int64(i), 10, i%4 == 0)
+		sp.Span.Attributes = map[string]string{"http.route": route}
+		for j := range 40 {
+			// Repeated on three requests per operation, not unique labels.
+			sp.Span.Attributes[fmt.Sprint("label", j)] = fmt.Sprint(i / 9)
+		}
+		switch i % 4 {
+		case 0:
+			sp.Span.Attributes["market"] = "EU"
+		case 1:
+			sp.Span.Attributes["cache.hit"] = "false"
+			sp.End += 50e6
+		}
+		s.Add(appview.Batch{Spans: []appview.ObservedSpan{sp}}, now)
+	}
+	q := &fleetgrpc.QueryApplicationTelemetryRequest{GroupByRoot: proto.Bool(true), Limit: 1}
+	n := testing.AllocsPerRun(3, func() {
+		out := read(t, s, q)
+		if len(out.ByRoot.Groups) != 3 {
+			t.Fatal("wrong operation count")
+		}
+		for _, g := range out.ByRoot.Groups {
+			ds := g.GetComparison().GetDifferences()
+			if len(ds) != 2 || ds[0].Attribute != "market" || ds[1].Attribute != "cache.hit" ||
+				ds[0].Affected != 75 || ds[0].OthersTotal != 225 || ds[1].Affected != 75 || ds[1].OthersTotal != 150 {
+				t.Fatal(g)
+			}
+		}
+	})
+	// Counters should not need an allocation for each of the 12,000
+	// labels that pass the repeated-value screen.
+	if n >= 6000 {
+		t.Fatalf("%.0f allocations across three comparisons", n)
 	}
 }
