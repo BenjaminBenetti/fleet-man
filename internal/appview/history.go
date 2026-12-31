@@ -29,6 +29,7 @@ type project struct {
 type serviceRecord struct {
 	Spec                   declaration
 	Kind, Product, Runtime string
+	RunImage               string `json:",omitempty"`
 	Status                 string
 	ExitCode               *int32
 	Seen                   int64
@@ -170,6 +171,9 @@ func (p *project) refresh(root string) bool {
 	next := make(map[string]serviceRecord)
 	for name, spec := range services {
 		r := p.Services[name]
+		if r.RunImage == "" && r.Kind != "" {
+			r.RunImage = r.Spec.Image // history saved before RunImage
+		}
 		r.Spec = spec
 		next[name] = r
 	}
@@ -262,6 +266,7 @@ func (p *project) addTo(out *part, containers []container, e engineUpdate, root 
 					last.Seen = now.UnixMilli()
 				}
 				last.Kind, last.Product, last.Runtime = n.Kind, n.Product, n.Runtime
+				last.RunImage = n.Image
 				last.Started = instances[0].Started.UnixNano()
 				last.Status, last.ExitCode = n.Status, n.ExitCode
 				p.Services[name] = last
@@ -289,7 +294,9 @@ func (p *project) addTo(out *part, containers []container, e engineUpdate, root 
 
 func (r serviceRecord) node() *fleetgrpc.AppNode {
 	n := &fleetgrpc.AppNode{Image: r.Spec.Image, Ports: r.Spec.Ports, Kind: r.Kind, Product: r.Product, Runtime: r.Runtime, Status: "absent"}
-	if n.Kind == "" {
+	// An edited image may have a completely different program. The old
+	// container still proves this service ran, but not what it runs next.
+	if n.Kind == "" || r.RunImage != "" && n.Image != "" && r.RunImage != n.Image {
 		match := identify(Facts{Image: n.Image})
 		n.Kind, n.Product, n.Runtime = match.Kind, match.Product, match.Runtime
 	}
