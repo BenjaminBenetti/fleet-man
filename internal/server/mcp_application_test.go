@@ -238,6 +238,29 @@ func TestAppLogClipping(t *testing.T) {
 	}
 }
 
+func TestAppFailureOrigin(t *testing.T) {
+	// The first failed attempt had a successful child. A later retry was
+	// slower, but neither that nor the outer HTTP 503 started this failure.
+	tr := &fleetgrpc.AppTrace{Error: true, Spans: []*fleetgrpc.AppSpan{
+		{Id: "1", Node: "web", Duration: 900, Error: "HTTP 503"},
+		{Id: "2", Parent: "1", Node: "worker", Start: 10, Duration: 200, Error: "no stock"},
+		{Id: "3", Parent: "2", Node: "worker", Peer: "db", Start: 11, Duration: 170},
+	}}
+	for _, withRetry := range []bool{false, true} {
+		if withRetry {
+			tr.Spans = append(tr.Spans, &fleetgrpc.AppSpan{Id: "4", Parent: "1", Node: "worker", Start: 220, Duration: 600, Error: "retry failed"})
+		}
+		sample := appTraceSample(tr)
+		if sample.Failure == nil || sample.Failure.SpanID != "2" || strings.Join(sample.Path, "/") != "web/worker" {
+			t.Errorf("retry %v: failure %+v, path %v", withRetry, sample.Failure, sample.Path)
+		}
+	}
+	tr.Spans[0].Parent = "2"
+	if sample := appTraceSample(tr); sample.Failure == nil {
+		t.Error("lost failure in a cycle")
+	}
+}
+
 func TestMCPAppMapDoesNotCollect(t *testing.T) {
 	appTest(t, func(t *testing.T, a *testApplication) {
 		cs := mcpConnect(t, a.service)

@@ -95,10 +95,9 @@ func (out *mcpAppTraceSample) path(sp *fleetgrpc.AppSpan, byID map[string]*fleet
 	slices.Reverse(out.Path)
 }
 
-// A failed downstream operation can be obscured by a series of HTTP
-// failures passed back to the caller. Prefer the end of the observed
-// failure chain. Leaf times describe individual operations, not the sum
-// of nested calls. Neither selection assumes a complete or acyclic trace.
+// Match the panel's failure origin: the earliest failed span with no
+// failed descendant. A successful child does not disqualify its parent.
+// Walk each ancestor at most once, including in a broken parent cycle.
 func appTraceSample(t *fleetgrpc.AppTrace) mcpAppTraceSample {
 	out := mcpAppTraceSample{TraceID: t.Id, Time: appTimestamp(t.Time), Name: appShort(t.Name, 160),
 		DurationMS: t.Duration, Error: t.Error, MoreSpans: t.MoreSpans}
@@ -110,16 +109,28 @@ func appTraceSample(t *fleetgrpc.AppTrace) mcpAppTraceSample {
 			parents[span.Parent] = true
 		}
 	}
-	var failure, leaf *fleetgrpc.AppSpan
+	propagated := make(map[string]bool)
+	var first, failure, leaf *fleetgrpc.AppSpan
 	for _, span := range t.Spans {
 		if !parents[span.Id] && (leaf == nil || span.Duration > leaf.Duration) {
 			leaf = span
 		}
-		if span.Error != "" && (failure == nil || parents[failure.Id] && !parents[span.Id] ||
-			parents[failure.Id] == parents[span.Id] && span.Duration > failure.Duration) {
+		if span.Error == "" {
+			continue
+		}
+		if first == nil || span.Start < first.Start {
+			first = span
+		}
+		for p := byID[span.Parent]; p != nil && !propagated[p.Id]; p = byID[p.Parent] {
+			propagated[p.Id] = true
+		}
+	}
+	for _, span := range t.Spans {
+		if span.Error != "" && !propagated[span.Id] && (failure == nil || span.Start < failure.Start) {
 			failure = span
 		}
 	}
+	failure = cmp.Or(failure, first) // all failures in a cycle
 	if failure != nil {
 		out.Failure = appSpanSample(failure)
 	}
