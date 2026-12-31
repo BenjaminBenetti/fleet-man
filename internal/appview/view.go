@@ -48,6 +48,9 @@ func (v *View) AllowsCommand(cmd Command) bool {
 			return false
 		}
 		n := v.Nodes[cmd.Target]
+		if cmd.Action == "set-kind" {
+			return n.ActionToken != "" && n.ActionToken == cmd.ActionToken
+		}
 		if cmd.ActionToken == "" && (cmd.Action == "start" || cmd.Action == "stop" || cmd.Action == "restart") {
 			// Older Docker clients predate tokens. Docker still checks
 			// the full ID and start time immediately before the action.
@@ -198,10 +201,30 @@ func (v *View) Allows(action, id string) bool {
 		}
 	case "forget":
 		return v.Groups[id].GetCanForget()
+	case "set-kind":
+		return v.correctable(v.Nodes[id]) && slices.Contains(v.Nodes[id].Actions, action)
 	case "start", "stop", "restart", "logs", "forward":
 		return slices.Contains(v.Nodes[id].GetActions(), action)
 	}
 	return false
+}
+
+func (v *View) correctable(n *fleetgrpc.AppNode) bool {
+	kind := v.Groups[n.GetGroup()].GetKind()
+	return n != nil && (kind == "compose" || kind == "kubernetes")
+}
+
+// The daemon stores the choice. Even an absent Compose service or a
+// scaled-down workload has a stable identity that can be corrected.
+func (v *View) offerCorrections(targets map[string]target) {
+	for id, n := range v.Nodes {
+		if v.correctable(n) {
+			n.Actions = append(n.Actions, "set-kind")
+			if n.ActionToken == "" {
+				n.ActionToken = actionToken(id, n.Image, targets[id].Key)
+			}
+		}
+	}
 }
 
 func display(s string) string {

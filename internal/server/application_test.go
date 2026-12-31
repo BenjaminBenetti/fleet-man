@@ -701,3 +701,85 @@ func TestApplicationForward(t *testing.T) {
 		}
 	})
 }
+
+func TestApplicationCorrectedType(t *testing.T) {
+	appTest(t, func(t *testing.T, a *testApplication) {
+		frames, stop := a.watch(t)
+		defer stop()
+		<-frames
+		p := <-a.opens
+		p.hello(t)
+		snapshot := appSnapshot("own")
+		snapshot.Frame.Groups[0].Kind = "compose"
+		n := snapshot.Frame.Nodes[0]
+		n.Kind, n.Runtime, n.ActionToken = "service", "python", "run"
+		n.Actions = append(n.Actions, "set-kind")
+		p.send(t, snapshot)
+		<-frames
+		second, leave := a.watch(t)
+		defer leave()
+		<-second
+		set := func(token, kind, product string) error {
+			_, err := a.ApplicationAction(t.Context(), &fleetgrpc.ApplicationActionRequest{
+				Fleet: "alpha", Instance: "i1", Target: "n", Action: "set-kind", ActionToken: token, Kind: kind, Product: product,
+			})
+			return err
+		}
+		if err := set("run", "database", "postgresql"); err != nil {
+			t.Fatal(err)
+		}
+		for _, ch := range []chan *fleetgrpc.ApplicationFrame{frames, second} {
+			if got := (<-ch).Nodes[0]; !got.Corrected || got.Kind != "database" || got.Product != "postgresql" || got.Runtime != "" {
+				t.Fatal(got)
+			}
+		}
+		for _, wrong := range [][3]string{{"stale", "cache", "redis"}, {"run", "container", ""}, {"run", "cache", "postgresql"}, {"run", "", "redis"}, {"run", "queue", "not-in-the-catalogue"}} {
+			if err := set(wrong[0], wrong[1], wrong[2]); err == nil {
+				t.Fatalf("accepted %v", wrong)
+			}
+		}
+		synctest.Wait()
+		if len(p.commands) != 0 {
+			t.Fatal("correction sent to helper")
+		}
+		old := a.applications
+		old.close()
+		synctest.Wait()
+		h := newApplicationHub()
+		h.open, h.stage, h.siblings = old.open, old.stage, old.siblings
+		a.applications = h
+		after, end := a.watch(t)
+		defer end()
+		<-after
+		p = <-a.opens
+		if hello := p.hello(t); len(hello.History) > 0 {
+			t.Fatal("shared corrections with helper")
+		}
+		n.Kind, n.Runtime, n.ActionToken = "web", "nodejs", "new"
+		p.send(t, snapshot)
+		if got := (<-after).Nodes[0]; !got.Corrected || got.Kind != "database" || got.Product != "postgresql" {
+			t.Fatalf("after restart: %v", got)
+		}
+		if err := set("new", "", ""); err != nil {
+			t.Fatal(err)
+		}
+		if got := (<-after).Nodes[0]; got.Corrected || got.Kind != "web" || got.Product != "" || got.Runtime != "nodejs" {
+			t.Fatalf("after reset: %v", got)
+		}
+		dir := state.ApplicationDir("alpha", "i1")
+		if _, err := os.Stat(filepath.Join(dir, "corrections.json")); !os.IsNotExist(err) {
+			t.Fatalf("reset left file: %v", err)
+		}
+		if err := set("new", "worker", ""); err != nil {
+			t.Fatal(err)
+		}
+		if got := (<-after).Nodes[0]; got.Kind != "worker" || got.Runtime != "nodejs" || !got.Corrected {
+			t.Fatalf("custom type %v", got)
+		}
+		h.destroy("alpha", "i1")
+		synctest.Wait()
+		if _, err := os.Stat(dir); !os.IsNotExist(err) {
+			t.Fatalf("destroy left corrections: %v", err)
+		}
+	})
+}

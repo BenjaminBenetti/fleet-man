@@ -119,3 +119,22 @@ func TestStateTimes(t *testing.T) {
 		prev = v
 	}
 }
+
+func TestCorrectableNodes(t *testing.T) {
+	v := NewView(&fleetgrpc.AppSources{Helper: "ready"})
+	for _, kind := range []string{"containers", "instance", "compose", "kubernetes"} {
+		v.Groups[kind] = &fleetgrpc.AppGroup{Id: kind, Kind: kind}
+		v.Nodes[kind] = &fleetgrpc.AppNode{Id: kind, Group: kind, Status: "stopped"}
+	}
+	v.offerCorrections(nil)
+	for id, n := range v.Nodes {
+		cmd := Command{Op: "action", Action: "set-kind", Target: id, ActionToken: n.ActionToken}
+		if got, want := v.AllowsCommand(cmd), id == "compose" || id == "kubernetes"; got != want {
+			t.Errorf("%s allowed=%v", id, got)
+		}
+		cmd.ActionToken = ""
+		if v.AllowsCommand(cmd) {
+			t.Errorf("no token on %s", id)
+		}
+	}
+}

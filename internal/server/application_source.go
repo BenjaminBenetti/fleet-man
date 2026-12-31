@@ -85,6 +85,7 @@ func (s *applicationSource) accept(e appview.Event) error {
 }
 
 func (w *applicationWatch) run() {
+	w.loadCorrections()
 	var sibling sync.WaitGroup
 	if w.inst.Backend == "" || w.inst.Backend == fleet.BackendDevcontainer {
 		sibling.Go(func() {
