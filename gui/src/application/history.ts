@@ -50,6 +50,16 @@ export function mergeLogs(live: readonly LogLine[], stored: readonly LogLine[]):
 }
 
 const isRecent = (t: Trace) => Date.now() - (t.time + t.duration) < 10_000;
+const sameTrace = (a: Trace, b: Trace) => a.id === b.id && a.time === b.time && a.duration === b.duration && a.error === b.error && a.name === b.name;
+
+function samePreview(full: Trace, preview: Trace) {
+  // A real parent can supersede a network observation without changing
+  // the trace duration or name. The daemon also updates the parent's peer.
+  return !full.moreSpans && sameTrace(full, preview) && preview.spans.every((s, i) => {
+    const old = full.spans[i];
+    return old?.id === s.id && old.parent === s.parent && old.peer === s.peer && old.caller === s.caller;
+  });
+}
 
 /** A trace list cursor addresses the next trace. Only a query for a specific
  * trace has a span cursor. Never draw a partial waterfall as a complete one. */
@@ -61,6 +71,7 @@ export async function readPage(ref: ApplicationRef, query: HistoryQuery, signal:
   };
   const lines: LogLine[] = [], visited = new Set<string>();
   let trace: Trace | undefined;
+  let restarts = 0;
   for (;;) {
     const reply = await rpc("QueryApplicationTelemetry", { ...request, cursor }, { timeoutMs: 15_000, signal, target: ref.target });
     signal.throwIfAborted();
@@ -78,8 +89,7 @@ export async function readPage(ref: ApplicationRef, query: HistoryQuery, signal:
         const full: Trace[] = [];
         for (const t of traces) {
           if (!t.moreSpans) { full.push(t); continue; }
-          const known = previous?.find((p) => p.id === t.id && !p.moreSpans && p.time === t.time
-            && p.duration === t.duration && p.error === t.error && p.name === t.name);
+          const known = previous?.find((p) => samePreview(p, t));
           if (known && !isRecent(t)) full.push(known);
           else full.push(...(await readPage(ref, { traceId: t.id }, signal)).traces);
         }
@@ -94,9 +104,15 @@ export async function readPage(ref: ApplicationRef, query: HistoryQuery, signal:
       const part = traces[0];
       if (!part) return { traces: [], lines };
       if (trace) {
-        // An earlier span may have arrived while paging. Start offsets are
-        // relative to the earliest timestamp known at the time of each page.
-        if (part.time !== trace.time) for (const span of trace.spans) span.start += trace.time - part.time;
+        // A late root can sort before the cursor. Adjusting the offsets
+        // alone would leave it out of the waterfall altogether.
+        if (!sameTrace(trace, part)) {
+          if (++restarts > 2) throw new Error("This trace is still changing. Try again in a moment.");
+          trace = undefined;
+          cursor = undefined;
+          visited.clear();
+          continue;
+        }
         trace.spans.push(...part.spans);
         trace = { ...part, spans: trace.spans };
       } else trace = part;

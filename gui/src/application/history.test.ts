@@ -101,19 +101,44 @@ describe("retained application telemetry", () => {
     stop();
   });
 
-  it("stitches a large trace without painting partial results and handles an earlier root", async () => {
+  it("refreshes a large call when a late span supersedes a provisional caller", async () => {
+    const history = new History(ref, { kind: "calls", nodes: ["api"] });
+    const stop = history.start();
+    const preview = trace("a", true);
+    Object.assign(preview.spans[0]!, { parent: "2", caller: "gateway" });
+    await reply(0, { traces: [preview] });
+    const end = trace("a", false, "3").spans[0]!;
+    await reply(1, { traces: [{ ...preview, moreSpans: false, spans: [...preview.spans, end] }] });
+    expect(history.get().traces[0]!.spans[0]!.caller).toBe("gateway");
+    await vi.advanceTimersByTimeAsync(2000);
+    const revised = { ...preview.spans[0]!, caller: undefined };
+    await reply(2, { traces: [{ ...preview, spans: [revised] }] });
+    expect(calls[3]?.p.request).toMatchObject({ traceId: "a" });
+    await reply(3, { traces: [{ ...trace("a"), spans: [revised, trace("a", false, "2").spans[0]!, end] }] });
+    expect(history.get().traces[0]!.spans[0]!.caller).toBeUndefined();
+    stop();
+  });
+
+  it("restarts a span cursor when a root arrives before the first page", async () => {
     const history = new History(ref, { traceId: "a" });
     const stop = history.start();
     await reply(0, { traces: [trace("a", true)], nextCursor: "part2" });
     expect(history.get().loading).toBe(true);
     expect(history.get().traces).toEqual([]);
     expect(calls[1]!.p.request).toMatchObject({ traceId: "a", cursor: "part2" });
-    await reply(1, { traces: [{ ...trace("a", false, "2"), time: "999", duration: 5 }] });
+    const revised = { ...trace("a", false, "2"), time: "999", duration: 5 };
+    await reply(1, { traces: [revised] });
+    // The cursor only returns spans later than the last one on page 1.
+    expect(history.get().traces).toEqual([]);
+    expect(calls[2]!.p.request).not.toHaveProperty("cursor");
+    const root = trace("a", true, "root").spans[0]!;
+    await reply(2, { traces: [{ ...revised, spans: [root, { ...trace("a").spans[0]!, start: 1 }], moreSpans: true }], nextCursor: "part2" });
+    await reply(3, { traces: [{ ...revised, spans: [{ ...revised.spans[0]!, start: 2 }] }] });
     expect(history.get().traces[0]).toMatchObject({
-      time: 999, duration: 5, moreSpans: false, spans: [{ id: "1", start: 1 }, { id: "2", start: 0 }],
+      time: 999, duration: 5, moreSpans: false, spans: [{ id: "root", start: 0 }, { id: "1", start: 1 }, { id: "2", start: 2 }],
     });
     await vi.advanceTimersByTimeAsync(20_000);
-    expect(calls).toHaveLength(2);
+    expect(calls).toHaveLength(4);
     stop();
   });
 
@@ -122,6 +147,19 @@ describe("retained application telemetry", () => {
     await reply(0, { traces: [trace("a", true)], nextCursor: "spans" });
     await reply(1, {});
     expect((await request).traces).toEqual([]);
+  });
+
+  it("bounds retries when the trace keeps changing during every read", async () => {
+    const history = new History(ref, { traceId: "a" });
+    const stop = history.start();
+    for (let i = 0; i < 6; i += 2) {
+      await reply(i, { traces: [trace("a", true)], nextCursor: "spans" });
+      await reply(i + 1, { traces: [{ ...trace("a"), name: "revised" }] });
+    }
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(calls).toHaveLength(6);
+    expect(history.get()).toMatchObject({ traces: [], loading: false, error: expect.stringContaining("still changing") });
+    stop();
   });
 
   it("cancels current and pending requests while hidden and ignores late results", async () => {
