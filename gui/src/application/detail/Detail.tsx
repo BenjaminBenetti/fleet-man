@@ -119,9 +119,12 @@ export function Detail({
   useLayoutEffect(() => {
     const id = returning.current;
     returning.current = undefined;
-    if (!id) return;
+    // A line menu lives in a portal. Its opener disappears with the list,
+    // so explicitly give the new trace the keyboard for Escape and Tab.
+    if (!id && !traceId) return;
     const el = frame.current!, win = el.ownerDocument.defaultView!;
     el.focus({ preventScroll: true });
+    if (!id) return;
     const observer = new win.MutationObserver(() => {
       if (el.ownerDocument.activeElement !== el) return observer.disconnect();
       find();
@@ -131,6 +134,7 @@ export function Detail({
       if (!target && el.querySelector('[role="status"]')) return;
       observer.disconnect();
       target?.focus({ preventScroll: true });
+      if (target && !target.closest(".av-d-list")) target.scrollIntoView({ block: "nearest" });
     };
     const handle = win.requestAnimationFrame(() => {
       if (el.ownerDocument.activeElement !== el) return;
@@ -138,7 +142,7 @@ export function Detail({
       find();
     });
     return () => { win.cancelAnimationFrame(handle); observer.disconnect(); };
-  }, [key]);
+  }, [key, traceId]);
   const select = useRef({ onSelect, onWhole });
   select.current = { onSelect, onWhole };
   const show = useCallback((place: Place) => {
@@ -153,12 +157,12 @@ export function Detail({
   }, [ask]);
   const go = useCallback((place: Place) => {
     const active = frame.current?.ownerDocument.activeElement;
-    const from = { ...here.current, opener: active?.getAttribute("data-av-opener") ?? undefined };
+    const from = { ...here.current, opener: active?.getAttribute("data-av-opener") ?? place.opener };
     if (keyOf(place.selection) !== keyOf(from.selection)) setTrail((t) => [...t, from]);
     show(place);
   }, [show]);
   const back = () => {
-    if (trace && traceTab === "time" && span) return ask();
+    if (trace && traceTab === "time" && span && trace.spans.some((s) => s.id === span.id)) return ask();
     const place = trail.at(-1);
     if (!place) return onClose();
     returning.current = place.opener;
@@ -250,7 +254,7 @@ export function Detail({
   } else if (trace) {
     title = <h2 className="truncate" title={trace.name}>{trace.name}</h2>;
     sub = <span className="av-d-facts"><b>{ms(trace.duration)}</b><span>{clock(trace.time)}</span><span>{count(touched(trace).length, "part")}</span><span>{count(trace.spans.length, "step")}</span>
-      <button type="button" className="link muted mono" data-tip="Copy the trace id" onClick={() => void copyText(trace.id).then(() => notify("success", "Trace id copied to clipboard"))}>{trace.id.slice(0, 8)}</button>{!kept && !found.loading && !found.error && <span data-tip="Newer traces took its place. It stays here until you close it.">no longer kept</span>}</span>;
+      <button type="button" className="link muted mono" aria-label="Copy the trace id" data-tip="Copy the trace id" onClick={() => void copyText(trace.id).then(() => notify("success", "Trace id copied to clipboard"))}>{trace.id.slice(0, 8)}</button>{!kept && !found.loading && !found.error && <span data-tip="Newer traces took its place. It stays here until you close it.">no longer kept</span>}</span>;
     badge = trace.error ? <Badge tone="danger"><Failed size={10} /> Failed</Badge> : undefined;
     why = failure && <Why tone="danger" mark={<Failed />} action={<button type="button" className="link" onClick={() => (setTraceTab("time"), ask(failure.id))}>Show it</button>}>Failed in {name(failure.node)}{failure.peer && `, in its call to ${name(failure.peer)}`}: {failure.error}</Why>;
     const said = lines.length;

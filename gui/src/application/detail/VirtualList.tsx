@@ -64,7 +64,10 @@ export function VirtualList<T>({ items, keyOf, estimate, children, follow, onFol
     look();
     return () => {
       observer.disconnect();
-      if (remember && anchor.current) places.set(remember, anchor.current);
+      if (remember) {
+        if (anchor.current) places.set(remember, anchor.current);
+        else places.delete(remember);
+      }
     };
   }, []);
 

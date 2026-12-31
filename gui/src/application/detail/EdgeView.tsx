@@ -79,7 +79,8 @@ export function EdgeView({ edge, gone, among, onPick, history }: {
           ) : history.loading ? <div className="muted" role="status"><Spinner /> Loading recent calls…</div>
             : history.error ? null : <p className="muted">{history.more
               ? "No matching call in the traces shown so far."
-              : "Calls were counted, but no matching steps were found in the retained traces."}</p>}
+              : traces.length ? "Calls were counted, but no matching steps were found in the retained traces."
+              : "Calls were counted, but none of their traces is kept any more."}</p>}
           {history.more && calls.length < MOST && <div><Button size="sm" busy={history.fetching} onClick={history.more}>Load more</Button></div>}
         </Section>
       )}

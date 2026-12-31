@@ -59,10 +59,12 @@ export function moveFocus(e: React.KeyboardEvent<HTMLElement>, selector: string)
  * the list stays as it was until the reader leaves it or asks for the new ones. */
 export function useHeld<T>(value: T, key = "") {
   const [held, setHeld] = useState<{ value: T; key: string }>(), on = useRef({ pointer: false, focus: false });
+  // Do not resurrect an old page when a filter changes and changes back.
+  if (held && held.key !== key) setHeld(undefined);
   const set = (what: "pointer" | "focus", is: boolean) => {
     on.current[what] = is;
     const any = on.current.pointer || on.current.focus;
-    setHeld((h) => (any ? h?.key === key ? h : { value, key } : undefined));
+    setHeld((h) => any ? h ?? { value, key } : undefined);
   };
   return {
     value: held?.key === key ? held.value : value,

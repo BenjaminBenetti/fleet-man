@@ -91,7 +91,7 @@ export function Logs({ of, traceId, shown = [], available = [], onPick, remember
     target.current = undefined;
   }, [lines, query, settings.level]);
   const toTrace = useCallback((l: LogLine) => {
-    if (l.traceId) d.go({ selection: { type: "trace", id: l.traceId } });
+    if (l.traceId) d.go({ selection: { type: "trace", id: l.traceId }, opener: `menu-${idOf(l)}` });
   }, [d.go]);
   const menu = (l: LogLine): MenuItem[] => [
     { label: "Copy line", icon: <Copy size={14} />, run: () => void copyText(l.text).then(() => notify("success", "Line copied to clipboard")) },
@@ -174,7 +174,7 @@ export function Logs({ of, traceId, shown = [], available = [], onPick, remember
           : <Nothing title={live ? "No logs yet" : "No log lines"}>{several ? "These containers" : n?.name ?? "This container"} returned no lines.</Nothing>
       ) : (
         <div className="av-d-log-body">
-          <VirtualList<LogLine> ref={list} label="Log lines" className={cx("av-d-log", !settings.wrap && "is-flat", several && "is-several")} items={lines} keyOf={idOf} estimate={estimate} follow={follow} onFollow={changeFollow} remember={remember} onKeyDown={walk}>
+          <VirtualList<LogLine> ref={list} label="Log lines" className={cx("av-d-log", !settings.wrap && "is-flat", several && "is-several")} items={lines} keyOf={idOf} estimate={estimate} follow={!traceId && follow} onFollow={traceId ? undefined : changeFollow} remember={remember} onKeyDown={walk}>
             {(l) => <Line l={l} who={several} markPrevious={!!l.previous && !previousOnly} query={query} open={opened.has(l)} onOpen={open} onTrace={l.traceId && !traceId ? toTrace : undefined} onMenu={openLine} />}
           </VirtualList>
           {live && !following && (

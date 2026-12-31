@@ -3,8 +3,11 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import * as history from "../history";
 import type { App, AppEdge, AppNode, Sources, Trace } from "../model";
+import { HIDDEN } from "../shared/secrets";
+import { DetailProvider, type Detail as Data } from "./context";
 import { Detail, type DetailProps } from "./Detail";
 import { traceQuery } from "./Traces";
+import { TraceView, type TraceTab } from "./Waterfall";
 
 // The UI store and host read these on import. Rendering the real controls
 // without a browser exercises the display rules, without starting any streams.
@@ -167,6 +170,9 @@ describe("Trace details", () => {
     expect(empty({ telemetry: "none-seen" })).toContain("None have arrived");
     expect(empty({ telemetry: "off" })).toContain("Turn on telemetry");
     expect(empty({ telemetry: "off" })).not.toContain("Collect telemetry");
+    const off = { ...receiving, telemetry: "off" as const };
+    expect(render({ selection, sources: off })).toContain("Telemetry is off");
+    expect(render({ ...all, sources: off, traces: [trace] })).not.toContain("POST /checkout");
   });
 });
 
@@ -201,7 +207,8 @@ describe("Call measurements and connection details", () => {
     const html = render({ ...line, app: partial });
     expect(html.match(/not known/g)).toHaveLength(3);
     expect(html).not.toMatch(/0%|0 ms/);
-    expect(html).toContain("no matching steps");
+    expect(html).toContain("none of their traces is kept");
+    expect(render({ ...line, app: partial, traces: [{ ...trace, spans: [trace.spans[0]!] }] })).toContain("no matching steps");
     const empty = render({ ...line, app: withEdges({ ...measured, errors: 0, rps: 0 }) });
     expect(empty).toContain("0%");
     expect(empty).toContain(">0/s<");
@@ -281,5 +288,38 @@ describe("Trace history", () => {
     expect(html).toContain('class="av-d-count">1');
     query.mockImplementation((q) => q ? { ...result, loading: true } : result);
     expect(render({ selection, sources: receiving })).toContain("Loading trace");
+  });
+});
+
+describe("Trace context", () => {
+  const picked = "b";
+  const request = {
+    ...trace, spans: [trace.spans[0]!, { ...trace.spans[1]!, attributes: { "db.operation": "UPDATE", password: HIDDEN } }],
+  };
+  const line = { node: "api", time: 134, level: "error" as const, traceId: trace.id, text: "lock conflict" };
+  const lines = [line, { ...line, text: "other request", traceId: "other" }, { ...line, text: "after commit", time: 301 }];
+  function context(tab: TraceTab, logs: Data["logs"]) {
+    const value: Data = {
+      app, logs, traces: [request], now: 302, actions: {}, busy: {},
+      nodes: new Map(app.nodes.map((n) => [n.id, n])), edges: new Map(),
+      name: (id) => id, hue: () => "gray", go: noop, highlight: noop, places: { logs: new Map(), rows: new Map() },
+    };
+    return renderToStaticMarkup(createElement(DetailProvider, { value },
+      createElement(TraceView, { trace: request, tab, onMap: true, picked, asked: 1, onPick: noop })));
+  }
+  it("shows only this step's logs and offers a copy button only for visible values", () => {
+    const html = context("time", lines);
+    expect(html).toContain("lock conflict");
+    expect(html).not.toMatch(/other request|after commit/);
+    expect(html).toContain("Copy db.operation");
+    expect(html).toContain(HIDDEN);
+    expect(html).not.toContain("Copy password");
+  });
+  it("groups all logs naming the trace and explains a missing correlation", () => {
+    const html = context("logs", lines);
+    expect(html).toContain("lock conflict");
+    expect(html).toContain("after commit");
+    expect(html).not.toMatch(/other request|av-d-line-trace|av-d-follow/);
+    expect(context("logs", [])).toContain("No line names this trace");
   });
 });

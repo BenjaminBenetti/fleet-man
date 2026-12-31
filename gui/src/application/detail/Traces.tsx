@@ -45,12 +45,12 @@ export function Traces({ of, settings, onSettings, remember, history }: {
       && (!q || [t.id, t.name, ...t.spans.flatMap((s) => [s.name, s.attributes["http.route"]])].some((s) => s?.toLowerCase().includes(q))))
       .sort(settings.show === "slowest" ? (a, b) => b.duration - a.duration : (a, b) => b.time - a.time);
   }, [d.traces, history.traces, of, settings]);
-  const held = useHeld(now, JSON.stringify([settings, history.fetching]));
+  const held = useHeld(now, JSON.stringify([settings, history.fetching, d.sources?.telemetry === "off"]));
   const here = held.value.length ? held.value : now;
   const fresh = useMemo(() => { if (here === now) return 0; const known = new Set(here.map((t) => t.id)); return now.filter((t) => !known.has(t.id)).length; }, [here, now]);
   const failed = here.filter((t) => t.error).length;
   const longest = useMemo(() => bounds(here.map((t) => t.duration), Infinity, 1).high, [here]);
-  if (!here.length && !settings.query && settings.show === "newest" && !history.loading && !history.error) {
+  if (d.sources?.telemetry === "off" || (!here.length && !settings.query && settings.show === "newest" && !history.loading && !history.error)) {
     return <NoTraces what={n?.name} outside={n?.kind === "external"} />;
   }
   return (
