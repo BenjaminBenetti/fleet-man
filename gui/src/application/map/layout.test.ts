@@ -19,25 +19,38 @@ const world = (app: App, wide = 1.3, closed?: ReadonlySet<string>) => { const s 
 const where = (w: World) => Object.fromEntries(w.nodes.map((n) => [n.item.id, `${n.x} ${n.y}`]));
 
 describe.each(SAMPLES)("a map of %s", (_name, app) => {
+  // The expensive arrangement is independent of the camera angle.
+  const scene = prepare(app);
+  let places: ReturnType<typeof tidy> | undefined;
+  const initial = () => places ??= tidy(scene);
+  const original = () => layout(scene, initial());
   test.each([0.5, 1.3, 1.9])("stands without overlaps in a panel %s times as wide as high", (wide) => {
-    const w = world(app, wide), scene = prepare(app);
+    const w = wide === 1.3 ? original() : world(app, wide);
     expect(w.nodes).toHaveLength(scene.items.length);
     for (const n of w.nodes) expect(Number.isFinite(n.x) && Number.isFinite(n.y)).toBe(true);
     expect(new Set(w.nodes.map((n) => `${n.x} ${n.y}`)).size).toBe(w.nodes.length);
     for (const a of w.plates) for (const b of w.plates) if (a !== b) expect(a.x + a.w + GAP.x <= b.x + 0.01 || b.x + b.w + GAP.x <= a.x + 0.01 || a.y + a.h + GAP.y <= b.y + 0.01 || b.y + b.h + GAP.y <= a.y + 0.01, `${a.id} and ${b.id}`).toBe(true);
   });
-  test("is the same every time", () => expect(where(world(app))).toEqual(where(world(structuredClone(app)))));
+  test("is the same every time", () => expect(where(original())).toEqual(where(world(structuredClone(app)))));
   test("fits a panel from every angle, or has nothing to fit", () => {
+    const w = original(), width = 830, height = 620, padding = 14;
     for (const a of [HOME, FLAT, { yaw: 35, pitch: 40 }]) {
-      const v = fitted(extent(world(app), viewOf(a)), 830, 620);
-      if (app.nodes.length) expect(v!.zoom).toBeGreaterThan(0.2);
-      else expect(v).toBeUndefined();
+      const box = extent(w, viewOf(a)), v = fitted(box, width, height, padding);
+      if (!app.nodes.length) {
+        expect(v).toBeUndefined();
+        continue;
+      }
+      const { x, y, zoom } = v!;
+      expect(zoom).toBeGreaterThan(0.2);
+      const left = x + box.x * zoom, top = y + box.y * zoom;
+      const right = width - left - box.width * zoom, bottom = height - top - box.height * zoom;
+      expect(Math.min(left, top, right, bottom)).toBeGreaterThanOrEqual(padding - 1e-6);
     }
   });
   test("collapses and opens again to the same places", () => {
-    const open = prepare(app), places = tidy(open), closed = prepare(app, new Set(app.groups.map((g) => g.id)));
-    const again = settle(open, settle(closed, places));
-    expect(where(layout(open, again))).toEqual(where(layout(open, places)));
+    const closed = prepare(app, new Set(app.groups.map((g) => g.id)));
+    const again = settle(scene, settle(closed, structuredClone(initial())));
+    expect(where(layout(scene, again))).toEqual(where(original()));
   });
 });
 
@@ -261,9 +274,10 @@ test("a search finds names, kinds, products and images, the best first", () => {
 });
 
 test("a turn keeps every ground path attached to the block at each end", () => {
+  const w = world(plain());
   for (const from of [viewOf(HOME), viewOf(FLAT)]) for (const to of [viewOf({ yaw: 25, pitch: 40 }), viewOf(FLAT)]) {
     const [a, b, c, d] = to.groundFrom(from);
-    for (const n of world(plain()).nodes) {
+    for (const n of w.nodes) {
       const p = from.at(n.x, n.y), q = to.at(n.x, n.y);
       expect(a * p.x + c * p.y).toBeCloseTo(q.x, 8);
       expect(b * p.x + d * p.y).toBeCloseTo(q.y, 8);
