@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/BenjaminBenetti/fleet-man/internal/backend"
+	"github.com/BenjaminBenetti/fleet-man/internal/backend/devcontainer"
 	"github.com/BenjaminBenetti/fleet-man/internal/backendutil"
 	"github.com/BenjaminBenetti/fleet-man/internal/fleet"
 	"github.com/BenjaminBenetti/fleet-man/internal/fleetlaunch"
@@ -19,8 +20,16 @@ type applicationLaunch struct {
 	socket, workspace string // only on the privileged socket retry
 }
 
-func stageApplication(ctx context.Context, inst *fleet.Instance) (bool, error) {
+func applicationBackend(ctx context.Context, inst *fleet.Instance) backend.Backend {
 	b := backendutil.NewForInstance(inst, false)
+	if d, ok := b.(*devcontainer.DevcontainerBackend); ok {
+		return d.ForApplication(ctx, inst.ContainerID)
+	}
+	return b
+}
+
+func stageApplication(ctx context.Context, inst *fleet.Instance) (bool, error) {
+	b := applicationBackend(ctx, inst)
 	_, err := fleetlaunch.EnsureFresh(b, inst.WorkspaceDir, nil)
 	if err == nil || inst.Backend == fleet.BackendKubernetes || ctx.Err() != nil {
 		return false, err
@@ -29,7 +38,7 @@ func stageApplication(ctx context.Context, inst *fleet.Instance) (bool, error) {
 }
 
 func openApplication(ctx context.Context, inst *fleet.Instance, launch applicationLaunch) (io.ReadWriteCloser, error) {
-	b := backendutil.NewForInstance(inst, false)
+	b := applicationBackend(ctx, inst)
 	argv := []string{"sh", "-c", `if [ -x /usr/bin/fleet ]; then exec /usr/bin/fleet appview; fi
 exec "$HOME/.fleet/bin/fleet" appview`}
 	if launch.home {

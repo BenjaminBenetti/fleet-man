@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/BenjaminBenetti/fleet-man/internal/fleetlaunch"
@@ -35,5 +36,26 @@ echo ready
 	want := append([]string{"docker", "exec", "-i", "-u", "0", "cid"}, fleetlaunch.RootApplicationArgv()...)
 	if !slices.Equal(cmd.Args, want) {
 		t.Fatalf("unexpected command %q", cmd.Args)
+	}
+}
+
+func TestApplicationCopyPinsSessionUser(t *testing.T) {
+	dir := t.TempDir()
+	cli := filepath.Join(dir, "devcontainer")
+	if err := os.WriteFile(cli, []byte(`#!/bin/sh
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = --container-id ] && [ "$2" = recorded ]; then exec /bin/cat >/dev/null; fi
+  shift
+done
+exit 1
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	for _, root := range []bool{false, true} {
+		b := applicationBackend{DevcontainerBackend: New(), ctx: t.Context(), id: "recorded", root: root}
+		if err := b.CopyFile(dir, strings.NewReader("helper"), "/tmp/install", 0600); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
