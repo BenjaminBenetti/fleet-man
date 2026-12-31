@@ -91,7 +91,7 @@ func TestDockerWatch(t *testing.T) {
 			fmt.Fprintf(w, `{"Id":%q,"Config":{"Labels":{"com.docker.compose.project":"dev","com.docker.compose.service":"app"}}}`, me)
 		case "/v1.44/events":
 			var f map[string][]string
-			if json.Unmarshal([]byte(q.Get("filters")), &f) != nil || !slices.Equal(f["type"], []string{"container"}) || !slices.Contains(f["event"], "health_status") || !slices.Contains(f["event"], "die") || slices.Contains(f["event"], "exec_create") {
+			if json.Unmarshal([]byte(q.Get("filters")), &f) != nil || !slices.Equal(f["type"], []string{"container", "network"}) || !slices.Contains(f["event"], "health_status") || !slices.Contains(f["event"], "die") || slices.Contains(f["event"], "exec_create") {
 				t.Errorf("event filter=%v", f)
 			}
 			subscriptions.Add(1)
@@ -328,5 +328,82 @@ func TestDockerEngines(t *testing.T) {
 				t.Fatalf("unexpected view: %+v", u)
 			}
 		})
+	}
+}
+
+func TestDockerLostScope(t *testing.T) {
+	me, peer := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	var detached, observed, touched atomic.Bool
+	events := make(chan struct{}, 1)
+	socket := testDockerSocket(t, func(w http.ResponseWriter, r *http.Request) {
+		const network = `"NetworkSettings":{"Networks":{"project":{}}}`
+		networks := network
+		if detached.Load() {
+			networks = `"NetworkSettings":{"Networks":{}}`
+		}
+		switch r.URL.Path {
+		case "/_ping":
+		case "/info":
+			fmt.Fprint(w, `{"ID":"engine"}`)
+		case "/events":
+			var filters map[string][]string
+			if json.Unmarshal([]byte(r.URL.Query().Get("filters")), &filters) == nil && slices.Contains(filters["type"], "network") && slices.Contains(filters["event"], "disconnect") {
+				observed.Store(true)
+			}
+			w.(http.Flusher).Flush()
+			select {
+			case <-events:
+				fmt.Fprintf(w, "{\"Type\":\"network\",\"Action\":\"disconnect\",\"Actor\":{\"ID\":%q,\"Attributes\":{\"container\":%q}}}\n", strings.Repeat("c", 64), me)
+				w.(http.Flusher).Flush()
+			case <-r.Context().Done():
+			}
+			<-r.Context().Done()
+		case "/containers/json":
+			fmt.Fprintf(w, `[{"Id":%q,%s},{"Id":%q,%s}]`, me, networks, peer, network)
+		case "/containers/" + me + "/json":
+			fmt.Fprintf(w, `{"Id":%q,%s}`, me, networks)
+		case "/containers/" + peer + "/json":
+			fmt.Fprintf(w, `{"Id":%q,%s,"State":{"Status":"running"}}`, peer, network)
+		default:
+			touched.Store(true)
+		}
+	})
+	next := testDockerWatch(t, Config{Socket: socket, ContainerID: me})
+	first := next()
+	if len(first.Containers) != 1 {
+		t.Fatalf("missing network peer: %+v", first)
+	}
+	handle := first.Containers[0].Target
+	detached.Store(true)
+	// The action can arrive before the disconnect event.
+	if handle.Action(t.Context(), "stop") == nil || handle.Logs(t.Context(), 1, true, func(*fleetgrpc.AppLogLine) {}) == nil || touched.Load() {
+		t.Error("used a handle after the instance left the network")
+	}
+	if !observed.Load() {
+		t.Error("network changes are not watched")
+	}
+	events <- struct{}{}
+	if u := next(); len(u.Containers) != 0 || u.Other != 1 || u.Engine != "shared" {
+		t.Fatalf("detached peer still visible: %+v", u)
+	}
+}
+
+func TestDockerStaleAction(t *testing.T) {
+	id := strings.Repeat("a", 64)
+	var posts atomic.Int32
+	api := newDockerAPI(testDockerSocket(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			posts.Add(1)
+			return
+		}
+		fmt.Fprintf(w, `{"Id":%q,"State":{"Status":"running","StartedAt":"2026-12-31T00:00:10Z"}}`, id)
+	}))
+	defer api.client.CloseIdleConnections()
+	i := dockerInspect{}
+	i.ID, i.State.Status = id, "running"
+	i.State.StartedAt = time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC)
+	c := api.describe(t.Context(), &i, dockerScope{}, container{}, exitUnobserved)
+	if err := c.Target.Action(t.Context(), "restart"); err == nil || posts.Load() != 0 {
+		t.Fatal("restarted a new generation using the old target")
 	}
 }
