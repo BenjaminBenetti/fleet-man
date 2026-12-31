@@ -319,14 +319,15 @@ export function openBrowser(r: Ref): Promise<void> {
   return openBrowserAt(r);
 }
 
-/** Use the instance browser's existing proxy. A temporary forward may end
- * while the user is deciding whether to switch browser profiles. */
-export async function openBrowserAt(r: Ref, targetPort?: number, forward?: { port: number; active(): boolean }): Promise<void> {
+/** A published port can change owners and a temporary forward can end
+ * while planning the launch or asking to switch browser profiles. */
+export async function openBrowserAt(r: Ref, targetPort?: number, target?: { forwardedFrom?: number; active(): boolean }): Promise<void> {
   const i = found(r);
   if (!i) return;
   if (!isRunning(i)) return notify("warning", "Instance must be running to open browser");
   try {
     const plan = await bridge().call<{ choose: boolean; switch: boolean; autoSwitch: boolean; initialUrl: string }>("browser.plan", ref(r));
+    if (target && !target.active()) return;
     if (plan.choose && targetPort === undefined) {
       const prefer = await choose({
         title: "Choose browser start page",
@@ -347,9 +348,9 @@ export async function openBrowserAt(r: Ref, targetPort?: number, forward?: { por
       }));
       if (!replace) return;
     }
-    if (forward && !forward.active()) return;
+    if (target && !target.active()) return;
     notify("info", replace ? `Switching browser to ${refKey(r)}...` : `Starting browser proxy for ${refKey(r)}...`);
-    const { port } = await bridge().call<{ port: number }>("browser.open", { ...ref(r), replace, targetPort, forwardedFrom: forward?.port });
+    const { port } = await bridge().call<{ port: number }>("browser.open", { ...ref(r), replace, targetPort, forwardedFrom: target?.forwardedFrom });
     notify("success", `Browser opened (proxy on localhost:${port})`);
   } catch (e) {
     notify("error", `Browser proxy error: ${errorText(e)}`);

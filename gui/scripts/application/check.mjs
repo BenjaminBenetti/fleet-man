@@ -117,6 +117,15 @@ try {
   await click("[data-tip='Stop forwarding port 80']");
   await active("ApplicationLogs", "WatchApplication");
   await wait(".av-d-ports button:has-text('Forward')");
+  // Planning a profile switch can outlive the workload that published a port.
+  await p.evaluate(() => { fixture.delayBrowser = true; });
+  await p.getByText("Open in browser", { exact: true }).click();
+  await p.evaluate(async () => {
+    fixture.replaceApi();
+    fixture.finishBrowser();
+    await new Promise(requestAnimationFrame);
+  });
+  assert.equal(await p.evaluate(() => fixture.calls.filter((c) => c.m === "browser.open").length), 2);
   await click(".av-detail [role=radio]:has-text('Logs')");
   await wait(".av-d-line");
   await clean();

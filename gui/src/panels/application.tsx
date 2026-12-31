@@ -102,9 +102,12 @@ export function ApplicationPanel({ api }: IDockviewPanelProps) {
     openPort(id, port) {
       if (!actions.can?.(id, "openPort", port)) return;
       const forward = watch.get().forwards.find((f) => f.node === id && f.port === port);
-      if (forward?.instancePort) {
-        void openBrowserAt(ref, forward.instancePort, { port, active: () => watch.get().forwards.includes(forward) }).catch(failed);
-      } else void openBrowserAt(ref, port).catch(failed);
+      const version = token(id);
+      void openBrowserAt(ref, forward?.instancePort ?? port, {
+        forwardedFrom: forward?.instancePort ? port : undefined,
+        active: () => watch.ready && (forward ? watch.get().forwards.includes(forward)
+          : watch.get().app.nodes.some((n) => n.id === id && n.actionToken === version && n.published?.includes(port))),
+      }).catch(failed);
     },
     forwardPort(id, port) {
       const n = snapshot.app.nodes.find((n) => n.id === id);

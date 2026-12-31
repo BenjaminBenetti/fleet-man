@@ -81,6 +81,11 @@
       calls.push({ m, p });
       let r = {};
       if (m === "app.info") r = { hostname: "fixture", platform: "linux", version: "fixture" };
+      if (m === "browser.plan" && fixture.delayBrowser) {
+        fixture.delayBrowser = false;
+        fixture.finishBrowser = () => send({ id, r: {} });
+        return;
+      }
       if (m === "browser.open") r = { port: 8081 };
       if (m === "prefs.get") r = prefs;
       if (m === "prefs.set") { Object.assign(prefs, p); sessionStorage.setItem("prefs", JSON.stringify(prefs)); }
@@ -137,6 +142,10 @@
   };
   window.fixture = {
     calls, prefs, frame, sources, connected, cluster,
+    replaceApi() {
+      nodes[0].actionToken = "new-api";
+      frame({ nodes: [nodes[0]] });
+    },
     stopWaiting() {
       const next = structuredClone(state);
       next.fleets.shop.instances.find((i) => i.name === "waiting").status = "INSTANCE_STATUS_STOPPED";
