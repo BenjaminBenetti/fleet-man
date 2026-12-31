@@ -270,6 +270,9 @@ func (w *kubeWorkload) fill(n *fleetgrpc.AppNode, stats map[string]kubeUsage) (*
 		n.Replicas = replicas
 		if replicas.Want == 0 {
 			n.Status, n.Reason = "stopped", "Scaled to zero"
+			if w.Spec.Replicas != nil && w.Metadata.Generation == 1 && !w.Metadata.CreationTimestamp.IsZero() {
+				n.Since = proto.Int64(w.Metadata.CreationTimestamp.UnixMilli())
+			}
 			return nil, kubeContainerStatus{}
 		}
 	}

@@ -281,10 +281,9 @@ func watchKube(ctx context.Context, saved []ClusterMemory, changes <-chan kubeIn
 			}
 			input.offerStart(p, e, cluster)
 			p.Sources.Clusters = append(p.Sources.Clusters, cluster)
-			var replicas map[string]uint32
+			var m ClusterMemory
 			if e.hasNode {
-				m := kubeMemory(memory[e.name], cluster.Name, v)
-				replicas = m.Replicas
+				m = kubeMemory(memory[e.name], cluster.Name, v)
 				if m.UID != "" {
 					p.Memory = append(p.Memory, m)
 					if !v.online {
@@ -293,10 +292,16 @@ func watchKube(ctx context.Context, saved []ClusterMemory, changes <-chan kubeIn
 				}
 			}
 			p.Groups = append(p.Groups, v.Groups...)
-			p.Nodes = append(p.Nodes, v.Nodes...)
+			for _, n := range v.Nodes {
+				if at := m.ScaledDown[n.ActionToken]; at > 0 && n.Since == nil {
+					n = proto.CloneOf(n)
+					n.Since = &at
+				}
+				p.Nodes = append(p.Nodes, n)
+			}
 			for id, t := range v.Targets {
 				if t.workload != nil {
-					t.Action = t.workload.action(max(1, replicas[t.workload.uid]))
+					t.Action = t.workload.action(max(1, m.Replicas[t.workload.uid]))
 				}
 				p.Targets[id] = t
 			}
@@ -334,6 +339,18 @@ func kubeMemory(last ClusterMemory, name string, v kubeResult) ClusterMemory {
 		}
 	}
 	for _, live := range v.Nodes {
+		// Kubernetes has no scale timestamp. The token identifies the
+		// cluster, controller UID and generation, even across helper restarts.
+		if live.Since == nil && live.ActionToken != "" && slices.Contains(live.Actions, "start") {
+			if m.ScaledDown == nil {
+				m.ScaledDown = make(map[string]int64)
+			}
+			at := last.ScaledDown[live.ActionToken]
+			if at == 0 || last.UID != v.uid {
+				at = time.Now().UnixMilli()
+			}
+			m.ScaledDown[live.ActionToken] = at
+		}
 		n := proto.CloneOf(live)
 		n.Status, n.Reason, n.Cause = "stopped", "Cluster stopped", ""
 		n.Actions, n.Shell, n.ExitCode, n.Since = nil, nil, nil, nil
