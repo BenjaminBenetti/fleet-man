@@ -162,7 +162,9 @@ func TestApplicationView(t *testing.T) {
 	if ps := compose("ps", "-a", "-q"); ps != "" {
 		t.Fatalf("compose down left %s", ps)
 	}
-	compose("up", "-d")
+	// No container id remains. Starting the remembered service must use
+	// its verified Compose files and bring its dependencies back as well.
+	action("start", worker)
 	wait("up again at the same ids", running)
 	check("running", 0)
 	compose("down", "-t", "1")
