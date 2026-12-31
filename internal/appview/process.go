@@ -75,8 +75,8 @@ func listeners(root string) map[string]listener {
 	return out
 }
 
-// Use only the executable's basename. Both argv and comm may have been set
-// to a command line with secrets. Compare mount namespaces too: a nested
+// Display only the executable's basename. Both argv and comm may have been
+// set to a command line with secrets. Compare mount namespaces too: a nested
 // container with --network host has listeners in the instance's TCP table.
 func listeningProcesses(ctx context.Context, root string, sockets map[string]listener) part {
 	var view part
@@ -116,7 +116,7 @@ func listeningProcesses(ctx context.Context, root string, sockets map[string]lis
 		}
 		slices.Sort(ports)
 		slices.Sort(published)
-		if len(ports) == 0 || seen[ports[0]] {
+		if len(ports) == 0 || seen[ports[0]] || infrastructureScript(dir, exe) {
 			continue
 		}
 		// Workers often inherit a parent's sockets. A port is also a more
@@ -149,14 +149,42 @@ func listeningProcesses(ctx context.Context, root string, sockets map[string]lis
 
 func infrastructure(exe string) bool {
 	switch filepath.Base(exe) {
-	case "fleet", "fleetd", "docker-proxy", "dockerd", "containerd", "buildkitd", "rootlesskit", "kubectl",
-		"sshd", "ssh", "systemd", "pulseaudio", "code-server", "coder":
+	case "fleet", "fleetd", "fleet-pod", "tmux", "sshd", "ssh", "ssh-agent", "gpg-agent", "systemd",
+		"docker-proxy", "dockerd", "containerd", "buildkitd", "rootlesskit", "rootlessport", "pasta", "slirp4netns", "kubectl",
+		"pulseaudio", "Xtigervnc", "Xvnc", "Xwayland", "kdeconnectd",
+		"code-server", "code-server-insiders", "coder", "coder-agent", "claude", "codex", "copilot", "gemini":
 		return true
 	}
-	for _, dir := range []string{"/.vscode-server", "/.cursor-server/", "/code-server/", "/.fleet/bin/"} {
+	for _, dir := range []string{
+		"/.vscode-server/", "/.vscode-server-insiders/", "/.cursor-server/", "/code-server/", "/.fleet/bin/",
+		"/.local/share/claude/versions/", "/node_modules/@anthropic-ai/claude-code/", "/node_modules/@openai/codex/",
+		"/node_modules/@github/copilot/", "/node_modules/@google/gemini-cli/",
+	} {
 		if strings.Contains(exe, dir) {
 			return true
 		}
 	}
 	return false
+}
+
+// Some agents use the system Node rather than a bundled executable.
+// Check just the script path locally. Never use an argument as a name,
+// or hide a user's server launched from an editor, agent or tmux pane.
+func infrastructureScript(dir, exe string) bool {
+	switch filepath.Base(exe) {
+	case "node", "nodejs", "bun":
+	default:
+		return false
+	}
+	f, err := os.Open(filepath.Join(dir, "cmdline"))
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	r := bufio.NewReader(f)
+	if _, err := r.ReadSlice(0); err != nil {
+		return false
+	}
+	script, err := r.ReadSlice(0)
+	return err == nil && len(script) > 1 && script[0] != '-' && infrastructure(string(script[:len(script)-1]))
 }
