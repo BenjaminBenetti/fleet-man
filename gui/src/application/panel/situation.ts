@@ -15,7 +15,7 @@ export type Situation =
   | { state: "no-engine"; instance: string }
   | { state: "nothing-running"; files: ComposeFile[]; ready?: Ready; before?: boolean }
   | { state: "denied"; user: string; socket: string }
-  | { state: "cluster-off"; cluster: string; detail?: string; startContext?: string }
+  | { state: "cluster-off"; cluster: string; detail?: string; canStart?: boolean }
   | { state: "cluster-starting"; cluster: string; progress: string }
   | { state: "helper-starting"; step?: string }
   | { state: "helper-failed"; error: string };
@@ -54,7 +54,7 @@ export function situationOf(i: Instance | undefined, live: Live, step?: string):
   if (off && !s.clusters?.some((c) => c.state === "on") && !s.files?.length) {
     const progress = clusterProgress(off, live.busy);
     if (progress) return { state: "cluster-starting", cluster: off.name, progress };
-    return { state: "cluster-off", cluster: off.name, detail: off.detail, startContext: off.canStart ? off.context : undefined };
+    return { state: "cluster-off", cluster: off.name, detail: off.detail, canStart: off.canStart };
   }
   if (s.engine === "none" && !s.clusters?.some((c) => c.state === "on")) return { state: "no-engine", instance };
   return emptied(s, s.files);

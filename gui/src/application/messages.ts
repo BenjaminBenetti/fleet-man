@@ -62,7 +62,9 @@ function sourcesOf(s: Wire.AppSources): Sources {
     const name = cleanText(c.name || c.context);
     clusters.push({
       name, state: c.state, context: c.context, detail: cleanText(c.detail),
-      canStart: c.state === "off" && !!c.canStart && !c.starting && !!c.context && name === c.name,
+      // minikube stop can remove the context. The verified local profile
+      // remains addressable by name even after a fresh watch.
+      canStart: c.state === "off" && !!c.canStart && !c.starting && !!name && name === c.name,
       starting: c.starting, actionToken: c.actionToken || undefined,
     });
   }

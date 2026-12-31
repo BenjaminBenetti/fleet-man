@@ -79,6 +79,15 @@ describe("WatchApplication", () => {
     expect(snap.app.nodes[0]).toMatchObject({ shell, replicas: { ready: 0, want: 0 }, corrected: true, actionToken: "first", forwardable: [80] });
   });
 
+  it("keeps Start for a stopped local profile after minikube removes its context", () => {
+    const cluster = { name: "mini", context: "", state: "off", detail: "Cluster stopped", canStart: true, starting: false, actionToken: "profile" };
+    const snap = new ApplicationFrames().receive(frame({
+      snapshot: true, sources: { ...sources, clusters: [cluster, { ...cluster, name: "" }, { ...cluster, name: "token=123secret" }] },
+    }))!;
+    expect(snap.sources.clusters![0]).toEqual(cluster);
+    expect(snap.sources.clusters!.map((c) => c.canStart)).toEqual([true, false, false]);
+  });
+
   it("masks diagnostic and display fields and never offers a rewritten file path for Start", () => {
     const dirty = "token=123secret";
     const snap = new ApplicationFrames().receive(frame({

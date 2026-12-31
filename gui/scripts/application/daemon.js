@@ -34,7 +34,7 @@
     cause: "Out of memory", reason: "crash loop: out of memory at 512 MiB, restarted 12 times",
     exitCode: 137, restarts: 12, replicas: { ready: 0, want: 1 },
   });
-  const cluster = { context: "local-profile", name: "mini", state: "off", detail: "", canStart: true, actionToken: "local" };
+  const cluster = { context: "", name: "mini", state: "off", detail: "Cluster stopped", canStart: true, actionToken: "local" };
   let clusterRequest;
   const variants = {
     kube: { ...empty(), nodes: [indexer], groups: [{ id: "search", kind: "kubernetes", name: "search", where: "minikube" }] },

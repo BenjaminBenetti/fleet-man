@@ -9,7 +9,7 @@ export interface Notice {
   tone: "info" | "warning" | "neutral";
   title: string;
   text: string;
-  action?: { id: NoticeAction; label: string; tip?: string } | { id: "start-cluster"; label: string; context: string };
+  action?: { id: NoticeAction; label: string; tip?: string } | { id: "start-cluster"; label: string; name: string };
   /** It goes on by itself. */
   waiting?: boolean;
   /** It cannot be hidden: without it the map would be taken for what is so now. */
@@ -20,7 +20,7 @@ export interface Notice {
  * for all viewers. Don't repeat the old connection error as progress. */
 export function clusterProgress(c: Cluster, busy?: Readonly<Record<string, string>>): string | undefined {
   if (c.starting && c.detail && c.detail !== `Starting ${c.name}…`) return c.detail;
-  if (c.starting || (busy && Object.hasOwn(busy, `cluster-${c.context}`))) return "Waiting for the cluster to answer. This can take a minute.";
+  if (c.starting || (busy && Object.hasOwn(busy, `cluster-${c.name}`))) return "Waiting for the cluster to answer. This can take a minute.";
 }
 
 interface NoticeOptions {
@@ -40,13 +40,16 @@ export function notices(app: App, s: Sources, { busy, waiting, to }: NoticeOptio
   for (const c of s.clusters ?? []) {
     if (c.state !== "off") continue;
     const progress = clusterProgress(c, busy);
+    const id = `cluster-${c.context || c.name}`;
+    const remembered = app.groups.some((g) => g.kind === "kubernetes" && g.where === c.name);
     out.push(progress ? {
-      id: `cluster-${c.context}`, about: "cluster", tone: "info", title: `Starting ${c.name}`,
+      id, about: "cluster", tone: "info", title: `Starting ${c.name}`,
       text: progress, waiting: true, stays: true,
     } : {
-      id: `cluster-${c.context}`, about: "cluster", tone: "neutral", title: `The cluster ${c.name} is off`,
-      text: c.detail || "What runs in it is missing here.",
-      action: c.canStart && s.helper === "ready" ? { id: "start-cluster", label: `Start ${c.name}`, context: c.context } : undefined,
+      id, about: "cluster", tone: "neutral", title: `The cluster ${c.name} is off`,
+      text: c.detail && c.detail !== "Cluster stopped" ? c.detail
+        : remembered ? "Its workloads are shown as stopped." : "What runs in it is missing here.",
+      action: c.canStart && s.helper === "ready" ? { id: "start-cluster", label: `Start ${c.name}`, name: c.name } : undefined,
     });
   }
   if (s.engine === "shared" && s.otherContainers) out.push({

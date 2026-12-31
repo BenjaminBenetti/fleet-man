@@ -65,8 +65,8 @@ export function ApplicationPanel({ api }: IDockviewPanelProps) {
     },
     startFile: (path) => void watch.act("start-file", path).catch(failed),
     forget: (group) => void watch.act("forget", group).catch(failed),
-    startCluster(context) {
-      const cluster = snapshot.sources.clusters?.find((c) => c.context === context && c.canStart);
+    startCluster(name) {
+      const cluster = snapshot.sources.clusters?.find((c) => c.name === name && c.canStart);
       if (cluster) void watch.act("start-cluster", cluster.name, { actionToken: cluster.actionToken }).catch(failed);
     },
     start: (id) => act("start", id), stop: (id) => act("stop", id), restart: (id) => act("restart", id),

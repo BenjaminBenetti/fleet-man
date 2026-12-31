@@ -183,7 +183,7 @@ export class ApplicationWatch {
       const cluster = sources.clusters?.find((c) => c.name === target && c.state === "off" && c.canStart && !c.starting);
       if (!cluster) return;
       if (cluster.actionToken !== options.actionToken) throw new Error("The cluster changed. Check it and try again.");
-      key = `cluster-${cluster.context}`;
+      key = `cluster-${cluster.name}`;
     } else {
       const node = app.nodes.find((n) => n.id === target);
       if (!node?.actions?.includes(action)) return;

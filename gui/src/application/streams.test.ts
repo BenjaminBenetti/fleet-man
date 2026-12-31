@@ -199,7 +199,7 @@ describe("a visible Application panel", () => {
     expect(d.by("ApplicationAction")).toHaveLength(1);
     const [command] = d.by("ApplicationAction");
     expect(command!.p).toMatchObject({ timeoutMs: 300_000, request: { ...ref, action: "start-cluster", target: "dev", actionToken: "local" } });
-    expect(w.get().busy).toEqual({ "cluster-kind-dev": "Starting cluster" });
+    expect(w.get().busy).toEqual({ "cluster-dev": "Starting cluster" });
     d.fail(command!, "FailedPrecondition");
     await expect(start).rejects.toThrow();
     expect(w.get().busy).toEqual({});

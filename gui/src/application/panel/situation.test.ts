@@ -51,15 +51,24 @@ describe("Application before there is a map", () => {
       { name: "remote", context: "prod", state: "remote" as const },
     ];
     const empty = live({ clusters, engine: "none" });
-    expect(situationOf(i(), empty)).toMatchObject({ state: "cluster-off", cluster: "minikube", startContext: "profile" });
+    expect(situationOf(i(), empty)).toMatchObject({ state: "cluster-off", cluster: "minikube", canStart: true });
     const list = notices(APP, empty.sources);
-    expect(list.map((n) => n.action)).toEqual([undefined, { id: "start-cluster", label: "Start minikube", context: "profile" }]);
+    expect(list.map((n) => n.action)).toEqual([undefined, { id: "start-cluster", label: "Start minikube", name: "minikube" }]);
     expect(notices(APP, { ...empty.sources, helper: "failed" }).some((n) => n.action?.id === "start-cluster")).toBe(false);
+  });
+
+  it("distinguishes stopped profiles after their contexts have gone", () => {
+    const profiles = ["mini", "other"].map((name) => ({ name, state: "off" as const, context: "", canStart: true, detail: "Cluster stopped" }));
+    const groups = [{ id: "namespace", name: "search", kind: "kubernetes" as const, where: "mini" }];
+    const list = notices({ ...APP, groups }, live({ clusters: profiles }).sources);
+    expect(list.map((n) => n.id)).toEqual(["cluster-mini", "cluster-other"]);
+    expect(list[0]).toMatchObject({ text: "Its workloads are shown as stopped.", action: { name: "mini" } });
+    expect(list[1]).toMatchObject({ text: "What runs in it is missing here.", action: { name: "other" } });
   });
 
   it("shows startup progress from this window and from another viewer", () => {
     const cluster = { name: "edge", context: "kind-edge", state: "off" as const };
-    const pending = live({ clusters: [{ ...cluster, detail: "connection refused" }] }, { busy: { "cluster-kind-edge": "Starting cluster" } });
+    const pending = live({ clusters: [{ ...cluster, detail: "connection refused" }] }, { busy: { "cluster-edge": "Starting cluster" } });
     expect(situationOf(i(), pending)).toMatchObject({ state: "cluster-starting", progress: expect.stringMatching(/Waiting/) });
     const started = live({ clusters: [{ ...cluster, starting: true, detail: "Starting nodes" }] });
     expect(situationOf(i(), started)).toEqual({ state: "cluster-starting", progress: "Starting nodes", cluster: "edge" });

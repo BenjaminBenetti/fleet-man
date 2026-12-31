@@ -217,7 +217,7 @@ export function Panel({ instances, at, onInstance, live, actions, visible, situa
           const { action } = n;
           const button = action?.id === "retry-helper" ? <Button size="sm" busy={live.trying} onClick={actions.again}>{action.label}</Button>
             : action?.id === "start-cluster" && actions.startCluster && (
-              <Button size="sm" disabled={!!halted} onClick={() => actions.startCluster!(action.context)}>{action.label}</Button>
+              <Button size="sm" disabled={!!halted} onClick={() => actions.startCluster!(action.name)}>{action.label}</Button>
             );
           return (
             <Banner key={n.id} tone={n.tone} icon={iconOf(n)} action={button}
