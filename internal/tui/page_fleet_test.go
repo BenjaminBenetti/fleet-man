@@ -857,6 +857,46 @@ func TestEditFleetSavesPreferFleetLaunch(t *testing.T) {
 	}
 }
 
+func TestEditFleetTelemetryWhileAnotherClientEdits(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	m, fp := newAutomationModel(t)
+	m.st.Fleets["alpha"].Settings.AutoStartTelemetry = true
+	fp.openEditFleetDialog(m)
+	// The daemon sends a new snapshot after another client turns it off.
+	f := &fleet.Fleet{Name: "alpha"}
+	m.st.Fleets["alpha"] = f
+	visible := func() bool {
+		return strings.Contains(ansi.Strip(fp.renderEditFleet(m)), "[x] Auto-start telemetry")
+	}
+	if visible() {
+		t.Error("the open dialog still shows collection enabled")
+	}
+	fp.dlg.row = editFleetRowPreferFleetLaunch
+	fp.updateEditFleet(m, tea.KeyMsg{Type: tea.KeySpace})
+	if f.Settings.AutoStartTelemetry {
+		t.Error("an unrelated toggle re-enabled telemetry")
+	}
+
+	// Conversely, toggling telemetry must leave other watched fields alone.
+	f.Settings.AutoStartTelemetry, f.Settings.FleetMCP = false, true
+	fp.dlg.row = editFleetRowAutoStartTelemetry
+	fp.updateEditFleet(m, tea.KeyMsg{Type: tea.KeyEnter})
+	if !f.Settings.AutoStartTelemetry || !f.Settings.FleetMCP || !visible() {
+		t.Error("telemetry toggle overwrote another client's update")
+	}
+
+	setFleetSettingsRemote = func(_ string, next fleet.FleetSettings, prev *fleet.FleetSettings) ([]string, error) {
+		if prev == nil || !prev.AutoStartTelemetry || next.AutoStartTelemetry || !next.FleetMCP {
+			t.Error("save did not compare against the latest snapshot")
+		}
+		return nil, errors.New("conflict")
+	}
+	fp.updateEditFleet(m, tea.KeyMsg{Type: tea.KeySpace})
+	if !f.Settings.AutoStartTelemetry || !visible() || !strings.Contains(m.message, "conflict") {
+		t.Error("a refused change must restore the watched value and report the error")
+	}
+}
+
 func TestEditFleetAutoStartTelemetry(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	stubFleetSettingsSave(t)
@@ -872,8 +912,11 @@ func TestEditFleetAutoStartTelemetry(t *testing.T) {
 			}
 			fp.updateEditFleet(m, tea.KeyMsg{Type: tea.KeyDown})
 		}
-		if fp.dlg.row != editFleetRowAutoStartTelemetry || fp.editFleet.autoStartTelemetry != on ||
-			!strings.Contains(fp.renderEditFleet(m), "Auto-start telemetry") {
+		row := "[ ] Auto-start telemetry"
+		if on {
+			row = "[x] Auto-start telemetry"
+		}
+		if fp.dlg.row != editFleetRowAutoStartTelemetry || !strings.Contains(ansi.Strip(fp.renderEditFleet(m)), row) {
 			t.Fatal("missing or stale telemetry row")
 		}
 		fp.updateEditFleet(m, tea.KeyMsg{Type: tea.KeySpace})

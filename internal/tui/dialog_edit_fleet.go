@@ -324,7 +324,6 @@ func (fleetPage *fleetPage) openEditFleetDialog(m *model) tea.Cmd {
 	fleetPage.editFleet.ghMount = f.Settings.GhMount
 	fleetPage.editFleet.auggieMount = f.Settings.AuggieMount
 	fleetPage.editFleet.fleetMCP = f.Settings.FleetMCP
-	fleetPage.editFleet.autoStartTelemetry = f.Settings.AutoStartTelemetry
 	fleetPage.editFleet.buildkitServer = f.Settings.BuildkitServer
 	fleetPage.editFleet.debCache = f.Settings.DebCacheServer
 	fleetPage.editFleet.imageCache = f.Settings.ImageCacheServer
@@ -923,8 +922,19 @@ func (fleetPage *fleetPage) toggleEditFleetRow(m *model) tea.Cmd {
 		fleetPage.editFleet.fleetMCP = !fleetPage.editFleet.fleetMCP
 		revert = func() { fleetPage.editFleet.fleetMCP = !fleetPage.editFleet.fleetMCP }
 	case editFleetRowAutoStartTelemetry:
-		fleetPage.editFleet.autoStartTelemetry = !fleetPage.editFleet.autoStartTelemetry
-		revert = func() { fleetPage.editFleet.autoStartTelemetry = !fleetPage.editFleet.autoStartTelemetry }
+		// Collection takes effect immediately. Toggle only this field on
+		// the latest snapshot, even if another client edited the fleet.
+		f := m.st.Fleets[fleetPage.dlg.fleet]
+		if f == nil {
+			m.message = fmt.Sprintf("Fleet %s not found", fleetPage.dlg.fleet)
+			return nil
+		}
+		prev := f.Settings
+		f.Settings.AutoStartTelemetry = !prev.AutoStartTelemetry
+		if err := fleetPage.saveFleetSettings(m, f, prev); err != nil {
+			m.message = fmt.Sprintf("Failed to save: %v", err)
+		}
+		return nil
 	case editFleetRowBuildkit:
 		fleetPage.editFleet.buildkitServer = !fleetPage.editFleet.buildkitServer
 		revert = func() { fleetPage.editFleet.buildkitServer = !fleetPage.editFleet.buildkitServer }
@@ -1696,7 +1706,6 @@ func (fleetPage *fleetPage) persistFleetSettings(m *model) error {
 	f.Settings.GhMount = fleetPage.editFleet.ghMount
 	f.Settings.AuggieMount = fleetPage.editFleet.auggieMount
 	f.Settings.FleetMCP = fleetPage.editFleet.fleetMCP
-	f.Settings.AutoStartTelemetry = fleetPage.editFleet.autoStartTelemetry
 	f.Settings.BuildkitServer = fleetPage.editFleet.buildkitServer
 	f.Settings.CustomMounts = fleetPage.editFleet.customMounts
 	f.Settings.CustomMountHostFolders = nil
@@ -1719,6 +1728,10 @@ func (fleetPage *fleetPage) persistFleetSettings(m *model) error {
 	// settings for its next save independent of the input being edited.
 	f.Settings.CoderParameters = slices.Clone(fleetPage.editFleet.coderParams)
 
+	return fleetPage.saveFleetSettings(m, f, prev)
+}
+
+func (fleetPage *fleetPage) saveFleetSettings(m *model, f *fleet.Fleet, prev fleet.FleetSettings) error {
 	warnings, err := setFleetSettingsRemote(fleetPage.dlg.fleet, f.Settings, &prev)
 	if err != nil {
 		f.Settings = prev
@@ -1846,16 +1859,15 @@ type editFleetState struct {
 	// top-level mount row since it is a supporting tool, not a coding agent.
 	agentsExpanded bool // ▼ Agents expanded, revealing the agent-tool rows
 
-	claudeMount        bool
-	codexMount         bool
-	ghMount            bool
-	auggieMount        bool
-	fleetMCP           bool // Fleet MCP for the agents in this fleet's instances
-	buildkitServer     bool
-	debCache           bool
-	imageCache         bool
-	preferFleetLaunch  bool
-	autoStartTelemetry bool
+	claudeMount       bool
+	codexMount        bool
+	ghMount           bool
+	auggieMount       bool
+	fleetMCP          bool // Fleet MCP for the agents in this fleet's instances
+	buildkitServer    bool
+	debCache          bool
+	imageCache        bool
+	preferFleetLaunch bool
 	// preferFleetLaunchSet tracks whether PreferFleetLaunch should be
 	// persisted as an explicit value. It starts true only if the fleet already
 	// had a value, and flips true when the user toggles that row — so the
@@ -1948,8 +1960,10 @@ func (fleetPage *fleetPage) renderEditFleet(m *model) string {
 	d.WriteString("\n\n")
 
 	var accelerator string
+	var autoStartTelemetry bool
 	if f := m.st.Fleets[fleetPage.dlg.fleet]; f != nil {
 		accelerator = f.Settings.Accelerator
+		autoStartTelemetry = f.Settings.AutoStartTelemetry
 	}
 	for _, row := range fleetPage.visibleEditFleetRows() {
 		switch row {
@@ -1999,7 +2013,7 @@ func (fleetPage *fleetPage) renderEditFleet(m *model) string {
 		case editFleetRowPreferFleetLaunch:
 			d.WriteString(marker(row) + checkbox(fleetPage.editFleet.preferFleetLaunch) + " " + dialogLabel.Render("Prefer Fleet Launch"))
 		case editFleetRowAutoStartTelemetry:
-			d.WriteString(marker(row) + checkbox(fleetPage.editFleet.autoStartTelemetry) + " " + dialogLabel.Render("Auto-start telemetry"))
+			d.WriteString(marker(row) + checkbox(autoStartTelemetry) + " " + dialogLabel.Render("Auto-start telemetry"))
 		case editFleetRowLayouts:
 			arrow := "▶ "
 			if fleetPage.editFleet.layoutsExpanded {

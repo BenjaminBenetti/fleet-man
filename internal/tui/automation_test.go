@@ -753,7 +753,7 @@ func TestEditFleetDialogFleetMCPWarningDoesNotShiftTheLayout(t *testing.T) {
 	height := -1
 	for _, on := range []bool{false, true} {
 		for _, row := range []int{editFleetRowAgents, editFleetRowFleetMCP, editFleetRowAutoStartTelemetry} {
-			fp.editFleet.fleetMCP, fp.editFleet.autoStartTelemetry, fp.dlg.row = on, on, row
+			fp.editFleet.fleetMCP, m.st.Fleets["alpha"].Settings.AutoStartTelemetry, fp.dlg.row = on, on, row
 			dlg := fp.renderEditFleetDialog(m)
 			if n := strings.Count(dlg, "\n"); height < 0 {
 				height = n
