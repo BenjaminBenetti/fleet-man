@@ -111,15 +111,15 @@ func (h *History) dockerPart(cfg Config, e engineUpdate, canStart bool, now time
 		for _, c := range containers {
 			if !c.AutoRemove && len(c.Files) != 0 {
 				p.Dir, p.Files = c.Dir, c.Files
-				if !filepath.IsAbs(p.Dir) || maskText(p.Dir) != p.Dir {
-					p.Dir = filepath.Dir(c.Files[0])
-				}
 				if !p.refresh(root) {
 					if prev, ok := old[p.key()]; ok {
 						p.Services = maps.Clone(prev.Services)
 					}
 				}
 				if len(p.Files) != 0 {
+					if !filepath.IsAbs(p.Dir) || maskText(p.Dir) != p.Dir || root != "" && !dockerUnder(p.Dir, root) {
+						p.Dir = filepath.Dir(p.Files[0])
+					}
 					break
 				}
 			}
@@ -256,7 +256,9 @@ func (p *project) addTo(out *part, containers []container, e engineUpdate, root 
 			}
 		} else {
 			n = last.node()
-			if canStart && len(p.Files) != 0 {
+			// The host created the devcontainer project with its own overrides.
+			// Replaying it from within the instance could recreate the instance.
+			if canStart && len(p.Files) != 0 && p.Name != e.SelfProject {
 				n.Actions = []string{"start"}
 				out.Targets[id] = composeStart(root, p.Dir, p.Name, p.Files, name)
 			}
