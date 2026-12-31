@@ -581,3 +581,27 @@ func TestComparisonWindowAllocations(t *testing.T) {
 		t.Fatalf("%.0f allocations for one comparison window", n)
 	}
 }
+
+func TestComparisonAdjustedProbabilityBoundary(t *testing.T) {
+	// Three failures in four of sixteen requests has upper tail
+	// C(13,1)/C(16,4) = 1/140. Seven values put it exactly at 5%.
+	for _, tested := range []int{7, 8} {
+		var rows []request
+		for i := range 16 {
+			attrs := map[string]string{}
+			if i < 4 {
+				attrs["region"] = "south"
+			}
+			for j := 1; j < tested; j++ {
+				if i >= 3+j && i < 6+j {
+					attrs[fmt.Sprint("extra", j)] = "yes"
+				}
+			}
+			rows = append(rows, request{id: fmt.Sprint(i), failed: i < 3, spans: []spanValues{{node: "api", attributes: attrs}}})
+		}
+		ds := new(comparisonCounts).differences(t.Context(), rows, 0)
+		if tested == 7 && (len(ds) != 1 || ds[0].Attribute != "region") || tested == 8 && len(ds) != 0 {
+			t.Errorf("%d tested values: %v", tested, ds)
+		}
+	}
+}

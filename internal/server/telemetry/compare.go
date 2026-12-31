@@ -341,8 +341,13 @@ func (c *comparisonCounts) differences(ctx context.Context, rows []request, slow
 		// Require at least 20 percentage points. Compare the fractions
 		// exactly before discounting coincidences (one-sided Fisher test).
 		delta := n.affected*total - n.total*affected
-		if 5*delta < n.total*other ||
-			tailProbability(total, affected, n.total, n.affected)*float64(tested) > 0.05 {
+		if 5*delta < n.total*other {
+			continue
+		}
+		// Subtracting log binomials can round an adjusted probability
+		// of exactly 5% upward. Allow for that error over at most 1024 rows.
+		p := tailProbability(total, affected, n.total, n.affected) * float64(tested)
+		if p > 0.05+1e-12 {
 			continue
 		}
 		// Phi rewards both separation and coverage of the affected group.
