@@ -172,6 +172,26 @@ func TestDockerSharedFilter(t *testing.T) {
 	}
 }
 
+func TestDockerSiblingProjectDirectory(t *testing.T) {
+	const project, dir = dockerComposeLabel + "project", dockerComposeLabel + "project.working_dir"
+	self := dockerInspect{}
+	self.ID = "self"
+	self.Config.Labels = map[string]string{project: "shop", dir: "/checkout/.devcontainer"}
+	scope := dockerScope{workspace: "/workspaces/shop"}
+	scope.setSelf(&self)
+	c := dockerSummary{Labels: map[string]string{project: "shop"}}
+	c.ID = "sibling"
+	for _, host := range []bool{false, true} {
+		scope.host = host
+		for _, root := range []string{"/checkout/.devcontainer", "/unrelated/.devcontainer", ""} {
+			c.Labels[dir] = root
+			if scope.includes(c) != (root == self.Config.Labels[dir]) {
+				t.Errorf("host=%t: same Compose name with directory %q", host, root)
+			}
+		}
+	}
+}
+
 func TestDockerClusters(t *testing.T) {
 	for _, label := range []string{dockerComposeLabel + "hook", dockerComposeLabel + "relay", "org.testcontainers", "io.kubernetes.container.name"} {
 		if !(dockerSummary{Labels: map[string]string{label: "true"}}).hidden() {

@@ -111,6 +111,7 @@ type dockerScope struct {
 	host, shared, shell, localPorts   bool
 	ambiguous                         bool
 	self, project, service, workspace string
+	projectDir                        string
 	binds                             []string
 	networks                          map[string]dockerNetwork
 }
@@ -128,6 +129,7 @@ func dockerUnder(path, root string) bool {
 func (s *dockerScope) setSelf(self *dockerInspect) {
 	s.shared, s.self = true, self.ID
 	s.project = self.Config.Labels[dockerComposeLabel+"project"]
+	s.projectDir = self.Config.Labels[dockerComposeLabel+"project.working_dir"]
 	s.service = self.Config.Labels[dockerComposeLabel+"service"]
 	s.localPorts = !s.host && self.HostConfig.NetworkMode == "host"
 	s.networks = self.NetworkSettings.Networks
@@ -201,7 +203,9 @@ func (s dockerScope) includes(c dockerSummary) bool {
 		}
 	}
 	if s.project != "" && s.project == c.Labels[dockerComposeLabel+"project"] {
-		return true
+		// Different checkouts can reuse a project name. Require the same
+		// working directory when Compose recorded one.
+		return s.projectDir == c.Labels[dockerComposeLabel+"project.working_dir"]
 	}
 	if s.host { // the daemon host may contribute Compose siblings only
 		return false

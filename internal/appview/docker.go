@@ -348,6 +348,9 @@ func (v *dockerView) filters() map[string][]string {
 	f := make(map[string][]string)
 	if v.scope.host {
 		f["label"] = []string{dockerComposeLabel + "project=" + v.scope.project}
+		if dir := v.scope.projectDir; dir != "" {
+			f["label"] = append(f["label"], dockerComposeLabel+"project.working_dir="+dir)
+		}
 	}
 	return f
 }
