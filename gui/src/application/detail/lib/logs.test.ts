@@ -1,0 +1,61 @@
+import { describe, expect, it } from "vitest";
+import type { LogLine } from "../../model";
+import { LOGS, manyLogs } from "../../../../test/application/shop";
+import { cleanLogs } from "../../shared/clean";
+import { filterLogs, rowsOf, searchParts } from "./logs";
+
+const line = (text: string, more: Partial<LogLine> = {}): LogLine => ({ time: 0, node: "a", level: "info", text, ...more });
+
+describe("filterLogs", () => {
+  const lines = [line("start", { level: "debug" }), line("Ready"), line("slow", { level: "warn", node: "b" }), line("broke", { level: "error", node: "b", traceId: "t" })];
+  const texts = (f: Partial<Parameters<typeof filterLogs>[1]>) => filterLogs(lines, { level: "debug", query: "", ...f }).map((l) => l.text);
+  it("takes a level and worse", () => {
+    expect(texts({})).toHaveLength(4);
+    expect(texts({ level: "info" })).toEqual(["Ready", "slow", "broke"]);
+    expect(texts({ level: "error" })).toEqual(["broke"]);
+  });
+  it("takes several containers together, or one trace", () => {
+    expect(texts({ nodes: new Set(["b"]) })).toEqual(["slow", "broke"]);
+    expect(texts({ nodes: new Set(["a", "b"]) })).toHaveLength(4);
+    expect(texts({ nodes: new Set() })).toEqual([]);
+    expect(texts({ traceId: "t" })).toEqual(["broke"]);
+  });
+  it("searches in any case, without the spaces around", () => expect(texts({ query: " READY " })).toEqual(["Ready"]));
+  it("does not find a hidden secret", () => {
+    const secret = cleanLogs([line("password=hunter2")]);
+    expect(filterLogs(secret, { level: "debug", query: "hunter2" })).toEqual([]);
+    expect(filterLogs(secret, { level: "debug", query: "password" })).toHaveLength(1);
+  });
+  it("finds the lines of the sample's traces", () => {
+    const linked = LOGS.find((l) => l.level === "error" && l.traceId)!;
+    expect(filterLogs(LOGS, { level: "debug", query: "", traceId: linked.traceId }).length).toBeGreaterThan(2);
+  });
+  it("is quick with 10,000 lines", () => {
+    const many = manyLogs(10_000);
+    expect(many).toHaveLength(10_000);
+    filterLogs(many, { level: "debug", query: "x" });
+    const start = performance.now();
+    filterLogs(many, { level: "debug", query: "checkout" });
+    expect(performance.now() - start).toBeLessThan(60);
+  });
+});
+
+describe("what a line shows", () => {
+  it("is without colour codes and the space at its end", () => expect(cleanLogs([line("\x1b[32mok\x1b[0m \r\n")])[0]!.text).toBe("ok"));
+});
+
+describe("searchParts", () => {
+  it("marks every hit", () => expect(searchParts("aXbxc", "x")).toEqual([{ text: "a", hit: false }, { text: "X", hit: true }, { text: "b", hit: false }, { text: "x", hit: true }, { text: "c", hit: false }]));
+  it("is one piece without a search", () => expect(searchParts("abc", "  ")).toEqual([{ text: "abc", hit: false }]));
+  it("puts the text back together", () => expect(searchParts("İstanbul ist", "ist").map((p) => p.text).join("")).toBe("İstanbul ist"));
+});
+
+describe("rowsOf", () => {
+  it("counts lines and where they wrap", () => {
+    expect(rowsOf("", 10)).toBe(1);
+    expect(rowsOf("a\nb", 10)).toBe(2);
+    expect(rowsOf("a".repeat(21), 10)).toBe(3);
+    expect(rowsOf("\n\n", 10)).toBe(3);
+    expect(rowsOf("abc", 0)).toBe(3);
+  });
+});
