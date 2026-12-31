@@ -59,6 +59,17 @@ function signals() {
           && (!q.text || t.name.toLowerCase().includes(q.text.toLowerCase()) || t.id.includes(q.text))
           && t.spans.some((s) => of(s.node) || of(s.peer)));
         reply.traces = q.slowest ? matches : matches.reverse();
+        // The older trace fills a whole page before its database step.
+        // The list and the trace itself have independent cursors.
+        if (q.nodes?.includes("db") && !q.cursor && matches.length === 2) {
+          reply.traces = [traces[1]];
+          reply.nextCursor = "older";
+        } else if (q.cursor === "older" || (q.traceId === traces[0].id && matches.length)) {
+          const last = q.cursor === "last-step";
+          const spans = last ? traces[0].spans.slice(-1) : traces[0].spans.slice(0, -1);
+          reply.traces = [{ ...traces[0], spans, moreSpans: !last }];
+          if (q.traceId && !last) reply.nextCursor = "last-step";
+        }
       }
       return reply;
     },
@@ -151,6 +162,10 @@ export async function checkTelemetry(p, { select, click, wait, key, active }) {
   await click(".av-d-line-row:has-text('db')");
   await wait(".av-d-call");
   assert.match(await p.locator(".av-d-edge").innerText(), /25%[\s\S]*p50[\s\S]*p95/);
+  assert.equal(await p.locator(".av-d-call").count(), 1);
+  await click(".av-d-edge button:has-text('Load more')");
+  await wait(".av-d-call.is-failed:has-text('write timed out')");
+  assert.equal(await p.locator(".av-d-call").count(), 2);
   await click(".av-d-call.is-failed");
   await wait(".av-d-span-detail");
   await click(".av-detail [data-tip=Close]");
