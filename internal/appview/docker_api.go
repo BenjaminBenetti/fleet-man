@@ -87,12 +87,13 @@ func readDockerConfig(path string, v any) bool {
 type dockerAPI struct {
 	client *http.Client
 	prefix string
+	socket string
 }
 
 var errDockerDenied = errors.New("Docker denied the request")
 
 func newDockerAPI(socket string) *dockerAPI {
-	return &dockerAPI{client: &http.Client{
+	return &dockerAPI{socket: socket, client: &http.Client{
 		Transport: &http.Transport{
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 				return (&net.Dialer{Timeout: 2 * time.Second}).DialContext(ctx, "unix", socket)

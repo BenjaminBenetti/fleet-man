@@ -151,6 +151,11 @@ func (d *dockerAPI) runTap(ctx context.Context, s tapSpec, userns bool, changes 
 	if err != nil {
 		return errTap
 	}
+	disarm, err := d.guardCreation(s.name(token), token)
+	if err != nil {
+		return err
+	}
+	defer disarm()
 	// Finish the create handshake even on cancellation to learn the id
 	// of the disposable rootfs that we must clean up.
 	create, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
@@ -204,6 +209,7 @@ func (d *dockerAPI) runTap(ctx context.Context, s tapSpec, userns bool, changes 
 	}
 	r.Body.Close()
 	cancel()
+	disarm() // AutoRemove, StdinOnce and the tap lease now cover parent loss.
 	return streamTap(ctx, pipe, s, changes, func() error {
 		return d.assignAlias(ctx, s, made.ID)
 	}, emit)
@@ -289,7 +295,7 @@ func streamTap(ctx context.Context, pipe io.ReadWriteCloser, s tapSpec, changes 
 func (d *dockerAPI) leaveNetwork(ctx context.Context, network, id string) error {
 	ctx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
-	body, _ := json.Marshal(map[string]any{"Container": id, "Force": true})
+	body, _ := json.Marshal(map[string]any{"Container": id})
 	r, err := d.tapRequest(ctx, http.MethodPost, "/networks/"+url.PathEscape(network)+"/disconnect", "application/json", bytes.NewReader(body))
 	if err != nil {
 		return err
