@@ -114,6 +114,8 @@ service FleetService {
   rpc WatchApplication(WatchApplicationRequest) returns (stream ApplicationFrame);
   rpc ApplicationLogs(ApplicationLogsRequest) returns (stream ApplicationLogsReply);
   rpc ApplicationAction(ApplicationActionRequest) returns (ApplicationActionReply);
+  // One ready reply. Keep the stream open for the lifetime of the forward.
+  rpc ApplicationForward(ApplicationForwardRequest) returns (stream ApplicationForwardReply);
   rpc QueryApplicationTelemetry(QueryApplicationTelemetryRequest) returns (QueryApplicationTelemetryReply);
   rpc SetApplicationTelemetry(SetApplicationTelemetryRequest) returns (SetApplicationTelemetryReply);
   // IssueKubeExecCredential hands the daemon-host `fleet kube-exec` shim the

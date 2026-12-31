@@ -32,7 +32,7 @@ message AppGroup {
   string id = 1;
   string name = 2;
   string kind = 3; // compose, kubernetes, containers, instance
-  string where = 4;
+  string where = 4; // workspace-relative Compose file or Kubernetes cluster name
   bool can_forget = 5; // remembered project with no remaining containers
 }
 
@@ -44,8 +44,8 @@ message AppNode {
   string product = 5;
   string runtime = 6;
   string status = 7; // running, starting, unhealthy, failing, stopped, completed, absent
-  string reason = 8;
-  string cause = 9; // short reason for the map
+  string reason = 8; // bounded, masked failure details, including health check output
+  string cause = 9; // short reason for the map, e.g. Health check 503
   optional int32 exit_code = 10;
   string image = 11;
   repeated uint32 ports = 12; // includes published ports
@@ -54,10 +54,13 @@ message AppNode {
   optional uint32 restarts = 15;
   optional double cpu = 16; // percent of one core
   optional uint64 memory = 17; // bytes
-  optional int64 since = 18; // Unix milliseconds
-  repeated string actions = 19; // subset of start, stop, restart, logs, shell
+  optional int64 since = 18; // Unix ms when this status began or was first observed
+  repeated string actions = 19; // subset of start, stop, restart, logs, shell, forward, set-kind
   AppShell shell = 20; // only for a shell inside a container
-  optional bool telemetry = 21; // telemetry recently received from this node
+  repeated uint32 forwardable = 21; // inside-only TCP ports available through ApplicationForward
+  bool corrected = 22; // kind and product reflect a saved user correction
+  string action_token = 23; // opaque target version to echo on actions and forwards
+  optional bool telemetry = 24; // telemetry recently received from this node
 }
 
 message AppReplicas {
@@ -110,6 +113,9 @@ message AppCluster {
   string state = 2; // on, off, remote (listed only)
   string context = 3;
   string detail = 4;
+  bool can_start = 5; // start-cluster is available for this stopped local cluster
+  bool starting = 6; // detail carries progress while starting
+  string action_token = 7;
 }
 
 message AppComposeFile {
@@ -137,7 +143,8 @@ message AppLogLine {
   string level = 3; // debug, info, warn, error
   string text = 4;
   uint32 cut = 5; // characters omitted from the end
-  string trace_id = 6; // lowercase hex, if known
+  bool previous = 6; // from a previous run of this container
+  string trace_id = 7; // lowercase hex, if known
 }
 
 message AppSpan {
@@ -201,10 +208,29 @@ message SetApplicationTelemetryReply {}
 message ApplicationActionRequest {
   string fleet = 1;
   string instance = 2;
-  string action = 3; // start, stop, restart, start-file, forget
-  // AppNode.id for start/stop/restart, AppComposeFile.path for start-file,
-  // AppGroup.id for forget. Only targets advertised by the map are accepted.
+  string action = 3; // start, stop, restart, start-file, forget, start-cluster, set-kind
+  // AppNode.id for workload actions and set-kind, AppComposeFile.path for
+  // start-file, AppGroup.id for forget, AppCluster.name for start-cluster.
+  // Only targets advertised by the map are accepted.
   string target = 4;
+  // For set-kind only. Omit both to restore automatic detection.
+  string kind = 5;
+  string product = 6;
+  string action_token = 7; // from the selected node or cluster
 }
 
 message ApplicationActionReply {}
+
+message ApplicationForwardRequest {
+  string fleet = 1;
+  string instance = 2;
+  string node = 3; // AppNode.id
+  uint32 port = 4; // one of AppNode.forwardable
+  string action_token = 5;
+}
+
+message ApplicationForwardReply {
+  // The assigned loopback port IN THE INSTANCE. Open it as a published
+  // port using Fleet's existing browser or Forward. Cancel to release it.
+  uint32 port = 1;
+}

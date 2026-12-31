@@ -218,6 +218,9 @@ export interface AppCluster {
   state: string;
   context: string;
   detail: string;
+  canStart: boolean;
+  starting: boolean;
+  actionToken: string;
 }
 
 export interface AppComposeFile {
@@ -252,6 +255,7 @@ export interface AppLogLine {
   level: string;
   text: string;
   cut: number;
+  previous: boolean;
   traceId: string;
 }
 
@@ -276,6 +280,9 @@ export interface AppNode {
   since?: string;
   actions: string[];
   shell?: AppShell;
+  forwardable: number[];
+  corrected: boolean;
+  actionToken: string;
   telemetry?: boolean;
 }
 
@@ -340,6 +347,21 @@ export interface ApplicationActionRequest {
   instance: string;
   action: string;
   target: string;
+  kind: string;
+  product: string;
+  actionToken: string;
+}
+
+export interface ApplicationForwardReply {
+  port: number;
+}
+
+export interface ApplicationForwardRequest {
+  fleet: string;
+  instance: string;
+  node: string;
+  port: number;
+  actionToken: string;
 }
 
 export interface ApplicationFrame {
@@ -2173,6 +2195,7 @@ export interface ServerStreamMethods {
   Logs: { req: LogsRequest; res: LogLine };
   WatchApplication: { req: WatchApplicationRequest; res: ApplicationFrame };
   ApplicationLogs: { req: ApplicationLogsRequest; res: ApplicationLogsReply };
+  ApplicationForward: { req: ApplicationForwardRequest; res: ApplicationForwardReply };
   GetWorkflowRun: { req: GetWorkflowRunRequest; res: GetWorkflowRunReply };
   CopyFile: { req: CopyFileRequest; res: CopyFileChunk };
   TestKubeCluster: { req: TestKubeClusterRequest; res: TestKubeClusterEvent };

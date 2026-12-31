@@ -58,6 +58,7 @@ const (
 	FleetService_WatchApplication_FullMethodName          = "/fleetgrpc.FleetService/WatchApplication"
 	FleetService_ApplicationLogs_FullMethodName           = "/fleetgrpc.FleetService/ApplicationLogs"
 	FleetService_ApplicationAction_FullMethodName         = "/fleetgrpc.FleetService/ApplicationAction"
+	FleetService_ApplicationForward_FullMethodName        = "/fleetgrpc.FleetService/ApplicationForward"
 	FleetService_QueryApplicationTelemetry_FullMethodName = "/fleetgrpc.FleetService/QueryApplicationTelemetry"
 	FleetService_SetApplicationTelemetry_FullMethodName   = "/fleetgrpc.FleetService/SetApplicationTelemetry"
 	FleetService_IssueKubeExecCredential_FullMethodName   = "/fleetgrpc.FleetService/IssueKubeExecCredential"
@@ -184,6 +185,8 @@ type FleetServiceClient interface {
 	WatchApplication(ctx context.Context, in *WatchApplicationRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ApplicationFrame], error)
 	ApplicationLogs(ctx context.Context, in *ApplicationLogsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ApplicationLogsReply], error)
 	ApplicationAction(ctx context.Context, in *ApplicationActionRequest, opts ...grpc.CallOption) (*ApplicationActionReply, error)
+	// One ready reply. Keep the stream open for the lifetime of the forward.
+	ApplicationForward(ctx context.Context, in *ApplicationForwardRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ApplicationForwardReply], error)
 	QueryApplicationTelemetry(ctx context.Context, in *QueryApplicationTelemetryRequest, opts ...grpc.CallOption) (*QueryApplicationTelemetryReply, error)
 	SetApplicationTelemetry(ctx context.Context, in *SetApplicationTelemetryRequest, opts ...grpc.CallOption) (*SetApplicationTelemetryReply, error)
 	// IssueKubeExecCredential hands the daemon-host `fleet kube-exec` shim the
@@ -791,6 +794,25 @@ func (c *fleetServiceClient) ApplicationAction(ctx context.Context, in *Applicat
 	return out, nil
 }
 
+func (c *fleetServiceClient) ApplicationForward(ctx context.Context, in *ApplicationForwardRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ApplicationForwardReply], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &FleetService_ServiceDesc.Streams[12], FleetService_ApplicationForward_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[ApplicationForwardRequest, ApplicationForwardReply]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type FleetService_ApplicationForwardClient = grpc.ServerStreamingClient[ApplicationForwardReply]
+
 func (c *fleetServiceClient) QueryApplicationTelemetry(ctx context.Context, in *QueryApplicationTelemetryRequest, opts ...grpc.CallOption) (*QueryApplicationTelemetryReply, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(QueryApplicationTelemetryReply)
@@ -823,7 +845,7 @@ func (c *fleetServiceClient) IssueKubeExecCredential(ctx context.Context, in *Is
 
 func (c *fleetServiceClient) PodExec(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[ExecIn, ExecOut], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &FleetService_ServiceDesc.Streams[12], FleetService_PodExec_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &FleetService_ServiceDesc.Streams[13], FleetService_PodExec_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -856,7 +878,7 @@ func (c *fleetServiceClient) StartWorkflow(ctx context.Context, in *StartWorkflo
 
 func (c *fleetServiceClient) GetWorkflowRun(ctx context.Context, in *GetWorkflowRunRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[GetWorkflowRunReply], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &FleetService_ServiceDesc.Streams[13], FleetService_GetWorkflowRun_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &FleetService_ServiceDesc.Streams[14], FleetService_GetWorkflowRun_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -915,7 +937,7 @@ func (c *fleetServiceClient) GetAutomationStatus(ctx context.Context, in *GetAut
 
 func (c *fleetServiceClient) Forward(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[ForwardChunk, ForwardChunk], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &FleetService_ServiceDesc.Streams[14], FleetService_Forward_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &FleetService_ServiceDesc.Streams[15], FleetService_Forward_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -928,7 +950,7 @@ type FleetService_ForwardClient = grpc.BidiStreamingClient[ForwardChunk, Forward
 
 func (c *fleetServiceClient) Mic(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[MicUp, MicDown], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &FleetService_ServiceDesc.Streams[15], FleetService_Mic_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &FleetService_ServiceDesc.Streams[16], FleetService_Mic_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -951,7 +973,7 @@ func (c *fleetServiceClient) ListMicSources(ctx context.Context, in *ListMicSour
 
 func (c *fleetServiceClient) Output(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[OutputUp, OutputDown], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &FleetService_ServiceDesc.Streams[16], FleetService_Output_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &FleetService_ServiceDesc.Streams[17], FleetService_Output_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -974,7 +996,7 @@ func (c *fleetServiceClient) ListOutputTargets(ctx context.Context, in *ListOutp
 
 func (c *fleetServiceClient) SSHAgent(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[SSHAgentUp, SSHAgentDown], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &FleetService_ServiceDesc.Streams[17], FleetService_SSHAgent_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &FleetService_ServiceDesc.Streams[18], FleetService_SSHAgent_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -987,7 +1009,7 @@ type FleetService_SSHAgentClient = grpc.BidiStreamingClient[SSHAgentUp, SSHAgent
 
 func (c *fleetServiceClient) CopyFile(ctx context.Context, in *CopyFileRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[CopyFileChunk], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &FleetService_ServiceDesc.Streams[18], FleetService_CopyFile_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &FleetService_ServiceDesc.Streams[19], FleetService_CopyFile_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -1006,7 +1028,7 @@ type FleetService_CopyFileClient = grpc.ServerStreamingClient[CopyFileChunk]
 
 func (c *fleetServiceClient) CopyInto(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[CopyIntoChunk, CopyIntoReply], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &FleetService_ServiceDesc.Streams[19], FleetService_CopyInto_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &FleetService_ServiceDesc.Streams[20], FleetService_CopyInto_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -1079,7 +1101,7 @@ func (c *fleetServiceClient) RemoveKubeCluster(ctx context.Context, in *RemoveKu
 
 func (c *fleetServiceClient) TestKubeCluster(ctx context.Context, in *TestKubeClusterRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[TestKubeClusterEvent], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &FleetService_ServiceDesc.Streams[20], FleetService_TestKubeCluster_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &FleetService_ServiceDesc.Streams[21], FleetService_TestKubeCluster_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -1108,7 +1130,7 @@ func (c *fleetServiceClient) PruneKubeCluster(ctx context.Context, in *PruneKube
 
 func (c *fleetServiceClient) LoginKubeCluster(ctx context.Context, in *LoginKubeClusterRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[LoginKubeClusterEvent], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &FleetService_ServiceDesc.Streams[21], FleetService_LoginKubeCluster_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &FleetService_ServiceDesc.Streams[22], FleetService_LoginKubeCluster_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -1207,7 +1229,7 @@ func (c *fleetServiceClient) PrepareBrowser(ctx context.Context, in *PrepareBrow
 
 func (c *fleetServiceClient) PrepareCodeServer(ctx context.Context, in *PrepareCodeServerRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[PrepareCodeServerEvent], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &FleetService_ServiceDesc.Streams[22], FleetService_PrepareCodeServer_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &FleetService_ServiceDesc.Streams[23], FleetService_PrepareCodeServer_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -1311,6 +1333,8 @@ type FleetServiceServer interface {
 	WatchApplication(*WatchApplicationRequest, grpc.ServerStreamingServer[ApplicationFrame]) error
 	ApplicationLogs(*ApplicationLogsRequest, grpc.ServerStreamingServer[ApplicationLogsReply]) error
 	ApplicationAction(context.Context, *ApplicationActionRequest) (*ApplicationActionReply, error)
+	// One ready reply. Keep the stream open for the lifetime of the forward.
+	ApplicationForward(*ApplicationForwardRequest, grpc.ServerStreamingServer[ApplicationForwardReply]) error
 	QueryApplicationTelemetry(context.Context, *QueryApplicationTelemetryRequest) (*QueryApplicationTelemetryReply, error)
 	SetApplicationTelemetry(context.Context, *SetApplicationTelemetryRequest) (*SetApplicationTelemetryReply, error)
 	// IssueKubeExecCredential hands the daemon-host `fleet kube-exec` shim the
@@ -1548,6 +1572,9 @@ func (UnimplementedFleetServiceServer) ApplicationLogs(*ApplicationLogsRequest, 
 }
 func (UnimplementedFleetServiceServer) ApplicationAction(context.Context, *ApplicationActionRequest) (*ApplicationActionReply, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ApplicationAction not implemented")
+}
+func (UnimplementedFleetServiceServer) ApplicationForward(*ApplicationForwardRequest, grpc.ServerStreamingServer[ApplicationForwardReply]) error {
+	return status.Errorf(codes.Unimplemented, "method ApplicationForward not implemented")
 }
 func (UnimplementedFleetServiceServer) QueryApplicationTelemetry(context.Context, *QueryApplicationTelemetryRequest) (*QueryApplicationTelemetryReply, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method QueryApplicationTelemetry not implemented")
@@ -2290,6 +2317,17 @@ func _FleetService_ApplicationAction_Handler(srv interface{}, ctx context.Contex
 	}
 	return interceptor(ctx, in, info, handler)
 }
+
+func _FleetService_ApplicationForward_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(ApplicationForwardRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(FleetServiceServer).ApplicationForward(m, &grpc.GenericServerStream[ApplicationForwardRequest, ApplicationForwardReply]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type FleetService_ApplicationForwardServer = grpc.ServerStreamingServer[ApplicationForwardReply]
 
 func _FleetService_QueryApplicationTelemetry_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(QueryApplicationTelemetryRequest)
@@ -3137,6 +3175,11 @@ var FleetService_ServiceDesc = grpc.ServiceDesc{
 		{
 			StreamName:    "ApplicationLogs",
 			Handler:       _FleetService_ApplicationLogs_Handler,
+			ServerStreams: true,
+		},
+		{
+			StreamName:    "ApplicationForward",
+			Handler:       _FleetService_ApplicationForward_Handler,
 			ServerStreams: true,
 		},
 		{
