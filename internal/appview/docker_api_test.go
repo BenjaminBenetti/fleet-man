@@ -75,6 +75,71 @@ func testDockerWatch(t *testing.T, cfg Config) func() engineUpdate {
 	}
 }
 
+func TestComposeStartChecksProjectAtClick(t *testing.T) {
+	dir := t.TempDir()
+	file := writeCompose(t, dir, "services: {db: {image: postgres}}")
+	me := strings.Repeat("a", 64)
+	var conflict atomic.Bool
+	socket := testDockerSocket(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/_ping":
+			fmt.Fprint(w, "OK")
+		case "/info":
+			fmt.Fprint(w, `{"ID":"engine"}`)
+		case "/containers/" + me + "/json":
+			fmt.Fprintf(w, `{"Id":%q,"Config":{"Labels":{"com.docker.compose.project":"dev","com.docker.compose.project.working_dir":"/dev"}}}`, me)
+		case "/events":
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+		case "/containers/json":
+			fmt.Fprintf(w, `[{"Id":%q,"Labels":{"com.docker.compose.project":"dev"}}`, me)
+			if conflict.Load() {
+				fmt.Fprintf(w, `,{"Id":%q,"Labels":{"com.docker.compose.project":"taken","com.docker.compose.project.working_dir":"/another"}}`, strings.Repeat("b", 64))
+			}
+			fmt.Fprint(w, "]")
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	// The effective name can come from .env. Only explicit actions
+	// should run config. The map predates a second project's arrival.
+	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte(`#!/bin/sh
+case " $* " in
+  *" config "*) echo '{"name":"taken"}' ;;
+  *" up "*) echo "$@" >> launched ;;
+  *) exit 1 ;;
+esac
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	t.Setenv("DOCKER_HOST", "unix://"+socket)
+	t.Setenv("DOCKER_CONTEXT", "")
+	e := testDockerWatch(t, Config{ContainerID: me, Workspace: dir})()
+	if e.Engine != "shared" {
+		t.Fatal("missing shared engine")
+	}
+	start := func(project, service, action string) error {
+		return e.composeStart(dir, dir, project, []string{file}, service).Action(t.Context(), action)
+	}
+	conflict.Store(true)
+	if start("", "", "start-file") == nil || start("taken", "db", "start") == nil || start("dev", "db", "start") == nil {
+		t.Error("allowed up to replace another project's containers")
+	}
+	log := filepath.Join(dir, "launched")
+	if _, err := os.Stat(log); !os.IsNotExist(err) {
+		t.Fatal("ran compose up despite conflicting ownership")
+	}
+	conflict.Store(false)
+	if err := start("", "", "start-file"); err != nil {
+		t.Fatal(err)
+	}
+	args, err := os.ReadFile(log)
+	if err != nil || !strings.Contains(string(args), "unix://"+socket) || !strings.Contains(string(args), "--project-name taken") {
+		t.Error("up did not use the selected engine and checked project")
+	}
+}
+
 func TestDockerWatch(t *testing.T) {
 	me, db, foreign := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)
 	var stage, subscriptions, posts, tops atomic.Int32

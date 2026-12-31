@@ -405,6 +405,10 @@ func (v *dockerView) refresh(ctx context.Context, dirty map[string]bool) error {
 	slices.SortFunc(all, func(a, b dockerSummary) int { return strings.Compare(a.ID, b.ID) })
 	all = slices.CompactFunc(all, func(a, b dockerSummary) bool { return a.ID == b.ID })
 	v.scope.checkWorkspace(all)
+	if v.scope.shared && !v.scope.host {
+		snapshot := v.scope
+		v.update.sharedScope = &snapshot
+	}
 	if v.scope.self != "" {
 		self := slices.IndexFunc(all, func(c dockerSummary) bool { return strings.HasPrefix(c.ID, v.scope.self) })
 		if !v.scope.host && v.scope.shared != (self >= 0) {

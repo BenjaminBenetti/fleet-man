@@ -316,7 +316,7 @@ func (p *project) addTo(out *part, containers []container, e engineUpdate, root,
 			// Replaying it from within the instance could recreate the instance.
 			if canStart && len(p.Files) != 0 && p.Name != e.SelfProject {
 				n.Actions = []string{"start"}
-				out.Targets[id] = composeStart(root, p.Dir, p.Name, p.Files, name)
+				out.Targets[id] = e.composeStart(root, p.Dir, p.Name, p.Files, name)
 			}
 		}
 		if jobs[name] {

@@ -56,6 +56,7 @@ type engineUpdate struct {
 	receivers                        map[string]bool
 	reserved                         map[networkName]bool
 	api                              *dockerAPI
+	sharedScope                      *dockerScope
 	userns                           bool
 	ID, Engine, User, Socket, Detail string
 	Other, Finished                  uint32

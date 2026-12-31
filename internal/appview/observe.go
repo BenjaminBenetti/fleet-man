@@ -39,7 +39,7 @@ func watchWorkspace(ctx context.Context, cfg Config, publish func(workspace)) {
 	defer tick.Stop()
 	for {
 		probe, cancel := context.WithTimeout(ctx, 3*time.Second)
-		ok := cfg.Socket == "" && runCompose(probe, cfg.Workspace, "compose", "version") == nil
+		ok := cfg.Socket == "" && composeCommand(probe, cfg.Workspace, "", "version").Run() == nil
 		cancel()
 		publish(workspace{findCompose(ctx, cfg.Workspace, ok), ok})
 		select {
@@ -235,7 +235,7 @@ func observe(parent context.Context, cfg Config, saved []byte, contexts []string
 		for _, file := range v.Sources.Files {
 			if file.CanStart {
 				path := filepath.Join(cfg.Workspace, file.Path)
-				targets[fileTarget(file.Path)] = composeStart(cfg.Workspace, filepath.Dir(path), "", []string{path}, "")
+				targets[fileTarget(file.Path)] = docker.composeStart(cfg.Workspace, filepath.Dir(path), "", []string{path}, "")
 			}
 		}
 
