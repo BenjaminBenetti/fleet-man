@@ -30,8 +30,10 @@ daemon host for everyone viewing that Compose service or workload. Choose
 ![An unhealthy API with a 503 response, incoming and outgoing calls, and latency by service](application-service.png)
 
 Choose **List** to compare status, incoming calls, failures, CPU and
-memory. Items that need attention appear first. A narrow panel starts in
-List. Its map groups services into a single column. Click a group to open it.
+memory. Call rates and failure percentages include only measured calls.
+Connections that carry telemetry stay out of the totals. Items that need
+attention appear first. A narrow panel starts in List. Its map groups
+services into a single column. Click a group to open it.
 
 ## Read a connection
 
@@ -53,16 +55,17 @@ or a row to open that call in its trace.
 
 On a crowded map, Fleet gives priority to failing connections. Point at
 a service to see its lines. Open **What the map shows** beside the key
-and choose **Show every line**
-for up to 200 connections. For larger maps, collapse groups to see fewer
-lines at once. With reduced motion enabled, the dots stay hidden. The
-arrows and numbers still show what Fleet measured.
+and choose **Show every line** for up to 200 connections. For larger
+maps, collapse groups to see fewer lines at once. With reduced motion
+enabled, the dots stay hidden. The arrows and numbers still show what
+Fleet measured.
 
 ## Follow a request
 
 Open **Traces** at the top for the application or on a service for just
 its requests. Filter by name or trace ID, or switch from **Newest** to
-**Slowest** or **Failed**. Use **Load more** for older results.
+**Slowest** or **Failed**. Use **Load more** for the next page. A recent
+trace can gain steps as each service sends its batch of spans.
 
 Select a trace to see its path on the map. The timeline shows when each
 step started and how long it took. Expand repeated calls, choose a step
