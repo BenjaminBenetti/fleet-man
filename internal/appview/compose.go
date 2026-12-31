@@ -1,6 +1,7 @@
 package appview
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io"
@@ -35,6 +36,7 @@ type composeYAML struct {
 		Ports    []yaml.Node
 		Expose   []string
 		Depends  yaml.Node `yaml:"depends_on"`
+		Scale    string
 		Deploy   struct{ Replicas string }
 	}
 }
@@ -54,7 +56,7 @@ func parseCompose(data []byte, services map[string]declaration) error {
 		if raw.Image != "" && !strings.ContainsAny(raw.Image, "$ \t\n") {
 			d.Image = maskText(raw.Image)
 		}
-		if n, err := strconv.ParseUint(raw.Deploy.Replicas, 10, 32); err == nil {
+		if n, err := strconv.ParseUint(cmp.Or(raw.Deploy.Replicas, raw.Scale), 10, 32); err == nil {
 			d.Replicas = uint32(n)
 		}
 		for _, profile := range raw.Profiles {

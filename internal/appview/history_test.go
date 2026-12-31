@@ -419,3 +419,29 @@ func TestWorkerRequiresAllReplicasToBePortless(t *testing.T) {
 		t.Fatal(n)
 	}
 }
+
+func TestComposeScaleAndReplicaHealth(t *testing.T) {
+	services := make(map[string]declaration)
+	if err := parseCompose([]byte("services: {app: {scale: 2}}"), services); err != nil {
+		t.Fatal(err)
+	}
+	if n := services["app"].Replicas; n != 2 {
+		t.Errorf("scale: got %d, want 2", n)
+	}
+
+	// A CLI scale override leaves the file unchanged. It is the only
+	// record of the configured count, but not evidence of a failed replica.
+	a := serviceContainer("", "app", time.Now())
+	if n, _ := replicas([]container{a}, 2); n.Status != "running" || n.Replicas.GetReady() != 1 || n.Replicas.GetWant() != 2 {
+		t.Errorf("healthy after scale down: %v", n)
+	}
+	b := serviceContainer("", "app", a.Started)
+	b.Number, b.Node.Status = "2", "stopped"
+	if n, _ := replicas([]container{a, b}, 2); n.Status != "unhealthy" || n.Replicas.GetReady() != 1 {
+		t.Errorf("one replica is stopped: %v", n)
+	}
+	b.Node.Status = "running"
+	if n, _ := replicas([]container{a, b}, 1); n.Status != "running" || n.Replicas.GetReady() != 2 || n.Replicas.GetWant() != 2 {
+		t.Errorf("healthy after scale up: %v", n)
+	}
+}
