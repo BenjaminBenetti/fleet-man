@@ -191,7 +191,7 @@ func (p *project) addTo(out *part, containers []container, e engineUpdate, root 
 	deps := make(map[string]map[string]string)
 	for name, r := range p.Services {
 		byService[name] = nil
-		deps[name] = maps.Clone(r.Spec.Depends)
+		deps[name] = r.Spec.Depends
 	}
 	for _, c := range containers {
 		byService[c.Service] = append(byService[c.Service], c)
@@ -205,6 +205,11 @@ func (p *project) addTo(out *part, containers []container, e engineUpdate, root 
 			if isLive(c.Node) && p.LastRun < now.Add(-time.Hour).UnixMilli() {
 				p.LastRun = now.UnixMilli()
 			}
+		}
+		// Labels describe the file at creation time. Fall back to them
+		// only for services without a readable declaration.
+		if _, declared := p.Services[c.Service]; declared {
+			continue
 		}
 		for raw := range strings.SplitSeq(c.Depends, ",") {
 			name, other, _ := strings.Cut(raw, ":")
