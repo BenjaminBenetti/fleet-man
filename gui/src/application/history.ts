@@ -165,7 +165,8 @@ export class History {
     const controller = this.request = new AbortController();
     const { signal } = controller;
     if (this.value === EMPTY || cursor || this.value.error) {
-      this.update({ loading: this.value === EMPTY, fetching: true, error: undefined });
+      const loading = !cursor && !this.value.traces.length && !this.value.lines.length;
+      this.update({ loading, fetching: true, error: undefined });
     }
     try {
       const page = await readPage(this.ref, this.query, signal, cursor, this.value.traces);

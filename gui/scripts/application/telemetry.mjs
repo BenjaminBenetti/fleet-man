@@ -74,9 +74,10 @@ function signals() {
           reply.traces = [traces[1]];
           reply.nextCursor = "older";
         } else if (q.cursor === "older" || (q.traceId === traces[0].id && matches.length)) {
+          if (this.expired) return { ...reply, traces: [] };
           const last = q.cursor === "last-step";
           const spans = last ? traces[0].spans.slice(-1) : traces[0].spans.slice(0, -1);
-          reply.traces = [{ ...traces[0], spans, moreSpans: !last }];
+          reply.traces = [{ ...traces[0], name: this.detailName ?? traces[0].name, spans, moreSpans: !last }];
           if (q.traceId && !last) reply.nextCursor = "last-step";
         }
       }
@@ -160,7 +161,14 @@ export async function checkTelemetry(p, { select, click, wait, key, active }) {
   assert.equal(await p.locator(".av-d-traces .av-d-tally").innerText(), "0 of 2 traces");
   assert.equal(await p.locator(".av-d-traces .av-d-count").textContent(), "1");
   await click(".av-d-nothing button");
+  // The list already has a waterfall. An interrupted lookup must not make
+  // that copy appear current or leave the user without a way to retry.
+  await p.evaluate(() => { fixture.failTrace = true; });
   await click(".av-d-trace.is-failed");
+  await wait(".av-d-why:has-text('write timed out')");
+  const interrupted = p.locator(".av-detail [role=alert]").filter({ hasText: "Trace lookup interrupted" });
+  await interrupted.getByRole("button", { name: "Try again" }).click();
+  await interrupted.waitFor({ state: "detached" });
   await wait(".av-d-why:has-text('write timed out')");
   await p.waitForFunction(() => {
     const row = document.querySelector(".av-d-span.is-cause")?.getBoundingClientRect();
@@ -237,7 +245,15 @@ export async function checkTelemetry(p, { select, click, wait, key, active }) {
   await wait(".av-line.is-sockets");
   await click(traces);
   await wait(".av-d-trace.is-failed");
+  await p.evaluate(() => { fixture.signals.detailName = "Confirmed checkout"; });
   await click(".av-d-trace.is-failed");
+  await title("Confirmed checkout");
+  // After eviction, keep the last full answer, including any late root.
+  await p.evaluate(() => { fixture.signals.expired = true; fixture.visible(false); });
+  await active();
+  await p.evaluate(() => fixture.visible(true));
+  await wait(".av-d-facts:has-text('no longer kept')");
+  assert.equal(await p.locator(".av-detail h2").innerText(), "Confirmed checkout");
   await wait(".av-d-why:has-text('write timed out')");
   await view("Logs");
   await wait(".av-d-line:has-text('sending order')");

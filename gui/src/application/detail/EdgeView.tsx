@@ -9,7 +9,7 @@ import { Button, cx, Spinner } from "../shared/kit";
 import { callsOn, type Call } from "./lib/spans";
 import { Failed, Mark } from "../shared/marks";
 import { clock, count, isFailing, isPast, isOff, ms, rate, share, STATE, stateOf } from "../shared/words";
-import { moveFocus, Numbers, Section, useHeld } from "./parts";
+import { moveFocus, Numbers, ReadWarning, Section, useHeld } from "./parts";
 
 export const SOURCE_ICON = { traces: Waypoints, sockets: Cable, declared: FileCode2 } as const;
 const HOW = { traces: "Seen in traces", sockets: "Open connection, call rate unknown", declared: "Declared in Compose" };
@@ -61,10 +61,7 @@ export function EdgeView({ edge, gone, among, onPick, history }: {
         <Section className="av-d-col" title="Recent calls"
           note={!!calls.length && `${calls.length.toLocaleString("en-US")}${failed ? `, ${failed.toLocaleString("en-US")} failed` : ""}`}
           actions={fresh > 0 && <button type="button" className="link" onClick={list.renew}>{count(fresh, "new call")}</button>}>
-          {history.error && <div role="alert" className="av-d-log-warning">
-            <span className="grow selectable">{history.error}</span>
-            <Button size="sm" busy={history.fetching} onClick={history.retry}>Try again</Button>
-          </div>}
+          {history.error && <ReadWarning retry={history.retry} busy={history.fetching}>{history.error}</ReadWarning>}
           {calls.length ? (
             <div className="av-d-calls" {...list.props} onKeyDown={(e) => moveFocus(e, ".av-d-call")}>
               {calls.slice(0, MOST).map((c) => (

@@ -251,6 +251,7 @@ describe("retained application telemetry", () => {
     await reply(1, { traces: [trace("a", true)], nextCursor: "stuck" });
     expect(history.get().error).toContain("rest of this trace");
     history.get().retry();
+    expect(history.get()).toMatchObject({ loading: true, fetching: true });
     await reply(2, { traces: [trace("a")] });
     expect(history.get().error).toBeUndefined();
     expect(history.get().traces).toHaveLength(1);

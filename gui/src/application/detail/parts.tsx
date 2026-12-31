@@ -1,7 +1,7 @@
 // Small things the detail views share.
 import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { useDetail } from "./context";
-import { cx } from "../shared/kit";
+import { Button, cx } from "../shared/kit";
 import { Mark } from "../shared/marks";
 
 /** The colour of a node. Never without its name. */
@@ -38,6 +38,13 @@ export function Numbers({ of }: { of: ([label: string, value: ReactNode, tone?: 
 /** What there is instead of a list. */
 export function Nothing({ title, children, actions }: { title: string; children?: ReactNode; actions?: ReactNode }) {
   return <div className="av-d-nothing"><h4>{title}</h4>{children && <p>{children}</p>}{actions && <div className="row center wrap">{actions}</div>}</div>;
+}
+
+export function ReadWarning({ children, retry, busy }: { children: ReactNode; retry?: () => void; busy?: boolean }) {
+  return <div className="av-d-log-warning" role="alert">
+    <span className="grow selectable">{children}</span>
+    {retry && <Button size="sm" busy={busy} onClick={retry}>Try again</Button>}
+  </div>;
 }
 
 /** Moves between the rows of a list with the arrow keys. */

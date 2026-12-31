@@ -17,7 +17,7 @@ import type { Mode } from "./lib/place";
 import { logScope, previewLog, subscription, type Scope } from "./lib/scope";
 import { Logs, LOG_SETTINGS } from "./Logs";
 import { NodeView } from "./NodeView";
-import { Nothing, useKeptFocus } from "./parts";
+import { Nothing, ReadWarning, useKeptFocus } from "./parts";
 
 import { NoTraces, Traces, TRACE_SETTINGS, traceQuery } from "./Traces";
 import { TraceView, type TraceTab } from "./Waterfall";
@@ -106,6 +106,9 @@ export function Detail({
   const found = useHistory(traceId ? { traceId } : undefined);
   const retained = useHistory(traceId ? { kind: "logs", traceId } : undefined);
   const kept = traceId ? found.traces.find((t) => t.id === traceId && !t.moreSpans) : undefined;
+  // Once the lookup succeeds, keep that version even if the trace expires.
+  // The copy brought along from the list can be missing late SDK batches.
+  if (kept) brought.current = undefined;
   const broughtHere = traceId && brought.current?.id === traceId && !brought.current.moreSpans ? brought.current : undefined;
   const { value: trace } = useKept(key, kept ?? broughtHere, now);
   const failure = useMemo(() => trace?.error ? origin(spanTree(trace.spans)) : undefined, [trace]);
@@ -300,6 +303,7 @@ export function Detail({
           {at === "logs" && <Logs key={key} remember={`logs:${key}`} frozen={frozen} of={n?.id} shown={scope} available={available} onPick={setPicked} settings={logSettings} onSettings={setLogSettings} />}
           {at === "traces" && <Traces key={key} history={history} of={n?.id} settings={traceSettings} onSettings={setTraceSettings} remember={`traces:${key}:${traceSettings.show}`} />}
           {edge && <EdgeView key={edge.id} history={history} edge={edge} gone={cut !== undefined} among={together} onPick={(id) => show({ selection: { type: "edge", id } })} />}
+          {trace && found.error && <ReadWarning retry={found.retry} busy={found.fetching}>Showing the last copy of this trace. {found.error}</ReadWarning>}
           {trace && <TraceView key={trace.id} trace={trace} tab={traceTab} onMap={onMap} picked={span?.id} asked={span?.asked ?? 0} onPick={ask} />}
           {traceId && !trace && (found.loading ? <div role="status" className="av-d-nothing"><Spinner />Loading trace…</div>
             : found.error ? <Nothing title="Could not load the trace" actions={<Button size="sm" onClick={found.retry}>Try again</Button>}>{found.error}</Nothing>

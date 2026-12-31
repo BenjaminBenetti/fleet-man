@@ -10,7 +10,7 @@ import { bounds } from "./lib/stats";
 import { Find } from "../shared/Find";
 import { Failed } from "../shared/marks";
 import { clock, count, lasting, ms } from "../shared/words";
-import { moveFocus, Nothing, useHeld } from "./parts";
+import { moveFocus, Nothing, ReadWarning, useHeld } from "./parts";
 import { VirtualList, type ListHandle } from "./VirtualList";
 
 export interface TraceSettings { show: "newest" | "slowest" | "errors"; query: string }
@@ -60,10 +60,7 @@ export function Traces({ of, settings, onSettings, remember, history }: {
         {!history.loading && !history.error && <span className="muted av-d-tally">{tally}</span>}
         {history.more && <Button size="sm" busy={history.fetching} onClick={history.more}>Load more</Button>}
       </div>
-      {history.error && <div role="alert" className="av-d-log-warning">
-        <span className="grow selectable">{history.error}</span>
-        <Button size="sm" busy={history.fetching} onClick={history.retry}>Try again</Button>
-      </div>}
+      {history.error && <ReadWarning retry={history.retry} busy={history.fetching}>{history.error}</ReadWarning>}
       {here.length ? <div className="av-d-trace-body" {...held.props}>
         {fresh > 0 && <button type="button" className="av-d-fresh" onClick={() => (held.renew(), list.current?.show(0))}><ArrowUp size={12} aria-hidden /> {count(fresh, "new trace")}</button>}
         <VirtualList<Trace> key={remember} ref={list} label="Requests" remember={remember} className="av-d-trace-list" items={here} keyOf={keyOf} estimate={estimate} onKeyDown={(e) => moveFocus(e, ".av-d-trace")}>

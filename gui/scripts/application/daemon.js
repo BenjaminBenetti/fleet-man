@@ -117,7 +117,13 @@
         }
         return queueMicrotask(snapshot);
       }
-      if (p?.method === "QueryApplicationTelemetry") r = fixture.signals.query(p.request);
+      if (p?.method === "QueryApplicationTelemetry") {
+        if (fixture.failTrace && p.request.traceId && p.request.kind === "traces") {
+          fixture.failTrace = false;
+          return queueMicrotask(() => send({ id, e: { code: "Unavailable", message: "Trace lookup interrupted" } }));
+        }
+        r = fixture.signals.query(p.request);
+      }
       if (p?.method === "SetApplicationTelemetry") fixture.signals.turn(p.request.enabled);
       if (p?.method === "ApplicationLogs") {
         active.set(id, p.method);

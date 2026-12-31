@@ -10,7 +10,7 @@ import { HIDDEN } from "../shared/secrets";
 import { Find } from "../shared/Find";
 import { Mark } from "../shared/marks";
 import { clock, count, isOff, lasting, stateOf } from "../shared/words";
-import { Nothing, Who } from "./parts";
+import { Nothing, ReadWarning, Who } from "./parts";
 import { VirtualList, type ListHandle } from "./VirtualList";
 
 export interface LogSettings {
@@ -159,10 +159,7 @@ export function Logs({ of, traceId, shown = [], available = [], onPick, remember
         <p className="av-d-log-warning" role="status">{count(d.droppedLogs, "line")} skipped because logs arrived too quickly.</p>
       )}
       {!d.halted && !frozen && d.logError && (
-        <div className="av-d-log-warning" role="alert">
-          <span className="grow selectable">{d.logError}</span>
-          {d.retryLogs && <Button size="sm" busy={d.loadingLogs} onClick={d.retryLogs}>Try again</Button>}
-        </div>
+        <ReadWarning retry={d.retryLogs} busy={d.loadingLogs}>{d.logError}</ReadWarning>
       )}
       {lines.length === 0 ? (
         filtered ? (
