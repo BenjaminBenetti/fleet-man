@@ -6,6 +6,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
 	"github.com/BenjaminBenetti/fleet-man/internal/appview"
@@ -23,12 +24,14 @@ type FleetAppTracesInput struct {
 
 type FleetAppTracesOutput struct {
 	mcpAppInfo
-	TotalTraces    *uint32             `json:"total_traces,omitempty" jsonschema:"all requests in the time and service scope"`
-	FailedTraces   *uint32             `json:"failed_traces,omitempty" jsonschema:"failed requests in that scope"`
-	MatchingTraces *uint32             `json:"matching_traces,omitempty" jsonschema:"requests matching all filters before paging"`
-	MatchingFailed *uint32             `json:"matching_failed_traces,omitempty" jsonschema:"failed requests matching all filters before paging"`
-	Traces         []mcpAppTraceSample `json:"traces"`
-	NextCursor     string              `json:"next_cursor,omitempty"`
+	TotalTraces        *uint32             `json:"total_traces,omitempty" jsonschema:"all requests in the time and service scope"`
+	FailedTraces       *uint32             `json:"failed_traces,omitempty" jsonschema:"failed requests in that scope"`
+	MatchingTraces     *uint32             `json:"matching_traces,omitempty" jsonschema:"requests matching all filters before paging"`
+	MatchingFailed     *uint32             `json:"matching_failed_traces,omitempty" jsonschema:"failed requests matching all filters before paging"`
+	Comparisons        []mcpAppComparison  `json:"comparisons,omitempty" jsonschema:"first page of a route search, by root operation"`
+	ComparisonsOmitted bool                `json:"comparisons_omitted,omitempty" jsonschema:"more differences than fit on this page"`
+	Traces             []mcpAppTraceSample `json:"traces"`
+	NextCursor         string              `json:"next_cursor,omitempty"`
 }
 
 type mcpAppTraceSample struct {
@@ -160,6 +163,9 @@ func (s *service) mcpAppTraces(ctx context.Context, _ *mcp.CallToolRequest, in F
 		}
 	}
 	req.Text, req.RouteOnly, req.ErrorsOnly, req.Slowest = in.Route, proto.Bool(true), in.ErrorsOnly, in.Slowest
+	if strings.TrimSpace(in.Route) != "" {
+		req.GroupByRoot = proto.Bool(true)
+	}
 	// A trace preview can repeat long node IDs in the path and notable
 	// spans. Ask the store for a smaller page to keep its cursor exact.
 	for {
@@ -175,6 +181,14 @@ func (s *service) mcpAppTraces(ctx context.Context, _ *mcp.CallToolRequest, in F
 		} else if out.Telemetry.HasTraces {
 			out.Telemetry.note("No traces retained for this service and time range.")
 		}
+		for _, g := range reply.GetByRoot().GetGroups() {
+			if g.Comparison != nil {
+				out.Comparisons = append(out.Comparisons, appComparison(g))
+			}
+		}
+		if len(out.Comparisons) > 0 {
+			out.Notice += appComparisonNotice
+		}
 		out.Traces = make([]mcpAppTraceSample, 0, len(reply.Traces))
 		for _, tr := range reply.Traces {
 			out.Traces = append(out.Traces, appTraceSample(tr))
@@ -183,6 +197,15 @@ func (s *service) mcpAppTraces(ctx context.Context, _ *mcp.CallToolRequest, in F
 		if n := len(out.Traces); n > 1 && appSize(out) > appPageBytes {
 			req.Limit = uint32(n / 2)
 			continue
+		}
+		for len(out.Comparisons) > 0 && appSize(out) > appPageBytes {
+			out.ComparisonsOmitted = true
+			last := &out.Comparisons[len(out.Comparisons)-1]
+			if n := len(last.Differences); n > 1 {
+				last.Differences = last.Differences[:n-1]
+			} else {
+				out.Comparisons = out.Comparisons[:len(out.Comparisons)-1]
+			}
 		}
 		return nil, out, nil
 	}

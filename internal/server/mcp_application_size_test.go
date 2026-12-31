@@ -148,3 +148,47 @@ func TestOversizedSpanKeepsRequestEvidence(t *testing.T) {
 		t.Error("invalid page or omission count")
 	}
 }
+
+func TestMCPApplicationComparisonSizes(t *testing.T) {
+	appTest(t, func(t *testing.T, a *testApplication) {
+		cs := mcpConnect(t, a.service)
+		frames, leave := a.watch(t)
+		defer leave()
+		<-frames
+		p := <-a.opens
+		p.hello(t)
+		snapshot := appSnapshot("own")
+		snapshot.Frame.Nodes[0].Id = strings.Repeat("<", 120)
+		p.send(t, snapshot)
+		<-frames
+		start := time.Now().Add(-time.Minute)
+		for group := range 5 {
+			var spans []string
+			for i := range 20 {
+				id := 1 + 20*group + i
+				code, attrs := 1, ""
+				if i%4 == 0 {
+					code = 2
+					attrs = fmt.Sprintf(`{"key":%q,"value":{"stringValue":%q}},{"key":%q,"value":{"stringValue":%q}}`,
+						strings.Repeat(">", 64), strings.Repeat("<", 128), strings.Repeat("&", 64), strings.Repeat(">", 128))
+				}
+				spans = append(spans, fmt.Sprintf(`{"traceId":"%032x","spanId":"%016x","name":"POST /checkout/%d",
+				"startTimeUnixNano":"%d","endTimeUnixNano":"%d","status":{"code":%d},"attributes":[%s]}`,
+					id, id, group, start.UnixNano(), start.UnixNano()+1e6, code, attrs))
+			}
+			body := `{"resourceSpans":[{"scopeSpans":[{"spans":[` + strings.Join(spans, ",") + `]}]}]}`
+			p.send(t, appview.Event{Export: &tap.Record{Node: snapshot.Frame.Nodes[0].Id, Body: []byte(body)}})
+		}
+		synctest.Wait()
+		var summary FleetAppSummaryOutput
+		appTool(t, cs, "summary", nil, &summary)
+		if len(summary.Omitted) == 0 || len(summary.Requests) == 0 || len(summary.Requests[0].Differences) == 0 {
+			t.Fatalf("lost evidence or omission notice in %d-byte summary", appSize(summary))
+		}
+		var out FleetAppTracesOutput
+		appTool(t, cs, "traces", map[string]any{"route": "checkout"}, &out)
+		if !out.ComparisonsOmitted || len(out.Comparisons) == 0 || len(out.Comparisons[0].Differences) == 0 || out.NextCursor == "" || len(out.Traces) == 0 {
+			t.Fatalf("lost evidence, omission notice or cursor in %d-byte trace list", appSize(out))
+		}
+	})
+}

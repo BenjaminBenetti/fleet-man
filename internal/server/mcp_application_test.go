@@ -632,3 +632,64 @@ func TestMCPAppErrorPreview(t *testing.T) {
 		}
 	})
 }
+
+func TestMCPApplicationComparisons(t *testing.T) {
+	appTest(t, func(t *testing.T, a *testApplication) {
+		cs := mcpConnect(t, a.service)
+		frames, leave := a.watch(t)
+		defer leave()
+		<-frames
+		p := <-a.opens
+		p.hello(t)
+		p.send(t, appSnapshot("own"))
+		<-frames
+		var spans []string
+		for i := 1; i <= 20; i++ {
+			region, refresh, code, ms := "US", "no", 1, 19
+			switch i % 4 {
+			case 0:
+				region, code = "EU", 2
+			case 1:
+				refresh, ms = "yes", 830
+			case 2:
+				region = "APAC"
+			}
+			start := time.Now().Add(time.Duration(i-30) * time.Second)
+			spans = append(spans, fmt.Sprintf(`{"traceId":"%032x","spanId":"%016x","name":"POST /checkout","kind":2,
+				"startTimeUnixNano":"%d","endTimeUnixNano":"%d","status":{"code":%d},
+				"attributes":[{"key":"market","value":{"stringValue":%q}},{"key":"refresh","value":{"stringValue":%q}}]}`,
+				i, i, start.UnixNano(), start.Add(time.Duration(ms)*time.Millisecond).UnixNano(), code, region, refresh))
+		}
+		body := `{"resourceSpans":[{"scopeSpans":[{"spans":[` + strings.Join(spans, ",") + `]}]}]}`
+		p.send(t, appview.Event{Export: &tap.Record{Node: "n", Body: []byte(body)}})
+		synctest.Wait()
+		var summary FleetAppSummaryOutput
+		appTool(t, cs, "summary", nil, &summary)
+		if len(summary.Requests) != 1 || len(summary.Requests[0].Differences) != 2 || !strings.Contains(summary.Notice, "correlations") {
+			t.Fatal(summary)
+		}
+		r := summary.Requests[0]
+		bad, slow := r.Differences[0], r.Differences[1]
+		if bad.Attribute != "market" || bad.Value != "EU" || bad.Outcome != "failed" || bad.Affected != 5 || bad.Total != 5 ||
+			bad.OthersAffected != 0 || bad.OthersTotal != 15 || bad.AffectedTraceID != fmt.Sprintf("%032x", 20) || bad.OtherTraceID != fmt.Sprintf("%032x", 19) {
+			t.Fatal(bad)
+		}
+		if slow.Attribute != "refresh" || slow.Value != "yes" || slow.Outcome != "slow" || slow.SlowAtMS != 830 ||
+			slow.Affected != 5 || slow.Total != 5 || slow.OthersAffected != 0 || slow.OthersTotal != 10 {
+			t.Fatal(slow)
+		}
+		args := map[string]any{"route": "checkout", "errors_only": true, "limit": 1}
+		var page FleetAppTracesOutput
+		appTool(t, cs, "traces", args, &page)
+		if len(page.Traces) != 1 || *page.MatchingTraces != 5 || page.NextCursor == "" || len(page.Comparisons) != 1 ||
+			!slices.Equal(page.Comparisons[0].Differences, r.Differences) || !strings.Contains(page.Notice, "correlations") {
+			t.Fatal(page)
+		}
+		args["cursor"] = page.NextCursor
+		var next FleetAppTracesOutput
+		appTool(t, cs, "traces", args, &next)
+		if len(next.Traces) != 1 || next.Traces[0].TraceID == page.Traces[0].TraceID || len(next.Comparisons) != 0 {
+			t.Fatal(next)
+		}
+	})
+}

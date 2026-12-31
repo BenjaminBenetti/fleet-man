@@ -33,15 +33,50 @@ type FleetAppSummaryOutput struct {
 }
 
 type mcpAppRequest struct {
-	Node           string             `json:"node"`
-	Name           string             `json:"name"`
+	mcpAppComparison
 	Total          uint32             `json:"total"`
 	Failed         uint32             `json:"failed"`
-	SameErrors     *bool              `json:"same_errors,omitempty" jsonschema:"whether every failed trace reported the same errors by node, peer, operation and masked message"`
+	SameErrors     *bool              `json:"same_errors,omitempty" jsonschema:"whether every failed trace reported the same errors by node, peer, operation and message"`
 	FailureMS      []float64          `json:"failure_range_ms,omitempty" jsonschema:"minimum and maximum failed duration"`
 	SuccessMS      []float64          `json:"success_range_ms,omitempty" jsonschema:"minimum and maximum successful duration"`
 	LatestFailure  *mcpAppTraceSample `json:"latest_failure,omitempty"`
 	SlowestSuccess *mcpAppTraceSample `json:"slowest_success,omitempty"`
+}
+
+const appComparisonNotice = " Differences are correlations only. They do not establish cause. Others lack the value. Slow compares successful traces only."
+
+type mcpAppComparison struct {
+	Node              string             `json:"node"`
+	Name              string             `json:"name"`
+	Differences       []mcpAppDifference `json:"differences,omitempty" jsonschema:"strongest observed differences within this operation, including successful controls even with errors_only"`
+	ComparisonLimited bool               `json:"comparison_limited,omitempty" jsonschema:"only the newest whole traces fit the comparison"`
+}
+
+type mcpAppDifference struct {
+	Outcome         string  `json:"outcome" jsonschema:"failed or slow"`
+	SlowAtMS        float64 `json:"slow_at_ms,omitempty" jsonschema:"minimum duration of the slow group"`
+	Kind            string  `json:"kind" jsonschema:"attribute, service or peer"`
+	Node            string  `json:"node,omitempty" jsonschema:"service reporting the attribute or calling the peer"`
+	Attribute       string  `json:"attribute,omitempty"`
+	Value           string  `json:"value"`
+	Affected        uint32  `json:"affected" jsonschema:"traces with the value and outcome"`
+	Total           uint32  `json:"total" jsonschema:"traces with the value"`
+	OthersAffected  uint32  `json:"others_affected"`
+	OthersTotal     uint32  `json:"others_total" jsonschema:"traces without the value"`
+	AffectedTraceID string  `json:"affected_trace_id" jsonschema:"example with the value and outcome"`
+	OtherTraceID    string  `json:"other_trace_id" jsonschema:"example with neither"`
+}
+
+func appComparison(g *fleetgrpc.AppTraceGroup) mcpAppComparison {
+	c := mcpAppComparison{Node: appNodeID(g.Node), Name: appShort(g.Name, 160), ComparisonLimited: g.Comparison.GetLimited()}
+	for _, d := range g.Comparison.GetDifferences() {
+		c.Differences = append(c.Differences, mcpAppDifference{
+			Outcome: d.Outcome, SlowAtMS: d.SlowAtMs, Kind: d.Kind, Node: d.Node, Attribute: d.Attribute, Value: d.Value,
+			Affected: d.Affected, Total: d.Total, OthersAffected: d.OthersAffected, OthersTotal: d.OthersTotal,
+			AffectedTraceID: d.AffectedTraceId, OtherTraceID: d.OtherTraceId,
+		})
+	}
+	return c
 }
 
 // Keep repeated failures and routine probes from hiding a different
@@ -81,7 +116,7 @@ func (s *service) requestSummary(ctx context.Context, in FleetAppSummaryInput, s
 	}
 	var out []mcpAppRequest
 	for i, g := range stats.GetByRoot().GetGroups() {
-		r := mcpAppRequest{Node: appNodeID(g.Node), Name: appShort(g.Name, 160), Total: g.Total, Failed: g.Failed, SameErrors: g.SameErrors}
+		r := mcpAppRequest{mcpAppComparison: appComparison(g), Total: g.Total, Failed: g.Failed, SameErrors: g.SameErrors}
 		if g.Failed > 0 {
 			r.FailureMS = []float64{g.MinFailedMs, g.MaxFailedMs}
 		}
@@ -160,6 +195,10 @@ func (out *FleetAppSummaryOutput) fit() {
 		case len(out.Requests) > 1:
 			out.omit("other operations", "traces")
 			out.Requests = out.Requests[:len(out.Requests)-1]
+		case len(out.Requests) == 1 && len(out.Requests[0].Differences) > 1:
+			out.omit("more differences", "traces")
+			r := &out.Requests[0]
+			r.Differences = r.Differences[:len(r.Differences)-1]
 		case len(out.Requests) == 1 && out.Requests[0].SlowestSuccess != nil:
 			out.omit("slowest success", "traces")
 			out.Requests[0].SlowestSuccess = nil
@@ -200,6 +239,9 @@ func (s *service) mcpAppSummary(ctx context.Context, _ *mcp.CallToolRequest, in 
 		var shown uint32
 		for _, r := range out.Requests {
 			shown += r.Total
+			if len(r.Differences) != 0 && out.Notice == appDataNotice {
+				out.Notice += appComparisonNotice
+			}
 		}
 		if shown < stats.GetMatchingTraces() {
 			out.omit("other operations", "traces")
