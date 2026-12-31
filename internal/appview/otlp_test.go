@@ -179,3 +179,26 @@ func TestMaskedTelemetryValues(t *testing.T) {
 		t.Error("query in URL")
 	}
 }
+
+func TestOTLPFormatDetection(t *testing.T) {
+	// Field 1 with a 123-byte resource starts with '\n', '{', just
+	// like an indented JSON request.
+	s := otlpSpan()
+	s.Attributes = nil
+	resource := &trace.ResourceSpans{ScopeSpans: []*trace.ScopeSpans{{Spans: []*trace.Span{s}}}}
+	s.Name += strings.Repeat("x", 123-proto.Size(resource))
+	if proto.Size(resource) != 123 {
+		t.Fatal("fixture no longer has the ambiguous length")
+	}
+	for _, zipped := range []bool{false, true} {
+		body := otlpData(t, &trace.TracesData{ResourceSpans: []*trace.ResourceSpans{resource}}, zipped)
+		b := DecodeOTLP(&tap.Record{Node: "api", Signal: "traces", Body: body}, nil, time.Now())
+		if b.Missed || len(b.Spans) != 1 || b.Spans[0].Span.Name != s.Name {
+			t.Errorf("lost protobuf request (gzip %t)", zipped)
+		}
+	}
+	b := DecodeOTLP(&tap.Record{Node: "api", Body: []byte("\n " + `{"resourceLogs":[{"scopeLogs":[{"logRecords":[{"eventName":"start"}]}]}]}`)}, nil, time.Now())
+	if b.Missed || len(b.Logs) != 1 || b.Logs[0].Text != "start" {
+		t.Error("lost indented JSON")
+	}
+}
