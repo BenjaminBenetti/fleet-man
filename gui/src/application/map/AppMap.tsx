@@ -81,13 +81,30 @@ export const AppMap = memo(function AppMap({ app, view, query = "", selection, o
   const [closed, setClosed] = useState<ReadonlySet<string> | undefined>(() => before.collapsed && new Set(before.collapsed));
   const kept = useRef<Places | undefined>(before.places), wide = () => panel.current.w / Math.max(100, panel.current.h);
   const showing = visible && view === "map" && !!shape;
+  // Let the first search finish through live updates. settle() adds any
+  // arrivals to those places, just as it does for a restored map.
   useLayoutEffect(() => {
     if (!showing || closed) return;
     const { w, h } = panel.current;
-    const first = firstLayout(open, w, h);
-    kept.current ??= first.places;
-    setClosed(first.closed);
-  }, [showing, open, closed]);
+    const install = (first: ReturnType<typeof firstLayout>) => {
+      kept.current ??= first.places;
+      setClosed(first.closed);
+    };
+    // On a fresh map, trying the shapes of several large projects can tie up
+    // the window for over 100 ms. Only the first arrangement needs that search.
+    const here = () => install(firstLayout(open, w, h));
+    if (w < NARROW || open.groups.length < 2 || open.items.length < 12) return here();
+    let worker: Worker;
+    try {
+      worker = new Worker(new URL("./first.worker.ts", import.meta.url), { type: "module" });
+    } catch {
+      return here();
+    }
+    worker.onmessage = (e: MessageEvent<ReturnType<typeof firstLayout>>) => install(e.data);
+    worker.onerror = here;
+    worker.postMessage({ scene: open, w, h });
+    return () => worker.terminate();
+  }, [showing, shape, closed]);
   const scene = useMemo(() => closed?.size ? prepare(app, closed) : open, [app, open, closed]);
   const places = useMemo(() => showing && closed ? settle(scene, kept.current, wide()) : undefined, [scene, showing, closed]);
   const world = useMemo(() => (places ? layout(scene, places) : undefined), [scene, places]);
