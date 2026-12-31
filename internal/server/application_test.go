@@ -657,3 +657,58 @@ func TestApplicationWorkloadGeneration(t *testing.T) {
 		}
 	})
 }
+
+func TestApplicationForward(t *testing.T) {
+	appTest(t, func(t *testing.T, a *testApplication) {
+		frames, stop := a.watch(t)
+		defer stop()
+		<-frames
+		p := <-a.opens
+		p.hello(t)
+		snapshot := appSnapshot("own")
+		n := snapshot.Frame.Nodes[0]
+		n.Actions = append(n.Actions, "forward")
+		n.ActionToken = "run"
+		n.Forwardable = []uint32{8080}
+		p.send(t, snapshot)
+		<-frames
+
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		stream := &appTestStream[fleetgrpc.ApplicationForwardReply]{ctx: ctx, sent: make(chan *fleetgrpc.ApplicationForwardReply)}
+		open := func(port uint32, token string) error {
+			return a.ApplicationForward(&fleetgrpc.ApplicationForwardRequest{Fleet: "alpha", Instance: "i1", Node: "n", Port: port, ActionToken: token}, stream)
+		}
+		for _, tc := range []struct {
+			port  uint32
+			token string
+		}{{0, "run"}, {8081, "run"}, {8080, "stale"}, {8080, ""}} {
+			if err := open(tc.port, tc.token); status.Code(err) != codes.FailedPrecondition {
+				t.Fatalf("accepted %+v: %v", tc, err)
+			}
+		}
+		done := make(chan error, 1)
+		go func() { done <- open(8080, "run") }()
+		cmd := p.next(t, "forward")
+		if cmd.Port != 8080 || cmd.Target != "n" || cmd.ActionToken != "run" {
+			t.Fatalf("%+v", cmd)
+		}
+		p.send(t, appview.Event{ID: cmd.ID, Forward: &fleetgrpc.ApplicationForwardReply{Port: 8811}})
+		if got := <-stream.sent; got.Port != 8811 {
+			t.Fatal(got)
+		}
+		synctest.Wait()
+		select {
+		case err := <-done:
+			t.Fatalf("did not hold port: %v", err)
+		default:
+		}
+		cancel()
+		if c := p.next(t, "cancel"); c.ID != cmd.ID {
+			t.Fatal(c)
+		}
+		if err := <-done; !errors.Is(err, context.Canceled) {
+			t.Fatal(err)
+		}
+	})
+}

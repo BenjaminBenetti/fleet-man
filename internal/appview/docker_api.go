@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -162,24 +163,42 @@ func (d *dockerAPI) ping(ctx context.Context) error {
 // Capture only the generation, never the inspection's environment or argv.
 func (d *dockerAPI) target(scope dockerScope, id string, tty bool, status string, started time.Time) target {
 	path := "/containers/" + id + "/"
-	current := func(ctx context.Context, action bool) bool {
+	current := func(ctx context.Context, action bool) (*dockerInspect, dockerScope) {
 		var i dockerInspect
 		if d.get(ctx, path+"json", &i) != nil || i.ID != id || action && (i.State.Status != status || !i.State.StartedAt.Equal(started)) {
-			return false
+			return nil, scope
 		}
 		if !scope.shared {
-			return true
+			return &i, scope
 		}
 		var me dockerInspect
 		if d.get(ctx, "/containers/"+scope.self+"/json", &me) != nil || me.ID != scope.self {
-			return false
+			return nil, scope
 		}
 		now := scope
 		now.setSelf(&me)
 		c := dockerSummary{dockerMeta: i.dockerMeta, Names: []string{i.Name}, Labels: i.Config.Labels}
-		return now.includes(c) && !c.hidden()
+		if !now.includes(c) || c.hidden() {
+			return nil, now
+		}
+		return &i, now
 	}
 	return target{
+		Forward: func(ctx context.Context, port uint32, ready func(uint32)) error {
+			address := func() string {
+				i, now := current(ctx, true)
+				if i == nil {
+					return ""
+				}
+				var ports fleetgrpc.AppNode
+				i.ports(&ports, now)
+				if !slices.Contains(ports.Forwardable, port) {
+					return ""
+				}
+				return net.JoinHostPort(i.forwardHost(now), strconv.Itoa(int(port)))
+			}
+			return forwardDocker(ctx, address, ready)
+		},
 		Action: func(ctx context.Context, action string) error {
 			switch action {
 			case "start", "stop", "restart":
@@ -188,7 +207,7 @@ func (d *dockerAPI) target(scope dockerScope, id string, tty bool, status string
 			}
 			ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 			defer cancel()
-			if !current(ctx, true) {
+			if i, _ := current(ctx, true); i == nil {
 				return errors.New("the container changed or is no longer available")
 			}
 			r, err := d.request(ctx, http.MethodPost, path+action)
@@ -202,7 +221,8 @@ func (d *dockerAPI) target(scope dockerScope, id string, tty bool, status string
 			return nil
 		},
 		Logs: func(ctx context.Context, tail uint32, follow bool, emit func(*fleetgrpc.AppLogLine)) error {
-			if !current(ctx, false) {
+			i, _ := current(ctx, false)
+			if i == nil {
 				return errors.New("the container is no longer available")
 			}
 			q := url.Values{
@@ -214,7 +234,7 @@ func (d *dockerAPI) target(scope dockerScope, id string, tty bool, status string
 				return errors.New("Docker could not read the container logs")
 			}
 			defer r.Body.Close()
-			err = readLogStream(ctx, r.Body, logSource{multiplex: !tty, started: started}, emit)
+			err = readLogStream(ctx, r.Body, logSource{multiplex: !tty, started: i.State.StartedAt}, emit)
 			if err != nil && !errors.Is(err, io.EOF) && ctx.Err() == nil {
 				return errors.New("the container log stream ended unexpectedly")
 			}

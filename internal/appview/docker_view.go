@@ -241,35 +241,48 @@ func (i *dockerInspect) finished(now time.Time) bool {
 	return i.State.StartedAt.IsZero() || end.Sub(i.State.StartedAt) < time.Minute
 }
 
-func (i *dockerInspect) ports(n *fleetgrpc.AppNode, local bool) {
-	// Use the assigned port, including one Docker picked at run time.
-	// The port published by a shared engine belongs to the host, unless
-	// the instance is also using the host's network namespace.
-	add := func(key string) {
-		private, _, _ := strings.Cut(key, "/")
-		if p, err := strconv.ParseUint(private, 10, 16); err == nil && p > 0 {
-			n.Ports = append(n.Ports, uint32(p))
+func (i *dockerInspect) ports(n *fleetgrpc.AppNode, scope dockerScope) {
+	canForward := i.State.Status == "running" && !i.State.Paused && i.forwardHost(scope) != ""
+	add := func(key string, bindings []dockerBinding) {
+		private, protocol, _ := strings.Cut(key, "/")
+		port, err := strconv.ParseUint(private, 10, 16)
+		if err != nil || port == 0 {
+			return
+		}
+		n.Ports = append(n.Ports, uint32(port))
+		if protocol != "tcp" || i.State.Status != "running" {
+			return
+		}
+		// An assigned host port belongs to this instance only when the
+		// engine is its own or it shares the host network namespace.
+		published := false
+		if scope.localPorts {
+			for _, b := range bindings {
+				switch b.HostIP {
+				case "", "0.0.0.0", "127.0.0.1", "::", "::1":
+					if p, err := strconv.ParseUint(b.HostPort, 10, 16); err == nil && p > 0 {
+						n.Published = append(n.Published, uint32(p))
+						published = true
+					}
+				}
+			}
+		}
+		if !published && canForward {
+			n.Forwardable = append(n.Forwardable, uint32(port))
 		}
 	}
 	for key, bindings := range i.NetworkSettings.Ports {
-		add(key)
-		if !local || !strings.HasSuffix(key, "/tcp") || i.State.Status != "running" {
-			continue
-		}
-		for _, b := range bindings {
-			switch b.HostIP {
-			case "", "0.0.0.0", "127.0.0.1", "::", "::1":
-				if p, err := strconv.ParseUint(b.HostPort, 10, 16); err == nil && p > 0 {
-					n.Published = append(n.Published, uint32(p))
-				}
-			}
+		add(key, bindings)
+	}
+	for key := range i.Config.ExposedPorts {
+		if _, ok := i.NetworkSettings.Ports[key]; !ok {
+			add(key, nil)
 		}
 	}
 	slices.Sort(n.Published)
 	n.Published = slices.Compact(n.Published)
-	for key := range i.Config.ExposedPorts {
-		add(key)
-	}
+	slices.Sort(n.Forwardable)
+	n.Forwardable = slices.Compact(n.Forwardable)
 	n.Ports = append(n.Ports, n.Published...)
 	slices.Sort(n.Ports)
 	n.Ports = slices.Compact(n.Ports)
@@ -312,8 +325,14 @@ func (d *dockerAPI) describe(ctx context.Context, i *dockerInspect, scope docker
 		Kind: id.Kind, Product: id.Product, Runtime: id.Runtime, Restarts: &restarts,
 	}
 	i.apply(n, exit, prev)
-	i.ports(n, scope.localPorts)
+	i.ports(n, scope)
 	t := d.target(scope, i.ID, i.Config.Tty, i.State.Status, i.State.StartedAt)
+	if len(n.Forwardable) > 0 {
+		n.Actions = append(n.Actions, "forward")
+		n.ActionToken = actionToken(i.ID, i.State.StartedAt.String(), i.forwardHost(scope))
+	} else {
+		t.Forward = nil
+	}
 	if i.HostConfig.LogConfig.Type == "none" {
 		t.Logs = nil
 	} else {

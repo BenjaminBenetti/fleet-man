@@ -27,7 +27,7 @@ const (
 )
 
 type Command struct {
-	Op          string          `json:"op"` // open, ping, ack, contexts, action, logs, cancel
+	Op          string          `json:"op"` // open, ping, ack, contexts, action, logs, forward, cancel
 	Ack         uint64          `json:"ack,omitempty"`
 	ID          uint64          `json:"id,omitempty"`
 	Config      *Config         `json:"config,omitempty"`
@@ -36,22 +36,24 @@ type Command struct {
 	Collect     bool            `json:"collect,omitempty"`
 	Target      string          `json:"target,omitempty"`
 	Action      string          `json:"action,omitempty"`
+	ActionToken string          `json:"action_token,omitempty"`
+	Port        uint32          `json:"port,omitempty"`
 	Tail        uint32          `json:"tail,omitempty"`
 	Follow      bool            `json:"follow,omitempty"`
-	ActionToken string          `json:"action_token,omitempty"`
 }
 
 type Event struct {
-	Routes  []Route                         `json:"routes,omitzero"`
-	Export  *tap.Record                     `json:"-"`
-	Ready   int                             `json:"ready,omitempty"`
-	Pong    bool                            `json:"pong,omitempty"`
-	Frame   *fleetgrpc.ApplicationFrame     `json:"frame,omitempty"`
-	History json.RawMessage                 `json:"history,omitempty"`
-	ID      uint64                          `json:"id,omitempty"`
-	Logs    *fleetgrpc.ApplicationLogsReply `json:"logs,omitempty"`
-	Done    bool                            `json:"done,omitempty"`
-	Error   string                          `json:"error,omitempty"`
+	Routes  []Route                            `json:"routes,omitzero"`
+	Export  *tap.Record                        `json:"-"`
+	Ready   int                                `json:"ready,omitempty"`
+	Pong    bool                               `json:"pong,omitempty"`
+	Frame   *fleetgrpc.ApplicationFrame        `json:"frame,omitempty"`
+	History json.RawMessage                    `json:"history,omitempty"`
+	ID      uint64                             `json:"id,omitempty"`
+	Logs    *fleetgrpc.ApplicationLogsReply    `json:"logs,omitempty"`
+	Forward *fleetgrpc.ApplicationForwardReply `json:"forward,omitempty"`
+	Done    bool                               `json:"done,omitempty"`
+	Error   string                             `json:"error,omitempty"`
 }
 
 // A large history is transferred a piece at a time. Keep even these

@@ -43,6 +43,7 @@ func replicas(all []container, want uint32) (*fleetgrpc.AppNode, target) {
 	n := proto.CloneOf(worst.Node)
 	n.Replicas = &fleetgrpc.AppReplicas{Want: max(want, uint32(len(current)))}
 	n.Cpu, n.Memory, n.Restarts, n.Shell, n.Actions = nil, nil, nil, nil, nil
+	n.Forwardable, n.ActionToken = nil, ""
 	var keys []string
 	for _, c := range current {
 		m := c.Node
@@ -67,12 +68,18 @@ func replicas(all []container, want uint32) (*fleetgrpc.AppNode, target) {
 		}
 		n.Ports = append(n.Ports, m.Ports...)
 		n.Published = append(n.Published, m.Published...)
+		n.Forwardable = append(n.Forwardable, m.Forwardable...)
 		n.Actions = append(n.Actions, m.Actions...)
 	}
 	slices.Sort(n.Ports)
 	n.Ports = slices.Compact(n.Ports)
 	slices.Sort(n.Published)
 	n.Published = slices.Compact(n.Published)
+	if len(n.Forwardable) > 0 {
+		slices.Sort(n.Forwardable)
+		n.Forwardable = slices.Compact(n.Forwardable)
+		n.ActionToken = actionToken(keys...)
+	}
 	slices.Sort(n.Actions)
 	n.Actions = slices.Compact(n.Actions)
 	// Compose CLI scale overrides leave the configured count unchanged.
@@ -88,6 +95,14 @@ func replicas(all []container, want uint32) (*fleetgrpc.AppNode, target) {
 	}
 	return n, target{
 		Key: strings.Join(keys, ","),
+		Forward: func(ctx context.Context, port uint32, ready func(uint32)) error {
+			for _, c := range current {
+				if c.Target.Forward != nil && slices.Contains(c.Node.Forwardable, port) {
+					return c.Target.Forward(ctx, port, ready)
+				}
+			}
+			return errors.New("no replica has that port")
+		},
 		Action: func(ctx context.Context, action string) error {
 			for _, c := range current {
 				if c.Target.Action != nil && slices.Contains(c.Node.Actions, action) {

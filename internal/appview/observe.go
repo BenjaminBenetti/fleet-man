@@ -151,7 +151,7 @@ func observe(parent context.Context, cfg Config, saved []byte, contexts []string
 				if req == nil || req.ready == nil {
 					continue
 				}
-			case "action", "logs":
+			case "action", "logs", "forward":
 				if cmd.Action == "forget" && cmd.Op == "action" && last.Allows("forget", cmd.Target) && history.forget(cmd.Target) {
 					if err := send(Event{ID: cmd.ID, Done: true}); err != nil {
 						return err
@@ -292,10 +292,10 @@ func (r *requests) begin(c Command, v *View, targets map[string]target, send fun
 		id = clusterTarget(id)
 	}
 	t := targets[id]
-	if !v.AllowsCommand(c) || c.Op == "logs" && t.Logs == nil || c.Op == "action" && t.Action == nil {
+	if !v.AllowsCommand(c) || c.Op == "logs" && t.Logs == nil || c.Op == "action" && t.Action == nil || c.Op == "forward" && t.Forward == nil {
 		return send(Event{ID: c.ID, Done: true, Error: "This action is not available."})
 	}
-	if len(r.active) >= MaxRequests || c.Op == "logs" && len(r.active) >= MaxLogStreams || r.active[c.ID] != nil {
+	if len(r.active) >= MaxRequests || c.Op != "action" && len(r.active) >= MaxLogStreams || r.active[c.ID] != nil {
 		return send(Event{ID: c.ID, Done: true, Error: "Too many application requests."})
 	}
 	r.start(c, t, 0)
@@ -321,6 +321,10 @@ func (r *requests) start(c Command, t target, after int64) {
 		var err error
 		if c.Op == "logs" {
 			err = streamLogs(ctx, t, c, after, reply)
+		} else if c.Op == "forward" {
+			err = t.Forward(ctx, c.Port, func(port uint32) {
+				reply(Event{Forward: &fleetgrpc.ApplicationForwardReply{Port: port}})
+			})
 		} else if req.ready != nil {
 			boot, stop := context.WithTimeout(ctx, 4*time.Minute)
 			defer stop()
@@ -368,11 +372,11 @@ func (r *requests) forward(res response, send func(Event) error) error {
 func (r *requests) reconcile(v *View, targets map[string]target, send func(Event) error) error {
 	for id, req := range r.active {
 		c := req.cmd
-		if c.Op != "logs" || !c.Follow {
+		if c.Op != "forward" && (c.Op != "logs" || !c.Follow) {
 			continue
 		}
 		next := targets[c.Target]
-		if !v.Allows("logs", c.Target) || next.Logs == nil {
+		if !v.AllowsCommand(c) || c.Op == "logs" && next.Logs == nil || c.Op == "forward" && (next.Forward == nil || next.Key != req.key) {
 			r.stop(id)
 			if err := send(Event{ID: id, Done: true}); err != nil {
 				return err
