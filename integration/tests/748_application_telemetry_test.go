@@ -82,6 +82,9 @@ func TestApplicationTelemetryLifecycle(t *testing.T) {
 			if len(r.Traces) == 0 || r.Sources.Telemetry != "receiving" || !r.Sources.GetHasTraces() || r.Sources.GetWaiting() {
 				return false
 			}
+			if r.GetTotalTraces() < uint32(len(r.Traces)) || r.GetMatchingTraces() != r.GetTotalTraces() || r.FailedTraces == nil || r.GetFailedTraces() != 0 {
+				t.Fatal("inconsistent trace counts", r)
+			}
 			tr := r.Traces[len(r.Traces)-1]
 			if len(tr.Spans) != 1 || tr.Spans[0].Peer != group+"db" || tr.Spans[0].Node != api || len(tr.Id) != 32 {
 				t.Fatalf("trace %v", tr)
