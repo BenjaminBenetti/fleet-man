@@ -428,3 +428,49 @@ func TestCompareNewestMatchingRequests(t *testing.T) {
 		}
 	}
 }
+
+func TestComparisonRouteMatchingDoesNotCopyLongFields(t *testing.T) {
+	s := New(DefaultBytes, now)
+	r := observed("request", "root", "", "api", "", 1, 10, false)
+	r.Span.Name = strings.Repeat("A", 1024)
+	r.Span.Attributes = map[string]string{"http.route": strings.Repeat("B", 1000) + "/CHECKOUT"}
+	s.Add(appview.Batch{Spans: []appview.ObservedSpan{r}}, now)
+	tr := s.traces["request"].trace
+	q := query{req: &fleetgrpc.QueryApplicationTelemetryRequest{RouteOnly: proto.Bool(true)}, text: "checkout"}
+	// The filter runs for the page and for each successful control, while
+	// the store is locked. Don't allocate lowercase copies per trace.
+	if n := testing.AllocsPerRun(100, func() {
+		if !q.matchText(tr) {
+			t.Fatal("missed uppercase HTTP route")
+		}
+	}); n != 0 {
+		t.Fatalf("%.0f allocations per control", n)
+	}
+}
+
+func TestComparisonRouteBucketsUseExactKeys(t *testing.T) {
+	s := New(DefaultBytes, now)
+	var rows []groupRow
+	for i, route := range []string{"/pay", "/cart", "/pay", "/cart", "/returns"} {
+		r := observed(fmt.Sprint(i), "s", "", "api", "", int64(i), 1, route == "/cart")
+		r.Span.Attributes = map[string]string{"http.route": route}
+		s.Add(appview.Batch{Spans: []appview.ObservedSpan{r}}, now)
+		// Force all three routes into the same bucket.
+		rows = append(rows, groupRow{hash: 1, e: s.traces[r.TraceID]})
+	}
+	top, err := topGroups(t.Context(), rows)
+	if err != nil || len(top) != 3 || top[0].root.route != "/cart" || top[0].failed != 2 ||
+		top[1].root.route != "/pay" || top[1].total != 2 || top[2].root.route != "/returns" || top[2].total != 1 {
+		t.Fatalf("grouping after collision: %v %v", top, err)
+	}
+}
+
+func TestRouteSearchLowercase(t *testing.T) {
+	for _, text := range []string{"GET /ABC", "GET /SãoPaulo", "/ОПЛАТА/東京", "/Kİ", strings.Repeat("Ⱥ", 512) + "…"} {
+		for _, lower := range []string{"abc", "/são", "оплата", "/ki", "ⱥ…", "other"} {
+			if containsLower(text, lower) != strings.Contains(strings.ToLower(text), lower) {
+				t.Errorf("changed case-insensitive match for %q in %q", lower, text)
+			}
+		}
+	}
+}

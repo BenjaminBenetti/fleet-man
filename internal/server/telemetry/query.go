@@ -1,6 +1,7 @@
 package telemetry
 
 import (
+	"bytes"
 	"cmp"
 	"container/heap"
 	"context"
@@ -12,6 +13,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
 	"google.golang.org/protobuf/proto"
@@ -180,12 +183,35 @@ func (q query) matchText(t *trace) bool {
 	}
 	for _, s := range t.spans {
 		sp := s.data
-		if strings.Contains(sp.Name, q.text) || strings.Contains(strings.ToLower(sp.Name), q.text) ||
-			strings.Contains(strings.ToLower(sp.Attributes["http.route"]), q.text) {
+		route := sp.Attributes["http.route"]
+		if strings.Contains(sp.Name, q.text) || strings.Contains(route, q.text) ||
+			containsLower(route, q.text) || containsLower(sp.Name, q.text) {
 			return true
 		}
 	}
 	return false
+}
+
+// The query is already lowercase. Fold into scratch space for a displayed
+// name or route instead of allocating a string per span under the lock.
+func containsLower(text, lower string) bool {
+	var buf [1024 + len("…")]byte
+	b := buf[:0]
+	for i := 0; i < len(text); {
+		c := text[i]
+		if c < utf8.RuneSelf {
+			if 'A' <= c && c <= 'Z' {
+				c += 'a' - 'A'
+			}
+			b = append(b, c)
+			i++
+		} else {
+			r, n := utf8.DecodeRuneInString(text[i:])
+			b = utf8.AppendRune(b, unicode.ToLower(r))
+			i += n
+		}
+	}
+	return bytes.Contains(b, []byte(lower))
 }
 
 // Keep one extra match to decide whether to issue a cursor. A query for
@@ -312,7 +338,7 @@ func (s *Store) page(ctx context.Context, q *query) (*fleetgrpc.QueryApplication
 				if groups == nil {
 					groups = make([]groupRow, 0, len(s.traces))
 				}
-				groups = append(groups, groupRow{e.trace.operation(), e})
+				groups = append(groups, groupRow{maphash.Comparable(s.cursorSeed, e.trace.operation()), e})
 			}
 			matching++
 			if e.trace.failed {

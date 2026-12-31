@@ -14,7 +14,7 @@ import (
 type traceRoot struct{ node, name, route string }
 
 type groupRow struct {
-	root traceRoot
+	hash uint64
 	e    *entry
 }
 
@@ -85,35 +85,48 @@ func rootOrder(a, b traceRoot) int {
 }
 
 func groupOrder(a, b traceGroup) int {
-	return cmp.Or(cmp.Compare(b.failed, a.failed), cmp.Compare(b.maxOK, a.maxOK), rootOrder(a.root, b.root))
+	if order := cmp.Or(cmp.Compare(b.failed, a.failed), cmp.Compare(b.maxOK, a.maxOK)); order != 0 {
+		return order
+	}
+	return rootOrder(a.root, b.root)
 }
 
 // Group the matches without allocating an accumulator per distinct route.
 // Keep the longest successful request visible even if five other operations failed.
 func topGroups(ctx context.Context, rows []groupRow) ([]traceGroup, error) {
-	slices.SortFunc(rows, func(a, b groupRow) int { return rootOrder(a.root, b.root) })
+	// Sorting short keys avoids repeatedly walking long route names.
+	slices.SortFunc(rows, func(a, b groupRow) int { return cmp.Compare(a.hash, b.hash) })
 	var top []traceGroup
 	var longest traceGroup
 	for len(rows) > 0 {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		g := traceGroup{root: rows[0].root}
+		g := traceGroup{root: rows[0].e.trace.operation()}
+		// A hash only narrows the search. On a collision, leave other
+		// operations in the slice to be counted separately.
 		i := 0
-		for i < len(rows) && rows[i].root == g.root {
-			g.add(rows[i].e)
-			i++
+		for j, r := range rows {
+			if r.hash != rows[0].hash {
+				break
+			}
+			if r.e.trace.operation() == g.root {
+				g.add(r.e)
+				rows[i], rows[j] = rows[j], rows[i]
+				i++
+			}
 		}
 		g.rows = rows[:i]
 		rows = rows[i:]
 		if g.slow != nil && (longest.slow == nil || g.maxOK > longest.maxOK || g.maxOK == longest.maxOK && groupOrder(g, longest) < 0) {
 			longest = g
 		}
-		pos, _ := slices.BinarySearchFunc(top, g, groupOrder)
-		if pos < 5 {
-			top = slices.Insert(top, pos, g)
-			top = top[:min(len(top), 5)]
+		if len(top) == 5 && groupOrder(g, top[4]) >= 0 {
+			continue
 		}
+		pos, _ := slices.BinarySearchFunc(top, g, groupOrder)
+		top = slices.Insert(top, pos, g)
+		top = top[:min(len(top), 5)]
 	}
 	if longest.slow != nil && !slices.ContainsFunc(top, func(g traceGroup) bool { return g.root == longest.root }) {
 		top[len(top)-1] = longest
