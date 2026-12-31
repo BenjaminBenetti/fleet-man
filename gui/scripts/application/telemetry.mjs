@@ -174,7 +174,11 @@ export async function checkTelemetry(p, { select, click, wait, key, active }) {
   await p.locator(".av-d-log").focus();
   await key("ArrowDown");
   await key("Enter");
+  // A toast from the previous action can still cover this log-line menu.
+  // Exercise the overlap even when CI timing has let that toast expire.
+  const message = await p.addStyleTag({ content: ".toasts { inset: 0; width: auto; pointer-events: auto; }" });
   await click(".menu :text('Open its trace')");
+  await message.evaluate((el) => el.remove());
   await title("POST /order");
   await key("Escape");
   await title("Logs of all containers");
