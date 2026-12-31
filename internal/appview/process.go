@@ -150,7 +150,7 @@ func listeningProcesses(ctx context.Context, root string, sockets map[string]lis
 func infrastructure(exe string) bool {
 	switch filepath.Base(exe) {
 	case "fleet", "fleetd", "docker-proxy", "dockerd", "containerd", "buildkitd", "rootlesskit", "kubectl",
-		"sshd", "ssh", "systemd", "pulseaudio", "code-server":
+		"sshd", "ssh", "systemd", "pulseaudio", "code-server", "coder":
 		return true
 	}
 	for _, dir := range []string{"/.vscode-server", "/.cursor-server/", "/code-server/", "/.fleet/bin/"} {

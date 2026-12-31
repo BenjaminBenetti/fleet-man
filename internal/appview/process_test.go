@@ -47,7 +47,7 @@ func TestListeningProcesses(t *testing.T) {
 	tcp.WriteString(row("00000000:0BB8", "0A", 400))
 	tcp.WriteString(row("0200000A:1F90", "0A", 401))
 	tcp.WriteString(row("0100007F:0080", "01", 402))
-	for i := 403; i <= 409; i++ {
+	for i := 403; i <= 410; i++ {
 		tcp.WriteString(row(fmt.Sprintf("0100007F:%04X", i), "0A", i))
 	}
 	put("net/tcp", tcp.String(), false)
@@ -63,6 +63,7 @@ func TestListeningProcesses(t *testing.T) {
 	process("17", "mnt:[1]", "/usr/bin/redis-server", 441)
 	process("18", "mnt:[1]", "/tmp/go-build234/b001/exe/orders (deleted)", 408)
 	process("19", "mnt:[1]", "/usr/bin/sshd", 409)
+	process("21", "mnt:[1]", "/usr/local/bin/coder", 410)
 	view := listeningProcesses(t.Context(), root, listeners(root))
 	if len(view.Groups) != 1 || view.Groups[0].Kind != "instance" || len(view.Nodes) != 3 {
 		t.Fatalf("unexpected groups %v or nodes %v", view.Groups, view.Nodes)
