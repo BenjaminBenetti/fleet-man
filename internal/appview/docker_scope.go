@@ -51,7 +51,10 @@ func dockerMountID(r io.Reader) string {
 }
 
 type dockerMount struct{ Type, Source, Destination string }
-type dockerNetwork struct{ IPAddress, GlobalIPv6Address string }
+type dockerNetwork struct {
+	IPAddress, GlobalIPv6Address string
+	IPAMConfig                   struct{ IPv4Address, IPv6Address string }
+}
 type dockerBinding struct{ HostIP, HostPort string }
 type dockerMeta struct {
 	ID              string
@@ -179,12 +182,19 @@ func (c dockerSummary) cluster() (clusterNode, bool) {
 		return clusterNode{}, false
 	}
 	for _, net := range c.NetworkSettings.Networks {
-		for _, ip := range []string{net.IPAddress, net.GlobalIPv6Address} {
+		ips := []string{net.IPAddress, net.GlobalIPv6Address}
+		// Once minikube stops, only the address reserved by Docker remains.
+		// It identifies the stopped cluster, never an endpoint to contact.
+		if !n.Running {
+			ips = append(ips, net.IPAMConfig.IPv4Address, net.IPAMConfig.IPv6Address)
+		}
+		for _, ip := range ips {
 			if ip != "" {
 				n.IPs = append(n.IPs, ip)
 			}
 		}
 	}
 	slices.Sort(n.IPs)
+	n.IPs = slices.Compact(n.IPs)
 	return n, true
 }

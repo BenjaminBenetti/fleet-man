@@ -288,3 +288,34 @@ exec /bin/sleep 20
 		t.Errorf("proxy directory left: %v", sockets)
 	}
 }
+
+func TestStoppedMinikubeKeepsItsReservedIP(t *testing.T) {
+	t.Setenv("KUBECONFIG", writeKubeFile(t, filepath.Join(t.TempDir(), "config"), `
+clusters:
+- {name: minikube, cluster: {server: "https://192.168.49.2:8443"}}
+contexts:
+- {name: minikube, context: {cluster: minikube}}
+`))
+	var c dockerSummary
+	err := json.Unmarshal([]byte(`{"State":"exited","Names":["/minikube"],
+		"Labels":{"created_by.minikube.sigs.k8s.io":"true","name.minikube.sigs.k8s.io":"minikube"},
+		"NetworkSettings":{"Networks":{"minikube":{"IPAddress":"","IPAMConfig":{"IPv4Address":"192.168.49.2"}}}}}`), &c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	node, ok := c.cluster()
+	if !ok {
+		t.Fatal("missing minikube node")
+	}
+	for _, nodes := range [][]clusterNode{{node}, {node, {Name: "minikube", Running: true}}} {
+		got := kubeEndpoints(kubeInput{Nodes: nodes})
+		if len(got) != 1 || got[0].remote || got[0].detail != "Cluster stopped" {
+			t.Fatalf("expected a single stopped cluster, got %+v", got)
+		}
+	}
+	c.State = "running"
+	running, _ := c.cluster()
+	if len(running.IPs) > 0 {
+		t.Fatal("trusted a reserved address without a running endpoint")
+	}
+}
