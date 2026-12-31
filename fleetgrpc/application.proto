@@ -1,0 +1,139 @@
+syntax = "proto3";
+
+package fleetgrpc;
+
+option go_package = "github.com/BenjaminBenetti/fleet-man/fleetgrpc;fleetgrpc";
+
+message WatchApplicationRequest {
+  string fleet = 1;
+  string instance = 2;
+  // Remote kubeconfig contexts to contact, only after an explicit selection.
+  // Local clusters are discovered automatically.
+  repeated string contexts = 3;
+}
+
+// The first update is a snapshot. Later updates replace the listed objects
+// by id and remove the listed ids. A present sources replaces all sources.
+// On snapshot, clear the old map first. Buffer consecutive frames with more
+// set and apply the whole update when more is false.
+message ApplicationFrame {
+  bool snapshot = 1;
+  bool more = 2;
+  repeated AppGroup groups = 3;
+  repeated AppNode nodes = 4;
+  repeated AppEdge edges = 5;
+  repeated string removed_groups = 6;
+  repeated string removed_nodes = 7;
+  repeated string removed_edges = 8;
+  AppSources sources = 9;
+}
+
+message AppGroup {
+  string id = 1;
+  string name = 2;
+  string kind = 3; // compose, kubernetes, containers, instance
+  string where = 4;
+  bool can_forget = 5; // remembered project with no remaining containers
+}
+
+message AppNode {
+  string id = 1;
+  string name = 2;
+  string group = 3; // AppGroup.id
+  string kind = 4;
+  string product = 5;
+  string runtime = 6;
+  string status = 7; // running, starting, unhealthy, failing, stopped, completed, absent
+  string reason = 8;
+  string cause = 9; // short reason for the map
+  optional int32 exit_code = 10;
+  string image = 11;
+  repeated uint32 ports = 12; // includes published ports
+  repeated uint32 published = 13; // TCP ports reachable on localhost in the instance
+  AppReplicas replicas = 14;
+  optional uint32 restarts = 15;
+  optional double cpu = 16; // percent of one core
+  optional uint64 memory = 17; // bytes
+  optional int64 since = 18; // Unix milliseconds
+  repeated string actions = 19; // subset of start, stop, restart, logs, shell
+  AppShell shell = 20; // only for a shell inside a container
+}
+
+message AppReplicas {
+  uint32 ready = 1;
+  uint32 want = 2;
+}
+
+// A target for an interactive shell opened by the client in the instance.
+// A process with the shell action and no target uses a plain instance shell.
+message AppShell {
+  string docker_id = 1; // Docker container id, or use the Kubernetes fields below
+  string context = 2;
+  string namespace = 3;
+  string pod = 4;
+  string container = 5;
+}
+
+message AppEdge {
+  string id = 1;
+  string from = 2;
+  string to = 3;
+  string source = 4; // declared (Compose depends_on)
+}
+
+message AppSources {
+  string engine = 1; // own, shared, denied, none
+  string helper = 2; // starting, ready, failed
+  string detail = 3; // progress or failure message
+  string user = 4; // for denied
+  string socket = 5;
+  uint32 other_containers = 6; // hidden on a shared engine
+  uint32 finished_containers = 7;
+  repeated AppCluster clusters = 8;
+  repeated AppComposeFile files = 9; // found in the instance workspace
+}
+
+message AppCluster {
+  string name = 1;
+  string state = 2; // on, off, remote (listed only)
+  string context = 3;
+  string detail = 4;
+}
+
+message AppComposeFile {
+  string path = 1; // relative to the workspace
+  repeated string services = 2;
+  bool can_start = 3;
+}
+
+message ApplicationLogsRequest {
+  string fleet = 1;
+  string instance = 2;
+  string node = 3; // AppNode.id
+  bool follow = 4;
+  uint32 tail = 5; // zero uses the default
+}
+
+message ApplicationLogsReply {
+  repeated AppLogLine lines = 1;
+  uint32 dropped = 2; // lines skipped for a slow reader
+}
+
+message AppLogLine {
+  int64 time = 1; // Unix milliseconds
+  string node = 2;
+  string level = 3; // debug, info, warn, error
+  string text = 4;
+  uint32 cut = 5; // characters omitted from the end
+}
+
+message ApplicationActionRequest {
+  string fleet = 1;
+  string instance = 2;
+  string action = 3; // start, stop, restart, start-file, forget
+  // AppNode.id for start/stop/restart, AppComposeFile.path for start-file,
+  // AppGroup.id for forget. Only targets advertised by the map are accepted.
+  string target = 4;
+}
+
+message ApplicationActionReply {}

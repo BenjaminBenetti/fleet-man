@@ -213,6 +213,125 @@ export interface AgentSettings {
   toolSelection: string;
 }
 
+export interface AppCluster {
+  name: string;
+  state: string;
+  context: string;
+  detail: string;
+}
+
+export interface AppComposeFile {
+  path: string;
+  services: string[];
+  canStart: boolean;
+}
+
+export interface AppEdge {
+  id: string;
+  from: string;
+  to: string;
+  source: string;
+}
+
+export interface AppGroup {
+  id: string;
+  name: string;
+  kind: string;
+  where: string;
+  canForget: boolean;
+}
+
+export interface AppLogLine {
+  time: string;
+  node: string;
+  level: string;
+  text: string;
+  cut: number;
+}
+
+export interface AppNode {
+  id: string;
+  name: string;
+  group: string;
+  kind: string;
+  product: string;
+  runtime: string;
+  status: string;
+  reason: string;
+  cause: string;
+  exitCode?: number;
+  image: string;
+  ports: number[];
+  published: number[];
+  replicas?: AppReplicas;
+  restarts?: number;
+  cpu?: number;
+  memory?: string;
+  since?: string;
+  actions: string[];
+  shell?: AppShell;
+}
+
+export interface AppReplicas {
+  ready: number;
+  want: number;
+}
+
+export interface AppShell {
+  dockerId: string;
+  context: string;
+  namespace: string;
+  pod: string;
+  container: string;
+}
+
+export interface AppSources {
+  engine: string;
+  helper: string;
+  detail: string;
+  user: string;
+  socket: string;
+  otherContainers: number;
+  finishedContainers: number;
+  clusters: AppCluster[];
+  files: AppComposeFile[];
+}
+
+export interface ApplicationActionReply {
+}
+
+export interface ApplicationActionRequest {
+  fleet: string;
+  instance: string;
+  action: string;
+  target: string;
+}
+
+export interface ApplicationFrame {
+  snapshot: boolean;
+  more: boolean;
+  groups: AppGroup[];
+  nodes: AppNode[];
+  edges: AppEdge[];
+  removedGroups: string[];
+  removedNodes: string[];
+  removedEdges: string[];
+  sources?: AppSources;
+}
+
+export interface ApplicationLogsReply {
+  lines: AppLogLine[];
+  dropped: number;
+}
+
+export interface ApplicationLogsRequest {
+  fleet: string;
+  instance: string;
+  node: string;
+  follow: boolean;
+  tail: number;
+}
+
 export interface ArmadaRemote {
   url: string;
   token: string;
@@ -1818,6 +1937,12 @@ export interface WaitShareSyncRequest {
   timeoutMs: string;
 }
 
+export interface WatchApplicationRequest {
+  fleet: string;
+  instance: string;
+  contexts: string[];
+}
+
 export interface WatchRequest {
   includeInitialState: boolean;
   subscribeRuntime: boolean;
@@ -1941,6 +2066,7 @@ export interface UnaryMethods {
   ResolveExecCommand: { req: ResolveExecCommandRequest; res: ResolveExecCommandReply };
   ResolveLogsCommand: { req: ResolveLogsCommandRequest; res: ResolveLogsCommandReply };
   ResolveEditorLaunch: { req: ResolveEditorLaunchRequest; res: ResolveEditorLaunchReply };
+  ApplicationAction: { req: ApplicationActionRequest; res: ApplicationActionReply };
   IssueKubeExecCredential: { req: IssueKubeExecCredentialRequest; res: IssueKubeExecCredentialReply };
   TriggerLogs: { req: TriggerLogsRequest; res: TriggerLogsReply };
   StartWorkflow: { req: StartWorkflowRequest; res: StartWorkflowReply };
@@ -1976,6 +2102,8 @@ export interface ServerStreamMethods {
   CloneInstance: { req: CloneInstanceRequest; res: JobEvent };
   RebuildInstance: { req: RebuildInstanceRequest; res: JobEvent };
   Logs: { req: LogsRequest; res: LogLine };
+  WatchApplication: { req: WatchApplicationRequest; res: ApplicationFrame };
+  ApplicationLogs: { req: ApplicationLogsRequest; res: ApplicationLogsReply };
   GetWorkflowRun: { req: GetWorkflowRunRequest; res: GetWorkflowRunReply };
   CopyFile: { req: CopyFileRequest; res: CopyFileChunk };
   TestKubeCluster: { req: TestKubeClusterRequest; res: TestKubeClusterEvent };
