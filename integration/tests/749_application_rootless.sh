@@ -17,9 +17,11 @@ project="av-prov-test-${RANDOM}-$$"
 
 in_instance() { "${FLEET_BIN}" exec "${inst}" -- "$@"; }
 start_rootless() {
+  # Both images map their user's own UID, 1000, for the engine. A host user
+  # with another one (1001 on GitHub's runners) must not change it.
   if [ "${engine}" = podman ]; then
     cat >"${FIXTURE_REPO_DIR}/.devcontainer/devcontainer.json" <<'JSON'
-{"image":"quay.io/podman/stable:latest","remoteUser":"podman","privileged":true,
+{"image":"quay.io/podman/stable:latest","remoteUser":"podman","privileged":true,"updateRemoteUserUID":false,
  "containerEnv":{"XDG_RUNTIME_DIR":"/tmp/av-prov-runtime"}}
 JSON
   else
@@ -27,7 +29,7 @@ JSON
     # the rootless socket and route Shell to it too.
     cli+=(--host=unix:///run/user/1000/docker.sock)
     cat >"${FIXTURE_REPO_DIR}/.devcontainer/devcontainer.json" <<'JSON'
-{"image":"docker:29-dind-rootless","remoteUser":"rootless","privileged":true,
+{"image":"docker:29-dind-rootless","remoteUser":"rootless","privileged":true,"updateRemoteUserUID":false,
  "containerEnv":{"XDG_RUNTIME_DIR":"/run/user/1000","DOCKER_HOST":"","DOCKER_TLS_CERTDIR":""}}
 JSON
   fi
@@ -62,7 +64,7 @@ for engine in "${engines[@]}"; do
     if [ "$(date +%s)" -ge "${deadline}" ]; then
       in_instance "${cli[@]}" info 2>&1 | tail -n 20 >&2 || true
       in_instance sh -c 'tail -n 20 /tmp/engine.log 2>/dev/null' >&2 || true
-      fail "${phase} ${engine} did not start. On Ubuntu, rootless engines need: sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0"
+      fail "${phase} ${engine} did not start. An Ubuntu host may need: sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0"
     fi
     sleep 1
   done
