@@ -32,6 +32,13 @@ type applicationHub struct {
 	memoryMu     sync.Mutex
 	preferenceMu sync.Mutex
 
+	// Start requests belong to a particular instance run. The poller only
+	// updates the queue. Reading preferences and starting helpers run off it.
+	bgCtx    context.Context
+	cancel   context.CancelFunc
+	pending  map[applicationKey]*collectionChange
+	draining bool
+
 	linger, retry time.Duration
 	open          func(context.Context, *fleet.Instance, applicationLaunch) (io.ReadWriteCloser, error)
 	stage         func(context.Context, *fleet.Instance) (home bool, err error)
@@ -53,6 +60,7 @@ type applicationHistory struct {
 	inst    *fleet.Instance
 	store   *telemetry.Store
 	summary telemetry.Summary
+	mode    collectionMode
 }
 
 type applicationWatch struct {
@@ -69,7 +77,6 @@ type applicationWatch struct {
 
 	helper, host         *applicationSource
 	main, siblings, view *appview.View
-	collecting           bool
 	records              sync.Mutex // serialize in-flight exports with turning collection off
 	corrections          map[string]applicationKind
 }
@@ -81,8 +88,12 @@ type applicationViewer struct {
 }
 
 func (w *applicationHistory) matches(inst *fleet.Instance) bool {
-	return w != nil && inst != nil && inst.Status == fleet.StatusRunning && w.inst.ContainerID == inst.ContainerID &&
-		w.inst.CreatedAt.Equal(inst.CreatedAt) && w.inst.WorkspaceDir == inst.WorkspaceDir && w.inst.Backend == inst.Backend
+	return w != nil && sameApplicationRun(w.inst, inst)
+}
+
+func sameApplicationRun(prev, inst *fleet.Instance) bool {
+	return inst != nil && inst.Status == fleet.StatusRunning && prev.ContainerID == inst.ContainerID &&
+		prev.CreatedAt.Equal(inst.CreatedAt) && prev.WorkspaceDir == inst.WorkspaceDir && prev.Backend == inst.Backend
 }
 
 func (h *applicationHub) join(ctx context.Context, key applicationKey, inst *fleet.Instance, contexts []string) (*applicationViewer, error) {
@@ -91,16 +102,20 @@ func (h *applicationHub) join(ctx context.Context, key applicationKey, inst *fle
 	}
 	h.preferenceMu.Lock()
 	defer h.preferenceMu.Unlock()
-	enabled, err := firstOpen(key, inst)
+	mode, err := firstOpen(key, inst)
 	if err != nil {
 		return nil, err
 	}
+	if mode.collecting() {
+		h.resumeHistory(key, inst)
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	delete(h.pending, key)
 	if h.closed || ctx.Err() != nil {
 		return nil, status.Error(codes.Unavailable, "The daemon is stopping.")
 	}
-	w := h.ensureLocked(ctx, key, inst, enabled)
+	w := h.ensureLocked(ctx, key, inst, mode)
 	w.cancelIdleLocked()
 	v := &applicationViewer{w: w, contexts: contexts, wake: make(chan struct{}, 1)}
 	w.viewers[v] = true
@@ -109,7 +124,7 @@ func (h *applicationHub) join(ctx context.Context, key applicationKey, inst *fle
 	return v, nil
 }
 
-func (h *applicationHub) ensureLocked(ctx context.Context, key applicationKey, inst *fleet.Instance, enabled bool) *applicationWatch {
+func (h *applicationHub) ensureLocked(ctx context.Context, key applicationKey, inst *fleet.Instance, mode collectionMode) *applicationWatch {
 	w := h.watches[key]
 	if w != nil && !w.matches(inst) {
 		w.stopLocked()
@@ -121,16 +136,19 @@ func (h *applicationHub) ensureLocked(ctx context.Context, key applicationKey, i
 			history = &applicationHistory{inst: inst, store: telemetry.New(telemetry.DefaultBytes, time.Now())}
 			h.histories[key] = history
 		}
+		history.mode = mode
 		bg, cancel := context.WithCancel(ctx)
 		initial := appview.NewView(&fleetgrpc.AppSources{Engine: "none", Helper: "starting"})
 		w = &applicationWatch{
-			hub: h, key: key, applicationHistory: history, collecting: enabled,
+			hub: h, key: key, applicationHistory: history,
 			ctx: bg, cancel: cancel, main: initial, view: initial,
 			viewers: make(map[*applicationViewer]bool), changed: make(chan struct{}, 1),
 		}
 		w.publishLocked()
 		h.watches[key] = w
 		h.wg.Go(w.run)
+	} else if mode.collecting() {
+		w.setModeLocked(mode)
 	}
 	return w
 }
@@ -156,7 +174,7 @@ func (v *applicationViewer) leave() {
 }
 
 func (w *applicationWatch) idleLocked() {
-	if len(w.viewers) != 0 || w.collecting || w.idle != nil {
+	if len(w.viewers) != 0 || w.mode.collecting() || w.idle != nil {
 		return
 	}
 	// Only discovery without collection idles out after a panel switch.
@@ -192,7 +210,7 @@ func (w *applicationWatch) selectContextsLocked() {
 func (w *applicationWatch) settings() ([]string, bool) {
 	w.hub.mu.Lock()
 	defer w.hub.mu.Unlock()
-	return w.contexts, w.collecting
+	return w.contexts, w.mode.collecting()
 }
 
 func (w *applicationWatch) stopLocked() {
@@ -204,28 +222,43 @@ func (w *applicationWatch) stopLocked() {
 func (h *applicationHub) onState(st *state.State) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	for key, history := range h.histories {
-		var inst *fleet.Instance
-		if f := st.Fleets[key.fleet]; f != nil {
-			inst, _ = f.GetInstance(key.instance)
+	if h.closed {
+		return
+	}
+	// Index once. A fleet can have hundreds of watches after auto-start.
+	running := make(map[applicationKey]*fleet.Instance)
+	for name, f := range st.Fleets {
+		if len(h.histories) == 0 && len(h.pending) == 0 && !f.Settings.AutoStartTelemetry {
+			continue
 		}
-		if !history.matches(inst) {
+		for _, inst := range f.Instances {
+			if inst.Status == fleet.StatusRunning && inst.ContainerID != "" {
+				running[applicationKey{name, inst.Name}] = inst
+			}
+		}
+	}
+	for key, history := range h.histories {
+		if !history.matches(running[key]) {
 			delete(h.histories, key)
 			w := h.watches[key]
 			if w == nil {
 				continue
 			}
 			w.stopLocked()
-			if w.collecting {
-				h.wg.Go(w.retireCollection)
+			if w.mode == collectionOn {
+				h.retireLocked(key, w.inst)
 			}
 		}
 	}
+	h.queueCollectionLocked(st, running)
 }
 
 func (h *applicationHub) close() {
 	h.mu.Lock()
 	h.closed = true
+	if h.cancel != nil {
+		h.cancel()
+	}
 	for _, w := range h.watches {
 		w.stopLocked()
 	}
@@ -265,12 +298,12 @@ func (w *applicationWatch) publishLocked() {
 			v.Sources.Detail = strings.TrimSpace(v.Sources.Detail + " " + detail)
 		}
 	}
-	if w.collecting {
+	if w.mode.collecting() {
 		w.summary.Apply(v)
 	} else {
-		w.summary.Off(v.Sources)
+		w.inactiveSources(v.Sources)
 	}
-	if !w.collecting || v.Sources.Engine == "shared" {
+	if !w.mode.collecting() || v.Sources.Engine == "shared" {
 		keepSockets := v.Sources.Engine == "own" && v.Sources.Helper == "ready"
 		for id, edge := range v.Edges {
 			if edge.Source == "traces" || edge.Source == "sockets" && !keepSockets {
