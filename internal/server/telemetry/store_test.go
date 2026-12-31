@@ -93,6 +93,33 @@ func TestByteEvictionAndEdgeWindow(t *testing.T) {
 	}
 }
 
+func TestRetryAfterEviction(t *testing.T) {
+	s := New(4096, now)
+	for i := range 12 {
+		item := observed(fmt.Sprint(i), "span", "", "api", "db", int64(i+1), 10, false)
+		s.Add(appview.Batch{Spans: []appview.ObservedSpan{item}}, now)
+	}
+	if len(s.evicted.ids) != s.evicted.limit || len(s.evicted.seen) != s.evicted.limit || s.evicted.limit == 0 {
+		t.Fatal("recent span ids must be bounded")
+	}
+	for _, key := range s.evicted.ids {
+		if s.traces[key.trace] != nil {
+			t.Fatal("expected evicted trace")
+		}
+		// A forwarding collector can repack the record and send it
+		// again, with a different resource and transport identity.
+		item := observed(key.trace, key.span, "", "forwarder", "db", 40, 42, true)
+		s.Add(appview.Batch{Spans: []appview.ObservedSpan{item}}, now)
+		if s.traces[key.trace] != nil {
+			t.Fatal("retry brought back an evicted span")
+		}
+	}
+	m := s.Summary(now.Add(10 * time.Second))
+	if len(m.edges) != 1 || m.edges[0].GetRps() != 1.2 || m.active["forwarder"] {
+		t.Fatalf("counted a retry as a new call: %+v", m)
+	}
+}
+
 func TestNearestRank(t *testing.T) {
 	var v []latency
 	for i := 1; i <= 100; i++ {

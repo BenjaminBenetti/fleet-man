@@ -23,6 +23,7 @@ type Store struct {
 	sequence        uint64
 	history         byAge
 	traces          map[string]*entry
+	evicted         recentSpans
 	seen            map[string]time.Time
 	encrypted       time.Time
 	missed, sampled bool
@@ -30,8 +31,40 @@ type Store struct {
 }
 
 func New(limit int, now time.Time) *Store {
-	return &Store{limit: limit, traces: make(map[string]*entry), seen: make(map[string]time.Time),
+	// Reserve at most one eighth for retry detection after raw eviction.
+	// Charge both hex ids (48 bytes), the queue and the map slot.
+	const idBytes = 192
+	ids := limit / (8 * idBytes)
+	return &Store{limit: limit - ids*idBytes, evicted: recentSpans{limit: ids},
+		traces: make(map[string]*entry), seen: make(map[string]time.Time),
 		stats: statistics{start: now, edges: make(map[pair]*series)}}
+}
+
+// A retry or a re-encoded export can follow the original by several
+// batches. Retain only exact ids after a trace falls out of history.
+type spanID struct{ trace, span string }
+type recentSpans struct {
+	limit, next int
+	ids         []spanID
+	seen        map[spanID]bool
+}
+
+func (r *recentSpans) remember(id spanID) {
+	if r.limit == 0 {
+		return
+	}
+	if r.seen == nil {
+		r.seen = make(map[spanID]bool)
+		r.ids = make([]spanID, 0, r.limit)
+	}
+	if len(r.ids) < r.limit {
+		r.ids = append(r.ids, id)
+	} else {
+		delete(r.seen, r.ids[r.next])
+		r.ids[r.next] = id
+		r.next = (r.next + 1) % r.limit
+	}
+	r.seen[id] = true
 }
 
 // One heap entry per whole trace or log. A late, earlier root moves the
@@ -88,6 +121,9 @@ func (s *Store) trim() {
 	for s.used > s.limit && len(s.history) > 0 {
 		old := heap.Pop(&s.history).(*entry)
 		if old.trace != nil {
+			for id := range old.trace.spans {
+				s.evicted.remember(spanID{old.trace.id, id})
+			}
 			delete(s.traces, old.trace.id)
 		}
 		s.used -= old.size
@@ -102,7 +138,6 @@ func (s *Store) Add(b appview.Batch, now time.Time) {
 	s.missed = s.missed || b.Missed
 	s.sampled = s.sampled || b.Sampled
 	for _, item := range b.Spans {
-		s.observe(item.Span.Node, now)
 		s.addSpan(item, now)
 		s.trim()
 	}
@@ -142,6 +177,9 @@ func (s *Store) Encrypted(now time.Time) {
 
 func (s *Store) addSpan(item appview.ObservedSpan, now time.Time) {
 	p := item.Span
+	if s.evicted.seen[spanID{item.TraceID, p.Id}] {
+		return
+	}
 	e := s.traces[item.TraceID]
 	if e == nil {
 		e = &entry{at: item.Start, size: 512 + len(item.TraceID), trace: &trace{id: item.TraceID, spans: make(map[string]*span)}}
@@ -152,6 +190,7 @@ func (s *Store) addSpan(item appview.ObservedSpan, now time.Time) {
 	if t.spans[p.Id] != nil {
 		return
 	} // retries, NAT, collector-to-collector hops
+	s.observe(p.Node, now)
 	if item.Start < e.at {
 		e.at = item.Start
 		heap.Fix(&s.history, e.index)
