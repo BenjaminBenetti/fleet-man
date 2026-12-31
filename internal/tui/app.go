@@ -174,6 +174,10 @@ type model struct {
 	// across instances that share a session or group name.
 	sessionStore *SessionStore
 
+	// Each first launch can take several minutes. Keep reading progress
+	// while the user opens other dialogs, sessions or the settings page.
+	desktopStarts []*desktopStart
+
 	// recentGroupLayouts stamps group-layout keys recorded ahead of session
 	// discovery (a group minted from a layout preset records its layout the
 	// moment the sessions are created, up to ~1s before the server's session
@@ -903,6 +907,14 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	// 3. Shared-only messages — return early
 	switch msg := msg.(type) {
+	case desktopProgressMsg:
+		next := m.handleDesktopProgress(msg)
+		return m, tea.Batch(spinCmd, next)
+	case desktopActionMsg:
+		if msg.gen == m.watchGen {
+			m.message = msg.message
+		}
+		return m, spinCmd
 	case stateChangedMsg:
 		// Drop events from a superseded connection (an armada switch bumped the
 		// generation): applying the old endpoint's snapshot would repaint the

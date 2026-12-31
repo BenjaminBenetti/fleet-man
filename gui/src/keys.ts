@@ -68,7 +68,7 @@ function shortcut(e: KeyboardEvent, t?: FleetTerminal): boolean {
   if (e.ctrlKey && !e.altKey && !e.metaKey) {
     if (!e.shiftKey && (key === "PageDown" || key === "PageUp")) {
       const c = ui().activeGroup ? groupController(ui().activeGroup!) : undefined;
-      if (!c) return false;
+      if (!c) return !!ui().activePanel?.startsWith("desktop|") && run(key === "PageDown" ? "group.next" : "group.prev");
       cycleGroups(c.ref, c.group, key === "PageDown" ? 1 : -1);
       return true;
     }
@@ -85,8 +85,9 @@ function shortcut(e: KeyboardEvent, t?: FleetTerminal): boolean {
 export function windowKey(e: KeyboardEvent): void {
   if (e.defaultPrevented) return;
   const target = e.target as HTMLElement | null;
-  // Terminals ask first (below); dialogs keep their keys.
-  if (target?.closest?.(".term")) return;
+  // Terminals ask first (below). A desktop takes all the keys while its
+  // screen has focus, including shortcuts that applications there also use.
+  if (target?.closest?.(".term, .desktop-screen")) return;
   if (e.key === "F5" && target?.closest?.(".files")) return;
   if (hasDialog() || ui().palette) return;
   if (shortcut(e)) {

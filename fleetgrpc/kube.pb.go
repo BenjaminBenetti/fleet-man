@@ -2260,7 +2260,9 @@ type KubeNode struct {
 	// excluded says why the connection's pods cannot run on the node
 	// ("cordoned", "node selector", "taint key=value:NoSchedule"); empty
 	// when they can.
-	Excluded      string `protobuf:"bytes,8,opt,name=excluded,proto3" json:"excluded,omitempty"`
+	Excluded string `protobuf:"bytes,8,opt,name=excluded,proto3" json:"excluded,omitempty"`
+	// Device-plugin GPU resources with positive allocatable capacity.
+	GpuResources  []string `protobuf:"bytes,9,rep,name=gpu_resources,json=gpuResources,proto3" json:"gpu_resources,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2349,6 +2351,13 @@ func (x *KubeNode) GetExcluded() string {
 		return x.Excluded
 	}
 	return ""
+}
+
+func (x *KubeNode) GetGpuResources() []string {
+	if x != nil {
+		return x.GpuResources
+	}
+	return nil
 }
 
 // KubeQuotaHeadroom is one ResourceQuota resource.
@@ -5651,7 +5660,7 @@ const file_kube_proto_rawDesc = "" +
 	"\n" +
 	"share_hint\x18\r \x01(\tR\tshareHint\x12\x1b\n" +
 	"\tdisk_hint\x18\x0e \x01(\tR\bdiskHint\x12#\n" +
-	"\rtopology_free\x18\x0f \x01(\bR\ftopologyFree\"\x81\x02\n" +
+	"\rtopology_free\x18\x0f \x01(\bR\ftopologyFree\"\xa6\x02\n" +
 	"\bKubeNode\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
 	"\x04arch\x18\x02 \x01(\tR\x04arch\x12'\n" +
@@ -5660,7 +5669,8 @@ const file_kube_proto_rawDesc = "" +
 	"\fattach_limit\x18\x05 \x01(\x05R\vattachLimit\x12\x1a\n" +
 	"\battached\x18\x06 \x01(\x05R\battached\x12\x1a\n" +
 	"\bcordoned\x18\a \x01(\bR\bcordoned\x12\x1a\n" +
-	"\bexcluded\x18\b \x01(\tR\bexcluded\"W\n" +
+	"\bexcluded\x18\b \x01(\tR\bexcluded\x12#\n" +
+	"\rgpu_resources\x18\t \x03(\tR\fgpuResources\"W\n" +
 	"\x11KubeQuotaHeadroom\x12\x1a\n" +
 	"\bresource\x18\x01 \x01(\tR\bresource\x12\x12\n" +
 	"\x04used\x18\x02 \x01(\tR\x04used\x12\x12\n" +

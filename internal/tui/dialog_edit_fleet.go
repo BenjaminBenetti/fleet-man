@@ -32,6 +32,7 @@ const (
 	editFleetRowGh
 	editFleetRowHomeDir
 	editFleetRowMemoryLimit // per-instance memory limit in GB, text input
+	editFleetRowAccelerator
 	editFleetRowPreferFleetLaunch
 	editFleetRowLayouts       // collapsible section header (issue #150)
 	editFleetRowCustomMounts  // collapsible section header
@@ -185,6 +186,7 @@ func (fleetPage *fleetPage) visibleEditFleetRows() []int {
 		editFleetRowGh,
 		editFleetRowHomeDir,
 		editFleetRowMemoryLimit,
+		editFleetRowAccelerator,
 		editFleetRowPreferFleetLaunch,
 		editFleetRowLayouts,
 	)
@@ -372,8 +374,9 @@ func (fleetPage *fleetPage) openEditFleetDialog(m *model) tea.Cmd {
 	fleetPage.editFleet.memoryLimitGB = f.Settings.InstanceMemoryLimitGB
 	fleetPage.memoryLimitInput.SetValue(memoryLimitText(f.Settings.InstanceMemoryLimitGB))
 	fleetPage.memoryLimitInput.Blur()
+	fleetPage.editFleet.accelerators = &acceleratorOptions{}
 
-	var cmds []tea.Cmd
+	cmds := []tea.Cmd{fleetPage.editFleet.accelerators.load()}
 	// Refresh the template's parameter metadata + preset list so the Coder
 	// section renders live values (mirrors the fetch the old global settings
 	// page ran on startup).
@@ -536,6 +539,8 @@ func (fleetPage *fleetPage) updateEditFleet(m *model, msg tea.Msg) tea.Cmd {
 
 	// Row-specific actions.
 	switch fleetPage.dlg.row {
+	case editFleetRowAccelerator:
+		return fleetPage.updateAccelerator(m, keyMsg)
 	case editFleetRowClaude, editFleetRowCodex, editFleetRowGh, editFleetRowAuggie, editFleetRowFleetMCP, editFleetRowPreferFleetLaunch:
 		// space/x and h/l/enter all toggle (instant-save), matching the
 		// settings page.
@@ -1703,9 +1708,11 @@ func (fleetPage *fleetPage) persistFleetSettings(m *model) error {
 	f.Settings.CoderWorkspaceName = strings.TrimSpace(fleetPage.coderWsNameInput.Value())
 	f.Settings.CoderTemplate = strings.TrimSpace(fleetPage.coderTemplateInput.Value())
 	f.Settings.CoderPreset = fleetPage.editFleet.coderPreset
-	f.Settings.CoderParameters = fleetPage.editFleet.coderParams
+	// A later text edit mutates a parameter in place. Keep the expected
+	// settings for its next save independent of the input being edited.
+	f.Settings.CoderParameters = slices.Clone(fleetPage.editFleet.coderParams)
 
-	warnings, err := setFleetSettingsRemote(fleetPage.dlg.fleet, f.Settings)
+	warnings, err := setFleetSettingsRemote(fleetPage.dlg.fleet, f.Settings, &prev)
 	if err != nil {
 		f.Settings = prev
 		return err
@@ -1906,6 +1913,9 @@ type editFleetState struct {
 	// memoryLimitGB is the parsed, validated per-instance memory limit;
 	// memoryLimitInput holds its text while it is edited.
 	memoryLimitGB float64
+	// Only the device list belongs to the dialog. The selected accelerator
+	// comes from the latest watched fleet even while the editor is open.
+	accelerators *acceleratorOptions
 }
 
 // renderEditFleet builds the edit-fleet dialog body from the currently visible
@@ -1930,6 +1940,10 @@ func (fleetPage *fleetPage) renderEditFleet(m *model) string {
 	d.WriteString("\n\n")
 	d.WriteString("  " + dialogLabel.Render("Fleet:    ") + " " + fleetExpandedStyle.Render(fleetPage.dlg.fleet) + "\n")
 
+	var accelerator string
+	if f := m.st.Fleets[fleetPage.dlg.fleet]; f != nil {
+		accelerator = f.Settings.Accelerator
+	}
 	for _, row := range fleetPage.visibleEditFleetRows() {
 		switch row {
 		case editFleetRowAgents:
@@ -1973,6 +1987,8 @@ func (fleetPage *fleetPage) renderEditFleet(m *model) string {
 				field = formatGB(fleetPage.editFleet.memoryLimitGB) + " GB"
 			}
 			d.WriteString(marker(row) + dialogLabel.Render("Memory limit: ") + " " + field)
+		case editFleetRowAccelerator:
+			d.WriteString(marker(row) + fleetPage.renderAccelerator(accelerator))
 		case editFleetRowPreferFleetLaunch:
 			d.WriteString(marker(row) + checkbox(fleetPage.editFleet.preferFleetLaunch) + " " + dialogLabel.Render("Prefer Fleet Launch"))
 		case editFleetRowLayouts:
@@ -2064,9 +2080,13 @@ func (fleetPage *fleetPage) renderEditFleet(m *model) string {
 	if footer := fleetPage.coderFooter(); footer != "" {
 		d.WriteString("\n  " + footer + "\n")
 	}
-	// One newline, not two: the hint's own top margin already separates it,
-	// and the dialog must fit an 80x24 terminal with every fixed row.
-	d.WriteString("\n  " + dimStyle.Render("Mounts apply on supported backends only") + "\n")
+	// The hint's own top margin separates it from the footer. Keep the
+	// fixed rows and cursor visible on an 80x24 terminal.
+	if fleetPage.dlg.row == editFleetRowAccelerator {
+		d.WriteString(fleetPage.acceleratorFooter(accelerator))
+	} else {
+		d.WriteString("  " + dimStyle.Render("Mounts apply on supported backends only") + "\n")
+	}
 	d.WriteString(dialogHint.Render(fleetPage.editFleetHint()))
 	return d.String()
 }
@@ -2399,6 +2419,8 @@ func (fleetPage *fleetPage) editFleetHint() string {
 		return "[l/→/space] Expand  [j/k] Select  [q/esc] Save & Close"
 	case editFleetRowCoderPreset:
 		return "[h/l] Cycle  [j/k] Select  [q/esc] Save & Close"
+	case editFleetRowAccelerator:
+		return "[space] Toggle  [h/l] Device  [r] Refresh"
 	case editFleetRowCoderWsName, editFleetRowCoderTemplate:
 		return "[enter] Edit  [j/k] Select  [q/esc] Save & Close"
 	case editFleetRowBuildkit, editFleetRowDebCache, editFleetRowImageCache:

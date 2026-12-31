@@ -1,0 +1,85 @@
+// Small things the detail views share.
+import { useLayoutEffect, useRef, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { useDetail } from "./context";
+import { cx } from "../shared/kit";
+
+/** The colour of a node. Never without its name. */
+const Swatch = ({ id }: { id: string }) => <i className="av-d-swatch" style={{ "--hue": useDetail().hue(id) } as CSSProperties} aria-hidden />;
+
+export function Who({ id, className }: { id: string; className?: string }) {
+  const { name } = useDetail();
+  return <span className={cx("av-d-who", className)}><Swatch id={id} /><span className="truncate">{name(id)}</span></span>;
+}
+
+export function Section({ title, note, actions, children, className }: { title: ReactNode; note?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string }) {
+  return (
+    <section className={cx("av-d-section", className)}>
+      <header><h4>{title}</h4>{note && <span className="muted truncate">{note}</span>}<span className="spacer" />{actions}</header>
+      {children}
+    </section>
+  );
+}
+
+/** Numbers that matter, each with its name. */
+export function Numbers({ of }: { of: ([label: string, value: ReactNode] | false | undefined)[] }) {
+  return (
+    <dl className="av-d-numbers">
+      {of.map((n) => n && (
+        <div key={n[0]}>
+          <dt>{n[0]}</dt>
+          <dd>{n[1]}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+/** What there is instead of a list. */
+export function Nothing({ title, children, actions }: { title: string; children?: ReactNode; actions?: ReactNode }) {
+  return <div className="av-d-nothing"><h4>{title}</h4>{children && <p>{children}</p>}{actions && <div className="row center wrap">{actions}</div>}</div>;
+}
+
+/** Moves between the rows of a list with the arrow keys. */
+export function moveFocus(e: React.KeyboardEvent<HTMLElement>, selector: string): boolean {
+  const step = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
+  if (!step) return false;
+  const rows = [...e.currentTarget.querySelectorAll<HTMLElement>(selector)];
+  const at = rows.indexOf((e.target as HTMLElement).closest<HTMLElement>(selector)!);
+  const next = at < 0 ? rows[0] : rows[at + step];
+  if (next) {
+    next.focus({ preventScroll: true });
+    next.scrollIntoView({ block: "nearest" });
+  }
+  e.preventDefault();
+  return true;
+}
+
+/** The browser drops the focus when the element that has it goes away, and with
+ * it every key. This hands it to the frame around that element instead. */
+export function useKeptFocus(frame: RefObject<HTMLElement | null>) {
+  // Remember all enclosing frames so the innermost surviving one gets
+  // focus, regardless of the order in which their observers run.
+  const path = useRef<HTMLElement[]>([]);
+  useLayoutEffect(() => {
+    const el = frame.current!;
+    const Observer = el.ownerDocument.defaultView?.MutationObserver ?? MutationObserver;
+    const watch = new Observer(() => {
+      if (el.ownerDocument.activeElement !== el.ownerDocument.body) return;
+      path.current.find((x) => x.isConnected && !x.closest("[inert]"))?.focus({ preventScroll: true });
+    });
+    watch.observe(el, { childList: true, subtree: true });
+    return () => watch.disconnect();
+  }, [frame]);
+  return {
+    "data-av-focus": "",
+    onFocus: (e: React.FocusEvent<HTMLElement>) => {
+      const parents: HTMLElement[] = [];
+      for (let at: HTMLElement | null = e.target; at; at = at.parentElement) {
+        if (at.hasAttribute("data-av-focus")) parents.push(at);
+        if (at === frame.current) break;
+      }
+      path.current = parents;
+    },
+    onBlur: (e: React.FocusEvent) => { if (e.relatedTarget) path.current = []; },
+  };
+}

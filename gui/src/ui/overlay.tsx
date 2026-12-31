@@ -23,6 +23,7 @@ export interface DialogProps {
   onClose?: () => void;
   /** Runs on enter and by the submit button. */
   onSubmit?: () => void;
+  onKeyDown?: (e: React.KeyboardEvent<HTMLFormElement>) => void;
   footer?: ReactNode;
   children: ReactNode;
   tone?: "danger";
@@ -43,7 +44,7 @@ function focusBack(before: HTMLElement | null): () => void {
   };
 }
 
-export function Dialog({ title, subtitle, icon, size = "md", onClose, onSubmit, footer, children, tone, className, flush, deliberate, aside }: DialogProps) {
+export function Dialog({ title, subtitle, icon, size = "md", onClose, onSubmit, onKeyDown, footer, children, tone, className, flush, deliberate, aside }: DialogProps) {
   const ref = useRef<HTMLFormElement>(null);
   useEffect(() => {
     const el = ref.current;
@@ -56,14 +57,15 @@ export function Dialog({ title, subtitle, icon, size = "md", onClose, onSubmit, 
     }
     return focusBack(before);
   }, []);
-  const trap = (e: React.KeyboardEvent) => {
+  const trap = (e: React.KeyboardEvent<HTMLFormElement>) => {
     e.stopPropagation();
+    onKeyDown?.(e);
     if (e.key === "Escape") {
       e.preventDefault();
       onClose?.();
     }
     if (e.key === "Tab" && ref.current) {
-      const all = [...ref.current.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((x) => x.offsetParent !== null);
+      const all = [...ref.current.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((x) => x.tabIndex >= 0 && !x.matches(":disabled") && x.offsetParent !== null);
       const first = all[0];
       const last = all[all.length - 1];
       const active = ref.current.ownerDocument.activeElement;

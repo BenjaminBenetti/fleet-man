@@ -238,6 +238,13 @@ body.popout .dv-groupview { border-radius: 0; border: 0; }
 .targets > .target:hover { border-color: var(--border-strong); }
 .targets > .target.is-on { border-color: var(--accent); background: var(--accent-soft); }
 .targets > .target:disabled { opacity: 0.65; }
+.session-dialog .field-inline { flex-wrap: wrap; gap: 6px; }
+.session-dialog .field-inline .field-control { flex: 0 1 auto; max-width: 100%; }
+.session-dialog .field-hint svg, .session-progress svg { flex: none; }
+.session-dialog .callout { white-space: pre-line; }
+.session-progress { background: var(--card); padding: 10px 12px; border-radius: var(--r); overflow-wrap: anywhere; }
+.session-progress svg { color: var(--accent-text); }
+.session-progress p { margin-top: 4px; }
 .presets { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 10px; }
 .preset { display: flex; flex-direction: column; gap: 6px; padding: 7px; border: 1.5px solid var(--border-soft); border-radius: var(--r); background: var(--card); text-align: center; align-items: center; min-width: 0; }
 .preset.is-on { border-color: var(--accent); }

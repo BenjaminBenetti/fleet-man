@@ -101,8 +101,12 @@ func TestApplicationView(t *testing.T) {
 			node("web").GetStatus() == "stopped" && node("debug").GetStatus() == "absent"
 	}
 	wait("Compose file discovered", func() bool { return v.Allows("start-file", "compose.yaml") })
-	if v.Sources.Engine != "shared" {
-		t.Fatalf("expected a shared engine: %v", v.Sources)
+	wantEngine := "shared"
+	if os.Getenv("FLEET_ITEST_BACKEND") == "kubernetes" {
+		wantEngine = "own" // The pod has its own fleet-docker sidecar.
+	}
+	if v.Sources.Engine != wantEngine {
+		t.Fatalf("expected %q engine: %v", wantEngine, v.Sources)
 	}
 	action("start-file", "compose.yaml")
 	wait("up", running)

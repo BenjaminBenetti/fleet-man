@@ -46,3 +46,21 @@ func TestEditInstanceShowsItsCluster(t *testing.T) {
 		t.Fatalf("edit dialog before the connections are known:\n%s", view)
 	}
 }
+
+func TestKubeEditorShowsAdvertisedGPUResources(t *testing.T) {
+	st := kubeSt("mk-1", "minikube", fleetgrpc.KubeClusterState_KUBE_CLUSTER_STATE_READY)
+	m, _ := kubeTestModel(t, st)
+	e := &kubeEditor{id: "mk-1"}
+	view := func() string { return flatText(strings.Join(e.statusLines(m, st, 50), "\n")) }
+	if got := view(); strings.Contains(got, "GPU") {
+		t.Fatalf("GPU information before preflight: %s", got)
+	}
+	st.Capabilities = &fleetgrpc.KubeCapabilities{Nodes: []*fleetgrpc.KubeNode{
+		{GpuResources: []string{"nvidia.com/gpu"}},
+		{GpuResources: []string{"amd.com/gpu", "nvidia.com/gpu"}},
+		{},
+	}}
+	if got := view(); got != "GPU resources: amd.com/gpu, nvidia.com/gpu" {
+		t.Fatalf("advertised GPU resources: %s", got)
+	}
+}

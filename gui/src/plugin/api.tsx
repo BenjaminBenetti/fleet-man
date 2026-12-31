@@ -59,7 +59,7 @@ export {
 } from "../actions/instances";
 export { createSession, groupsOf, killSession, openSessionGroup } from "../actions/sessions";
 export { fleetMenu, instanceMenu, sessionMenu } from "../actions/menus";
-export { openActivity, openAutomation, openDashboard, openExplorer, openFiles, openFleet, openInspector, openPorts, openRuns, openSettings, openWorkflow } from "../dock/open";
+export { openActivity, openApplication, openAutomation, openDashboard, openExplorer, openFiles, openFleet, openInspector, openPorts, openRuns, openSettings, openWorkflow } from "../dock/open";
 
 // ---- the daemon -----------------------------------------------------------------------------
 

@@ -24,10 +24,10 @@ var File_service_proto protoreflect.FileDescriptor
 
 const file_service_proto_rawDesc = "" +
 	"\n" +
-	"\rservice.proto\x12\tfleetgrpc\x1a\farmada.proto\x1a\x11application.proto\x1a\rcontrol.proto\x1a\vwatch.proto\x1a\n" +
+	"\rservice.proto\x12\tfleetgrpc\x1a\farmada.proto\x1a\x11application.proto\x1a\rcontrol.proto\x1a\rdesktop.proto\x1a\vwatch.proto\x1a\n" +
 	"jobs.proto\x1a\fconfig.proto\x1a\n" +
 	"exec.proto\x1a\x0fkube_exec.proto\x1a\foutput.proto\x1a\rinspect.proto\x1a\fdeploy.proto\x1a\n" +
-	"kube.proto2\x862\n" +
+	"kube.proto2\xbe5\n" +
 	"\fFleetService\x127\n" +
 	"\x05Hello\x12\x17.fleetgrpc.HelloRequest\x1a\x15.fleetgrpc.HelloReply\x12@\n" +
 	"\bShutdown\x12\x1a.fleetgrpc.ShutdownRequest\x1a\x18.fleetgrpc.ShutdownReply\x12[\n" +
@@ -42,7 +42,8 @@ const file_service_proto_rawDesc = "" +
 	"\x0fRebuildInstance\x12!.fleetgrpc.RebuildInstanceRequest\x1a\x13.fleetgrpc.JobEvent0\x01\x12F\n" +
 	"\vCreateFleet\x12\x1d.fleetgrpc.CreateFleetRequest\x1a\x18.fleetgrpc.MutationReply\x12H\n" +
 	"\fDestroyFleet\x12\x1e.fleetgrpc.DestroyFleetRequest\x1a\x18.fleetgrpc.MutationReply\x12P\n" +
-	"\x10SetFleetSettings\x12\".fleetgrpc.SetFleetSettingsRequest\x1a\x18.fleetgrpc.MutationReply\x12a\n" +
+	"\x10SetFleetSettings\x12\".fleetgrpc.SetFleetSettingsRequest\x1a\x18.fleetgrpc.MutationReply\x12X\n" +
+	"\x10ListAccelerators\x12\".fleetgrpc.ListAcceleratorsRequest\x1a .fleetgrpc.ListAcceleratorsReply\x12a\n" +
 	"\x13DeleteBuildkitCache\x12%.fleetgrpc.DeleteBuildkitCacheRequest\x1a#.fleetgrpc.DeleteBuildkitCacheReply\x12R\n" +
 	"\x0eDeleteDebCache\x12 .fleetgrpc.DeleteDebCacheRequest\x1a\x1e.fleetgrpc.DeleteDebCacheReply\x12X\n" +
 	"\x10DeleteImageCache\x12\".fleetgrpc.DeleteImageCacheRequest\x1a .fleetgrpc.DeleteImageCacheReply\x12O\n" +
@@ -105,7 +106,11 @@ const file_service_proto_rawDesc = "" +
 	"\x16GetCoderTemplateParams\x12(.fleetgrpc.GetCoderTemplateParamsRequest\x1a&.fleetgrpc.GetCoderTemplateParamsReply\x12X\n" +
 	"\x10GetBrowserConfig\x12\".fleetgrpc.GetBrowserConfigRequest\x1a .fleetgrpc.GetBrowserConfigReply\x12R\n" +
 	"\x0ePrepareBrowser\x12 .fleetgrpc.PrepareBrowserRequest\x1a\x1e.fleetgrpc.PrepareBrowserReply\x12]\n" +
-	"\x11PrepareCodeServer\x12#.fleetgrpc.PrepareCodeServerRequest\x1a!.fleetgrpc.PrepareCodeServerEvent0\x01B:Z8github.com/BenjaminBenetti/fleet-man/fleetgrpc;fleetgrpcb\x06proto3"
+	"\x11PrepareCodeServer\x12#.fleetgrpc.PrepareCodeServerRequest\x1a!.fleetgrpc.PrepareCodeServerEvent0\x01\x12m\n" +
+	"\x17ListDesktopEnvironments\x12).fleetgrpc.ListDesktopEnvironmentsRequest\x1a'.fleetgrpc.ListDesktopEnvironmentsReply\x12Q\n" +
+	"\rCreateDesktop\x12\x1f.fleetgrpc.CreateDesktopRequest\x1a\x1d.fleetgrpc.CreateDesktopEvent0\x01\x12O\n" +
+	"\rRenameDesktop\x12\x1f.fleetgrpc.RenameDesktopRequest\x1a\x1d.fleetgrpc.RenameDesktopReply\x12I\n" +
+	"\vStopDesktop\x12\x1d.fleetgrpc.StopDesktopRequest\x1a\x1b.fleetgrpc.StopDesktopReplyB:Z8github.com/BenjaminBenetti/fleet-man/fleetgrpc;fleetgrpcb\x06proto3"
 
 var file_service_proto_goTypes = []any{
 	(*HelloRequest)(nil),                     // 0: fleetgrpc.HelloRequest
@@ -122,132 +127,142 @@ var file_service_proto_goTypes = []any{
 	(*CreateFleetRequest)(nil),               // 11: fleetgrpc.CreateFleetRequest
 	(*DestroyFleetRequest)(nil),              // 12: fleetgrpc.DestroyFleetRequest
 	(*SetFleetSettingsRequest)(nil),          // 13: fleetgrpc.SetFleetSettingsRequest
-	(*DeleteBuildkitCacheRequest)(nil),       // 14: fleetgrpc.DeleteBuildkitCacheRequest
-	(*DeleteDebCacheRequest)(nil),            // 15: fleetgrpc.DeleteDebCacheRequest
-	(*DeleteImageCacheRequest)(nil),          // 16: fleetgrpc.DeleteImageCacheRequest
-	(*GetCacheUsageRequest)(nil),             // 17: fleetgrpc.GetCacheUsageRequest
-	(*SetInstanceMetadataRequest)(nil),       // 18: fleetgrpc.SetInstanceMetadataRequest
-	(*SetGroupLayoutRequest)(nil),            // 19: fleetgrpc.SetGroupLayoutRequest
-	(*DeleteGroupLayoutRequest)(nil),         // 20: fleetgrpc.DeleteGroupLayoutRequest
-	(*SetLastSeenVersionRequest)(nil),        // 21: fleetgrpc.SetLastSeenVersionRequest
-	(*GetConfigRequest)(nil),                 // 22: fleetgrpc.GetConfigRequest
-	(*SetConfigRequest)(nil),                 // 23: fleetgrpc.SetConfigRequest
-	(*GetArmadaRequest)(nil),                 // 24: fleetgrpc.GetArmadaRequest
-	(*SetArmadaRequest)(nil),                 // 25: fleetgrpc.SetArmadaRequest
-	(*ResolveArmadaRemoteRequest)(nil),       // 26: fleetgrpc.ResolveArmadaRemoteRequest
-	(*TrustSSHHostKeyRequest)(nil),           // 27: fleetgrpc.TrustSSHHostKeyRequest
-	(*SaveEditorEndpointRequest)(nil),        // 28: fleetgrpc.SaveEditorEndpointRequest
-	(*ResolveEditorEndpointRequest)(nil),     // 29: fleetgrpc.ResolveEditorEndpointRequest
-	(*GitHostKeyAnswer)(nil),                 // 30: fleetgrpc.GitHostKeyAnswer
-	(*ExecIn)(nil),                           // 31: fleetgrpc.ExecIn
-	(*ResolveExecCommandRequest)(nil),        // 32: fleetgrpc.ResolveExecCommandRequest
-	(*ResolveLogsCommandRequest)(nil),        // 33: fleetgrpc.ResolveLogsCommandRequest
-	(*ResolveEditorLaunchRequest)(nil),       // 34: fleetgrpc.ResolveEditorLaunchRequest
-	(*LogsRequest)(nil),                      // 35: fleetgrpc.LogsRequest
-	(*WatchApplicationRequest)(nil),          // 36: fleetgrpc.WatchApplicationRequest
-	(*ApplicationLogsRequest)(nil),           // 37: fleetgrpc.ApplicationLogsRequest
-	(*ApplicationActionRequest)(nil),         // 38: fleetgrpc.ApplicationActionRequest
-	(*ApplicationForwardRequest)(nil),        // 39: fleetgrpc.ApplicationForwardRequest
-	(*QueryApplicationTelemetryRequest)(nil), // 40: fleetgrpc.QueryApplicationTelemetryRequest
-	(*SetApplicationTelemetryRequest)(nil),   // 41: fleetgrpc.SetApplicationTelemetryRequest
-	(*IssueKubeExecCredentialRequest)(nil),   // 42: fleetgrpc.IssueKubeExecCredentialRequest
-	(*TriggerLogsRequest)(nil),               // 43: fleetgrpc.TriggerLogsRequest
-	(*StartWorkflowRequest)(nil),             // 44: fleetgrpc.StartWorkflowRequest
-	(*GetWorkflowRunRequest)(nil),            // 45: fleetgrpc.GetWorkflowRunRequest
-	(*ListWorkflowRunsRequest)(nil),          // 46: fleetgrpc.ListWorkflowRunsRequest
-	(*ResolveWorkflowQuestionRequest)(nil),   // 47: fleetgrpc.ResolveWorkflowQuestionRequest
-	(*StopWorkflowRunRequest)(nil),           // 48: fleetgrpc.StopWorkflowRunRequest
-	(*GetAutomationStatusRequest)(nil),       // 49: fleetgrpc.GetAutomationStatusRequest
-	(*ForwardChunk)(nil),                     // 50: fleetgrpc.ForwardChunk
-	(*MicUp)(nil),                            // 51: fleetgrpc.MicUp
-	(*ListMicSourcesRequest)(nil),            // 52: fleetgrpc.ListMicSourcesRequest
-	(*OutputUp)(nil),                         // 53: fleetgrpc.OutputUp
-	(*ListOutputTargetsRequest)(nil),         // 54: fleetgrpc.ListOutputTargetsRequest
-	(*SSHAgentUp)(nil),                       // 55: fleetgrpc.SSHAgentUp
-	(*CopyFileRequest)(nil),                  // 56: fleetgrpc.CopyFileRequest
-	(*CopyIntoChunk)(nil),                    // 57: fleetgrpc.CopyIntoChunk
-	(*ListDeployTargetsRequest)(nil),         // 58: fleetgrpc.ListDeployTargetsRequest
-	(*ListKubeContextsRequest)(nil),          // 59: fleetgrpc.ListKubeContextsRequest
-	(*ListKubeClustersRequest)(nil),          // 60: fleetgrpc.ListKubeClustersRequest
-	(*AddKubeClusterRequest)(nil),            // 61: fleetgrpc.AddKubeClusterRequest
-	(*UpdateKubeClusterRequest)(nil),         // 62: fleetgrpc.UpdateKubeClusterRequest
-	(*RemoveKubeClusterRequest)(nil),         // 63: fleetgrpc.RemoveKubeClusterRequest
-	(*TestKubeClusterRequest)(nil),           // 64: fleetgrpc.TestKubeClusterRequest
-	(*PruneKubeClusterRequest)(nil),          // 65: fleetgrpc.PruneKubeClusterRequest
-	(*LoginKubeClusterRequest)(nil),          // 66: fleetgrpc.LoginKubeClusterRequest
-	(*CreateKubeNamespaceRequest)(nil),       // 67: fleetgrpc.CreateKubeNamespaceRequest
-	(*GetShareSyncRequest)(nil),              // 68: fleetgrpc.GetShareSyncRequest
-	(*WaitShareSyncRequest)(nil),             // 69: fleetgrpc.WaitShareSyncRequest
-	(*ListShareConflictsRequest)(nil),        // 70: fleetgrpc.ListShareConflictsRequest
-	(*InspectRepoRequest)(nil),               // 71: fleetgrpc.InspectRepoRequest
-	(*GetCoderTemplateParamsRequest)(nil),    // 72: fleetgrpc.GetCoderTemplateParamsRequest
-	(*GetBrowserConfigRequest)(nil),          // 73: fleetgrpc.GetBrowserConfigRequest
-	(*PrepareBrowserRequest)(nil),            // 74: fleetgrpc.PrepareBrowserRequest
-	(*PrepareCodeServerRequest)(nil),         // 75: fleetgrpc.PrepareCodeServerRequest
-	(*HelloReply)(nil),                       // 76: fleetgrpc.HelloReply
-	(*ShutdownReply)(nil),                    // 77: fleetgrpc.ShutdownReply
-	(*FleetTUIConnectedReply)(nil),           // 78: fleetgrpc.FleetTUIConnectedReply
-	(*GetStateReply)(nil),                    // 79: fleetgrpc.GetStateReply
-	(*Event)(nil),                            // 80: fleetgrpc.Event
-	(*JobEvent)(nil),                         // 81: fleetgrpc.JobEvent
-	(*MutationReply)(nil),                    // 82: fleetgrpc.MutationReply
-	(*DeleteBuildkitCacheReply)(nil),         // 83: fleetgrpc.DeleteBuildkitCacheReply
-	(*DeleteDebCacheReply)(nil),              // 84: fleetgrpc.DeleteDebCacheReply
-	(*DeleteImageCacheReply)(nil),            // 85: fleetgrpc.DeleteImageCacheReply
-	(*GetCacheUsageReply)(nil),               // 86: fleetgrpc.GetCacheUsageReply
-	(*GetConfigReply)(nil),                   // 87: fleetgrpc.GetConfigReply
-	(*SetConfigReply)(nil),                   // 88: fleetgrpc.SetConfigReply
-	(*GetArmadaReply)(nil),                   // 89: fleetgrpc.GetArmadaReply
-	(*SetArmadaReply)(nil),                   // 90: fleetgrpc.SetArmadaReply
-	(*ResolveArmadaRemoteReply)(nil),         // 91: fleetgrpc.ResolveArmadaRemoteReply
-	(*TrustSSHHostKeyReply)(nil),             // 92: fleetgrpc.TrustSSHHostKeyReply
-	(*SaveEditorEndpointReply)(nil),          // 93: fleetgrpc.SaveEditorEndpointReply
-	(*ResolveEditorEndpointReply)(nil),       // 94: fleetgrpc.ResolveEditorEndpointReply
-	(*GitHostKeyPrompt)(nil),                 // 95: fleetgrpc.GitHostKeyPrompt
-	(*ExecOut)(nil),                          // 96: fleetgrpc.ExecOut
-	(*ResolveExecCommandReply)(nil),          // 97: fleetgrpc.ResolveExecCommandReply
-	(*ResolveLogsCommandReply)(nil),          // 98: fleetgrpc.ResolveLogsCommandReply
-	(*ResolveEditorLaunchReply)(nil),         // 99: fleetgrpc.ResolveEditorLaunchReply
-	(*LogLine)(nil),                          // 100: fleetgrpc.LogLine
-	(*ApplicationFrame)(nil),                 // 101: fleetgrpc.ApplicationFrame
-	(*ApplicationLogsReply)(nil),             // 102: fleetgrpc.ApplicationLogsReply
-	(*ApplicationActionReply)(nil),           // 103: fleetgrpc.ApplicationActionReply
-	(*ApplicationForwardReply)(nil),          // 104: fleetgrpc.ApplicationForwardReply
-	(*QueryApplicationTelemetryReply)(nil),   // 105: fleetgrpc.QueryApplicationTelemetryReply
-	(*SetApplicationTelemetryReply)(nil),     // 106: fleetgrpc.SetApplicationTelemetryReply
-	(*IssueKubeExecCredentialReply)(nil),     // 107: fleetgrpc.IssueKubeExecCredentialReply
-	(*TriggerLogsReply)(nil),                 // 108: fleetgrpc.TriggerLogsReply
-	(*StartWorkflowReply)(nil),               // 109: fleetgrpc.StartWorkflowReply
-	(*GetWorkflowRunReply)(nil),              // 110: fleetgrpc.GetWorkflowRunReply
-	(*ListWorkflowRunsReply)(nil),            // 111: fleetgrpc.ListWorkflowRunsReply
-	(*ResolveWorkflowQuestionReply)(nil),     // 112: fleetgrpc.ResolveWorkflowQuestionReply
-	(*StopWorkflowRunReply)(nil),             // 113: fleetgrpc.StopWorkflowRunReply
-	(*GetAutomationStatusReply)(nil),         // 114: fleetgrpc.GetAutomationStatusReply
-	(*MicDown)(nil),                          // 115: fleetgrpc.MicDown
-	(*ListMicSourcesReply)(nil),              // 116: fleetgrpc.ListMicSourcesReply
-	(*OutputDown)(nil),                       // 117: fleetgrpc.OutputDown
-	(*ListOutputTargetsReply)(nil),           // 118: fleetgrpc.ListOutputTargetsReply
-	(*SSHAgentDown)(nil),                     // 119: fleetgrpc.SSHAgentDown
-	(*CopyFileChunk)(nil),                    // 120: fleetgrpc.CopyFileChunk
-	(*CopyIntoReply)(nil),                    // 121: fleetgrpc.CopyIntoReply
-	(*ListDeployTargetsReply)(nil),           // 122: fleetgrpc.ListDeployTargetsReply
-	(*ListKubeContextsReply)(nil),            // 123: fleetgrpc.ListKubeContextsReply
-	(*ListKubeClustersReply)(nil),            // 124: fleetgrpc.ListKubeClustersReply
-	(*AddKubeClusterReply)(nil),              // 125: fleetgrpc.AddKubeClusterReply
-	(*UpdateKubeClusterReply)(nil),           // 126: fleetgrpc.UpdateKubeClusterReply
-	(*RemoveKubeClusterReply)(nil),           // 127: fleetgrpc.RemoveKubeClusterReply
-	(*TestKubeClusterEvent)(nil),             // 128: fleetgrpc.TestKubeClusterEvent
-	(*PruneKubeClusterReply)(nil),            // 129: fleetgrpc.PruneKubeClusterReply
-	(*LoginKubeClusterEvent)(nil),            // 130: fleetgrpc.LoginKubeClusterEvent
-	(*CreateKubeNamespaceReply)(nil),         // 131: fleetgrpc.CreateKubeNamespaceReply
-	(*GetShareSyncReply)(nil),                // 132: fleetgrpc.GetShareSyncReply
-	(*WaitShareSyncReply)(nil),               // 133: fleetgrpc.WaitShareSyncReply
-	(*ListShareConflictsReply)(nil),          // 134: fleetgrpc.ListShareConflictsReply
-	(*InspectRepoReply)(nil),                 // 135: fleetgrpc.InspectRepoReply
-	(*GetCoderTemplateParamsReply)(nil),      // 136: fleetgrpc.GetCoderTemplateParamsReply
-	(*GetBrowserConfigReply)(nil),            // 137: fleetgrpc.GetBrowserConfigReply
-	(*PrepareBrowserReply)(nil),              // 138: fleetgrpc.PrepareBrowserReply
-	(*PrepareCodeServerEvent)(nil),           // 139: fleetgrpc.PrepareCodeServerEvent
+	(*ListAcceleratorsRequest)(nil),          // 14: fleetgrpc.ListAcceleratorsRequest
+	(*DeleteBuildkitCacheRequest)(nil),       // 15: fleetgrpc.DeleteBuildkitCacheRequest
+	(*DeleteDebCacheRequest)(nil),            // 16: fleetgrpc.DeleteDebCacheRequest
+	(*DeleteImageCacheRequest)(nil),          // 17: fleetgrpc.DeleteImageCacheRequest
+	(*GetCacheUsageRequest)(nil),             // 18: fleetgrpc.GetCacheUsageRequest
+	(*SetInstanceMetadataRequest)(nil),       // 19: fleetgrpc.SetInstanceMetadataRequest
+	(*SetGroupLayoutRequest)(nil),            // 20: fleetgrpc.SetGroupLayoutRequest
+	(*DeleteGroupLayoutRequest)(nil),         // 21: fleetgrpc.DeleteGroupLayoutRequest
+	(*SetLastSeenVersionRequest)(nil),        // 22: fleetgrpc.SetLastSeenVersionRequest
+	(*GetConfigRequest)(nil),                 // 23: fleetgrpc.GetConfigRequest
+	(*SetConfigRequest)(nil),                 // 24: fleetgrpc.SetConfigRequest
+	(*GetArmadaRequest)(nil),                 // 25: fleetgrpc.GetArmadaRequest
+	(*SetArmadaRequest)(nil),                 // 26: fleetgrpc.SetArmadaRequest
+	(*ResolveArmadaRemoteRequest)(nil),       // 27: fleetgrpc.ResolveArmadaRemoteRequest
+	(*TrustSSHHostKeyRequest)(nil),           // 28: fleetgrpc.TrustSSHHostKeyRequest
+	(*SaveEditorEndpointRequest)(nil),        // 29: fleetgrpc.SaveEditorEndpointRequest
+	(*ResolveEditorEndpointRequest)(nil),     // 30: fleetgrpc.ResolveEditorEndpointRequest
+	(*GitHostKeyAnswer)(nil),                 // 31: fleetgrpc.GitHostKeyAnswer
+	(*ExecIn)(nil),                           // 32: fleetgrpc.ExecIn
+	(*ResolveExecCommandRequest)(nil),        // 33: fleetgrpc.ResolveExecCommandRequest
+	(*ResolveLogsCommandRequest)(nil),        // 34: fleetgrpc.ResolveLogsCommandRequest
+	(*ResolveEditorLaunchRequest)(nil),       // 35: fleetgrpc.ResolveEditorLaunchRequest
+	(*LogsRequest)(nil),                      // 36: fleetgrpc.LogsRequest
+	(*WatchApplicationRequest)(nil),          // 37: fleetgrpc.WatchApplicationRequest
+	(*ApplicationLogsRequest)(nil),           // 38: fleetgrpc.ApplicationLogsRequest
+	(*ApplicationActionRequest)(nil),         // 39: fleetgrpc.ApplicationActionRequest
+	(*ApplicationForwardRequest)(nil),        // 40: fleetgrpc.ApplicationForwardRequest
+	(*QueryApplicationTelemetryRequest)(nil), // 41: fleetgrpc.QueryApplicationTelemetryRequest
+	(*SetApplicationTelemetryRequest)(nil),   // 42: fleetgrpc.SetApplicationTelemetryRequest
+	(*IssueKubeExecCredentialRequest)(nil),   // 43: fleetgrpc.IssueKubeExecCredentialRequest
+	(*TriggerLogsRequest)(nil),               // 44: fleetgrpc.TriggerLogsRequest
+	(*StartWorkflowRequest)(nil),             // 45: fleetgrpc.StartWorkflowRequest
+	(*GetWorkflowRunRequest)(nil),            // 46: fleetgrpc.GetWorkflowRunRequest
+	(*ListWorkflowRunsRequest)(nil),          // 47: fleetgrpc.ListWorkflowRunsRequest
+	(*ResolveWorkflowQuestionRequest)(nil),   // 48: fleetgrpc.ResolveWorkflowQuestionRequest
+	(*StopWorkflowRunRequest)(nil),           // 49: fleetgrpc.StopWorkflowRunRequest
+	(*GetAutomationStatusRequest)(nil),       // 50: fleetgrpc.GetAutomationStatusRequest
+	(*ForwardChunk)(nil),                     // 51: fleetgrpc.ForwardChunk
+	(*MicUp)(nil),                            // 52: fleetgrpc.MicUp
+	(*ListMicSourcesRequest)(nil),            // 53: fleetgrpc.ListMicSourcesRequest
+	(*OutputUp)(nil),                         // 54: fleetgrpc.OutputUp
+	(*ListOutputTargetsRequest)(nil),         // 55: fleetgrpc.ListOutputTargetsRequest
+	(*SSHAgentUp)(nil),                       // 56: fleetgrpc.SSHAgentUp
+	(*CopyFileRequest)(nil),                  // 57: fleetgrpc.CopyFileRequest
+	(*CopyIntoChunk)(nil),                    // 58: fleetgrpc.CopyIntoChunk
+	(*ListDeployTargetsRequest)(nil),         // 59: fleetgrpc.ListDeployTargetsRequest
+	(*ListKubeContextsRequest)(nil),          // 60: fleetgrpc.ListKubeContextsRequest
+	(*ListKubeClustersRequest)(nil),          // 61: fleetgrpc.ListKubeClustersRequest
+	(*AddKubeClusterRequest)(nil),            // 62: fleetgrpc.AddKubeClusterRequest
+	(*UpdateKubeClusterRequest)(nil),         // 63: fleetgrpc.UpdateKubeClusterRequest
+	(*RemoveKubeClusterRequest)(nil),         // 64: fleetgrpc.RemoveKubeClusterRequest
+	(*TestKubeClusterRequest)(nil),           // 65: fleetgrpc.TestKubeClusterRequest
+	(*PruneKubeClusterRequest)(nil),          // 66: fleetgrpc.PruneKubeClusterRequest
+	(*LoginKubeClusterRequest)(nil),          // 67: fleetgrpc.LoginKubeClusterRequest
+	(*CreateKubeNamespaceRequest)(nil),       // 68: fleetgrpc.CreateKubeNamespaceRequest
+	(*GetShareSyncRequest)(nil),              // 69: fleetgrpc.GetShareSyncRequest
+	(*WaitShareSyncRequest)(nil),             // 70: fleetgrpc.WaitShareSyncRequest
+	(*ListShareConflictsRequest)(nil),        // 71: fleetgrpc.ListShareConflictsRequest
+	(*InspectRepoRequest)(nil),               // 72: fleetgrpc.InspectRepoRequest
+	(*GetCoderTemplateParamsRequest)(nil),    // 73: fleetgrpc.GetCoderTemplateParamsRequest
+	(*GetBrowserConfigRequest)(nil),          // 74: fleetgrpc.GetBrowserConfigRequest
+	(*PrepareBrowserRequest)(nil),            // 75: fleetgrpc.PrepareBrowserRequest
+	(*PrepareCodeServerRequest)(nil),         // 76: fleetgrpc.PrepareCodeServerRequest
+	(*ListDesktopEnvironmentsRequest)(nil),   // 77: fleetgrpc.ListDesktopEnvironmentsRequest
+	(*CreateDesktopRequest)(nil),             // 78: fleetgrpc.CreateDesktopRequest
+	(*RenameDesktopRequest)(nil),             // 79: fleetgrpc.RenameDesktopRequest
+	(*StopDesktopRequest)(nil),               // 80: fleetgrpc.StopDesktopRequest
+	(*HelloReply)(nil),                       // 81: fleetgrpc.HelloReply
+	(*ShutdownReply)(nil),                    // 82: fleetgrpc.ShutdownReply
+	(*FleetTUIConnectedReply)(nil),           // 83: fleetgrpc.FleetTUIConnectedReply
+	(*GetStateReply)(nil),                    // 84: fleetgrpc.GetStateReply
+	(*Event)(nil),                            // 85: fleetgrpc.Event
+	(*JobEvent)(nil),                         // 86: fleetgrpc.JobEvent
+	(*MutationReply)(nil),                    // 87: fleetgrpc.MutationReply
+	(*ListAcceleratorsReply)(nil),            // 88: fleetgrpc.ListAcceleratorsReply
+	(*DeleteBuildkitCacheReply)(nil),         // 89: fleetgrpc.DeleteBuildkitCacheReply
+	(*DeleteDebCacheReply)(nil),              // 90: fleetgrpc.DeleteDebCacheReply
+	(*DeleteImageCacheReply)(nil),            // 91: fleetgrpc.DeleteImageCacheReply
+	(*GetCacheUsageReply)(nil),               // 92: fleetgrpc.GetCacheUsageReply
+	(*GetConfigReply)(nil),                   // 93: fleetgrpc.GetConfigReply
+	(*SetConfigReply)(nil),                   // 94: fleetgrpc.SetConfigReply
+	(*GetArmadaReply)(nil),                   // 95: fleetgrpc.GetArmadaReply
+	(*SetArmadaReply)(nil),                   // 96: fleetgrpc.SetArmadaReply
+	(*ResolveArmadaRemoteReply)(nil),         // 97: fleetgrpc.ResolveArmadaRemoteReply
+	(*TrustSSHHostKeyReply)(nil),             // 98: fleetgrpc.TrustSSHHostKeyReply
+	(*SaveEditorEndpointReply)(nil),          // 99: fleetgrpc.SaveEditorEndpointReply
+	(*ResolveEditorEndpointReply)(nil),       // 100: fleetgrpc.ResolveEditorEndpointReply
+	(*GitHostKeyPrompt)(nil),                 // 101: fleetgrpc.GitHostKeyPrompt
+	(*ExecOut)(nil),                          // 102: fleetgrpc.ExecOut
+	(*ResolveExecCommandReply)(nil),          // 103: fleetgrpc.ResolveExecCommandReply
+	(*ResolveLogsCommandReply)(nil),          // 104: fleetgrpc.ResolveLogsCommandReply
+	(*ResolveEditorLaunchReply)(nil),         // 105: fleetgrpc.ResolveEditorLaunchReply
+	(*LogLine)(nil),                          // 106: fleetgrpc.LogLine
+	(*ApplicationFrame)(nil),                 // 107: fleetgrpc.ApplicationFrame
+	(*ApplicationLogsReply)(nil),             // 108: fleetgrpc.ApplicationLogsReply
+	(*ApplicationActionReply)(nil),           // 109: fleetgrpc.ApplicationActionReply
+	(*ApplicationForwardReply)(nil),          // 110: fleetgrpc.ApplicationForwardReply
+	(*QueryApplicationTelemetryReply)(nil),   // 111: fleetgrpc.QueryApplicationTelemetryReply
+	(*SetApplicationTelemetryReply)(nil),     // 112: fleetgrpc.SetApplicationTelemetryReply
+	(*IssueKubeExecCredentialReply)(nil),     // 113: fleetgrpc.IssueKubeExecCredentialReply
+	(*TriggerLogsReply)(nil),                 // 114: fleetgrpc.TriggerLogsReply
+	(*StartWorkflowReply)(nil),               // 115: fleetgrpc.StartWorkflowReply
+	(*GetWorkflowRunReply)(nil),              // 116: fleetgrpc.GetWorkflowRunReply
+	(*ListWorkflowRunsReply)(nil),            // 117: fleetgrpc.ListWorkflowRunsReply
+	(*ResolveWorkflowQuestionReply)(nil),     // 118: fleetgrpc.ResolveWorkflowQuestionReply
+	(*StopWorkflowRunReply)(nil),             // 119: fleetgrpc.StopWorkflowRunReply
+	(*GetAutomationStatusReply)(nil),         // 120: fleetgrpc.GetAutomationStatusReply
+	(*MicDown)(nil),                          // 121: fleetgrpc.MicDown
+	(*ListMicSourcesReply)(nil),              // 122: fleetgrpc.ListMicSourcesReply
+	(*OutputDown)(nil),                       // 123: fleetgrpc.OutputDown
+	(*ListOutputTargetsReply)(nil),           // 124: fleetgrpc.ListOutputTargetsReply
+	(*SSHAgentDown)(nil),                     // 125: fleetgrpc.SSHAgentDown
+	(*CopyFileChunk)(nil),                    // 126: fleetgrpc.CopyFileChunk
+	(*CopyIntoReply)(nil),                    // 127: fleetgrpc.CopyIntoReply
+	(*ListDeployTargetsReply)(nil),           // 128: fleetgrpc.ListDeployTargetsReply
+	(*ListKubeContextsReply)(nil),            // 129: fleetgrpc.ListKubeContextsReply
+	(*ListKubeClustersReply)(nil),            // 130: fleetgrpc.ListKubeClustersReply
+	(*AddKubeClusterReply)(nil),              // 131: fleetgrpc.AddKubeClusterReply
+	(*UpdateKubeClusterReply)(nil),           // 132: fleetgrpc.UpdateKubeClusterReply
+	(*RemoveKubeClusterReply)(nil),           // 133: fleetgrpc.RemoveKubeClusterReply
+	(*TestKubeClusterEvent)(nil),             // 134: fleetgrpc.TestKubeClusterEvent
+	(*PruneKubeClusterReply)(nil),            // 135: fleetgrpc.PruneKubeClusterReply
+	(*LoginKubeClusterEvent)(nil),            // 136: fleetgrpc.LoginKubeClusterEvent
+	(*CreateKubeNamespaceReply)(nil),         // 137: fleetgrpc.CreateKubeNamespaceReply
+	(*GetShareSyncReply)(nil),                // 138: fleetgrpc.GetShareSyncReply
+	(*WaitShareSyncReply)(nil),               // 139: fleetgrpc.WaitShareSyncReply
+	(*ListShareConflictsReply)(nil),          // 140: fleetgrpc.ListShareConflictsReply
+	(*InspectRepoReply)(nil),                 // 141: fleetgrpc.InspectRepoReply
+	(*GetCoderTemplateParamsReply)(nil),      // 142: fleetgrpc.GetCoderTemplateParamsReply
+	(*GetBrowserConfigReply)(nil),            // 143: fleetgrpc.GetBrowserConfigReply
+	(*PrepareBrowserReply)(nil),              // 144: fleetgrpc.PrepareBrowserReply
+	(*PrepareCodeServerEvent)(nil),           // 145: fleetgrpc.PrepareCodeServerEvent
+	(*ListDesktopEnvironmentsReply)(nil),     // 146: fleetgrpc.ListDesktopEnvironmentsReply
+	(*CreateDesktopEvent)(nil),               // 147: fleetgrpc.CreateDesktopEvent
+	(*RenameDesktopReply)(nil),               // 148: fleetgrpc.RenameDesktopReply
+	(*StopDesktopReply)(nil),                 // 149: fleetgrpc.StopDesktopReply
 }
 var file_service_proto_depIdxs = []int32{
 	0,   // 0: fleetgrpc.FleetService.Hello:input_type -> fleetgrpc.HelloRequest
@@ -264,148 +279,158 @@ var file_service_proto_depIdxs = []int32{
 	11,  // 11: fleetgrpc.FleetService.CreateFleet:input_type -> fleetgrpc.CreateFleetRequest
 	12,  // 12: fleetgrpc.FleetService.DestroyFleet:input_type -> fleetgrpc.DestroyFleetRequest
 	13,  // 13: fleetgrpc.FleetService.SetFleetSettings:input_type -> fleetgrpc.SetFleetSettingsRequest
-	14,  // 14: fleetgrpc.FleetService.DeleteBuildkitCache:input_type -> fleetgrpc.DeleteBuildkitCacheRequest
-	15,  // 15: fleetgrpc.FleetService.DeleteDebCache:input_type -> fleetgrpc.DeleteDebCacheRequest
-	16,  // 16: fleetgrpc.FleetService.DeleteImageCache:input_type -> fleetgrpc.DeleteImageCacheRequest
-	17,  // 17: fleetgrpc.FleetService.GetCacheUsage:input_type -> fleetgrpc.GetCacheUsageRequest
-	18,  // 18: fleetgrpc.FleetService.SetInstanceMetadata:input_type -> fleetgrpc.SetInstanceMetadataRequest
-	19,  // 19: fleetgrpc.FleetService.SetGroupLayout:input_type -> fleetgrpc.SetGroupLayoutRequest
-	20,  // 20: fleetgrpc.FleetService.DeleteGroupLayout:input_type -> fleetgrpc.DeleteGroupLayoutRequest
-	21,  // 21: fleetgrpc.FleetService.SetLastSeenVersion:input_type -> fleetgrpc.SetLastSeenVersionRequest
-	22,  // 22: fleetgrpc.FleetService.GetConfig:input_type -> fleetgrpc.GetConfigRequest
-	23,  // 23: fleetgrpc.FleetService.SetConfig:input_type -> fleetgrpc.SetConfigRequest
-	24,  // 24: fleetgrpc.FleetService.GetArmada:input_type -> fleetgrpc.GetArmadaRequest
-	25,  // 25: fleetgrpc.FleetService.SetArmada:input_type -> fleetgrpc.SetArmadaRequest
-	26,  // 26: fleetgrpc.FleetService.ResolveArmadaRemote:input_type -> fleetgrpc.ResolveArmadaRemoteRequest
-	27,  // 27: fleetgrpc.FleetService.TrustSSHHostKey:input_type -> fleetgrpc.TrustSSHHostKeyRequest
-	28,  // 28: fleetgrpc.FleetService.SaveEditorEndpoint:input_type -> fleetgrpc.SaveEditorEndpointRequest
-	29,  // 29: fleetgrpc.FleetService.ResolveEditorEndpoint:input_type -> fleetgrpc.ResolveEditorEndpointRequest
-	30,  // 30: fleetgrpc.FleetService.GitHostKeys:input_type -> fleetgrpc.GitHostKeyAnswer
-	31,  // 31: fleetgrpc.FleetService.Exec:input_type -> fleetgrpc.ExecIn
-	32,  // 32: fleetgrpc.FleetService.ResolveExecCommand:input_type -> fleetgrpc.ResolveExecCommandRequest
-	33,  // 33: fleetgrpc.FleetService.ResolveLogsCommand:input_type -> fleetgrpc.ResolveLogsCommandRequest
-	34,  // 34: fleetgrpc.FleetService.ResolveEditorLaunch:input_type -> fleetgrpc.ResolveEditorLaunchRequest
-	35,  // 35: fleetgrpc.FleetService.Logs:input_type -> fleetgrpc.LogsRequest
-	36,  // 36: fleetgrpc.FleetService.WatchApplication:input_type -> fleetgrpc.WatchApplicationRequest
-	37,  // 37: fleetgrpc.FleetService.ApplicationLogs:input_type -> fleetgrpc.ApplicationLogsRequest
-	38,  // 38: fleetgrpc.FleetService.ApplicationAction:input_type -> fleetgrpc.ApplicationActionRequest
-	39,  // 39: fleetgrpc.FleetService.ApplicationForward:input_type -> fleetgrpc.ApplicationForwardRequest
-	40,  // 40: fleetgrpc.FleetService.QueryApplicationTelemetry:input_type -> fleetgrpc.QueryApplicationTelemetryRequest
-	41,  // 41: fleetgrpc.FleetService.SetApplicationTelemetry:input_type -> fleetgrpc.SetApplicationTelemetryRequest
-	42,  // 42: fleetgrpc.FleetService.IssueKubeExecCredential:input_type -> fleetgrpc.IssueKubeExecCredentialRequest
-	31,  // 43: fleetgrpc.FleetService.PodExec:input_type -> fleetgrpc.ExecIn
-	43,  // 44: fleetgrpc.FleetService.TriggerLogs:input_type -> fleetgrpc.TriggerLogsRequest
-	44,  // 45: fleetgrpc.FleetService.StartWorkflow:input_type -> fleetgrpc.StartWorkflowRequest
-	45,  // 46: fleetgrpc.FleetService.GetWorkflowRun:input_type -> fleetgrpc.GetWorkflowRunRequest
-	46,  // 47: fleetgrpc.FleetService.ListWorkflowRuns:input_type -> fleetgrpc.ListWorkflowRunsRequest
-	47,  // 48: fleetgrpc.FleetService.ResolveWorkflowQuestion:input_type -> fleetgrpc.ResolveWorkflowQuestionRequest
-	48,  // 49: fleetgrpc.FleetService.StopWorkflowRun:input_type -> fleetgrpc.StopWorkflowRunRequest
-	49,  // 50: fleetgrpc.FleetService.GetAutomationStatus:input_type -> fleetgrpc.GetAutomationStatusRequest
-	50,  // 51: fleetgrpc.FleetService.Forward:input_type -> fleetgrpc.ForwardChunk
-	51,  // 52: fleetgrpc.FleetService.Mic:input_type -> fleetgrpc.MicUp
-	52,  // 53: fleetgrpc.FleetService.ListMicSources:input_type -> fleetgrpc.ListMicSourcesRequest
-	53,  // 54: fleetgrpc.FleetService.Output:input_type -> fleetgrpc.OutputUp
-	54,  // 55: fleetgrpc.FleetService.ListOutputTargets:input_type -> fleetgrpc.ListOutputTargetsRequest
-	55,  // 56: fleetgrpc.FleetService.SSHAgent:input_type -> fleetgrpc.SSHAgentUp
-	56,  // 57: fleetgrpc.FleetService.CopyFile:input_type -> fleetgrpc.CopyFileRequest
-	57,  // 58: fleetgrpc.FleetService.CopyInto:input_type -> fleetgrpc.CopyIntoChunk
-	58,  // 59: fleetgrpc.FleetService.ListDeployTargets:input_type -> fleetgrpc.ListDeployTargetsRequest
-	59,  // 60: fleetgrpc.FleetService.ListKubeContexts:input_type -> fleetgrpc.ListKubeContextsRequest
-	60,  // 61: fleetgrpc.FleetService.ListKubeClusters:input_type -> fleetgrpc.ListKubeClustersRequest
-	61,  // 62: fleetgrpc.FleetService.AddKubeCluster:input_type -> fleetgrpc.AddKubeClusterRequest
-	62,  // 63: fleetgrpc.FleetService.UpdateKubeCluster:input_type -> fleetgrpc.UpdateKubeClusterRequest
-	63,  // 64: fleetgrpc.FleetService.RemoveKubeCluster:input_type -> fleetgrpc.RemoveKubeClusterRequest
-	64,  // 65: fleetgrpc.FleetService.TestKubeCluster:input_type -> fleetgrpc.TestKubeClusterRequest
-	65,  // 66: fleetgrpc.FleetService.PruneKubeCluster:input_type -> fleetgrpc.PruneKubeClusterRequest
-	66,  // 67: fleetgrpc.FleetService.LoginKubeCluster:input_type -> fleetgrpc.LoginKubeClusterRequest
-	67,  // 68: fleetgrpc.FleetService.CreateKubeNamespace:input_type -> fleetgrpc.CreateKubeNamespaceRequest
-	68,  // 69: fleetgrpc.FleetService.GetShareSync:input_type -> fleetgrpc.GetShareSyncRequest
-	69,  // 70: fleetgrpc.FleetService.WaitShareSync:input_type -> fleetgrpc.WaitShareSyncRequest
-	70,  // 71: fleetgrpc.FleetService.ListShareConflicts:input_type -> fleetgrpc.ListShareConflictsRequest
-	71,  // 72: fleetgrpc.FleetService.InspectRepo:input_type -> fleetgrpc.InspectRepoRequest
-	72,  // 73: fleetgrpc.FleetService.GetCoderTemplateParams:input_type -> fleetgrpc.GetCoderTemplateParamsRequest
-	73,  // 74: fleetgrpc.FleetService.GetBrowserConfig:input_type -> fleetgrpc.GetBrowserConfigRequest
-	74,  // 75: fleetgrpc.FleetService.PrepareBrowser:input_type -> fleetgrpc.PrepareBrowserRequest
-	75,  // 76: fleetgrpc.FleetService.PrepareCodeServer:input_type -> fleetgrpc.PrepareCodeServerRequest
-	76,  // 77: fleetgrpc.FleetService.Hello:output_type -> fleetgrpc.HelloReply
-	77,  // 78: fleetgrpc.FleetService.Shutdown:output_type -> fleetgrpc.ShutdownReply
-	78,  // 79: fleetgrpc.FleetService.FleetTUIConnected:output_type -> fleetgrpc.FleetTUIConnectedReply
-	79,  // 80: fleetgrpc.FleetService.GetState:output_type -> fleetgrpc.GetStateReply
-	80,  // 81: fleetgrpc.FleetService.Watch:output_type -> fleetgrpc.Event
-	81,  // 82: fleetgrpc.FleetService.CreateInstance:output_type -> fleetgrpc.JobEvent
-	81,  // 83: fleetgrpc.FleetService.DestroyInstance:output_type -> fleetgrpc.JobEvent
-	81,  // 84: fleetgrpc.FleetService.StartInstance:output_type -> fleetgrpc.JobEvent
-	81,  // 85: fleetgrpc.FleetService.StopInstance:output_type -> fleetgrpc.JobEvent
-	81,  // 86: fleetgrpc.FleetService.CloneInstance:output_type -> fleetgrpc.JobEvent
-	81,  // 87: fleetgrpc.FleetService.RebuildInstance:output_type -> fleetgrpc.JobEvent
-	82,  // 88: fleetgrpc.FleetService.CreateFleet:output_type -> fleetgrpc.MutationReply
-	82,  // 89: fleetgrpc.FleetService.DestroyFleet:output_type -> fleetgrpc.MutationReply
-	82,  // 90: fleetgrpc.FleetService.SetFleetSettings:output_type -> fleetgrpc.MutationReply
-	83,  // 91: fleetgrpc.FleetService.DeleteBuildkitCache:output_type -> fleetgrpc.DeleteBuildkitCacheReply
-	84,  // 92: fleetgrpc.FleetService.DeleteDebCache:output_type -> fleetgrpc.DeleteDebCacheReply
-	85,  // 93: fleetgrpc.FleetService.DeleteImageCache:output_type -> fleetgrpc.DeleteImageCacheReply
-	86,  // 94: fleetgrpc.FleetService.GetCacheUsage:output_type -> fleetgrpc.GetCacheUsageReply
-	82,  // 95: fleetgrpc.FleetService.SetInstanceMetadata:output_type -> fleetgrpc.MutationReply
-	82,  // 96: fleetgrpc.FleetService.SetGroupLayout:output_type -> fleetgrpc.MutationReply
-	82,  // 97: fleetgrpc.FleetService.DeleteGroupLayout:output_type -> fleetgrpc.MutationReply
-	82,  // 98: fleetgrpc.FleetService.SetLastSeenVersion:output_type -> fleetgrpc.MutationReply
-	87,  // 99: fleetgrpc.FleetService.GetConfig:output_type -> fleetgrpc.GetConfigReply
-	88,  // 100: fleetgrpc.FleetService.SetConfig:output_type -> fleetgrpc.SetConfigReply
-	89,  // 101: fleetgrpc.FleetService.GetArmada:output_type -> fleetgrpc.GetArmadaReply
-	90,  // 102: fleetgrpc.FleetService.SetArmada:output_type -> fleetgrpc.SetArmadaReply
-	91,  // 103: fleetgrpc.FleetService.ResolveArmadaRemote:output_type -> fleetgrpc.ResolveArmadaRemoteReply
-	92,  // 104: fleetgrpc.FleetService.TrustSSHHostKey:output_type -> fleetgrpc.TrustSSHHostKeyReply
-	93,  // 105: fleetgrpc.FleetService.SaveEditorEndpoint:output_type -> fleetgrpc.SaveEditorEndpointReply
-	94,  // 106: fleetgrpc.FleetService.ResolveEditorEndpoint:output_type -> fleetgrpc.ResolveEditorEndpointReply
-	95,  // 107: fleetgrpc.FleetService.GitHostKeys:output_type -> fleetgrpc.GitHostKeyPrompt
-	96,  // 108: fleetgrpc.FleetService.Exec:output_type -> fleetgrpc.ExecOut
-	97,  // 109: fleetgrpc.FleetService.ResolveExecCommand:output_type -> fleetgrpc.ResolveExecCommandReply
-	98,  // 110: fleetgrpc.FleetService.ResolveLogsCommand:output_type -> fleetgrpc.ResolveLogsCommandReply
-	99,  // 111: fleetgrpc.FleetService.ResolveEditorLaunch:output_type -> fleetgrpc.ResolveEditorLaunchReply
-	100, // 112: fleetgrpc.FleetService.Logs:output_type -> fleetgrpc.LogLine
-	101, // 113: fleetgrpc.FleetService.WatchApplication:output_type -> fleetgrpc.ApplicationFrame
-	102, // 114: fleetgrpc.FleetService.ApplicationLogs:output_type -> fleetgrpc.ApplicationLogsReply
-	103, // 115: fleetgrpc.FleetService.ApplicationAction:output_type -> fleetgrpc.ApplicationActionReply
-	104, // 116: fleetgrpc.FleetService.ApplicationForward:output_type -> fleetgrpc.ApplicationForwardReply
-	105, // 117: fleetgrpc.FleetService.QueryApplicationTelemetry:output_type -> fleetgrpc.QueryApplicationTelemetryReply
-	106, // 118: fleetgrpc.FleetService.SetApplicationTelemetry:output_type -> fleetgrpc.SetApplicationTelemetryReply
-	107, // 119: fleetgrpc.FleetService.IssueKubeExecCredential:output_type -> fleetgrpc.IssueKubeExecCredentialReply
-	96,  // 120: fleetgrpc.FleetService.PodExec:output_type -> fleetgrpc.ExecOut
-	108, // 121: fleetgrpc.FleetService.TriggerLogs:output_type -> fleetgrpc.TriggerLogsReply
-	109, // 122: fleetgrpc.FleetService.StartWorkflow:output_type -> fleetgrpc.StartWorkflowReply
-	110, // 123: fleetgrpc.FleetService.GetWorkflowRun:output_type -> fleetgrpc.GetWorkflowRunReply
-	111, // 124: fleetgrpc.FleetService.ListWorkflowRuns:output_type -> fleetgrpc.ListWorkflowRunsReply
-	112, // 125: fleetgrpc.FleetService.ResolveWorkflowQuestion:output_type -> fleetgrpc.ResolveWorkflowQuestionReply
-	113, // 126: fleetgrpc.FleetService.StopWorkflowRun:output_type -> fleetgrpc.StopWorkflowRunReply
-	114, // 127: fleetgrpc.FleetService.GetAutomationStatus:output_type -> fleetgrpc.GetAutomationStatusReply
-	50,  // 128: fleetgrpc.FleetService.Forward:output_type -> fleetgrpc.ForwardChunk
-	115, // 129: fleetgrpc.FleetService.Mic:output_type -> fleetgrpc.MicDown
-	116, // 130: fleetgrpc.FleetService.ListMicSources:output_type -> fleetgrpc.ListMicSourcesReply
-	117, // 131: fleetgrpc.FleetService.Output:output_type -> fleetgrpc.OutputDown
-	118, // 132: fleetgrpc.FleetService.ListOutputTargets:output_type -> fleetgrpc.ListOutputTargetsReply
-	119, // 133: fleetgrpc.FleetService.SSHAgent:output_type -> fleetgrpc.SSHAgentDown
-	120, // 134: fleetgrpc.FleetService.CopyFile:output_type -> fleetgrpc.CopyFileChunk
-	121, // 135: fleetgrpc.FleetService.CopyInto:output_type -> fleetgrpc.CopyIntoReply
-	122, // 136: fleetgrpc.FleetService.ListDeployTargets:output_type -> fleetgrpc.ListDeployTargetsReply
-	123, // 137: fleetgrpc.FleetService.ListKubeContexts:output_type -> fleetgrpc.ListKubeContextsReply
-	124, // 138: fleetgrpc.FleetService.ListKubeClusters:output_type -> fleetgrpc.ListKubeClustersReply
-	125, // 139: fleetgrpc.FleetService.AddKubeCluster:output_type -> fleetgrpc.AddKubeClusterReply
-	126, // 140: fleetgrpc.FleetService.UpdateKubeCluster:output_type -> fleetgrpc.UpdateKubeClusterReply
-	127, // 141: fleetgrpc.FleetService.RemoveKubeCluster:output_type -> fleetgrpc.RemoveKubeClusterReply
-	128, // 142: fleetgrpc.FleetService.TestKubeCluster:output_type -> fleetgrpc.TestKubeClusterEvent
-	129, // 143: fleetgrpc.FleetService.PruneKubeCluster:output_type -> fleetgrpc.PruneKubeClusterReply
-	130, // 144: fleetgrpc.FleetService.LoginKubeCluster:output_type -> fleetgrpc.LoginKubeClusterEvent
-	131, // 145: fleetgrpc.FleetService.CreateKubeNamespace:output_type -> fleetgrpc.CreateKubeNamespaceReply
-	132, // 146: fleetgrpc.FleetService.GetShareSync:output_type -> fleetgrpc.GetShareSyncReply
-	133, // 147: fleetgrpc.FleetService.WaitShareSync:output_type -> fleetgrpc.WaitShareSyncReply
-	134, // 148: fleetgrpc.FleetService.ListShareConflicts:output_type -> fleetgrpc.ListShareConflictsReply
-	135, // 149: fleetgrpc.FleetService.InspectRepo:output_type -> fleetgrpc.InspectRepoReply
-	136, // 150: fleetgrpc.FleetService.GetCoderTemplateParams:output_type -> fleetgrpc.GetCoderTemplateParamsReply
-	137, // 151: fleetgrpc.FleetService.GetBrowserConfig:output_type -> fleetgrpc.GetBrowserConfigReply
-	138, // 152: fleetgrpc.FleetService.PrepareBrowser:output_type -> fleetgrpc.PrepareBrowserReply
-	139, // 153: fleetgrpc.FleetService.PrepareCodeServer:output_type -> fleetgrpc.PrepareCodeServerEvent
-	77,  // [77:154] is the sub-list for method output_type
-	0,   // [0:77] is the sub-list for method input_type
+	14,  // 14: fleetgrpc.FleetService.ListAccelerators:input_type -> fleetgrpc.ListAcceleratorsRequest
+	15,  // 15: fleetgrpc.FleetService.DeleteBuildkitCache:input_type -> fleetgrpc.DeleteBuildkitCacheRequest
+	16,  // 16: fleetgrpc.FleetService.DeleteDebCache:input_type -> fleetgrpc.DeleteDebCacheRequest
+	17,  // 17: fleetgrpc.FleetService.DeleteImageCache:input_type -> fleetgrpc.DeleteImageCacheRequest
+	18,  // 18: fleetgrpc.FleetService.GetCacheUsage:input_type -> fleetgrpc.GetCacheUsageRequest
+	19,  // 19: fleetgrpc.FleetService.SetInstanceMetadata:input_type -> fleetgrpc.SetInstanceMetadataRequest
+	20,  // 20: fleetgrpc.FleetService.SetGroupLayout:input_type -> fleetgrpc.SetGroupLayoutRequest
+	21,  // 21: fleetgrpc.FleetService.DeleteGroupLayout:input_type -> fleetgrpc.DeleteGroupLayoutRequest
+	22,  // 22: fleetgrpc.FleetService.SetLastSeenVersion:input_type -> fleetgrpc.SetLastSeenVersionRequest
+	23,  // 23: fleetgrpc.FleetService.GetConfig:input_type -> fleetgrpc.GetConfigRequest
+	24,  // 24: fleetgrpc.FleetService.SetConfig:input_type -> fleetgrpc.SetConfigRequest
+	25,  // 25: fleetgrpc.FleetService.GetArmada:input_type -> fleetgrpc.GetArmadaRequest
+	26,  // 26: fleetgrpc.FleetService.SetArmada:input_type -> fleetgrpc.SetArmadaRequest
+	27,  // 27: fleetgrpc.FleetService.ResolveArmadaRemote:input_type -> fleetgrpc.ResolveArmadaRemoteRequest
+	28,  // 28: fleetgrpc.FleetService.TrustSSHHostKey:input_type -> fleetgrpc.TrustSSHHostKeyRequest
+	29,  // 29: fleetgrpc.FleetService.SaveEditorEndpoint:input_type -> fleetgrpc.SaveEditorEndpointRequest
+	30,  // 30: fleetgrpc.FleetService.ResolveEditorEndpoint:input_type -> fleetgrpc.ResolveEditorEndpointRequest
+	31,  // 31: fleetgrpc.FleetService.GitHostKeys:input_type -> fleetgrpc.GitHostKeyAnswer
+	32,  // 32: fleetgrpc.FleetService.Exec:input_type -> fleetgrpc.ExecIn
+	33,  // 33: fleetgrpc.FleetService.ResolveExecCommand:input_type -> fleetgrpc.ResolveExecCommandRequest
+	34,  // 34: fleetgrpc.FleetService.ResolveLogsCommand:input_type -> fleetgrpc.ResolveLogsCommandRequest
+	35,  // 35: fleetgrpc.FleetService.ResolveEditorLaunch:input_type -> fleetgrpc.ResolveEditorLaunchRequest
+	36,  // 36: fleetgrpc.FleetService.Logs:input_type -> fleetgrpc.LogsRequest
+	37,  // 37: fleetgrpc.FleetService.WatchApplication:input_type -> fleetgrpc.WatchApplicationRequest
+	38,  // 38: fleetgrpc.FleetService.ApplicationLogs:input_type -> fleetgrpc.ApplicationLogsRequest
+	39,  // 39: fleetgrpc.FleetService.ApplicationAction:input_type -> fleetgrpc.ApplicationActionRequest
+	40,  // 40: fleetgrpc.FleetService.ApplicationForward:input_type -> fleetgrpc.ApplicationForwardRequest
+	41,  // 41: fleetgrpc.FleetService.QueryApplicationTelemetry:input_type -> fleetgrpc.QueryApplicationTelemetryRequest
+	42,  // 42: fleetgrpc.FleetService.SetApplicationTelemetry:input_type -> fleetgrpc.SetApplicationTelemetryRequest
+	43,  // 43: fleetgrpc.FleetService.IssueKubeExecCredential:input_type -> fleetgrpc.IssueKubeExecCredentialRequest
+	32,  // 44: fleetgrpc.FleetService.PodExec:input_type -> fleetgrpc.ExecIn
+	44,  // 45: fleetgrpc.FleetService.TriggerLogs:input_type -> fleetgrpc.TriggerLogsRequest
+	45,  // 46: fleetgrpc.FleetService.StartWorkflow:input_type -> fleetgrpc.StartWorkflowRequest
+	46,  // 47: fleetgrpc.FleetService.GetWorkflowRun:input_type -> fleetgrpc.GetWorkflowRunRequest
+	47,  // 48: fleetgrpc.FleetService.ListWorkflowRuns:input_type -> fleetgrpc.ListWorkflowRunsRequest
+	48,  // 49: fleetgrpc.FleetService.ResolveWorkflowQuestion:input_type -> fleetgrpc.ResolveWorkflowQuestionRequest
+	49,  // 50: fleetgrpc.FleetService.StopWorkflowRun:input_type -> fleetgrpc.StopWorkflowRunRequest
+	50,  // 51: fleetgrpc.FleetService.GetAutomationStatus:input_type -> fleetgrpc.GetAutomationStatusRequest
+	51,  // 52: fleetgrpc.FleetService.Forward:input_type -> fleetgrpc.ForwardChunk
+	52,  // 53: fleetgrpc.FleetService.Mic:input_type -> fleetgrpc.MicUp
+	53,  // 54: fleetgrpc.FleetService.ListMicSources:input_type -> fleetgrpc.ListMicSourcesRequest
+	54,  // 55: fleetgrpc.FleetService.Output:input_type -> fleetgrpc.OutputUp
+	55,  // 56: fleetgrpc.FleetService.ListOutputTargets:input_type -> fleetgrpc.ListOutputTargetsRequest
+	56,  // 57: fleetgrpc.FleetService.SSHAgent:input_type -> fleetgrpc.SSHAgentUp
+	57,  // 58: fleetgrpc.FleetService.CopyFile:input_type -> fleetgrpc.CopyFileRequest
+	58,  // 59: fleetgrpc.FleetService.CopyInto:input_type -> fleetgrpc.CopyIntoChunk
+	59,  // 60: fleetgrpc.FleetService.ListDeployTargets:input_type -> fleetgrpc.ListDeployTargetsRequest
+	60,  // 61: fleetgrpc.FleetService.ListKubeContexts:input_type -> fleetgrpc.ListKubeContextsRequest
+	61,  // 62: fleetgrpc.FleetService.ListKubeClusters:input_type -> fleetgrpc.ListKubeClustersRequest
+	62,  // 63: fleetgrpc.FleetService.AddKubeCluster:input_type -> fleetgrpc.AddKubeClusterRequest
+	63,  // 64: fleetgrpc.FleetService.UpdateKubeCluster:input_type -> fleetgrpc.UpdateKubeClusterRequest
+	64,  // 65: fleetgrpc.FleetService.RemoveKubeCluster:input_type -> fleetgrpc.RemoveKubeClusterRequest
+	65,  // 66: fleetgrpc.FleetService.TestKubeCluster:input_type -> fleetgrpc.TestKubeClusterRequest
+	66,  // 67: fleetgrpc.FleetService.PruneKubeCluster:input_type -> fleetgrpc.PruneKubeClusterRequest
+	67,  // 68: fleetgrpc.FleetService.LoginKubeCluster:input_type -> fleetgrpc.LoginKubeClusterRequest
+	68,  // 69: fleetgrpc.FleetService.CreateKubeNamespace:input_type -> fleetgrpc.CreateKubeNamespaceRequest
+	69,  // 70: fleetgrpc.FleetService.GetShareSync:input_type -> fleetgrpc.GetShareSyncRequest
+	70,  // 71: fleetgrpc.FleetService.WaitShareSync:input_type -> fleetgrpc.WaitShareSyncRequest
+	71,  // 72: fleetgrpc.FleetService.ListShareConflicts:input_type -> fleetgrpc.ListShareConflictsRequest
+	72,  // 73: fleetgrpc.FleetService.InspectRepo:input_type -> fleetgrpc.InspectRepoRequest
+	73,  // 74: fleetgrpc.FleetService.GetCoderTemplateParams:input_type -> fleetgrpc.GetCoderTemplateParamsRequest
+	74,  // 75: fleetgrpc.FleetService.GetBrowserConfig:input_type -> fleetgrpc.GetBrowserConfigRequest
+	75,  // 76: fleetgrpc.FleetService.PrepareBrowser:input_type -> fleetgrpc.PrepareBrowserRequest
+	76,  // 77: fleetgrpc.FleetService.PrepareCodeServer:input_type -> fleetgrpc.PrepareCodeServerRequest
+	77,  // 78: fleetgrpc.FleetService.ListDesktopEnvironments:input_type -> fleetgrpc.ListDesktopEnvironmentsRequest
+	78,  // 79: fleetgrpc.FleetService.CreateDesktop:input_type -> fleetgrpc.CreateDesktopRequest
+	79,  // 80: fleetgrpc.FleetService.RenameDesktop:input_type -> fleetgrpc.RenameDesktopRequest
+	80,  // 81: fleetgrpc.FleetService.StopDesktop:input_type -> fleetgrpc.StopDesktopRequest
+	81,  // 82: fleetgrpc.FleetService.Hello:output_type -> fleetgrpc.HelloReply
+	82,  // 83: fleetgrpc.FleetService.Shutdown:output_type -> fleetgrpc.ShutdownReply
+	83,  // 84: fleetgrpc.FleetService.FleetTUIConnected:output_type -> fleetgrpc.FleetTUIConnectedReply
+	84,  // 85: fleetgrpc.FleetService.GetState:output_type -> fleetgrpc.GetStateReply
+	85,  // 86: fleetgrpc.FleetService.Watch:output_type -> fleetgrpc.Event
+	86,  // 87: fleetgrpc.FleetService.CreateInstance:output_type -> fleetgrpc.JobEvent
+	86,  // 88: fleetgrpc.FleetService.DestroyInstance:output_type -> fleetgrpc.JobEvent
+	86,  // 89: fleetgrpc.FleetService.StartInstance:output_type -> fleetgrpc.JobEvent
+	86,  // 90: fleetgrpc.FleetService.StopInstance:output_type -> fleetgrpc.JobEvent
+	86,  // 91: fleetgrpc.FleetService.CloneInstance:output_type -> fleetgrpc.JobEvent
+	86,  // 92: fleetgrpc.FleetService.RebuildInstance:output_type -> fleetgrpc.JobEvent
+	87,  // 93: fleetgrpc.FleetService.CreateFleet:output_type -> fleetgrpc.MutationReply
+	87,  // 94: fleetgrpc.FleetService.DestroyFleet:output_type -> fleetgrpc.MutationReply
+	87,  // 95: fleetgrpc.FleetService.SetFleetSettings:output_type -> fleetgrpc.MutationReply
+	88,  // 96: fleetgrpc.FleetService.ListAccelerators:output_type -> fleetgrpc.ListAcceleratorsReply
+	89,  // 97: fleetgrpc.FleetService.DeleteBuildkitCache:output_type -> fleetgrpc.DeleteBuildkitCacheReply
+	90,  // 98: fleetgrpc.FleetService.DeleteDebCache:output_type -> fleetgrpc.DeleteDebCacheReply
+	91,  // 99: fleetgrpc.FleetService.DeleteImageCache:output_type -> fleetgrpc.DeleteImageCacheReply
+	92,  // 100: fleetgrpc.FleetService.GetCacheUsage:output_type -> fleetgrpc.GetCacheUsageReply
+	87,  // 101: fleetgrpc.FleetService.SetInstanceMetadata:output_type -> fleetgrpc.MutationReply
+	87,  // 102: fleetgrpc.FleetService.SetGroupLayout:output_type -> fleetgrpc.MutationReply
+	87,  // 103: fleetgrpc.FleetService.DeleteGroupLayout:output_type -> fleetgrpc.MutationReply
+	87,  // 104: fleetgrpc.FleetService.SetLastSeenVersion:output_type -> fleetgrpc.MutationReply
+	93,  // 105: fleetgrpc.FleetService.GetConfig:output_type -> fleetgrpc.GetConfigReply
+	94,  // 106: fleetgrpc.FleetService.SetConfig:output_type -> fleetgrpc.SetConfigReply
+	95,  // 107: fleetgrpc.FleetService.GetArmada:output_type -> fleetgrpc.GetArmadaReply
+	96,  // 108: fleetgrpc.FleetService.SetArmada:output_type -> fleetgrpc.SetArmadaReply
+	97,  // 109: fleetgrpc.FleetService.ResolveArmadaRemote:output_type -> fleetgrpc.ResolveArmadaRemoteReply
+	98,  // 110: fleetgrpc.FleetService.TrustSSHHostKey:output_type -> fleetgrpc.TrustSSHHostKeyReply
+	99,  // 111: fleetgrpc.FleetService.SaveEditorEndpoint:output_type -> fleetgrpc.SaveEditorEndpointReply
+	100, // 112: fleetgrpc.FleetService.ResolveEditorEndpoint:output_type -> fleetgrpc.ResolveEditorEndpointReply
+	101, // 113: fleetgrpc.FleetService.GitHostKeys:output_type -> fleetgrpc.GitHostKeyPrompt
+	102, // 114: fleetgrpc.FleetService.Exec:output_type -> fleetgrpc.ExecOut
+	103, // 115: fleetgrpc.FleetService.ResolveExecCommand:output_type -> fleetgrpc.ResolveExecCommandReply
+	104, // 116: fleetgrpc.FleetService.ResolveLogsCommand:output_type -> fleetgrpc.ResolveLogsCommandReply
+	105, // 117: fleetgrpc.FleetService.ResolveEditorLaunch:output_type -> fleetgrpc.ResolveEditorLaunchReply
+	106, // 118: fleetgrpc.FleetService.Logs:output_type -> fleetgrpc.LogLine
+	107, // 119: fleetgrpc.FleetService.WatchApplication:output_type -> fleetgrpc.ApplicationFrame
+	108, // 120: fleetgrpc.FleetService.ApplicationLogs:output_type -> fleetgrpc.ApplicationLogsReply
+	109, // 121: fleetgrpc.FleetService.ApplicationAction:output_type -> fleetgrpc.ApplicationActionReply
+	110, // 122: fleetgrpc.FleetService.ApplicationForward:output_type -> fleetgrpc.ApplicationForwardReply
+	111, // 123: fleetgrpc.FleetService.QueryApplicationTelemetry:output_type -> fleetgrpc.QueryApplicationTelemetryReply
+	112, // 124: fleetgrpc.FleetService.SetApplicationTelemetry:output_type -> fleetgrpc.SetApplicationTelemetryReply
+	113, // 125: fleetgrpc.FleetService.IssueKubeExecCredential:output_type -> fleetgrpc.IssueKubeExecCredentialReply
+	102, // 126: fleetgrpc.FleetService.PodExec:output_type -> fleetgrpc.ExecOut
+	114, // 127: fleetgrpc.FleetService.TriggerLogs:output_type -> fleetgrpc.TriggerLogsReply
+	115, // 128: fleetgrpc.FleetService.StartWorkflow:output_type -> fleetgrpc.StartWorkflowReply
+	116, // 129: fleetgrpc.FleetService.GetWorkflowRun:output_type -> fleetgrpc.GetWorkflowRunReply
+	117, // 130: fleetgrpc.FleetService.ListWorkflowRuns:output_type -> fleetgrpc.ListWorkflowRunsReply
+	118, // 131: fleetgrpc.FleetService.ResolveWorkflowQuestion:output_type -> fleetgrpc.ResolveWorkflowQuestionReply
+	119, // 132: fleetgrpc.FleetService.StopWorkflowRun:output_type -> fleetgrpc.StopWorkflowRunReply
+	120, // 133: fleetgrpc.FleetService.GetAutomationStatus:output_type -> fleetgrpc.GetAutomationStatusReply
+	51,  // 134: fleetgrpc.FleetService.Forward:output_type -> fleetgrpc.ForwardChunk
+	121, // 135: fleetgrpc.FleetService.Mic:output_type -> fleetgrpc.MicDown
+	122, // 136: fleetgrpc.FleetService.ListMicSources:output_type -> fleetgrpc.ListMicSourcesReply
+	123, // 137: fleetgrpc.FleetService.Output:output_type -> fleetgrpc.OutputDown
+	124, // 138: fleetgrpc.FleetService.ListOutputTargets:output_type -> fleetgrpc.ListOutputTargetsReply
+	125, // 139: fleetgrpc.FleetService.SSHAgent:output_type -> fleetgrpc.SSHAgentDown
+	126, // 140: fleetgrpc.FleetService.CopyFile:output_type -> fleetgrpc.CopyFileChunk
+	127, // 141: fleetgrpc.FleetService.CopyInto:output_type -> fleetgrpc.CopyIntoReply
+	128, // 142: fleetgrpc.FleetService.ListDeployTargets:output_type -> fleetgrpc.ListDeployTargetsReply
+	129, // 143: fleetgrpc.FleetService.ListKubeContexts:output_type -> fleetgrpc.ListKubeContextsReply
+	130, // 144: fleetgrpc.FleetService.ListKubeClusters:output_type -> fleetgrpc.ListKubeClustersReply
+	131, // 145: fleetgrpc.FleetService.AddKubeCluster:output_type -> fleetgrpc.AddKubeClusterReply
+	132, // 146: fleetgrpc.FleetService.UpdateKubeCluster:output_type -> fleetgrpc.UpdateKubeClusterReply
+	133, // 147: fleetgrpc.FleetService.RemoveKubeCluster:output_type -> fleetgrpc.RemoveKubeClusterReply
+	134, // 148: fleetgrpc.FleetService.TestKubeCluster:output_type -> fleetgrpc.TestKubeClusterEvent
+	135, // 149: fleetgrpc.FleetService.PruneKubeCluster:output_type -> fleetgrpc.PruneKubeClusterReply
+	136, // 150: fleetgrpc.FleetService.LoginKubeCluster:output_type -> fleetgrpc.LoginKubeClusterEvent
+	137, // 151: fleetgrpc.FleetService.CreateKubeNamespace:output_type -> fleetgrpc.CreateKubeNamespaceReply
+	138, // 152: fleetgrpc.FleetService.GetShareSync:output_type -> fleetgrpc.GetShareSyncReply
+	139, // 153: fleetgrpc.FleetService.WaitShareSync:output_type -> fleetgrpc.WaitShareSyncReply
+	140, // 154: fleetgrpc.FleetService.ListShareConflicts:output_type -> fleetgrpc.ListShareConflictsReply
+	141, // 155: fleetgrpc.FleetService.InspectRepo:output_type -> fleetgrpc.InspectRepoReply
+	142, // 156: fleetgrpc.FleetService.GetCoderTemplateParams:output_type -> fleetgrpc.GetCoderTemplateParamsReply
+	143, // 157: fleetgrpc.FleetService.GetBrowserConfig:output_type -> fleetgrpc.GetBrowserConfigReply
+	144, // 158: fleetgrpc.FleetService.PrepareBrowser:output_type -> fleetgrpc.PrepareBrowserReply
+	145, // 159: fleetgrpc.FleetService.PrepareCodeServer:output_type -> fleetgrpc.PrepareCodeServerEvent
+	146, // 160: fleetgrpc.FleetService.ListDesktopEnvironments:output_type -> fleetgrpc.ListDesktopEnvironmentsReply
+	147, // 161: fleetgrpc.FleetService.CreateDesktop:output_type -> fleetgrpc.CreateDesktopEvent
+	148, // 162: fleetgrpc.FleetService.RenameDesktop:output_type -> fleetgrpc.RenameDesktopReply
+	149, // 163: fleetgrpc.FleetService.StopDesktop:output_type -> fleetgrpc.StopDesktopReply
+	82,  // [82:164] is the sub-list for method output_type
+	0,   // [0:82] is the sub-list for method input_type
 	0,   // [0:0] is the sub-list for extension type_name
 	0,   // [0:0] is the sub-list for extension extendee
 	0,   // [0:0] is the sub-list for field type_name
@@ -419,6 +444,7 @@ func file_service_proto_init() {
 	file_armada_proto_init()
 	file_application_proto_init()
 	file_control_proto_init()
+	file_desktop_proto_init()
 	file_watch_proto_init()
 	file_jobs_proto_init()
 	file_config_proto_init()

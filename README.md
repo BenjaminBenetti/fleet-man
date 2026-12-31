@@ -33,6 +33,7 @@ when they need attention.
 - [Usage](#usage)
 - [TUI Keybindings](#tui-keybindings)
 - [Desktop GUI](#desktop-gui) — everything the TUI does, in dockable windows with drag and drop
+- [Desktop sessions](docs/gui/desktops.md) — run Linux desktops inside an instance and optionally attach a GPU
 - [MCP Server](#mcp-server)
 - [Remote MCP](#remote-mcp) — expose MCP & gRPC to remote agents via a fleet gateway
 - [Kubernetes](#kubernetes) — run instances as pods on a cluster
@@ -232,7 +233,9 @@ Open **Automation → workflows** to build a graph in the right pane, or apply i
 | `enter/e` | Exec into instance (on a failed or parked ☸ instance: what happened, what to do) |
 | `s` | Stop/start instance |
 | `o` | Open instance in new terminal |
-| `a` | Add instance |
+| `a` | Add an instance on a fleet, or create a session on an instance |
+| `Ctrl+T` (New session) | Switch between Terminal and Desktop. Use Tab or Shift+Tab to cycle choices. |
+| `Enter`, `r`, `d` (desktop session) | Open in Fleet GUI, rename, or delete |
 | `n` | New fleet |
 | `d` | Delete instance/fleet |
 | `c` | Open VS Code |
@@ -254,10 +257,21 @@ can be open side by side, and sessions and their pane layouts are shared.
 
 ![VS Code and a terminal docked side by side in Fleet, with the nightly report’s Python source, output, and passing tests](docs/gui/workspace.png)
 
+- **[Desktop sessions](docs/gui/desktops.md).** Expand a running instance and
+  choose **New session → Desktop**. Fleet installs the selected environment
+  on first use. Each new session gets its own display, even if you choose
+  the same environment twice. Closing a tab leaves the desktop running.
+  For GPU access, turn on **Attach an accelerator** under the fleet's
+  **Settings → Instances**, then create or rebuild an instance.
 - **Docking.** Every view is a panel: drag its tab to split, stack or float it,
   or pop it out into a window of its own. Arrangements are kept per daemon, and
   can be saved under a name (`Ctrl+Shift+P` → *Save layout…*). Right-click a
   tab → *Rename…* to give it another name until the GUI quits.
+- **[Application](docs/gui/application.md).** Right-click an instance →
+  *Application* to see its Docker containers, Compose projects, Kubernetes
+  workloads and listening processes. Click a failure to see what went wrong,
+  read logs from the previous run or restart a container or local workload.
+  Switch to **List** for a compact view with problems at the top.
 - **[File browser](docs/gui/files.md).** Right-click an instance → *File
   browser*, or choose it from the **+** menu. The panel follows the active
   instance and opens in its workspace. Press Space to preview a file. Copy

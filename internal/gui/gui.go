@@ -49,6 +49,8 @@ const (
 type Options struct {
 	// Foreground stays attached to the terminal.
 	Foreground bool
+	// Desktop raises this running session in the new or existing window.
+	Desktop string
 	// Stderr receives progress for the user.
 	Stderr io.Writer
 }
@@ -57,6 +59,10 @@ func dir() string { return filepath.Join(fleetpaths.Dir(), "gui") }
 
 // Run opens the GUI, or brings a running one to the front.
 func Run(ctx context.Context, opts Options) error {
+	target, err := parseDesktopTarget(opts.Desktop)
+	if err != nil {
+		return err
+	}
 	if err := checkDisplay(); err != nil {
 		return err
 	}
@@ -71,7 +77,7 @@ func Run(ctx context.Context, opts Options) error {
 		return err
 	}
 	if focusRunning() {
-		return nil
+		return target.open(ctx)
 	}
 	app, err := appDir()
 	if err != nil {
@@ -82,9 +88,12 @@ func Run(ctx context.Context, opts Options) error {
 		return err
 	}
 	if !opts.Foreground {
-		return detach(firstRun)
+		if err := detach(firstRun); err != nil {
+			return err
+		}
+		return target.open(ctx)
 	}
-	return serve(ctx, app, bin, firstRun)
+	return serve(ctx, app, bin, firstRun, target)
 }
 
 func checkDisplay() error {
@@ -268,7 +277,7 @@ func reporter() func(line string) {
 
 // ---- foreground -----------------------------------------------------------------
 
-func serve(ctx context.Context, app, bin string, firstRun bool) (err error) {
+func serve(ctx context.Context, app, bin string, firstRun bool, target *desktopTarget) (err error) {
 	report := reporter()
 	defer func() {
 		if err != nil {
@@ -297,6 +306,7 @@ func serve(ctx context.Context, app, bin string, firstRun bool) (err error) {
 	logger := log.New(os.Stderr, "", log.LstdFlags)
 	window := &window{}
 	relaunch := false
+	var firstAttach sync.Once
 	b, err := bridge.New(bridge.Options{
 		Logf:     logger.Printf,
 		AppDir:   app,
@@ -304,7 +314,18 @@ func serve(ctx context.Context, app, bin string, firstRun bool) (err error) {
 		Focus:    window.focus,
 		Quit:     cancel,
 		Relaunch: func() { relaunch = true; cancel() },
-		Attached: func() { report("ready") },
+		Attached: func() {
+			report("ready")
+			if target != nil {
+				firstAttach.Do(func() {
+					go func() {
+						if err := target.open(ctx); err != nil {
+							logger.Printf("open desktop: %v", err)
+						}
+					}()
+				})
+			}
+		},
 	})
 	if err != nil {
 		return err

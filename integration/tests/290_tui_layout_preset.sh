@@ -44,10 +44,7 @@ tui_wait_for "Edit fleet" 5
 tui_assert_contains "Layouts (0)" "Layouts section header missing"
 
 info "expanding Layouts and starting preset creation"
-# From the dialog's top row (the collapsed Agents header, issue #184), Layouts
-# is 6 rows down: Agents → Fleet MCP → GitHub CLI → Home dir → Memory limit →
-# Prefer Fleet Launch → Layouts.
-for _ in 1 2 3 4 5 6; do tui_send j; sleep 0.1; done
+tui_cursor_to '▶ Layouts \(0\)'
 tui_send l
 tui_wait_for "+ Layout Preset" 5
 tui_send j

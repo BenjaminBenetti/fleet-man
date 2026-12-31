@@ -146,6 +146,9 @@ func (fleetPage *fleetPage) updateConfirmDeleteSession(m *model, msg tea.Msg) te
 			if err != nil {
 				break
 			}
+			if id := fleetPage.dlg.desktopID; id != "" {
+				return m.stopDesktop(ref, id, fleetPage.dlg.session)
+			}
 			sanitized := SanitizeSessionName(instance.Name)
 			if fleetPage.dlg.groupID != "" && isGroupedSession(sanitized, fleetPage.dlg.session) {
 				return deleteGroupSessionsCmd(ref, sanitized, fleetPage.dlg.groupID)
@@ -237,6 +240,8 @@ func (fleetPage *fleetPage) renderConfirmRebuildDialog(m *model) string {
 	if inst := fleetPage.dlgInstance(m); inst != nil && inst.ContainerID == "" && kubeRetryRecord(inst) {
 		// A failed cluster create: the rebuild is its retry.
 		body = fmt.Sprintf("Retry the create of %s/%s? What the failed create left on the cluster is deleted, and the instance is created again from its checkout.", fleetPage.dlg.fleet, fleetPage.dlg.inst)
+	} else if len(m.runtime[rtKey(fleetPage.dlg.fleet, fleetPage.dlg.inst)].GetDesktops()) > 0 {
+		body += "\n\nRebuilding ends all desktop sessions on this instance.\nSave your work to the workspace first."
 	}
 	dialog := fmt.Sprintf(
 		"%s\n\n%s\n\n%s",
@@ -303,11 +308,16 @@ func (fleetPage *fleetPage) renderConfirmDeleteSessionDialog(m *model) string {
 	if fleetPage.dlg.groupID != "" {
 		displayName = fleetPage.dlg.groupID
 	}
+	title := "Delete session"
+	question := fmt.Sprintf("Remove session %s from %s/%s?", displayName, fleetPage.dlg.fleet, fleetPage.dlg.inst)
+	if fleetPage.dlg.desktopID != "" {
+		title = "Delete desktop"
+		question = fmt.Sprintf("Stop %s on %s/%s?\nApps will close. Unsaved work will be lost.\nThe temporary profile and its app data will be removed.", displayName, fleetPage.dlg.fleet, fleetPage.dlg.inst)
+	}
 	dialog := fmt.Sprintf(
 		"%s\n\n%s\n\n%s",
-		dialogTitle.Render("Delete session"),
-		dialogLabel.Render(fmt.Sprintf("Remove session %s from %s/%s?",
-			displayName, fleetPage.dlg.fleet, fleetPage.dlg.inst)),
+		dialogTitle.Render(title),
+		dialogLabel.Render(question),
 		dialogHint.Render("[y] Yes  [n/q/esc] No"),
 	)
 	b.WriteString(dialogBox.Render(dialog))

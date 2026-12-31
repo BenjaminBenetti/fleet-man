@@ -315,6 +315,8 @@ func (c *creation) build(ctx context.Context, cfg *devcli.Config) (*built, error
 	}
 	capture, err := devcli.CaptureUp(ctx, devcli.CaptureRequest{
 		Tools: c.env.Tools, WorkspaceDir: c.req.WorkspaceDir, Config: cfg,
+		// Pick the cluster device after capture, when the architecture is
+		// known. A synthetic --gpus all here could override a project's count.
 		Platform: c.facts.Platform, GPU: false,
 	})
 	if err != nil {
@@ -599,11 +601,17 @@ func (c *creation) translate(ctx context.Context, in podspec.Input) (*podspec.Re
 // start, not here).
 func (c *creation) input(capture *kubeshim.Capture, image kubeshim.ImageConfig, cfg *devcli.Config) podspec.Input {
 	rec := c.rec
+	facts := c.facts
+	if image.Architecture != "" {
+		// Mixed-architecture clusters have no single preflight platform.
+		facts.Platform = "linux/" + image.Architecture
+	}
 	return podspec.Input{
 		Capture: capture, Image: image, Merged: cfg.Merged,
 		WorkspaceDir: c.req.WorkspaceDir, WorkspaceFolder: cfg.WorkspaceFolder,
-		FleetMounts: c.req.Mounts, Cluster: &rec, Facts: clusterFacts(c.facts, c.diskClass()),
+		FleetMounts: c.req.Mounts, Cluster: &rec, Facts: clusterFacts(facts, c.diskClass()),
 		InstanceMemoryLimit: fleet.InstanceMemoryBytes(c.req.MemoryLimitGB),
+		Accelerator:         c.req.Accelerator,
 		HostAgentSockets:    agentsock.HostAgentPaths(),
 		SSHAuthSock:         agentsock.ContainerSocketPath,
 		MultiNodeShare:      c.share != nil && c.share.mode == topology.MultiNode,
@@ -1156,6 +1164,7 @@ func shareIDs() (int, int) { return podspec.ShareIDs() }
 // an instance disk of StorageClass class ("" is the cluster's default).
 func clusterFacts(f Facts, class string) podspec.ClusterFacts {
 	caps := f.Capabilities
+	_, arch, _ := strings.Cut(f.Platform, "/")
 	out := podspec.ClusterFacts{
 		Local:                 caps.GetLocalCluster() || f.Local.Local(),
 		Autopilot:             caps.GetAutopilot(),
@@ -1164,6 +1173,7 @@ func clusterFacts(f Facts, class string) podspec.ClusterFacts {
 		RuntimeClasses:        caps.GetRuntimeClasses(),
 		ServerVersion:         caps.GetVersion(),
 	}
+	out.GPUResource, out.GPUResourceByDriver = gpuResources(caps, arch)
 	for _, n := range caps.GetNodes() {
 		out.Nodes = append(out.Nodes, podspec.Node{Arch: n.GetArch(), AllocatableCPU: n.GetAllocatableCpu(), AllocatableMemory: n.GetAllocatableMemory()})
 	}
@@ -1176,4 +1186,34 @@ func clusterFacts(f Facts, class string) podspec.ClusterFacts {
 		}
 	}
 	return out
+}
+
+// Prefer the plugin available on the most eligible nodes both overall and
+// per driver. Break ties by name so a rebuild is independent of listing order.
+func gpuResources(caps *fleetgrpc.KubeCapabilities, arch string) (string, map[string]string) {
+	nodes := make(map[string]int)
+	byDriver := make(map[string]string)
+	prefer := func(name, current string) bool {
+		return nodes[name] > nodes[current] || (nodes[name] == nodes[current] && name < current)
+	}
+	var best string
+	for _, n := range caps.GetNodes() {
+		if n.GetCordoned() || n.GetExcluded() != "" || (arch != "" && n.GetArch() != "" && n.GetArch() != arch) {
+			continue
+		}
+		for _, name := range n.GetGpuResources() {
+			driver := podspec.GPUDriver(name)
+			if driver == "" {
+				continue
+			}
+			nodes[name]++
+			if prefer(name, best) {
+				best = name
+			}
+			if prefer(name, byDriver[driver]) {
+				byDriver[driver] = name
+			}
+		}
+	}
+	return best, byDriver
 }

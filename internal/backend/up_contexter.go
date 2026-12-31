@@ -19,6 +19,8 @@ type UpRequest struct {
 	// and Kubernetes backends apply it to the container they make; the rest
 	// ignore it.
 	MemoryLimitGB float64
+	// Accelerator is the fleet's opt-in GPU selection (empty by default).
+	Accelerator string
 }
 
 // UpContexter is an optional capability for backends whose provisioning is a

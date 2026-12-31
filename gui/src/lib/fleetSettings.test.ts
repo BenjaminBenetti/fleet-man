@@ -1,5 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { instanceMemoryLimitText, MAX_INSTANCE_MEMORY_GB, parseInstanceMemoryLimit } from "./fleetSettings";
+import { acceleratorOptions, instanceMemoryLimitText, MAX_INSTANCE_MEMORY_GB, parseInstanceMemoryLimit } from "./fleetSettings";
+
+describe("accelerator choices", () => {
+  it("always offers Auto for remote clusters, even with no Docker devices", () => {
+    expect(acceleratorOptions("auto", [])).toEqual([{ value: "auto", label: "Auto" }]);
+  });
+  it("offers the daemon's devices and preserves a disconnected selection", () => {
+    const devices = [{ id: "renderD128", name: "Intel Arc" }, { id: "nvidia", name: "NVIDIA GPU" }];
+    const listed = acceleratorOptions("nvidia", devices);
+    expect(listed.map((d) => d.value)).toEqual(["auto", "renderD128", "nvidia"]);
+    expect(listed[1]?.label).toBe("Intel Arc");
+    expect(acceleratorOptions("renderD129", devices)).toEqual([...listed, { value: "renderD129", label: "renderD129 · Unavailable", disabled: true }]);
+    expect(acceleratorOptions("renderD129", undefined).at(-1)?.label).toBe("renderD129");
+  });
+});
 
 describe("instance memory limit", () => {
   // The GUI refuses what the server's ValidateInstanceMemoryLimitGB refuses, so

@@ -47,8 +47,9 @@ var openExecStream = func(ctx context.Context, inst *fleet.Instance, start *flee
 // ExecCommand runs one (ExecClassExec), with start's env on top. A backend
 // that runs commands as streams of its own (StreamExecer; Kubernetes runs them
 // in the pod, PTY and process group included) starts it; for any other, the
-// host command buildExecCommand builds runs here on a PTY or pipes. A failure
-// is the gRPC status Exec returns.
+// host command runs here on a PTY or pipes. A PipeExecer can also turn
+// off remote terminal allocation for piped commands. A failure is the
+// gRPC status Exec returns.
 func startExecStream(ctx context.Context, b backend.Backend, inst *fleet.Instance, start *fleetgrpc.ExecStart) (backend.ExecStream, error) {
 	if execer, ok := b.(backend.StreamExecer); ok {
 		stream, err := execer.OpenExec(ctx, backend.ExecRequest{
@@ -64,7 +65,12 @@ func startExecStream(ctx context.Context, b backend.Backend, inst *fleet.Instanc
 		}
 		return stream, nil
 	}
-	cmd := buildExecCommand(b, inst, start.GetArgv())
+	var cmd *exec.Cmd
+	if p, ok := b.(backend.PipeExecer); ok && !start.GetTty() {
+		cmd = p.PipeExecCommand(inst.WorkspaceDir, start.GetArgv()).Cmd
+	} else {
+		cmd = buildExecCommand(b, inst, start.GetArgv())
+	}
 	applyExecEnv(cmd, start.GetEnv())
 	return startCmdExecStream(cmd, start.GetTty())
 }

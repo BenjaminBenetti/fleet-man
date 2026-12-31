@@ -254,6 +254,9 @@ func normalizeFleetSettings(settings fleet.FleetSettings) (fleet.FleetSettings, 
 	if err := fleet.ValidateInstanceMemoryLimitGB(settings.InstanceMemoryLimitGB); err != nil {
 		return settings, status.Error(codes.InvalidArgument, err.Error())
 	}
+	if err := fleet.ValidateAccelerator(settings.Accelerator); err != nil {
+		return settings, status.Error(codes.InvalidArgument, err.Error())
+	}
 	return settings, nil
 }
 

@@ -6,14 +6,12 @@ import (
 	"time"
 )
 
-// What Fleet installs in an instance, the dotfiles and tmux, takes turns: each
-// holds setupLock, an flock on a file in the user's home, while it runs. The
-// dotfiles' script can outlive the exec that started it (a timed-out attempt
-// of the instance's creation, a closed terminal), so only a lock it holds
-// itself says whether it is still running. The kernel drops the lock with its
-// holder, so there is nothing stale to clear.
+// Fleet serializes dotfiles, tmux and desktop installs using a file lock
+// in the user's home. The dotfiles script may keep running after instance
+// creation times out or the terminal closes. The script holds the lock
+// itself so the kernel releases it when the script exits.
 //
-// Both sides wait at most setupLockWait and then go on without the lock: a
+// Tmux and dotfiles wait at most setupLockWait and then go on without a lock. A
 // script blocked on a prompt must not keep tmux out of the instance. Without
 // flock(1) there is no lock, as before.
 
@@ -44,6 +42,12 @@ var setupLock = oneLine(`
 		done;
 	};
 `)
+
+// SetupLockScript defines fleet_lock for installers running in the instance.
+// Its arguments are the wait in seconds and a command that reports whether
+// the install is no longer needed. It returns 0 on success, 1 on timeout,
+// or 2 if locking is unavailable. Close descriptor 9 in child commands.
+func SetupLockScript() string { return setupLock }
 
 // installedMarker records, inside the clone, that its install script
 // succeeded. It goes with the clone, so it never speaks for another one.

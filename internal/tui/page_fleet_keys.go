@@ -138,7 +138,7 @@ func (fleetPage *fleetPage) updateNormal(m *model, msg tea.Msg) tea.Cmd {
 						m.refreshSessionsFromRuntime(ref)
 						fleetPage.buildRows(m)
 					}
-				case rowSession, rowNewSession, rowSettings, rowLeaveFocus,
+				case rowSession, rowDesktop, rowNewSession, rowSettings, rowLeaveFocus,
 					rowAutomationTriggers, rowAutomationAgents, rowTrigger, rowAgent,
 					rowNewTrigger, rowNewAgent, rowWorkflow, rowNewWorkflow, rowAutomationWorkflows:
 					return fleetPage.handleEnter(m)
@@ -146,21 +146,23 @@ func (fleetPage *fleetPage) updateNormal(m *model, msg tea.Msg) tea.Cmd {
 			}
 
 		case "r":
-			if r := fleetPage.currentRow(); r != nil && r.kind == rowSession {
+			if r := fleetPage.currentRow(); r != nil && (r.kind == rowSession || r.kind == rowDesktop) {
 				fleetPage.mode = viewRenameSession
 				fleetPage.dlg.fleet = r.fleetName
 				fleetPage.dlg.inst = r.instance.Name
 				fleetPage.dlg.session = r.sessionName
+				fleetPage.dlg.desktopID = r.desktopID
 				displayName := r.sessionName
-				if r.instance != nil {
+				if r.kind == rowSession && r.instance != nil {
 					sanitized := SanitizeSessionName(r.instance.Name)
 					if gid, ok := parseGroupID(sanitized, r.sessionName); ok {
 						displayName = gid
 					}
 				}
-				fleetPage.textInput.SetValue(displayName)
 				fleetPage.textInput.Placeholder = "new-session-name"
 				fleetPage.textInput.CharLimit = 64
+				fleetPage.textInput.SetValue(displayName)
+				fleetPage.textInput.CursorEnd()
 				return fleetPage.activateTextInput()
 			}
 			m.reload()
@@ -218,11 +220,12 @@ func (fleetPage *fleetPage) updateNormal(m *model, msg tea.Msg) tea.Cmd {
 			if r.kind == rowNewWorkflow || r.kind == rowAutomationWorkflows || r.kind == rowAutomationTriggers || r.kind == rowAutomationAgents || r.kind == rowNewTrigger || r.kind == rowNewAgent {
 				break
 			}
-			if r.kind == rowSession {
+			if r.kind == rowSession || r.kind == rowDesktop {
 				fleetPage.dlg.fleet = r.fleetName
 				fleetPage.dlg.inst = r.instance.Name
 				fleetPage.dlg.session = r.sessionName
 				fleetPage.dlg.groupID = r.groupID
+				fleetPage.dlg.desktopID = r.desktopID
 				fleetPage.mode = viewConfirmDeleteSession
 				break
 			}
@@ -254,7 +257,7 @@ func (fleetPage *fleetPage) updateNormal(m *model, msg tea.Msg) tea.Cmd {
 				}
 				return fleetPage.openAddTriggerDialog(m, r.fleetName)
 			}
-			if r.kind == rowInstance || r.kind == rowSession || r.kind == rowNewSession {
+			if r.kind == rowInstance || r.kind == rowSession || r.kind == rowDesktop || r.kind == rowNewSession {
 				instance := r.instance
 				if instance == nil {
 					break
@@ -330,6 +333,8 @@ func (fleetPage *fleetPage) updateNormal(m *model, msg tea.Msg) tea.Cmd {
 		case "e":
 			if r := fleetPage.currentRow(); r != nil {
 				switch r.kind {
+				case rowDesktop:
+					return fleetPage.handleEnter(m)
 				case rowFleetHeader:
 					return fleetPage.openEditFleetDialog(m)
 				case rowTrigger:
@@ -603,6 +608,9 @@ func (fleetPage *fleetPage) handleEnter(m *model) tea.Cmd {
 	case rowNewSession:
 		return fleetPage.openCreateSessionDialog(m, r.fleetName, r.instance)
 
+	case rowDesktop:
+		return m.openDesktop(*r)
+
 	case rowSession:
 		instance := r.instance
 		sessionName := r.sessionName
@@ -860,10 +868,13 @@ func (fleetPage *fleetPage) contextualHelpKeysBase(m *model) []string {
 		}
 		return withArmadaHint(keys)
 
-	case rowSession:
+	case rowSession, rowDesktop:
 		keys := []string{"j/k: navigate"}
 		if len(m.rowInlinePRRefs(*r)) > 0 {
 			keys = append(keys, "→/l: select PR")
+		}
+		if r.kind == rowDesktop {
+			return withArmadaHint(append(keys, "space/enter/e: open in GUI", "a: new session", "d: delete desktop", "r: rename", "q: quit"))
 		}
 		keys = append(keys,
 			"space/enter/e: connect",

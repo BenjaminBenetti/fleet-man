@@ -3,6 +3,7 @@ syntax = "proto3";
 package fleetgrpc;
 
 import "google/protobuf/timestamp.proto";
+import "desktop.proto";
 import "kube.proto";
 
 option go_package = "github.com/BenjaminBenetti/fleet-man/fleetgrpc;fleetgrpc";
@@ -243,4 +244,7 @@ message InstanceRuntime {
   // daemon host's directories. nil when nothing syncs (every non-cluster
   // backend).
   ShareSyncStatus share_sync = 22;
+
+  // Detached graphical sessions. Closing a viewer leaves the session here.
+  repeated DesktopSession desktops = 23;
 }

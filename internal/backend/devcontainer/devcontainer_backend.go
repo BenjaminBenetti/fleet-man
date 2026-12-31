@@ -161,7 +161,7 @@ func containerUserHeuristic(containerID string) string {
 
 // Up provisions a devcontainer for the given workspace folder.
 func (devcontainerBackend *DevcontainerBackend) Up(workspaceDir string, mounts []backend.Mount) (*backend.UpResult, error) {
-	return devcontainerBackend.up(workspaceDir, mounts, 0, nil, io.Discard)
+	return devcontainerBackend.up(backend.UpRequest{WorkspaceDir: workspaceDir, Mounts: mounts}, nil, io.Discard)
 }
 
 // UpContext is Up for a provisioning job: the same `devcontainer up`, with the
@@ -171,7 +171,7 @@ func (devcontainerBackend *DevcontainerBackend) Up(workspaceDir string, mounts [
 // job stops once up returns instead (create's stopIfCancelled tears down what
 // it made).
 func (devcontainerBackend *DevcontainerBackend) UpContext(ctx context.Context, req backend.UpRequest) (*backend.UpResult, error) {
-	return devcontainerBackend.up(req.WorkspaceDir, req.Mounts, req.MemoryLimitGB, nil, backend.JobLogFrom(ctx))
+	return devcontainerBackend.up(req, nil, backend.JobLogFrom(ctx))
 }
 
 // Rebuild recreates the workspace's container in place by re-running
@@ -185,14 +185,14 @@ func (devcontainerBackend *DevcontainerBackend) UpContext(ctx context.Context, r
 // belt-and-braces signal of rebuild intent. A future "full" rebuild could add
 // --build-no-cache to force a from-scratch image build.
 func (devcontainerBackend *DevcontainerBackend) Rebuild(_, workspaceDir string, mounts []backend.Mount) (*backend.UpResult, error) {
-	return devcontainerBackend.up(workspaceDir, mounts, 0, []string{"--remove-existing-container"}, io.Discard)
+	return devcontainerBackend.up(backend.UpRequest{WorkspaceDir: workspaceDir, Mounts: mounts}, []string{"--remove-existing-container"}, io.Discard)
 }
 
 // RebuildContext is Rebuild for a provisioning job, teeing the CLI's log into
 // the job's provisioning log the way UpContext does (and, like it, not
 // interrupted by ctx's cancellation).
 func (devcontainerBackend *DevcontainerBackend) RebuildContext(ctx context.Context, _ string, req backend.UpRequest) (*backend.UpResult, error) {
-	return devcontainerBackend.up(req.WorkspaceDir, req.Mounts, req.MemoryLimitGB, []string{"--remove-existing-container"}, backend.JobLogFrom(ctx))
+	return devcontainerBackend.up(req, []string{"--remove-existing-container"}, backend.JobLogFrom(ctx))
 }
 
 // SupportsRebuild reports true: the devcontainer backend can recreate a
@@ -224,23 +224,13 @@ func (devcontainerBackend *DevcontainerBackend) SupportsRebuild() bool {
 // A daemon running as root holds the lifecycle commands back
 // (--skip-post-create), gives the checkout to the container's user, and only
 // then runs them: see workspace_handover.go for why and how.
-func (devcontainerBackend *DevcontainerBackend) up(workspaceDir string, mounts []backend.Mount, memoryLimitGB float64, extraArgs []string, jobLog io.Writer) (*backend.UpResult, error) {
+func (devcontainerBackend *DevcontainerBackend) up(req backend.UpRequest, extraArgs []string, jobLog io.Writer) (*backend.UpResult, error) {
+	workspaceDir, mounts, memoryLimitGB := req.WorkspaceDir, req.Mounts, req.MemoryLimitGB
 	// Refuse unsupported mounts before anything is pruned or rewritten.
 	mountArgs, err := customMountArgs(mounts)
 	if err != nil {
 		return nil, err
 	}
-
-	// Drop any docker container still labelled with this workspace
-	// folder before provisioning. The devcontainer CLI matches existing
-	// containers by `devcontainer.local_folder=<wsDir>` and silently
-	// reuses one when found — if a previous instance under the same
-	// name left a container behind (failed Down, mid-creation crash,
-	// hand-edited state), reuse binds the new instance to a container
-	// whose workspace mount no longer maps anywhere, and subsequent
-	// `devcontainer exec` calls fail with runc's "current working
-	// directory is outside of container mount namespace root" check.
-	devcontainerBackend.pruneStaleContainers(workspaceDir)
 
 	restore, err := neutralizeConflictingMounts(workspaceDir, mounts)
 	if err != nil {
@@ -268,11 +258,19 @@ func (devcontainerBackend *DevcontainerBackend) up(workspaceDir string, mounts [
 	}
 	defer os.RemoveAll(runnerTmp)
 
+	gpuArgs, gpuNote, err := acceleratorOverride(workspaceDir, runnerTmp, req.Accelerator)
+	if err != nil {
+		return nil, err
+	}
+	if gpuNote != "" {
+		fmt.Fprintln(jobLog, gpuNote)
+	}
+
 	// A root daemon's checkout is root's, which the container's user cannot
 	// write: its lifecycle commands wait until the checkout is handed over.
 	handover := daemonIsRoot()
 
-	args := []string{"up", "--workspace-folder", workspaceDir}
+	args := append([]string{"up", "--workspace-folder", workspaceDir}, gpuArgs...)
 	if handover {
 		args = append(args, "--skip-post-create")
 	}
@@ -311,6 +309,17 @@ func (devcontainerBackend *DevcontainerBackend) up(workspaceDir string, mounts [
 	var stderrBuf strings.Builder
 	cmd.Stderr = io.MultiWriter(os.Stderr, &stderrBuf, jobLog)
 
+	// Drop any docker container still labelled with this workspace
+	// folder before provisioning. The devcontainer CLI matches existing
+	// containers by `devcontainer.local_folder=<wsDir>` and silently
+	// reuses one when found — if a previous instance under the same
+	// name left a container behind (failed Down, mid-creation crash,
+	// hand-edited state), reuse binds the new instance to a container
+	// whose workspace mount no longer maps anywhere, and subsequent
+	// `devcontainer exec` calls fail with runc's "current working
+	// directory is outside of container mount namespace root" check.
+	devcontainerBackend.pruneStaleContainers(workspaceDir)
+
 	if err := cmd.Run(); err != nil {
 		detail := redact.EnvText(strings.TrimSpace(stderrBuf.String()))
 		if detail != "" {
@@ -326,6 +335,10 @@ func (devcontainerBackend *DevcontainerBackend) up(workspaceDir string, mounts [
 
 	if result.Outcome != "success" {
 		return nil, fmt.Errorf("devcontainer up returned outcome %q", result.Outcome)
+	}
+
+	if len(gpuArgs) == 0 && gpuNote != "" && gpuNote != projectGPUNote {
+		result.Warnings = append(result.Warnings, gpuNote)
 	}
 
 	// A cap that could not go in the config goes on the running container:

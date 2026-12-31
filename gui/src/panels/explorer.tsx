@@ -1,11 +1,13 @@
-import { Bot, ChevronRight, CircleDot, Filter, Hand, Network, Plus, Search, Settings2, TerminalSquare, Workflow, X, Zap } from "lucide-react";
+import { Bot, ChevronRight, CircleDot, Filter, Hand, Monitor, Network, Plus, Search, Settings2, TerminalSquare, Workflow, X, Zap } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { DragEvent, KeyboardEvent, MouseEvent } from "react";
-import type { Fleet, Instance, InstanceRuntime } from "../api/proto.gen";
+import type { DesktopSession, Fleet, Instance, InstanceRuntime } from "../api/proto.gen";
 import { editItem, itemMenu } from "../actions/automation";
 import { copyIn, newInstance, newSession, openInstance, tagInstance } from "../actions/instances";
 import { pathOf } from "../api/host";
-import { fleetMenu, instanceMenu, sessionMenu, treeKey } from "../actions/menus";
+import { desktopMenu, fleetMenu, instanceMenu, sessionMenu, treeKey } from "../actions/menus";
+import { openDesktop } from "../actions/desktops";
+import { desktopLabel } from "../lib/desktops";
 import { newFleet } from "../dialogs/newFleet";
 import { openAutomation, openFleet } from "../dock/open";
 import { activity, branchOf, clusterName, colorVar, displayName, isBusy, isRunning, prBadges, refKey, shipped, STATUS, statsOf, stepLabel, targetLabel, toolName, type Ref } from "../lib/instance";
@@ -68,7 +70,8 @@ export function ExplorerPanel() {
           (i) =>
             (!onlyRunning || isRunning(i) || isBusy(i)) &&
             (named || `${displayName(i)} ${i.name} ${i.tag ?? ""} ${branchOf(i, runtime[`${f.name}/${i.name}`])}`.toLowerCase().includes(q) ||
-              sessionGroups(i.name, runtime[`${f.name}/${i.name}`], []).some((g) => g.id.toLowerCase().includes(q))),
+              sessionGroups(i.name, runtime[`${f.name}/${i.name}`], []).some((g) => g.id.toLowerCase().includes(q)) ||
+              runtime[`${f.name}/${i.name}`]?.desktops?.some((d) => `${d.name} ${desktopLabel(d)}`.toLowerCase().includes(q))),
         );
         return { ...f, instances };
       })
@@ -94,6 +97,10 @@ export function ExplorerPanel() {
       if (!expanded[refKey(r)] || !isRunning(i)) continue;
       for (const g of sessionGroups(i.name, runtime[refKey(r)], savedLayouts(state, r))) {
         rows.push({ key: `s:${refKey(r)}/${g.id}`, sel: { kind: "session", ...r, group: g.id }, open: () => openSessionGroup(r, g) });
+      }
+      for (const d of runtime[refKey(r)]?.desktops ?? []) {
+        const sel: Selection = { kind: "desktop", ...r, desktop: d.id };
+        rows.push({ key: rowKey(sel), sel, open: () => openDesktop(r, d) });
       }
       rows.push({ key: `n:${refKey(r)}`, sel: { kind: "new-session", ...r }, open: () => newSession(r) });
     }
@@ -139,7 +146,7 @@ export function ExplorerPanel() {
       if (row.toggle && row.expanded) row.toggle();
       else {
         const s = row.sel;
-        const parent: Selection | undefined = s.kind === "session" || s.kind === "new-session" ? { kind: "instance", fleet: s.fleet, instance: s.instance } : s.kind !== "fleet" ? { kind: "fleet", fleet: s.fleet } : undefined;
+        const parent = rowsUp(s)[1];
         if (parent) select(parent);
       }
     } else if (e.key === " " && row) (row.toggle ?? row.open)?.();
@@ -409,6 +416,9 @@ function InstanceRows({ fleet, i, selection }: { fleet: Fleet; i: Instance; sele
           {groups.map((g) => (
             <SessionRow key={`${g.grouped}${g.id}`} r={r} g={g} rt={rt} selected={selection?.kind === "session" && same({ ...selection, kind: "instance" }, r) && selection.group === g.id} />
           ))}
+          {rt?.desktops?.map((d) => (
+            <DesktopRow key={d.id} r={r} d={d} selection={selection} />
+          ))}
           <div
             data-row={`n:${key}`}
             className={cx("tree-row session-row tree-hint", selection?.kind === "new-session" && same({ ...selection, kind: "instance" }, r) && "is-selected")}
@@ -469,6 +479,36 @@ function SessionRow({ r, g, rt, selected }: { r: Ref; g: SessionGroup; rt: Insta
       {g.shipUrl && <span aria-hidden>🚢</span>}
       {label && <span className="faint">{label}</span>}
       {g.attached && !open && <span className="faint" data-tip="Attached elsewhere">attached</span>}
+    </div>
+  );
+}
+
+function DesktopRow({ r, d, selection }: { r: Ref; d: DesktopSession; selection: Selection | undefined }) {
+  const sel: Selection = { kind: "desktop", ...r, desktop: d.id };
+  const selected = !!selection && rowKey(sel) === rowKey(selection);
+  return (
+    <div
+      data-row={rowKey(sel)}
+      role="treeitem"
+      aria-selected={selected}
+      className={cx("tree-row session-row", selected && "is-selected")}
+      data-tip={`${d.name} · ${desktopLabel(d)}`}
+      draggable
+      onDragStart={(e) => startDrag(e, { kind: "desktop", ref: r, desktop: d.id }, d.name)}
+      onDragEnd={endDrag}
+      onClick={() => {
+        select(sel);
+        openDesktop(r, d);
+      }}
+      onContextMenu={(e) => {
+        select(sel);
+        openMenu(e, desktopMenu(r, d));
+      }}
+    >
+      <Monitor size={12} />
+      <span className="truncate">{d.name}</span>
+      <span className="spacer" />
+      <span className="faint truncate">{desktopLabel(d)}</span>
     </div>
   );
 }

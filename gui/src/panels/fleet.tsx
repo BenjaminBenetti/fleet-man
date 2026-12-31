@@ -2,8 +2,8 @@
 import type { IDockviewPanelProps } from "dockview-react";
 import { Bot, Box, Boxes, Cloud, GripVertical, HardDrive, House, LayoutPanelLeft, Plus, RefreshCw, Trash2, Workflow } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { errorText, rpc } from "../api/client";
-import type { CacheUsage, CoderParameter, Fleet, FleetSettings, GetCoderTemplateParamsReply } from "../api/proto.gen";
+import { BridgeError, errorText, rpc } from "../api/client";
+import type { CacheUsage, CoderParameter, Fleet, FleetSettings, GetCoderTemplateParamsReply, ListAcceleratorsReply } from "../api/proto.gen";
 import { patchFleet, saved } from "../actions/settings";
 import { deleteFleet } from "../actions/instances";
 import { buildkitNote, problemWith } from "../dialogs/instance";
@@ -11,7 +11,7 @@ import { captureLayout, editLayout, LayoutThumb } from "../dialogs/layouts";
 import { openAutomation } from "../dock/open";
 import { bytes } from "../lib/instance";
 import { layoutPanes } from "../lib/splitTree";
-import { instanceMemoryLimitText, mountPreview, mergeCoder, parseInstanceMemoryLimit, syncedWith } from "../lib/fleetSettings";
+import { acceleratorOptions, instanceMemoryLimitText, mountPreview, mergeCoder, parseInstanceMemoryLimit, syncedWith } from "../lib/fleetSettings";
 import { useData, useFleet, isRemote } from "../store/data";
 import { attempt, notify, openDialog } from "../store/ui";
 import { Badge, Button, Callout, CommitInput, cx, Empty, Field, IconButton, Input, Select, Spinner, Toggle } from "../ui/basic";
@@ -190,6 +190,7 @@ function AgentsSection({ f }: { f: Fleet }) {
             }}
           />
         </SettingRow>
+        <AcceleratorSetting fleet={f.name} value={s?.accelerator ?? ""} />
         <SwitchRow
           label="Prefer fleet launch"
           hint={`Open the browser on the Fleet Launch page even when devcontainer.json names a start page${s?.preferFleetLaunch === undefined ? ". Not chosen yet: opening a browser asks." : ""}`}
@@ -197,6 +198,56 @@ function AgentsSection({ f }: { f: Fleet }) {
           onChange={(v) => patchFleet(f.name, { preferFleetLaunch: v })}
         />
       </Section>
+    </>
+  );
+}
+
+function AcceleratorSetting({ fleet, value }: { fleet: string; value: string }) {
+  const gen = useData((s) => s.conn?.gen);
+  const [reply, setReply] = useState<ListAcceleratorsReply>();
+  const [retry, setRetry] = useState(0);
+  const [error, setError] = useState("");
+  const [unsupported, setUnsupported] = useState(false);
+  const enabled = !!value;
+  useEffect(() => {
+    let live = true;
+    setError("");
+    setUnsupported(false);
+    setReply(undefined);
+    rpc("ListAccelerators", {}, { timeoutMs: 15_000 }).then(
+      (result) => live && setReply(result),
+      (e: unknown) => {
+        if (!live) return;
+        setUnsupported(e instanceof BridgeError && e.code === "Unimplemented");
+        setError(errorText(e));
+      },
+    );
+    return () => { live = false; };
+  }, [gen, retry]);
+  const choices = acceleratorOptions(value, reply?.devices);
+  const checking = !reply && !error;
+  return (
+    <>
+      <SwitchRow
+        label="Attach an accelerator"
+        hint={unsupported ? "Update the Fleet daemon to attach an accelerator." : "Request GPU access for new instances. Rebuild existing instances to apply this change."}
+        checked={enabled}
+        disabled={checking || unsupported}
+        onChange={(on) => patchFleet(fleet, { accelerator: on ? "auto" : "" })}
+      />
+      {enabled && !unsupported && (
+        <SettingRow
+          label="Accelerator"
+          wide
+          hint="Auto requests one GPU on Docker or Kubernetes. Specific devices apply to Docker only. Managed providers use their own hardware."
+        >
+          <div className="row">
+            <Select aria-label="Accelerator" options={choices} value={value} disabled={choices.length === 1} onValue={(accelerator) => void patchFleet(fleet, { accelerator })} />
+            <IconButton size="sm" tip="Refresh accelerators" icon={<RefreshCw size={13} />} disabled={checking} busy={checking} onClick={() => setRetry(retry + 1)} />
+          </div>
+          {(error || reply?.unavailableReason) && <p role="status" className="field-hint tone-text-warning">{error || reply?.unavailableReason}</p>}
+        </SettingRow>
+      )}
     </>
   );
 }

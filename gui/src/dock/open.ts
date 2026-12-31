@@ -1,5 +1,6 @@
 // Opens each kind of panel with its title.
-import type { Ref } from "../lib/instance";
+import type { ShellTarget } from "../application/model";
+import { refKey, type Ref } from "../lib/instance";
 import { rpc } from "../api/client";
 import { data } from "../store/data";
 import { openPanel, panelId, type ActivityTab, type OpenOptions } from "./dock";
@@ -9,7 +10,11 @@ let n = Date.now() % 100000;
 export const openExplorer = (o?: OpenOptions) => openPanel("explorer", {}, "Explorer", o);
 export const openDashboard = (o?: OpenOptions) => openPanel("dashboard", {}, "Dashboard", o);
 export const openInspector = (o?: OpenOptions) => openPanel("inspector", {}, "Inspector", o);
+export const openApplication = (o?: OpenOptions) => openPanel("application", {}, "Application", o);
 export const openFiles = (o?: OpenOptions) => openPanel("files", {}, "File browser", o);
+/** One-shot selection in the active instance's workspace. */
+export const openWorkspaceFile = (r: Ref, path: string) =>
+  openPanel("files", { preview: { key: refKey(r), path } }, "File browser");
 export const openFilePreview = () => openPanel("filePreview", {}, "File preview");
 /** Opens the Activity panel; on its tab `tab`, when given. */
 export const openActivity = (o?: OpenOptions, tab?: ActivityTab) => openPanel("activity", tab ? { tab, at: ++n } : {}, "Activity", o);
@@ -28,7 +33,9 @@ export const openWorkflow = (fleet: string, name: string, draft?: string) => ope
 export const openRuns = (fleet: string, workflow: string, run?: string) => openPanel("runs", { fleet, workflow, run, at: run ? ++n : undefined }, `${workflow || fleet} runs`);
 export const openLogs = (r: Ref, o?: OpenOptions) => openPanel("logs", { fleet: r.fleet, instance: r.instance }, `${r.instance} logs`, o);
 export const openTriggerLogs = (fleet: string, trigger: string) => openPanel("triggerLogs", { fleet, trigger }, `${trigger} events`);
-export const openShell = (r: Ref, o?: OpenOptions) => openPanel("shell", { fleet: r.fleet, instance: r.instance, n: ++n }, `${r.instance} shell`, o);
+export const openShell = (r: Ref, o?: OpenOptions, target?: { name: string; shell: ShellTarget }) =>
+  openPanel("shell", { fleet: r.fleet, instance: r.instance, n: ++n, ...(target && { application: target.shell }) },
+    target ? `${target.name} · ${r.instance}` : `${r.instance} shell`, o);
 /** Opens VS Code on the instance in a panel of its own, beside any it has. */
 export const openEditorPanel = (r: Ref, o?: OpenOptions) => openPanel("editor", { fleet: r.fleet, instance: r.instance, n: ++n }, `${r.instance} VS Code`, o);
 

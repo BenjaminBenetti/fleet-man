@@ -74,8 +74,34 @@ fi
 // capture. Runtime callers build this once; ordinary detectors and the
 // scheduler can use CaptureAllScript alone.
 func CaptureAllScriptWithQuestions(sources questions.Registry) string {
-	return CaptureAllScript + sources.CaptureScript(fileMarker, hookMissingMarker)
+	return CaptureAllScript + sources.CaptureScript(fileMarker, hookMissingMarker) + captureDesktops
 }
+
+// DesktopListKey names the desktop helper's JSON in AllSessions.ExtraFiles.
+// Use the existing periodic capture so an idle instance pays no extra exec
+// or helper startup. The helper reads only the calling user's registry and
+// verifies the supervisors are alive, even after an unclean shutdown.
+const DesktopListKey = "/tmp/fleet-desktops"
+
+// Always emit an authoritative trailer, so text in a tmux pane cannot
+// impersonate a desktop. An empty helper response leaves the last known
+// list intact. A successful response of [] clears it.
+const captureDesktops = `
+fleet_desktop_sessions() {
+  printf '%s\n' '` + fileMarker + DesktopListKey + `'
+  for ready in /tmp/fleet-desktops-*/*/ready; do
+    [ -f "$ready" ] || continue
+    if command -v timeout >/dev/null 2>&1; then
+      timeout -k 1 3 /usr/bin/fleet desktop-helper list 2>/dev/null || true
+    else
+      /usr/bin/fleet desktop-helper list 2>/dev/null || true
+    fi
+    return
+  done
+  printf '[]\n'
+}
+fleet_desktop_sessions
+`
 
 // ParseCaptureOutput demultiplexes CaptureAllScript output into its
 // payload kinds:

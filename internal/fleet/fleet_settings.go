@@ -147,6 +147,10 @@ type FleetSettings struct {
 	// workspace template's.
 	InstanceMemoryLimitGB float64 `json:"instanceMemoryLimitGb,omitempty"`
 
+	// Accelerator selects one GPU when creating or rebuilding an instance.
+	// Empty is off. "auto" also works on clusters with a GPU device plugin.
+	Accelerator string `json:"accelerator,omitempty"`
+
 	// LayoutPresets is the fleet's list of saved session-layout templates
 	// (issue #150). Each preset pairs a captured outer-tmux pane layout with
 	// per-pane startup commands; the new-session dialog Tab-cycles them and

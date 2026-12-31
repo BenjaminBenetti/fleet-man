@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -12,6 +13,8 @@ import (
 	"github.com/BenjaminBenetti/fleet-man/internal/fleetclient"
 	"github.com/BenjaminBenetti/fleet-man/internal/protoconv"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // client.go is the TUI's write seam onto the fleet server. The synchronous
@@ -34,8 +37,9 @@ const mutationTimeout = 5 * time.Second
 // mutation — by which point the Watch stream has already spawned/handshaked the
 // server — and reused thereafter (grpc handles transparent reconnection).
 var (
-	mutConnMu sync.Mutex
-	mutConn   *fleetclient.Conn
+	mutConnMu  sync.Mutex
+	mutConn    *fleetclient.Conn
+	mutConnGen uint64
 )
 
 // dialMutation lazily dials (and caches) the shared mutation connection. The
@@ -43,8 +47,8 @@ var (
 // remote Hello, or the local spawn/version-restart path) and closeMutationConn
 // now runs inside the bubbletea Update loop during an armada switch, so holding
 // the lock across Dial would freeze the whole UI. We double-check the cache
-// after dialing and, if another goroutine won the race (or a switch closed the
-// conn under us), discard our connection and use the installed one.
+// after dialing. Another goroutine may have installed the same connection,
+// or an Armada switch may have invalidated the entire generation.
 func dialMutation(ctx context.Context) (*fleetclient.Conn, error) {
 	mutConnMu.Lock()
 	if mutConn != nil {
@@ -52,6 +56,7 @@ func dialMutation(ctx context.Context) (*fleetclient.Conn, error) {
 		mutConnMu.Unlock()
 		return conn, nil
 	}
+	gen := mutConnGen
 	mutConnMu.Unlock()
 
 	conn, err := fleetclient.Dial(ctx)
@@ -61,6 +66,12 @@ func dialMutation(ctx context.Context) (*fleetclient.Conn, error) {
 
 	mutConnMu.Lock()
 	defer mutConnMu.Unlock()
+	if gen != mutConnGen {
+		// An old dial must neither repopulate the new daemon's cache nor
+		// run a queued action (e.g. stop desktop) on the new connection.
+		_ = conn.Close()
+		return nil, context.Canceled
+	}
 	if mutConn != nil {
 		// Lost the race; keep the already-installed conn and drop ours.
 		_ = conn.Close()
@@ -233,6 +244,7 @@ var destroyInstanceRemote = func(fleetName, instanceName string, destroyFleet bo
 func closeMutationConn() {
 	mutConnMu.Lock()
 	defer mutConnMu.Unlock()
+	mutConnGen++
 	if mutConn != nil {
 		_ = mutConn.Close()
 		mutConn = nil
@@ -356,14 +368,19 @@ var notifyTUIConnectedRemote = func() error {
 // setFleetSettingsRemote replaces a fleet's settings (full FleetSettings,
 // preserving tri-state presence), returning what the daemon saved them with
 // but warns about: a custom mount's host folder missing on the daemon host,
-// an agent whose firings the login check will refuse.
-var setFleetSettingsRemote = func(fleetName string, s fleet.FleetSettings) ([]string, error) {
+// an agent whose firings the login check will refuse. The fleet editor passes
+// the settings it read so an edit still in flight on Watch cannot be lost.
+var setFleetSettingsRemote = func(fleetName string, s fleet.FleetSettings, expected *fleet.FleetSettings) ([]string, error) {
+	req := &fleetgrpc.SetFleetSettingsRequest{Fleet: fleetName, Settings: protoconv.FleetSettingsToProto(s)}
+	if expected != nil {
+		req.ExpectedSettings = protoconv.FleetSettingsToProto(*expected)
+	}
 	var warnings []string
 	err := mutate(func(ctx context.Context, svc fleetgrpc.FleetServiceClient) error {
-		reply, err := svc.SetFleetSettings(ctx, &fleetgrpc.SetFleetSettingsRequest{
-			Fleet:    fleetName,
-			Settings: protoconv.FleetSettingsToProto(s),
-		})
+		reply, err := svc.SetFleetSettings(ctx, req)
+		if expected != nil && status.Code(err) == codes.Aborted {
+			return errors.New("fleet settings changed elsewhere. Reopen Edit fleet and try again")
+		}
 		warnings = reply.GetWarnings()
 		return err
 	})

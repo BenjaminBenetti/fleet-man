@@ -38,6 +38,10 @@ type Input struct {
 	// container's limit when the run sets no -m, ahead of the connection's
 	// memory_limit.
 	InstanceMemoryLimit int64
+	// Accelerator is the optional fleet GPU choice. Kubernetes can offer
+	// auto-selection through a device plugin. Docker device IDs are local
+	// to the daemon host and do not identify devices on a cluster.
+	Accelerator string
 
 	// Host answers the stat of bind sources on the daemon host; nil is the
 	// real filesystem.
@@ -90,9 +94,12 @@ type ClusterFacts struct {
 	RuntimeClasses []string
 	// Nodes are the cluster's nodes, as far as they could be read.
 	Nodes []Node
-	// GPUResource is the extended resource the nodes offer GPUs as
-	// ("nvidia.com/gpu"); "" when none does.
+	// GPUResource is the preferred extended resource for an unspecified
+	// GPU driver ("nvidia.com/gpu"), or "" when none is available.
 	GPUResource string
+	// GPUResourceByDriver is the preferred eligible resource for each
+	// driver a project's --gpus option can request on a mixed cluster.
+	GPUResourceByDriver map[string]string
 	// ServerVersion is the API server's version ("v1.37.0"); "" when it is
 	// not known.
 	ServerVersion string

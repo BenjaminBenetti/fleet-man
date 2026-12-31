@@ -9,10 +9,10 @@ import { copyFiles, pasteFiles, sourceOf, stage, transfer, type Operation, type 
 import { startInstance } from "../actions/instances";
 import { bridge, errorText, type Stream } from "../api/client";
 import { copyText, host, mac, pathOf } from "../api/host";
-import { findPanel } from "../dock/dock";
+import { findPanel, type PanelParams } from "../dock/dock";
 import { openFilePreview } from "../dock/open";
 import { Previews } from "../lib/filePreviews";
-import { basename, breadcrumbs, compactFiles, inside, listed, nameParts, parentOf, selectFiles, typeLabel, type Directory, type FileEntry, type FileTarget, type SortBy } from "../lib/files";
+import { basename, breadcrumbs, compactFiles, inside, listed, nameParts, parentOf, selectFiles, typeLabel, workspacePath, type Directory, type FileEntry, type FileTarget, type SortBy } from "../lib/files";
 import { bytes, isRunning, isStopped, parseRef, refKey, STATUS } from "../lib/instance";
 import { useData, useInstance } from "../store/data";
 import { notify, useActiveKey, useUI } from "../store/ui";
@@ -28,7 +28,7 @@ const dates = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyl
 const sorts: [SortBy, string][] = [["name", "Name"], ["size", "Size"], ["time", "Modified"]];
 type Job = { text: string; stream?: Stream };
 
-export function FilesPanel({ api }: IDockviewPanelProps) {
+export function FilesPanel({ api, params }: IDockviewPanelProps<PanelParams["files"]>) {
   const active = useActiveKey();
   const gen = useData((s) => s.conn?.gen);
   const ref = useMemo(() => active ? parseRef(active) : undefined, [active]);
@@ -46,6 +46,11 @@ export function FilesPanel({ api }: IDockviewPanelProps) {
   const [views, setViews] = useState({ narrow: true, wide: false });
   const mode = compact ? "narrow" : "wide";
   useEffect(() => api.setTitle(compact ? "Files" : "File browser"), [api, compact]);
+  // Consume the request once. Restoring the layout must never reopen a file.
+  const preview = params.preview;
+  useEffect(() => {
+    if (preview) api.updateParameters({ preview: undefined });
+  }, [api, preview]);
   if (!instance || !target || !isRunning(instance)) return (
     <div className="files">
       <Empty icon={<FolderOpen size={22} />} title={instance ? active + " is " + STATUS[instance.status].word : "No active instance"}
@@ -55,10 +60,11 @@ export function FilesPanel({ api }: IDockviewPanelProps) {
     </div>
   );
   return <Browser key={[gen, active, instance.containerId].join("|")} target={target} compact={compact}
+    requested={preview?.key === active && workspacePath(preview.path) ? preview.path : undefined}
     list={views[mode]} setList={(list) => setViews({ ...views, [mode]: list })} />;
 }
 
-function Browser({ target, compact, list, setList }: { target: FileTarget; compact: boolean; list: boolean; setList: (list: boolean) => void }) {
+function Browser({ target, compact, list, setList, requested }: { target: FileTarget; compact: boolean; list: boolean; setList: (list: boolean) => void; requested?: string }) {
   const panel = useRef<HTMLDivElement>(null);
   const active = useUI((s) => s.activePanel === "files");
   const body = useRef<HTMLDivElement>(null);
@@ -100,13 +106,16 @@ function Browser({ target, compact, list, setList }: { target: FileTarget; compa
   const paths = (files: FileEntry[]) => files.map((f) => inside(dir, f.name));
   const focus = () => panel.current?.focus({ preventScroll: true });
 
-  async function visit(path: string, direction?: "back" | "forward") {
+  async function visit(path: string, direction?: "back" | "forward", file?: string) {
     const id = ++request.current;
     setLoading(true);
     setEditing(false);
     setProblem("");
     try {
-      const next = await bridge().call<Directory>("files.list", { ...target, dir: path });
+      const read = (dir: string) => bridge().call<Directory>("files.list", { ...target, dir });
+      let next = await read(path);
+      if (id !== request.current) return;
+      if (file?.includes("/")) next = await read(inside(next.workspace, parentOf(file)));
       if (id !== request.current) return;
       if (dir !== next.dir) {
         if (dir) {
@@ -122,6 +131,14 @@ function Browser({ target, compact, list, setList }: { target: FileTarget; compa
         if (body.current) body.current.scrollTop = 0;
       }
       setFolder(next);
+      if (file) {
+        const name = basename(file);
+        if (next.entries.some((f) => f.name === name && f.kind === "file")) {
+          setSelected([name]);
+          setCursor(name);
+          setPreview(name);
+        } else setProblem(`Could not find ${name}.`);
+      }
       if (next.skipped) setProblem("Skipped " + next.skipped + (next.skipped === 1 ? " name" : " names") + " that can't be displayed as UTF-8.");
     } catch (e) {
       if (id === request.current) setProblem(errorText(e));
@@ -131,12 +148,16 @@ function Browser({ target, compact, list, setList }: { target: FileTarget; compa
   }
 
   useEffect(() => {
-    void visit("");
+    if (!requested) void visit("");
     return () => {
       request.current++;
       fileDrag.current?.cancel();
     };
   }, []);
+
+  useEffect(() => {
+    if (requested) void visit("", undefined, requested);
+  }, [requested]);
 
   useLayoutEffect(() => {
     if (!inline && body.current) body.current.scrollTop = scroll.current;

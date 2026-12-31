@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { basename, breadcrumbs, compactFiles, fileWindow, formatOf, inside, listed, nameParts, parentOf, selectFiles, type FileEntry } from "./files";
+import { basename, breadcrumbs, compactFiles, fileWindow, formatOf, inside, listed, nameParts, parentOf, selectFiles, workspacePath, type FileEntry } from "./files";
 import { readLimit } from "./filePreviews";
+
+it("only accepts workspace-relative paths for a requested preview", () => {
+  for (const name of ["compose.yaml", "web UI/compose.yml"]) expect(workspacePath(name)).toBe(true);
+  for (const name of ["", "/tmp/file", "../file", "a/../file", "a//file", "a/./file", "a\0b"]) expect(workspacePath(name)).toBe(false);
+});
 
 const entry = (name: string, size = 1, time = 1, kind: FileEntry["kind"] = "file"): FileEntry => ({ name, size, time, kind });
 const entries = [entry("a10", 3, 2), entry("a2", 2, 3), entry(".hidden"), entry("z", 5, 0, "folder")];

@@ -1,18 +1,21 @@
 // Panels around the main ones: the inspector, the dashboard, activity, ports,
 // logs and local commands.
 import type { IDockviewPanelProps } from "dockview-react";
-import { Activity, AppWindow, CheckCheck, Code2, Copy, FileText, FolderOpen, GitBranch, GitPullRequest, Globe, Hammer, History, ListX, Network, Play, Plus, RotateCw, Server, Square, SquareTerminal, Tag, Trash2 } from "lucide-react";
+import { Activity, AppWindow, Boxes, CheckCheck, Code2, Copy, FileText, FolderOpen, GitBranch, GitPullRequest, Globe, Hammer, History, ListX, Monitor, Network, Play, Plus, RotateCw, Server, Square, SquareTerminal, Tag, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { shellCommand } from "../application/shell";
 import { bridge, errorText, rpcStream, type Stream } from "../api/client";
 import { copyText, host } from "../api/host";
 import { cloneInstance, deleteInstance, newInstance, newSession, openBrowser, openEditor, openInstance, openPr, plainShell, portForward, rebuildInstance, shipPr, showLogs, tagInstance, toggleInstance } from "../actions/instances";
 import { openSessionGroup } from "../actions/sessions";
-import { fleetMenu, instanceMenu, sessionMenu } from "../actions/menus";
+import { desktopMenu, fleetMenu, instanceMenu, sessionMenu } from "../actions/menus";
+import { openDesktop } from "../actions/desktops";
+import { desktopLabel } from "../lib/desktops";
 import { newFleet } from "../dialogs/newFleet";
 import { BackendIcon } from "../dialogs/instance";
 import { ForwardForm, ForwardList } from "../dialogs/ports";
 import { leave, opened, storeDock, type ActivityTab, type PanelParams } from "../dock/dock";
-import { localDone, openAutomation, openFiles, openFleet, openRuns } from "../dock/open";
+import { localDone, openApplication, openAutomation, openFiles, openFleet, openRuns } from "../dock/open";
 import { activity, ago, branchOf, colorVar, cpu, displayName, duration, isBusy, isRunning, memory, parseRef, prBadges, refKey, shipTool, shortId, STATUS, statsOf, stepLabel, targetLabel, toolName, type Ref } from "../lib/instance";
 import { following, resuming, sessionOf, startOver } from "../lib/agentTab";
 import { kubeNotes } from "../lib/kube";
@@ -122,6 +125,7 @@ function InstanceInspector({ r }: { r: Ref }) {
         <Action icon={running ? <Square size={15} /> : <Play size={15} />} label={running ? "Stop" : "Start"} disabled={isBusy(i)} run={() => toggleInstance(r)} />
         <Action icon={<Code2 size={15} />} label="VS Code" disabled={!running} run={() => void openEditor(r)} />
         <Action icon={<Globe size={15} />} label="Browser" disabled={!running} run={() => void openBrowser(r)} />
+        <Action icon={<Boxes size={15} />} label="Application" run={() => openApplication()} />
         <Action icon={<FolderOpen size={15} />} label="Files" disabled={!running} run={() => openFiles()} />
         <Action icon={<FileText size={15} />} label="Logs" run={() => showLogs(r)} />
         <Action icon={<Network size={15} />} label="Ports" disabled={!running} run={() => portForward(r)} />
@@ -156,7 +160,15 @@ function InstanceInspector({ r }: { r: Ref }) {
                 {g.attached && <span className="faint">attached</span>}
               </div>
             ))}
-            {groups.length === 0 && <p className="muted">None yet</p>}
+            {rt?.desktops?.map((d) => (
+              <div key={d.id} className="list-row is-clickable" onClick={() => openDesktop(r, d)} onContextMenu={(e) => openMenu(e, desktopMenu(r, d))}>
+                <Monitor size={13} />
+                <span className="truncate">{d.name}</span>
+                <span className="spacer" />
+                <span className="faint truncate">{desktopLabel(d)}</span>
+              </div>
+            ))}
+            {groups.length === 0 && !rt?.desktops?.length && <p className="muted">None yet</p>}
           </div>
           <div className="row"><Button size="sm" variant="ghost" onClick={() => plainShell(r)}>Plain shell</Button></div>
         </Card>
@@ -306,7 +318,7 @@ function InstanceCard({ r, showFleet }: { r: Ref; showFleet?: boolean }) {
   const stats = statsOf(i, rt, unknown);
   const st = STATUS[i.status];
   const prs = prBadges({ ...i, tag: "" }, rt?.prStatus);
-  const groups = isRunning(i) ? sessionGroups(i.name, rt, savedLayouts(state, r)).filter((g) => !g.dead) : [];
+  const sessions = isRunning(i) ? sessionGroups(i.name, rt, savedLayouts(state, r)).filter((g) => !g.dead).length + (rt?.desktops?.length ?? 0) : 0;
   const branch = branchOf(i, rt);
   return (
     <article data-instance={refKey(r)} className={cx("card dash-card", act === "waiting" && "is-waiting", active && "is-active")} onClick={() => select({ kind: "instance", ...r })} onDoubleClick={() => openInstance(r)} onContextMenu={(e) => openMenu(e, instanceMenu(r))}>
@@ -327,7 +339,7 @@ function InstanceCard({ r, showFleet }: { r: Ref; showFleet?: boolean }) {
       {(i.error || notes.length > 0) && <div className="note truncate" data-tip={i.error || notes.join("\n")}>{notes.join(" · ") || i.error}</div>}
       <div className="row wrap">
         <PrBadges r={r} badges={prs} prs={rt?.prStatus?.prs ?? []} checks />
-        {groups.length > 0 && <Badge>{groups.length === 1 ? "1 session" : `${groups.length} sessions`}</Badge>}
+        {sessions > 0 && <Badge>{sessions === 1 ? "1 session" : `${sessions} sessions`}</Badge>}
         <span className="spacer" />
         {stats && <span className="faint">{cpu(stats.cpuMillicores)} · {memory(stats.memoryMb)}</span>}
       </div>
@@ -359,7 +371,7 @@ export function ActivityPanel({ api, params }: IDockviewPanelProps<{ tab?: Activ
   const at = useActiveKey();
   const visible = useVisible(api);
   const clear = () => (tab === "jobs" ? clearJobs() : useUI.setState({ messages: [] }));
-  const others = Object.values(active).filter((a) => !jobs.some((j) => j.state === "running" && j.fleet === a.fleet && j.instance === a.instance));
+  const others = Object.values(active).filter((a) => !jobs.some((j) => !j.desktop && j.state === "running" && j.fleet === a.fleet && j.instance === a.instance));
   return (
     <div className="activity">
       <div className="row activity-tools">
@@ -511,7 +523,7 @@ export function LogsPanel({ params: r }: IDockviewPanelProps<Ref>) {
   const [filter, setFilter] = useState("");
   const [gen, setGen] = useState(0);
   const pending = i?.status === "INSTANCE_STATUS_FAILED" || i?.status === "INSTANCE_STATUS_CREATING";
-  const job = useJobs((s) => s.jobs.find((j) => j.fleet === r.fleet && j.instance === r.instance));
+  const job = useJobs((s) => s.jobs.find((j) => !j.desktop && j.fleet === r.fleet && j.instance === r.instance));
   useEffect(() => {
     if (pending) setSource("creation");
   }, [pending]);
@@ -578,11 +590,12 @@ export function LogsPanel({ params: r }: IDockviewPanelProps<Ref>) {
 
 // ---- terminals of their own --------------------------------------------------------
 
-/** A plain shell, or an attachment to the existing pane of a workflow question. */
+/** An instance shell, a shell in its application, or a workflow question. */
 export function ShellPanel({ params, api }: IDockviewPanelProps<PanelParams["shell"]>) {
   const { fleet, instance, question } = params;
   const t = useTerminal(() => new FleetTerminal({ method: "pty.attach", params: {
-    fleet, instance, session: question?.session ?? "", pane: question?.pane, containerId: question?.containerId, questionId: question?.questionId,
+    fleet, instance, command: params.application && shellCommand(params.application),
+    session: question?.session ?? "", pane: question?.pane, containerId: question?.containerId, questionId: question?.questionId,
     runId: question?.runId, stage: question?.stage, round: question?.round,
   } }), api, (s) => {
     if (question && s.state === "exited" && s.exit.code !== 0) {
