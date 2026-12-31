@@ -48,7 +48,7 @@ await walkthrough(new URL("./browser-fixture.js", import.meta.url), async ({ pro
     if (!c) return false;
     const panel = c.closest('.desktop-screen');
     const size = fixture.sizes.findLast(([id]) => id === ${n});
-    return size && size[1] === c.width && size[2] === c.height &&
+    return size && c.clientWidth > 0 && c.clientHeight > 0 && size[1] === c.width && size[2] === c.height &&
       panel.clientWidth === c.width && panel.clientHeight === c.height;
   })()`);
   const choose = async (selector, value) => {
@@ -115,8 +115,26 @@ await walkthrough(new URL("./browser-fixture.js", import.meta.url), async ({ pro
   assert.match(await cursor(canvas(1)), /^url\(/);
   await evaluate("fixture.screen(1).cursor(false)");
   assert.equal(await cursor(canvas(1)), "none", "Ghost cursor over the remote pointer");
+  if (platform === "linux") {
+    // Check both edges at the RFB endpoint. An automatically focused
+    // canvas must not also act on the host's Super key.
+    const superKey = async () => {
+      for (const type of ["keyDown", "keyUp"]) {
+        await send("Input.dispatchKeyEvent", { type, key: "Meta", code: "MetaLeft", location: 1, modifiers: type === "keyDown" ? 4 : 0 });
+      }
+    };
+    await evaluate("document.querySelector('.desktop-screen canvas').focus()");
+    await shown(".desktop-screen canvas:focus");
+    await superKey();
+    assert.deepEqual(await evaluate("fixture.superKeys"), []);
+    await pointer(canvas(1));
+    await shown('.desktop-tools button[aria-label^="Release keyboard"]');
+    await superKey();
+    assert.deepEqual(await evaluate("fixture.superKeys"), [[1, 0xffeb, 1], [1, 0xffeb, 0]]);
+  }
   await evaluate("fixture.drop()");
   await wait("fixture.attaches.length === 2");
+  await wait("!document.fullscreenElement");
   await screen(1);
   await shown(".desktop-screen canvas:focus");
   await evaluate("fixture.screen(1).copy('unsolicited')");

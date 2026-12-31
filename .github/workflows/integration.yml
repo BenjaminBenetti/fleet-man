@@ -61,6 +61,14 @@ jobs:
       - name: Build fleet binary
         run: CGO_ENABLED=0 go build -o /usr/local/bin/fleet ./cmd/fleet
 
+      # Ubuntu keeps unprivileged users from making user namespaces, which
+      # rootless Docker and Podman (749) are built on.
+      - name: Allow rootless container engines
+        run: |
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+
       - name: Run integration tests
         env:
           FLEET_BIN: /usr/local/bin/fleet

@@ -3,6 +3,16 @@ import { contextBridge, ipcRenderer, webUtils } from "electron";
 
 const init = ipcRenderer.sendSync("init") as unknown;
 
+// A desktop may request keyboard lock on the whole document without
+// changing the window bounds. Fullscreen on a panel or iframe still fills
+// the monitor. Observe the owning document, including in pop-out windows.
+if (process.platform === "linux" && process.isMainFrame) {
+  document.addEventListener("fullscreenchange", () => {
+    const element = document.fullscreenElement;
+    ipcRenderer.send("html-fullscreen", !!element && element !== document.documentElement);
+  });
+}
+
 // Cancel a pending Wayland copy if another application takes the clipboard.
 // Only observe changes during the download, without reading clipboard data.
 let watching: { dir: string; controller: AbortController } | undefined;

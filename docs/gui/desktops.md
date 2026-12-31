@@ -92,6 +92,28 @@ was pasted from the computer running Fleet.
 
 </details>
 
+### Keyboard capture
+
+On a Linux host, click inside the desktop, select **Capture keyboard and
+system shortcuts** in the toolbar, or enter **Full screen**. Fleet asks
+your computer to send shortcuts such as **Super** and **Alt+Tab** to that
+desktop. If GNOME asks whether to allow inhibiting shortcuts, choose
+**Allow** to send them to the guest. Your host may reserve some shortcuts.
+
+Opening a tab or reconnecting gives the desktop typing focus. **Super**
+stays on your computer until you capture the keyboard. To return control
+to Fleet, press **Ctrl+Alt+G** or click the keyboard button again. You can
+do this without leaving full screen.
+
+<details>
+<summary>See which GNOME overview opens when you press Super</summary>
+
+| With the keyboard captured | After releasing with Ctrl+Alt+G |
+| --- | --- |
+| ![The guest overview opens inside Fleet](desktops/keyboard-captured.webp) | ![The host overview opens with Fleet as a window](desktops/keyboard-released.webp) |
+
+</details>
+
 ### Copy and paste
 
 Use **Ctrl+C**, **Ctrl+X** and **Ctrl+V** in the focused desktop. On macOS

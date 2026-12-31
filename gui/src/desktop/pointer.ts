@@ -59,7 +59,8 @@ export function bindPointer(screen: HTMLElement, url: string, options: PointerOp
   const active = () => !disposed && screen.isConnected && screen.ownerDocument === doc && options.active();
   const focused = () => active() && doc.hasFocus() && screen.contains(doc.activeElement);
 
-  const release = () => {
+  const release = () => stopCapture(true);
+  const stopCapture = (blur: boolean) => {
     clearTimeout(idle);
     clearTimeout(scrollTimer);
     scrollTimer = undefined;
@@ -81,8 +82,9 @@ export function bindPointer(screen: HTMLElement, url: string, options: PointerOp
       options.changed(false);
     }
     if (doc.pointerLockElement === screen) doc.exitPointerLock();
-    // The viewer releases held guest keys on focusout.
-    if (screen.contains(doc.activeElement)) screen.querySelector("canvas")?.blur();
+    // The viewer clears held keys on focusout and directly on Esc. Dropping
+    // keyboard lock during Esc would also exit HTML fullscreen in Electron.
+    if (blur && screen.contains(doc.activeElement)) screen.querySelector("canvas")?.blur();
   };
   const fail = (message = "Lost the connection for relative mouse input") => {
     if (!request) {
@@ -259,7 +261,7 @@ export function bindPointer(screen: HTMLElement, url: string, options: PointerOp
     if (!request || e.key !== "Escape") return;
     e.preventDefault();
     e.stopPropagation();
-    release();
+    stopCapture(doc.pointerLockElement !== screen);
   };
   const visibility = () => { if (doc.hidden) release(); };
   const mouseEvents = ["mousedown", "mousemove", "mouseup", "click", "auxclick", "contextmenu", "wheel"] as const;

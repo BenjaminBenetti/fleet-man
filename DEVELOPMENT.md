@@ -162,7 +162,7 @@ snapshots, such as those `FLEET_WORKFLOW_E2E_RUNS` makes
 The desktop session walkthrough runs the built renderer and noVNC in headless
 Chrome with a synthetic Fleet daemon and a small RFB server. It checks the
 session picker, install progress, independent desktops, reconnects, panel
-size changes, cursor shapes, clipboard shortcuts, fullscreen mouse capture
+size changes, cursor shapes, keyboard capture, clipboard shortcuts, fullscreen mouse capture
 and the accelerator setting. It saves screenshots and the observed requests
 in the output directory. An optional final argument selects the keyboard
 mapping (`linux`, `darwin` or `win32`). Run it after `make gui` with Node 24
@@ -171,6 +171,13 @@ or newer.
 ```sh
 node gui/scripts/desktop-sessions/walkthrough.mjs google-chrome gui/dist/renderer /tmp/fleet-desktop-proof
 ```
+
+To check host shortcuts, run `fleet gui` on a Linux desktop with a shortcut
+bound to Super. Open a desktop session, click the canvas and press Super.
+Only the guest should respond. Press Ctrl+Alt+G, then Super. Only the host
+should respond. Try this in a split panel, a pop-out window and full screen.
+The walkthrough checks the key events at the RFB server. Only a native test
+can also check what the host compositor does.
 
 For the [container integration tests](integration/README.md#desktop-sessions),
 choose a disposable Linux image. The tests exercise the package manager,
@@ -271,6 +278,8 @@ docker run --rm --privileged --name "fleet-itest-$RANDOM" \
   comma-separated list of test basenames to skip.
 - `FLEET_ITEST_RETRIES=N` runs a failed test up to N more times; one that
   passes only on a retry passes, and the summary names it flaky. CI sets 1.
+- `749_application_rootless` runs rootless Docker and Podman. An Ubuntu host
+  blocks them until `sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0`.
 - Shard a full run by starting several containers at once, each with its own
   range and `--name`.
 - The image tag is `qa:latest`. After changing `qa/env/`, build and use your own:
