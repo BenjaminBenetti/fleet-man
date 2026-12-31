@@ -237,8 +237,12 @@ func receive(w http.ResponseWriter, r *http.Request, confirm func() bool) {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
-	n, err := io.Copy(io.Discard, io.LimitReader(r.Body, MaxBody+6))
-	if err != nil || n > MaxBody+5 {
+	limit := int64(MaxBody)
+	if grpc {
+		limit += 5 // compression flag and message length
+	}
+	n, err := io.Copy(io.Discard, io.LimitReader(r.Body, limit+1))
+	if err != nil || n > limit {
 		w.WriteHeader(http.StatusRequestEntityTooLarge)
 		return
 	}

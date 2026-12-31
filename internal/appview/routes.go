@@ -94,9 +94,11 @@ func peerHost(s string) string {
 
 const ExternalPrefix = "external/"
 
+var peerKeys = []string{"server.address", "net.peer.name", "network.peer.address", "net.peer.ip", "net.sock.peer.addr", "peer.service", "http.host", "url.full", "http.url"}
+
 func (r *Routes) peer(node string, a map[string]string) string {
 	var external string
-	for _, key := range []string{"server.address", "net.peer.name", "network.peer.address", "net.peer.ip", "net.sock.peer.addr", "peer.service", "http.host", "url.full", "http.url"} {
+	for _, key := range peerKeys {
 		host := peerHost(a[key])
 		if host == "" {
 			continue
@@ -113,9 +115,16 @@ func (r *Routes) peer(node string, a map[string]string) string {
 	return external
 }
 
-func (r *Routes) caller(node string, a map[string]string) string {
+var callerKeys = []string{"client.address", "network.peer.address", "net.sock.peer.addr", "net.peer.ip", "http.client_ip"}
+
+func (r *Routes) caller(node, kind string, a map[string]string) string {
 	var caller string
-	for _, key := range []string{"client.address", "network.peer.address", "net.sock.peer.addr", "net.peer.ip", "http.client_ip"} {
+	if kind == "consumer" {
+		// On messaging spans server.address identifies the broker.
+		// On request spans it identifies the server itself.
+		caller = r.resolve(node, peerHost(a["server.address"]))
+	}
+	for _, key := range callerKeys {
 		if peer := r.resolve(node, peerHost(a[key])); peer != "" {
 			if caller != "" && peer != caller {
 				return "" // conflicting client and proxy addresses

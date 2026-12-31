@@ -121,7 +121,7 @@ func TestDockerLooseContainers(t *testing.T) {
 func TestDockerSharedFilter(t *testing.T) {
 	self := dockerInspect{}
 	self.ID = "self"
-	self.Config.Labels = map[string]string{dockerComposeLabel + "project": "dev"}
+	self.Config.Labels = map[string]string{dockerComposeLabel + "project": "dev", dockerComposeLabel + "project.working_dir": "/checkout"}
 	self.Mounts = []dockerMount{{Type: "bind", Source: "/home/projects", Destination: "/workspaces"}}
 	self.NetworkSettings.Networks = map[string]dockerNetwork{"shop_default": {}, "bridge": {}, "host": {}, "none": {}, "fleet-example-net": {}}
 	scope := dockerScope{workspace: "/workspaces/shop"}
@@ -130,11 +130,11 @@ func TestDockerSharedFilter(t *testing.T) {
 		name, project, dir, mount, net string
 		dev, shared, sibling           bool
 	}{
-		{"self", "dev", "", "", "", false, false, false},
-		{"other", "dev", "", "", "shop_default", true, false, false},
-		{"sibling", "dev", "", "", "", false, true, true},
+		{"self", "dev", "/checkout", "", "", false, false, false},
+		{"other", "dev", "/checkout", "", "shop_default", true, false, false},
+		{"sibling", "dev", "/checkout", "", "", false, true, true},
 		{"cache", "shop", "/workspaces/shop/infra", "", "", false, true, false},
-		{"fleet-x-buildkit", "dev", "", "", "", false, false, false},
+		{"fleet-x-buildkit", "dev", "/checkout", "", "", false, false, false},
 		{"fleet-x-imgcache", "", "", "", "shop_default", false, false, false},
 		{"fleet-x-aptcache", "", "", "", "shop_default", false, false, false},
 		{"bind", "", "", "/home/projects/shop", "", false, true, false},
@@ -143,7 +143,8 @@ func TestDockerSharedFilter(t *testing.T) {
 		{"workspace", "", "/workspaces/shop", "", "", false, true, false},
 		{"workspace-prefix", "", "/workspaces/shop-old", "", "", false, false, false},
 		{"escape", "", "/workspaces/shop/../private", "", "", false, false, false},
-		{"network", "", "", "", "shop_default", false, true, false},
+		{"network only", "", "", "", "shop_default", false, false, false},
+		{"other project on network", "another", "/workspaces/another", "", "shop_default", false, false, false},
 		{"fleet", "", "", "", "fleet-example-net", false, false, false},
 		{"default", "", "", "", "bridge", false, false, false},
 		{"none", "", "", "", "none", false, false, false},
@@ -168,6 +169,26 @@ func TestDockerSharedFilter(t *testing.T) {
 	}
 	if dockerUnder("/outside", "/") || dockerUnder("relative", "") {
 		t.Fatal("a missing or root workspace is not a scope")
+	}
+}
+
+func TestDockerSiblingProjectDirectory(t *testing.T) {
+	const project, dir = dockerComposeLabel + "project", dockerComposeLabel + "project.working_dir"
+	self := dockerInspect{}
+	self.ID = "self"
+	self.Config.Labels = map[string]string{project: "shop", dir: "/checkout/.devcontainer"}
+	scope := dockerScope{workspace: "/workspaces/shop"}
+	scope.setSelf(&self)
+	c := dockerSummary{Labels: map[string]string{project: "shop"}}
+	c.ID = "sibling"
+	for _, host := range []bool{false, true} {
+		scope.host = host
+		for _, root := range []string{"/checkout/.devcontainer", "/unrelated/.devcontainer", ""} {
+			c.Labels[dir] = root
+			if scope.includes(c) != (root == self.Config.Labels[dir]) {
+				t.Errorf("host=%t: same Compose name with directory %q", host, root)
+			}
+		}
 	}
 }
 

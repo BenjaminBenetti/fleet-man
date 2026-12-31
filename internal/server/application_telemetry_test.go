@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -62,6 +63,7 @@ func TestApplicationTelemetrySourcesAndCaller(t *testing.T) {
 			t.Fatal("unserved target missing from map or query")
 		}
 		src.Telemetry, src.UnservedTarget, src.StandIn, src.Waiting = "none-seen", nil, "otel:4317", proto.Bool(true)
+		src.Sampled = true // sampler known only from the exporter configuration
 		e.Frame.Nodes = append(e.Frame.Nodes, &fleetgrpc.AppNode{Id: "gateway", Group: "g", Status: "running"})
 		e.Routes = []appview.Route{{Network: "private", Node: "n"}, {Network: "private", Node: "gateway", Hosts: []string{"10.0.0.2"}}}
 		p.send(t, e)
@@ -83,8 +85,8 @@ func TestApplicationTelemetrySourcesAndCaller(t *testing.T) {
 			t.Fatal("map and query disagree", f)
 		}
 		a.collect(t, false)
-		if f := <-frames; f.Sources.Telemetry != "off" || !f.Sources.GetHasTraces() || f.Sources.StandIn != "" || len(f.RemovedEdges) != 1 {
-			t.Fatal("old rate or receiver while off", f)
+		if f := <-frames; f.Sources.Telemetry != "off" || !f.Sources.GetHasTraces() || !f.Sources.Sampled || f.Sources.StandIn != "" || len(f.RemovedEdges) != 1 {
+			t.Fatal("wrong history flags or activity while off", f)
 		}
 		leave()
 		synctest.Wait()
@@ -94,7 +96,7 @@ func TestApplicationTelemetrySourcesAndCaller(t *testing.T) {
 			t.Fatal("kept discovery alive for history")
 		}
 		r, err = a.QueryApplicationTelemetry(t.Context(), &fleetgrpc.QueryApplicationTelemetryRequest{Fleet: "alpha", Instance: "i1", Nodes: []string{"gateway"}})
-		if err != nil || r.Sources.Telemetry != "off" || !r.Sources.GetHasTraces() || len(r.Traces) != 1 || len(a.opens) != 0 {
+		if err != nil || r.Sources.Telemetry != "off" || !r.Sources.GetHasTraces() || !r.Sources.Sampled || len(r.Traces) != 1 || len(a.opens) != 0 {
 			t.Fatal("lost idle history or restarted collection", r, err)
 		}
 		st, err := state.Load()
@@ -246,4 +248,185 @@ func TestApplicationConsoleHistory(t *testing.T) {
 			t.Fatal("reenabling lost the prior log", r)
 		}
 	})
+}
+
+func TestApplicationSharedTelemetry(t *testing.T) {
+	appTest(t, func(t *testing.T, a *testApplication) {
+		frames, leave := a.watch(t)
+		defer leave()
+		<-frames
+		p := <-a.opens
+		p.hello(t)
+		p.send(t, appSnapshot("own"))
+		<-frames
+		// A replacement engine can have identical node ids. Preserve
+		// private history without projecting activity onto its namesakes.
+		log := appview.Event{Export: &tap.Record{Node: "n", Body: []byte(`{"resourceLogs":[{"scopeLogs":[{"logRecords":[{"body":{"stringValue":"private"}}]}]}]}`)}}
+		p.send(t, log)
+		if r := a.query(t); len(r.Lines) != 1 || r.Sources.Telemetry != "receiving" {
+			t.Fatalf("private control: %v", r)
+		}
+		shared := appSnapshot("shared")
+		shared.Frame.Sources.StandIn = "old:4317"
+		shared.Frame.Edges = []*fleetgrpc.AppEdge{
+			{Id: "old", From: "n", To: "n", Source: "sockets"},
+			{Id: "valid", From: "n", To: "n", Source: "declared"},
+		}
+		p.send(t, shared)
+		f := <-frames
+		if f.Sources.TelemetryDetail != appview.SharedTelemetryDetail || len(f.Edges) != 1 || f.Edges[0].Source != "declared" {
+			t.Fatal("unexpected shared view", f)
+		}
+		for _, enabled := range []bool{true, false, true} {
+			a.collect(t, enabled)
+			p.send(t, log)
+			p.send(t, appview.Event{Export: &tap.Record{Node: "n", TLS: true, Missed: true}})
+			p.send(t, appview.Event{Logs: &fleetgrpc.ApplicationLogsReply{Lines: []*fleetgrpc.AppLogLine{
+				{Time: 123, Level: "info", Node: "n", Text: "other"},
+			}}})
+			time.Sleep(time.Second)
+			synctest.Wait()
+			r := a.query(t)
+			s := r.Sources
+			if len(r.Lines) != 1 || r.Lines[0].Text != "private" || s.Missed || s.StandIn != "" ||
+				enabled && (s.Telemetry != "none-seen" || s.TelemetryDetail != appview.SharedTelemetryDetail) ||
+				!enabled && (s.Telemetry != "off" || s.TelemetryDetail != "") {
+				t.Fatalf("shared engine enabled=%t: %v", enabled, r)
+			}
+		}
+	})
+}
+
+func TestApplicationTelemetryRejectsInvalidQueriesEvenBeforeFirstOpen(t *testing.T) {
+	appTest(t, func(t *testing.T, a *testApplication) {
+		check := func() {
+			t.Helper()
+			for _, tc := range []struct {
+				req  *fleetgrpc.QueryApplicationTelemetryRequest
+				hint string
+			}{
+				{&fleetgrpc.QueryApplicationTelemetryRequest{Kind: "counters"}, "traces"},
+				{&fleetgrpc.QueryApplicationTelemetryRequest{Kind: "logs", Level: "loud"}, "level"},
+				{&fleetgrpc.QueryApplicationTelemetryRequest{Kind: "logs", Slowest: true}, "slowest"},
+				{&fleetgrpc.QueryApplicationTelemetryRequest{Kind: "traces", Level: "warn"}, "level"},
+				{&fleetgrpc.QueryApplicationTelemetryRequest{TraceId: strings.Repeat("g", 32)}, "trace id"},
+				{&fleetgrpc.QueryApplicationTelemetryRequest{TraceId: strings.Repeat("0", 32)}, "trace id"},
+				{&fleetgrpc.QueryApplicationTelemetryRequest{TraceId: "1234"}, "trace id"},
+				{&fleetgrpc.QueryApplicationTelemetryRequest{Until: 12, Since: 13}, "since"},
+				{&fleetgrpc.QueryApplicationTelemetryRequest{Text: strings.Repeat("t", 4097)}, "text"},
+				{&fleetgrpc.QueryApplicationTelemetryRequest{Nodes: []string{""}}, "node"},
+				{&fleetgrpc.QueryApplicationTelemetryRequest{Nodes: []string{strings.Repeat("x", 4097)}}, "node"},
+				{&fleetgrpc.QueryApplicationTelemetryRequest{Cursor: "x"}, "cursor"},
+			} {
+				tc.req.Fleet, tc.req.Instance = "alpha", "i1"
+				_, err := a.QueryApplicationTelemetry(t.Context(), tc.req)
+				if status.Code(err) != codes.InvalidArgument || !strings.Contains(strings.ToLower(status.Convert(err).Message()), tc.hint) {
+					t.Errorf("wanted argument error mentioning %s, got %v", tc.hint, err)
+				}
+			}
+		}
+		check()
+		if len(a.opens) != 0 {
+			t.Fatal("validation opened a viewer")
+		}
+		v, stop := a.watch(t)
+		defer stop()
+		<-v
+		check()
+	})
+}
+
+func TestDestroyRetiresTelemetryBeforeStateUpdate(t *testing.T) {
+	for _, idle := range []bool{false, true} {
+		appTest(t, func(t *testing.T, a *testApplication) {
+			v, stop := a.watch(t)
+			defer stop()
+			<-v
+			p := <-a.opens
+			p.hello(t)
+			p.send(t, appSnapshot("own"))
+			<-v
+			p.send(t, appview.Event{Logs: &fleetgrpc.ApplicationLogsReply{Lines: []*fleetgrpc.AppLogLine{{Node: "n", Level: "info", Text: "old", Time: 1}}}})
+			if len(a.query(t).Lines) != 1 {
+				t.Fatal("missing control")
+			}
+			if idle {
+				a.collect(t, false)
+				stop()
+				synctest.Wait()
+				time.Sleep(a.applications.linger + time.Second)
+				synctest.Wait()
+			}
+			// A destroy job removes the workspace and application state
+			// before it publishes the new fleet state to listeners.
+			a.applications.destroy("alpha", "i1")
+			synctest.Wait()
+			if len(a.query(t).Lines) != 0 || len(a.applications.histories) != 0 {
+				t.Errorf("history still available after destroy (idle=%t)", idle)
+			}
+		})
+	}
+}
+
+func TestApplicationDiscardedTelemetryIsReported(t *testing.T) {
+	for name, event := range map[string]appview.Event{
+		"removed sender":  {Export: &tap.Record{Node: "gone", Body: []byte("data")}},
+		"stale console":   {Logs: &fleetgrpc.ApplicationLogsReply{Lines: []*fleetgrpc.AppLogLine{{Node: "gone", Level: "info", Time: 1, Text: "private"}}}},
+		"invalid console": {Logs: &fleetgrpc.ApplicationLogsReply{Lines: []*fleetgrpc.AppLogLine{{Node: "n", Level: "unsupported", Time: 1, Text: "private"}}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			appTest(t, func(t *testing.T, a *testApplication) {
+				frames, leave := a.watch(t)
+				defer leave()
+				<-frames
+				p := <-a.opens
+				p.hello(t)
+				p.send(t, appSnapshot("own"))
+				<-frames
+				p.send(t, event)
+				if r := a.query(t); !r.Sources.Missed || len(r.Lines) != 0 {
+					t.Fatal("dropped record not reported", r)
+				}
+			})
+		})
+	}
+}
+
+func TestApplicationTelemetryDuringInterruption(t *testing.T) {
+	for _, cause := range []string{"none", "denied", "disconnect"} {
+		t.Run(cause, func(t *testing.T) {
+			appTest(t, func(t *testing.T, a *testApplication) {
+				frames, leave := a.watch(t)
+				defer leave()
+				v := appview.NewView(nil)
+				v.Apply(<-frames)
+				p := <-a.opens
+				p.hello(t)
+				e := appSnapshot("own")
+				e.Frame.Sources.StandIn = "otel:4317"
+				e.Frame.Nodes = append(e.Frame.Nodes, &fleetgrpc.AppNode{Id: "db", Group: "g"})
+				e.Frame.Edges = []*fleetgrpc.AppEdge{{Id: "link", From: "n", To: "db", Source: "sockets"}}
+				p.send(t, e)
+				v.Apply(<-frames)
+				p.send(t, appview.Event{Export: &tap.Record{Node: "n", Body: []byte(`{"resourceLogs":[{"scopeLogs":[{"logRecords":[{"eventName":"order"}]}]}]}`)}})
+				time.Sleep(time.Second)
+				synctest.Wait()
+				v.Apply(<-frames)
+				if v.Sources.Telemetry != "receiving" || !v.Nodes["n"].GetTelemetry() {
+					t.Fatal("control is not live")
+				}
+				if cause == "disconnect" {
+					_ = p.Close()
+					synctest.Wait()
+				} else {
+					p.send(t, appSnapshot(cause))
+				}
+				v.Apply(<-frames)
+				r := a.query(t)
+				if len(r.Lines) != 1 || v.Sources.Telemetry != "none-seen" || r.Sources.Telemetry != "none-seen" || v.Sources.StandIn != "" || r.Sources.StandIn != "" || v.Nodes["n"].GetTelemetry() || len(v.Edges) != 0 {
+					t.Errorf("stale activity while unavailable: map %v, query %v, edges %v", v.Sources, r.Sources, v.Edges)
+				}
+			})
+		})
+	}
 }

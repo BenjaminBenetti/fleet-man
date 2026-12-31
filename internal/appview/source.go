@@ -46,6 +46,7 @@ type target struct {
 }
 
 type engineUpdate struct {
+	ambiguous                        bool
 	events                           bool
 	receivers                        map[string]bool
 	reserved                         map[networkName]bool

@@ -20,7 +20,8 @@ var (
 		"pass", "password", "passwd", "passphrase", "pwd", "requirepass",
 		"secret", "secrets", "token", "authorization", "cookie", "cookies",
 		"credential", "credentials", "apikey", "jwt", "otp", "cvv", "cvc",
-		"signature", "sessionid",
+		"signature", "sessionid", "auth", "authz", "passcode", "clientsecret",
+		"accesstoken", "refreshtoken", "authtoken", "privatekey", "signingkey",
 	}
 	camelRE    = regexp.MustCompile(`([a-z0-9])([A-Z])`)
 	acronymRE  = regexp.MustCompile(`([A-Z])([A-Z][a-z])`)
@@ -33,7 +34,7 @@ var (
 
 	// Locate the name first. Consuming arbitrary values before deciding
 	// whether to mask them would skip nested keys and query parameters.
-	assignmentRE = regexp.MustCompile(`(?i)((?:(?:api|access|private|secret|signing|encryption|auth|license|account|master|session|card) )?[\w.-]+)\\*["']?[ \t]*[:=][ \t]*`)
+	assignmentRE = regexp.MustCompile(`(?i)((?:(?:api|access|private|secret|signing|encryption|auth|license|account|master|session|card) )?(?:[\w.-]|\\u[0-9a-f]{4})+)\\*["']?[ \t\n]*[:=][ \t\n]*`)
 	optionRE     = regexp.MustCompile(`(?i)(--?[\w-]+|\b(?:password|identified[ \t]+by(?:[ \t]+password)?|bearer|basic|apikey|digest))[ \t]+`)
 )
 
@@ -46,7 +47,8 @@ func hasSecretHint(text string) bool {
 			return true
 		}
 	}
-	for _, word := range []string{"key", "session", "card", "identified", "bearer", "basic", "digest"} {
+	for _, word := range []string{"key", "session", "card", "identified", "bearer", "basic", "digest",
+		"\\u", "db.", "http.", "url.", "env.", "process.", "messaging.", "exception.", "rpc.", "otel."} {
 		if strings.Contains(s, word) {
 			return true
 		}
@@ -179,6 +181,31 @@ func quotedSecret(s string) (value, open, close string) {
 	return s, open, ""
 }
 
+// Structured fields also turn up as key=value text and as escaped JSON.
+// Decode just the name for classification, preserving the original log.
+func fieldName(key string) string {
+	if strings.Contains(key, "\\u") {
+		var decoded string
+		if json.Unmarshal([]byte("\""+key+"\""), &decoded) == nil {
+			return decoded
+		}
+	}
+	return key
+}
+
+func pendingSecret(text string) bool {
+	text = strings.TrimRight(text, " \t")
+	if !strings.HasSuffix(text, ":") {
+		return false
+	}
+	fields := assignmentRE.FindAllStringSubmatchIndex(text, -1)
+	if len(fields) == 0 {
+		return false
+	}
+	m := fields[len(fields)-1]
+	return m[1] == len(text) && privateAttribute(fieldName(text[m[2]:m[3]]))
+}
+
 func maskPairs(text string, rule *regexp.Regexp) string {
 	var b strings.Builder
 	from := 0
@@ -186,9 +213,10 @@ func maskPairs(text string, rule *regexp.Regexp) string {
 		if m[0] < from || m[1] == len(text) {
 			continue
 		}
-		name := strings.ToLower(text[m[2]:m[3]])
+		key := fieldName(text[m[2]:m[3]])
+		name := strings.ToLower(key)
 		scheme := rule == optionRE && !strings.HasPrefix(name, "-")
-		if !scheme && !secretName(text[m[2]:m[3]]) {
+		if !scheme && !privateAttribute(key) {
 			continue
 		}
 		rest := text[m[1]:]
@@ -206,7 +234,7 @@ func maskPairs(text string, rule *regexp.Regexp) string {
 			}
 		default:
 			end := " \t\n,;&\"'}])"
-			if strings.HasSuffix(name, "authorization") || strings.HasSuffix(name, "cookie") || strings.HasSuffix(name, "cookies") {
+			if name == "auth" || strings.HasSuffix(name, "authorization") || strings.HasSuffix(name, "cookie") || strings.HasSuffix(name, "cookies") {
 				end = "\n\"'"
 			}
 			value = rest

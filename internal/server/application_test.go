@@ -476,6 +476,20 @@ func TestApplicationActionsAndSlowLogs(t *testing.T) {
 	})
 }
 
+func TestApplicationHiddenSiblings(t *testing.T) {
+	const detail = "Fleet cannot verify the Compose project directory."
+	w := applicationWatch{
+		applicationHistory: &applicationHistory{},
+		main:               appview.NewView(&fleetgrpc.AppSources{Engine: "none", Helper: "ready"}),
+		helper:             &applicationSource{},
+		siblings:           appview.NewView(&fleetgrpc.AppSources{Engine: "shared", Detail: detail}),
+	}
+	w.publishLocked()
+	if s := w.view.Sources; s.Detail != detail || s.Engine != "none" {
+		t.Fatalf("missing explanation for hidden siblings: %v", s)
+	}
+}
+
 func TestApplicationSiblings(t *testing.T) {
 	appTest(t, func(t *testing.T, a *testApplication) {
 		commands := make(chan appview.Command, 3)
@@ -484,6 +498,7 @@ func TestApplicationSiblings(t *testing.T) {
 				t.Errorf("wrong sibling selector: %+v", cfg)
 			}
 			e := appSnapshot("shared")
+			e.Frame.Sources.Detail = "The instance does not share a network with these services."
 			e.Frame.Edges = []*fleetgrpc.AppEdge{{Id: "e", From: "n", To: "n"}}
 			if err := send(e); err != nil {
 				return err
@@ -539,6 +554,12 @@ func TestApplicationSiblings(t *testing.T) {
 		}
 		if cmd := <-commands; cmd.Op != "cancel" || cmd.ID != follow.ID {
 			t.Fatalf("did not stop following: %+v", cmd)
+		}
+		p.send(t, appSnapshot("none"))
+		next.Apply(<-frames)
+		if next.Sources.Engine != "shared" || !strings.Contains(next.Sources.Detail, "host") || !strings.Contains(next.Sources.Detail, "network") ||
+			!strings.Contains(next.Sources.TelemetryDetail, "shared") || next.Nodes["host/n"] == nil {
+			t.Fatalf("host-only sibling access missing: %v", next.Sources)
 		}
 		p.send(t, appSnapshot("shared"))
 		next.Apply(<-frames)

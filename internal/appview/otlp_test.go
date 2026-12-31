@@ -5,14 +5,17 @@ import (
 	"compress/gzip"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 	"unicode/utf8"
 
+	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
 	"github.com/BenjaminBenetti/fleet-man/internal/appview/tap"
 	common "go.opentelemetry.io/proto/otlp/common/v1"
 	logs "go.opentelemetry.io/proto/otlp/logs/v1"
+	metrics "go.opentelemetry.io/proto/otlp/metrics/v1"
 	trace "go.opentelemetry.io/proto/otlp/trace/v1"
 	"google.golang.org/protobuf/proto"
 )
@@ -150,7 +153,7 @@ func TestRouteScope(t *testing.T) {
 		t.Fatal(got)
 	}
 	r = NewRoutes([]Route{{"left", "app", nil}, {"left", "a", []string{"10.0.0.2"}}, {"left", "b", []string{"10.0.0.3"}}})
-	if got := r.caller("app", map[string]string{"network.peer.address": "10.0.0.2", "client.address": "10.0.0.3"}); got != "" {
+	if got := r.caller("app", "server", map[string]string{"network.peer.address": "10.0.0.2", "client.address": "10.0.0.3"}); got != "" {
 		t.Fatal("conflicting callers", got)
 	}
 }
@@ -177,5 +180,291 @@ func TestMaskedTelemetryValues(t *testing.T) {
 	}
 	if text := attributeValue(field("URL.FULL", "http://example.test/item?private=marker-secret"), 0); text != "http://example.test/item" {
 		t.Error("query in URL")
+	}
+}
+
+func TestOTLPFormatDetection(t *testing.T) {
+	// Field 1 with a 123-byte resource starts with '\n', '{', just
+	// like an indented JSON request.
+	s := otlpSpan()
+	s.Attributes = nil
+	resource := &trace.ResourceSpans{ScopeSpans: []*trace.ScopeSpans{{Spans: []*trace.Span{s}}}}
+	s.Name += strings.Repeat("x", 123-proto.Size(resource))
+	if proto.Size(resource) != 123 {
+		t.Fatal("fixture no longer has the ambiguous length")
+	}
+	for _, zipped := range []bool{false, true} {
+		body := otlpData(t, &trace.TracesData{ResourceSpans: []*trace.ResourceSpans{resource}}, zipped)
+		b := DecodeOTLP(&tap.Record{Node: "api", Signal: "traces", Body: body}, nil, time.Now())
+		if b.Missed || len(b.Spans) != 1 || b.Spans[0].Span.Name != s.Name {
+			t.Errorf("lost protobuf request (gzip %t)", zipped)
+		}
+	}
+	b := DecodeOTLP(&tap.Record{Node: "api", Body: []byte("\n " + `{"resourceLogs":[{"scopeLogs":[{"logRecords":[{"eventName":"start"}]}]}]}`)}, nil, time.Now())
+	if b.Missed || len(b.Logs) != 1 || b.Logs[0].Text != "start" {
+		t.Error("lost indented JSON")
+	}
+}
+
+func TestOTLPPartialBatch(t *testing.T) {
+	// A malformed record has its own length. We can still read its
+	// siblings. The same applies to an invalid id in a JSON record.
+	good := otlpSpan()
+	bad := otlpSpan()
+	bad.Name = "bad"
+	wire := otlpData(t, &trace.TracesData{ResourceSpans: []*trace.ResourceSpans{{ScopeSpans: []*trace.ScopeSpans{{Spans: []*trace.Span{bad, good}}}}}}, false)
+	wire = bytes.Replace(wire, []byte("bad"), []byte{0xff, 0xff, 0xff}, 1)
+	b := DecodeOTLP(&tap.Record{Node: "api", Signal: "traces", Body: wire}, nil, time.Now())
+	if !b.Missed || len(b.Spans) != 1 || b.Spans[0].Span.Name != good.Name {
+		t.Errorf("protobuf lost rest of batch: %+v", b)
+	}
+	const data = `{"resourceLogs":[{"scopeLogs":[{"logRecords":[{"traceId":"!"},{"eventName":"valid"}]}]}]}`
+	b = DecodeOTLP(&tap.Record{Node: "api", Body: []byte(data)}, nil, time.Now())
+	if !b.Missed || len(b.Logs) != 1 || b.Logs[0].Text != "valid" {
+		t.Errorf("json lost rest of batch: %+v", b)
+	}
+}
+
+func TestOTLPSignalWithoutHeaders(t *testing.T) {
+	wire := otlpData(t, &logs.LogsData{ResourceLogs: []*logs.ResourceLogs{{ScopeLogs: []*logs.ScopeLogs{{LogRecords: []*logs.LogRecord{
+		{EventName: "checkout", SeverityText: "error"}, {TimeUnixNano: 123, EventName: "confirmed"},
+	}}}}}}, false)
+	b := DecodeOTLP(&tap.Record{Node: "api", Body: wire}, nil, time.Now())
+	if b.Missed || len(b.Logs) != 2 || b.Logs[0].Text != "checkout" || b.Logs[0].Level != "error" {
+		t.Errorf("lost bodyless event: %+v", b)
+	}
+	s := otlpSpan()
+	s.SpanId = nil
+	wire = otlpData(t, &trace.TracesData{ResourceSpans: []*trace.ResourceSpans{{ScopeSpans: []*trace.ScopeSpans{{Spans: []*trace.Span{s}}}}}}, false)
+	if b := DecodeOTLP(&tap.Record{Node: "api", Body: wire}, nil, time.Now()); !b.Missed {
+		t.Errorf("unreported malformed span: %+v", b)
+	}
+	// A gauge has the same wire number as a log body. A collector
+	// receiving metrics along with logs should not signal loss.
+	gauge := &metrics.Metric{Name: "orders", Data: &metrics.Metric_Gauge{Gauge: &metrics.Gauge{}}}
+	wire = otlpData(t, &metrics.MetricsData{ResourceMetrics: []*metrics.ResourceMetrics{{ScopeMetrics: []*metrics.ScopeMetrics{{Metrics: []*metrics.Metric{gauge}}}}}}, false)
+	if b := DecodeOTLP(&tap.Record{Node: "api", Body: wire}, nil, time.Now()); b.Missed || len(b.Logs) != 0 || len(b.Spans) != 0 {
+		t.Errorf("misclassified metric: %+v", b)
+	}
+}
+
+// A few hundred KiB can describe tens of thousands of empty submessages.
+// Check shape as well as byte size before building the protobuf object graph.
+func TestOTLPExpansionBounds(t *testing.T) {
+	s := otlpSpan()
+	s.Events = make([]*trace.Span_Event, 65537)
+	data := &trace.TracesData{ResourceSpans: []*trace.ResourceSpans{{ScopeSpans: []*trace.ScopeSpans{{Spans: []*trace.Span{s}}}}}}
+	jsonBody := `{"resourceLogs":[{"scopeLogs":[{"logRecords":[{"body":{"arrayValue":{"values":[` +
+		strings.Repeat("{},", 65536) + `{}]}}}]}]}]}`
+	for name, body := range map[string][]byte{
+		"many events":          otlpData(t, data, true),
+		"many log values":      []byte(jsonBody),
+		"many empty resources": []byte(`{"resourceSpans":[` + strings.Repeat("{},", 65536) + `{}]}`),
+	} {
+		b := DecodeOTLP(&tap.Record{Node: "api", Body: body}, nil, time.Now())
+		if !b.Missed || len(b.Spans)+len(b.Logs) != 0 {
+			t.Errorf("%s was not bounded and reported", name)
+		}
+	}
+	// A large opaque value is still a single field.
+	s.Events = nil
+	s.Attributes = append(s.Attributes, field("large", strings.Repeat("{,", 1<<19)))
+	b := DecodeOTLP(&tap.Record{Node: "api", Body: otlpData(t, data, false)}, nil, time.Now())
+	if b.Missed || len(b.Spans) != 1 || b.Spans[0].Span.Attributes["large"] != "…" {
+		t.Fatal("lost large but shallow record")
+	}
+}
+
+func TestOTLPBodyLimit(t *testing.T) {
+	body := append([]byte("{}"), bytes.Repeat([]byte{' '}, tap.MaxBody)...)
+	var compressed bytes.Buffer
+	w := gzip.NewWriter(&compressed)
+	if _, err := w.Write(body); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, raw := range [][]byte{body, compressed.Bytes()} {
+		if b := DecodeOTLP(&tap.Record{Node: "api", Body: raw}, nil, time.Now()); !b.Missed {
+			t.Error("oversize request not reported")
+		}
+	}
+}
+
+func TestTelemetrySecretCanaries(t *testing.T) {
+	const marker = "av-sensitive-marker"
+	s := otlpSpan()
+	s.Name = "GET /checkout?redirect=" + marker
+	s.Status = &trace.Status{Code: trace.Status_STATUS_CODE_ERROR, Message: "upstream https://example.test/return?code=" + marker + " rejected"}
+	s.Attributes = []*common.KeyValue{
+		field("url.full", "https://"+marker+":passwd@db/path?code="+marker),
+		field("http.request.headers.X-Feature", marker),
+		field("clientsecret", marker),
+		field("db.query.parameters", marker),
+		field("url.userinfo", marker),
+		field("message", "POST https://db/path#"+marker),
+		field("exception.message", "SELECT $$"+marker+"$$"),
+	}
+	data := &trace.TracesData{ResourceSpans: []*trace.ResourceSpans{{ScopeSpans: []*trace.ScopeSpans{{Spans: []*trace.Span{s}}}}}}
+	routes := NewRoutes([]Route{{"net", "api", nil}, {"net", "database", []string{"db"}}})
+	b := DecodeOTLP(&tap.Record{Node: "api", Body: otlpData(t, data, true)}, routes, time.Now())
+	if len(b.Spans) != 1 {
+		t.Fatal("missing span")
+	}
+	p := b.Spans[0].Span
+	for k, v := range p.Attributes {
+		if strings.Contains(v, marker) {
+			t.Errorf("attribute %q leaked", k)
+		}
+	}
+	if strings.Contains(p.Name, marker) || strings.Contains(p.Error, marker) || p.Peer != "database" {
+		t.Errorf("leaked name=%t error=%t, peer %q", strings.Contains(p.Name, marker), strings.Contains(p.Error, marker), p.Peer)
+	}
+	for _, msg := range []string{
+		"GET /callback?code=" + marker + " 403",
+		"URL https://test/?sig=" + marker,
+		"sql: INSERT INTO table VALUES($tag$" + marker + "$tag$)",
+		"REPLACE INTO accounts VALUES ('" + marker + "')",
+		"credential: auth=" + marker,
+		"auth=" + marker,
+		"clientsecret=" + marker,
+	} {
+		if text, _ := logBody(&logs.LogRecord{Body: field("", msg).Value}); strings.Contains(text, marker) {
+			t.Errorf("leaked OTLP log %q", msg)
+		}
+		if err := readLogStream(t.Context(), strings.NewReader(msg+"\n"), logSource{}, func(l *fleetgrpc.AppLogLine) {
+			if strings.Contains(l.Text, marker) {
+				t.Errorf("leaked interactive log %q", msg)
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestOTLPMeasurementsSurviveAttributeLimits(t *testing.T) {
+	routes := NewRoutes([]Route{{"net", "api", nil}, {"net", "db", []string{"db"}}})
+	for _, large := range []bool{false, true} {
+		s := otlpSpan()
+		s.Attributes = nil
+		count, size := 60, 1
+		if large {
+			count, size = 20, 1000
+		}
+		for i := range count {
+			s.Attributes = append(s.Attributes, field(fmt.Sprintf("extra.%d", i), strings.Repeat("x", size)))
+		}
+		s.Attributes = append(s.Attributes, field("http.response.status_code", "503"), field("server.address", "db"), field("http.route", "/orders"), field("sampling.probability", "0.1"))
+		data := &trace.TracesData{ResourceSpans: []*trace.ResourceSpans{{ScopeSpans: []*trace.ScopeSpans{{Spans: []*trace.Span{s}}}}}}
+		b := DecodeOTLP(&tap.Record{Node: "api", Body: otlpData(t, data, false)}, routes, time.Now())
+		if len(b.Spans) != 1 {
+			t.Fatal("missing span")
+		}
+		p := b.Spans[0].Span
+		n := 0
+		for k, v := range p.Attributes {
+			n += len(k) + len(v)
+		}
+		if p.Error != "HTTP 503" || p.Peer != "db" || !b.Sampled || p.Attributes["http.route"] != "/orders" || n > 16<<10 || len(p.Attributes) > 48 {
+			t.Errorf("large=%t error=%q peer=%q sampled=%t route=%q len=%d size=%d", large, p.Error, p.Peer, b.Sampled, p.Attributes["http.route"], len(p.Attributes), n)
+		}
+	}
+}
+
+func TestOTLPExplicitErrorSurvivesEmptyDetail(t *testing.T) {
+	s := &trace.Span{Status: &trace.Status{Code: trace.Status_STATUS_CODE_ERROR, Message: "\x1b[31m"}}
+	if spanError(s, nil) == "" {
+		t.Error("terminal formatting hid error status")
+	}
+	s.Status.Message = ""
+	s.Events = []*trace.Span_Event{{Attributes: []*common.KeyValue{field("exception.message", "")}}}
+	if spanError(s, nil) == "" {
+		t.Error("an empty exception hid error status")
+	}
+}
+
+func TestTraceStateSamplingThreshold(t *testing.T) {
+	for state, want := range map[string]bool{
+		"ot=th:0": false, "ot=th:000": false, "not=th:8": false,
+		"ot=th:invalid": false, "ot=th:FFFFFFFF": false, "ot=th:fffffffffffffff": false,
+		"ot=th:8": true, "other=v, ot=rv:123456789abcde;th:001, x=y": true,
+	} {
+		s := otlpSpan()
+		s.TraceState = state
+		d := decoder{}
+		d.span(s)
+		if d.Sampled != want {
+			t.Errorf("tracestate %q: sampled=%v, want %v", state, d.Sampled, want)
+		}
+	}
+}
+
+func TestParentlessConsumerUsesScopedBroker(t *testing.T) {
+	routes := NewRoutes([]Route{
+		{"app", "worker", nil}, {"app", "broker", []string{"queue"}}, {"app", "proxy", []string{"10.0.0.4"}},
+		{"other", "unrelated", []string{"queue", "remote"}},
+	})
+	for _, tc := range []struct {
+		kind               trace.Span_SpanKind
+		broker, peer, want string
+	}{
+		{trace.Span_SPAN_KIND_CONSUMER, "queue", "", "broker"},
+		{trace.Span_SPAN_KIND_CONSUMER, "queue", "10.0.0.4", ""},
+		{trace.Span_SPAN_KIND_CONSUMER, "remote", "", ""},
+		{trace.Span_SPAN_KIND_SERVER, "queue", "", ""},
+	} {
+		s := otlpSpan()
+		s.Kind, s.ParentSpanId = tc.kind, nil
+		s.Attributes = []*common.KeyValue{field("server.address", tc.broker), field("network.peer.address", tc.peer)}
+		d := decoder{node: "worker", routes: routes}
+		d.span(s)
+		if got := d.Spans[0].Caller; got != tc.want {
+			t.Errorf("%+v: caller=%q", tc, got)
+		}
+	}
+}
+
+func TestHeaderlessExportWithMalformedFirstSpan(t *testing.T) {
+	good := otlpSpan()
+	for _, bad := range []*trace.Span{
+		{TraceId: good.TraceId, SpanId: good.SpanId, Name: "missing clock"},
+		{Name: "missing identity"},
+		{TraceState: "other=state"},
+	} {
+		data := &trace.TracesData{ResourceSpans: []*trace.ResourceSpans{{ScopeSpans: []*trace.ScopeSpans{{Spans: []*trace.Span{bad, good}}}}}}
+		b := DecodeOTLP(&tap.Record{Node: "api", Body: otlpData(t, data, false)}, nil, time.Now())
+		if !b.Missed || len(b.Spans) != 1 || len(b.Logs) != 0 || b.Spans[0].Span.Name != good.Name {
+			t.Errorf("first record %v led to %d traces, %d logs, missed=%v", bad, len(b.Spans), len(b.Logs), b.Missed)
+		}
+	}
+}
+
+func TestTelemetryEscapedAndFlattenedCredentials(t *testing.T) {
+	const marker = "unlisted-canary"
+	for _, msg := range []string{
+		"GET //" + marker + ":pass@db/endpoint",
+		`{"message":"GET https:\/\/` + marker + `:pass@db\/endpoint"}`,
+		"failed to open user:" + marker + "@tcp(db:3306)/app",
+		"PRAGMA key='" + marker + "'",
+		"db.query.parameter.0=" + marker,
+		"http.request.header.X-Custom=" + marker,
+		"messaging.message.body=" + marker,
+		"authz=" + marker,
+		`{"password":
+ "` + marker + `"}`,
+		`{"\u0070ass\u0077ord":"` + marker + `"}`,
+	} {
+		body, _ := logBody(&logs.LogRecord{Body: field("", msg).Value})
+		if strings.Contains(body, marker) || strings.Contains(telemetryText(msg), marker) {
+			t.Errorf("log or error leaked %q", msg)
+		}
+		if err := readLogStream(t.Context(), strings.NewReader(msg+"\n"), logSource{}, func(line *fleetgrpc.AppLogLine) {
+			if strings.Contains(line.Text, marker) {
+				t.Errorf("container output leaked %q", msg)
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

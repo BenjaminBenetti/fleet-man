@@ -20,12 +20,16 @@ func privateAttribute(key string) bool {
 	}
 	key = strings.ToLower(key)
 	switch key {
-	case "authorization", "auth", "db.statement", "db.query.text", "db.connection_string", "db.redis.args", "db.mongodb.command",
-		"url.query", "url.fragment", "url.user", "url.password", "process.command", "process.command_line", "process.command_args",
-		"http.request.body", "http.response.body", "process.environment", "messaging.message.body", "http.request.headers", "http.response.headers", "exception.stacktrace":
+	case "authorization", "auth", "db.statement", "db.query.text", "db.query.parameter", "db.query.parameters",
+		"db.connection_string", "db.redis.args", "db.mongodb.command",
+		"url.query", "url.fragment", "url.user", "url.userinfo", "url.password", "http.query",
+		"process.command", "process.command_line", "process.command_args", "process.environment",
+		"http.request.body", "http.response.body", "http.request.header", "http.response.header",
+		"http.request.headers", "http.response.headers", "messaging.message.body", "exception.stacktrace":
 		return true
 	}
-	for _, prefix := range []string{"db.query.parameter.", "http.request.header.", "http.response.header.",
+	for _, prefix := range []string{"db.query.parameter.", "db.query.parameters.", "http.request.header.", "http.response.header.",
+		"http.request.headers.", "http.response.headers.",
 		"rpc.grpc.request.metadata.", "rpc.grpc.response.metadata.", "process.environment.", "env.", "otel.exporter."} {
 		if strings.HasPrefix(key, prefix) {
 			return true
@@ -34,17 +38,54 @@ func privateAttribute(key string) bool {
 	return false
 }
 
-var sqlLiteral = regexp.MustCompile("(?is)\\b(select|insert|update|delete|alter|create|exec|call)\\b.*['`\"]")
+var (
+	sqlLiteral = regexp.MustCompile("(?is)\\b(select|insert|update|delete|alter|create|exec|execute|call|replace\\s+into|merge\\s+into|grant|copy|pragma)\\b.*(?:['`\"]|\\$[a-z_0-9]*\\$)")
+	urlParams  = regexp.MustCompile(`(/[^\s?#"'<>]*)[?#][^\s"'<>]*`)
+	urlUser    = regexp.MustCompile(`(\\?/\\?/)[^\s/"'<>@]*@`)
+	mysqlUser  = regexp.MustCompile(`(?i)[^\s:/@"'<>]*:[^\s"'<>]*@(tcp|unix)\(`)
+)
+
+// Apply the same policy to span names, errors, OTLP and interactive
+// logs. Even unnamed fields can contain SQL literals, signed URLs or
+// credentials in the username position. Keep the host for peer lookup.
+func maskDetails(text string) string {
+	if strings.ContainsAny(text, "'`\"$") && sqlLiteral.MatchString(text) {
+		return hidden
+	}
+	if strings.Contains(text, "/") {
+		if strings.ContainsAny(text, "?#") {
+			text = urlParams.ReplaceAllString(text, "$1")
+		}
+	}
+	if strings.Contains(text, "@") {
+		text = urlUser.ReplaceAllString(text, "$1")
+		text = mysqlUser.ReplaceAllString(text, hidden+"@$1(")
+	}
+	return text
+}
 
 func telemetryText(s string) string {
 	if len(s) > 8192 {
 		s = s[:8192]
 	}
-	if strings.ContainsAny(s, "'`\"") && sqlLiteral.MatchString(s) {
-		return hidden
-	}
-	return display(s)
+	return shortText(maskDetails(maskText(s)))
 }
+
+var httpStatusKeys = []string{"http.response.status_code", "http.status_code"}
+var samplingKeys = []string{"sampling.probability", "sampling.rate", "otel.sampling.probability"}
+
+// A display limit must not make a failed request look successful or
+// remove the only evidence of its destination. Reserve space for the
+// fields used by measurements and trace filters before optional detail.
+var measurementKeys = func() map[string]bool {
+	keys := map[string]bool{"http.route": true, "rpc.grpc.status_code": true, "error.type": true}
+	for _, group := range [][]string{peerKeys, callerKeys, httpStatusKeys, samplingKeys} {
+		for _, key := range group {
+			keys[key] = true
+		}
+	}
+	return keys
+}()
 
 func attributes(attrs []*common.KeyValue) map[string]string {
 	if len(attrs) == 0 {
@@ -52,17 +93,25 @@ func attributes(attrs []*common.KeyValue) map[string]string {
 	}
 	out := make(map[string]string, min(len(attrs), 48))
 	budget := 16 << 10
-	for _, a := range attrs {
-		if a == nil || a.Key == "" || len(a.Key) > 256 {
-			continue
+	for _, needed := range []bool{true, false} {
+		for _, a := range attrs {
+			if a == nil || a.Key == "" || len(a.Key) > 256 || measurementKeys[a.Key] != needed {
+				continue
+			}
+			key := telemetryText(a.Key)
+			if _, ok := out[key]; ok {
+				continue
+			}
+			value := attributeValue(a, 0)
+			budget -= len(key) + len(value)
+			if budget < 0 {
+				return out
+			}
+			out[key] = value
+			if len(out) == 48 {
+				return out
+			}
 		}
-		key := telemetryText(a.Key)
-		value := attributeValue(a, 0)
-		budget -= len(key) + len(value)
-		if budget < 0 || len(out) >= 48 {
-			break
-		}
-		out[key] = value
 	}
 	return out
 }
@@ -144,10 +193,7 @@ func logBody(r *logs.LogRecord) (string, uint32) {
 		cut = utf8.RuneCountInString(tail)
 		text = text[:maxLogChars*4]
 	}
-	if strings.ContainsAny(text, "'`\"") && sqlLiteral.MatchString(text) {
-		return hidden, 0
-	}
-	text = maskText(text)
+	text = maskDetails(maskText(text))
 	if n := utf8.RuneCountInString(text); n > maxLogChars {
 		cut += n - maxLogChars
 		i := 0
@@ -163,9 +209,11 @@ func logBody(r *logs.LogRecord) (string, uint32) {
 func spanError(s *trace.Span, a map[string]string) string {
 	failed := s.Status.GetCode() == trace.Status_STATUS_CODE_ERROR
 	if failed && s.Status.Message != "" {
-		return telemetryText(s.Status.Message)
+		if msg := telemetryText(s.Status.Message); strings.TrimSpace(msg) != "" {
+			return msg
+		}
 	}
-	for _, key := range []string{"http.response.status_code", "http.status_code"} {
+	for _, key := range httpStatusKeys {
 		if code, _ := strconv.Atoi(a[key]); code >= 500 || code >= 400 && (failed || s.Kind == trace.Span_SPAN_KIND_CLIENT) {
 			return "HTTP " + strconv.Itoa(code)
 		}
@@ -182,7 +230,9 @@ func spanError(s *trace.Span, a map[string]string) string {
 	for _, e := range s.Events {
 		for _, kv := range e.GetAttributes() {
 			if kv.GetKey() == "exception.message" {
-				return attributeValue(kv, 0)
+				if message := attributeValue(kv, 0); strings.TrimSpace(message) != "" {
+					return message
+				}
 			}
 		}
 	}
@@ -190,7 +240,7 @@ func spanError(s *trace.Span, a map[string]string) string {
 }
 
 func sampledAttributes(a map[string]string) bool {
-	for _, k := range []string{"sampling.probability", "sampling.rate", "otel.sampling.probability"} {
+	for _, k := range samplingKeys {
 		if v, err := strconv.ParseFloat(a[k], 64); err == nil && v >= 0 && v < 1 {
 			return true
 		}

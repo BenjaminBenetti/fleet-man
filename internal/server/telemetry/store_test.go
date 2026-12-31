@@ -3,6 +3,7 @@ package telemetry
 import (
 	"context"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -468,4 +469,247 @@ func TestConcurrentRead(t *testing.T) {
 		})
 	}
 	wg.Wait()
+}
+
+func TestMessageDeliveries(t *testing.T) {
+	for _, broker := range []string{"", "queue"} {
+		for _, reverse := range []bool{false, true} {
+			s := New(DefaultBytes, now)
+			send := observed("m", "send", "", "orders", broker, 1000, 3, false)
+			send.Span.Kind = "producer"
+			records := []appview.ObservedSpan{send}
+			for i, node := range []string{"worker", "search", "worker", "orders"} {
+				receive := observed("m", fmt.Sprint(i), "send", node, "", int64(1100+i*20), int64(i+10), i == 2)
+				receive.Span.Kind = "consumer"
+				records = append(records, receive)
+			}
+			if reverse {
+				slices.Reverse(records)
+			}
+			for _, r := range records {
+				s.Add(appview.Batch{Spans: []appview.ObservedSpan{r, r}}, now)
+			}
+			// Three remote deliveries, including a failed redelivery. A
+			// known broker also delivers to the sender's own service.
+			type calls struct{ count, failed, p50, p95 float64 }
+			want := map[pair]calls{}
+			from := "orders"
+			if broker != "" {
+				from = broker
+				want[pair{"orders", broker}] = calls{1, 0, 3, 3}
+				want[pair{broker, "orders"}] = calls{1, 0, 13, 13}
+			}
+			want[pair{from, "worker"}] = calls{2, .5, 10, 12}
+			want[pair{from, "search"}] = calls{1, 0, 11, 11}
+			got := map[pair]calls{}
+			for _, e := range s.Summary(now.Add(10 * time.Second)).edges {
+				got[pair{e.From, e.To}] = calls{10 * e.GetRps(), e.GetErrors(), e.GetP50(), e.GetP95()}
+			}
+			if !maps.Equal(got, want) || send.Span.Peer != broker {
+				t.Errorf("broker=%q reverse=%v: got %v, want %v, peer=%q", broker, reverse, got, want, send.Span.Peer)
+			}
+		}
+	}
+}
+
+func TestLateParentsDoNotEraseOtherLatencies(t *testing.T) {
+	s := New(DefaultBytes, now)
+	// A remote batch arrives first. Every observed server took the
+	// same time, including one genuine root with no eventual parent.
+	for i := 0; i <= 2*maxLatencies; i++ {
+		a := observed(fmt.Sprint(i), "remote", "request", "api", "", 1001, 7, false)
+		a.Span.Kind, a.Caller = "server", "proxy"
+		s.Add(appview.Batch{Spans: []appview.ObservedSpan{a}}, now)
+	}
+	if !s.Summary(now).sampled {
+		t.Fatal("expected a sampled bucket")
+	}
+	for i := 0; i < 2*maxLatencies; i++ {
+		p := observed(fmt.Sprint(i), "request", "", "frontend", "api", 1000, 11, false)
+		s.Add(appview.Batch{Spans: []appview.ObservedSpan{p}}, now.Add(time.Second))
+	}
+	for _, e := range s.Summary(now.Add(5 * time.Second)).edges {
+		if e.From == "proxy" {
+			if e.GetRps() != .2 || e.GetP50() != 7 || e.GetP95() != 7 {
+				t.Fatal("lost the remaining root", e)
+			}
+			return
+		}
+	}
+	t.Fatal("lost original edge")
+}
+
+func TestRetiredBucketWithLateCalls(t *testing.T) {
+	s := New(DefaultBytes, now)
+	for i := range 4 {
+		item := observed(fmt.Sprint(i), "server", "unknown", "to", "", 1, 7, true)
+		item.Span.Kind, item.Caller = "server", "from"
+		s.Add(appview.Batch{Spans: []appview.ObservedSpan{item}}, now)
+	}
+	// A late caller resolution can recreate a series after its original
+	// measurements have aged out. Old entries do not belong to that series.
+	child := observed("other", "child", "parent", "to", "", 1, 8, false)
+	child.Span.Kind = "server"
+	s.Add(appview.Batch{Spans: []appview.ObservedSpan{child}}, now)
+	later := now.Add(2 * time.Minute)
+	if len(s.Summary(later).edges) != 0 {
+		t.Fatal("edge never aged out")
+	}
+	parent := observed("other", "parent", "", "from", "", 1, 3, false)
+	parent.Span.Kind = "internal"
+	s.Add(appview.Batch{Spans: []appview.ObservedSpan{parent}}, later)
+	for i := range 4 {
+		item := observed(fmt.Sprint(i), "unknown", "", "to", "", 1, 3, false)
+		s.Add(appview.Batch{Spans: []appview.ObservedSpan{item}}, later)
+	}
+	if len(s.Summary(later).edges) != 0 {
+		t.Fatal("reactivated a stale measurement")
+	}
+}
+
+func TestLatencySamplesReleaseEvictedSpans(t *testing.T) {
+	s := New(64<<10, now)
+	for i := range 10000 {
+		item := observed(fmt.Sprint(i), "call", "", "api", "db", int64(i), 15, i%5 == 0)
+		s.Add(appview.Batch{Spans: []appview.ObservedSpan{item}}, now)
+	}
+	m := s.Summary(now.Add(time.Second * 10))
+	if !m.sampled || len(m.edges) != 1 || m.edges[0].GetP50() != 15 || m.edges[0].GetErrors() != .2 || m.edges[0].GetRps() != 1000 {
+		t.Fatal("eviction changed the measured calls", m.edges)
+	}
+	b := s.stats.edges[pair{"api", "db"}][epoch(now)%buckets]
+	if len(b.live) != len(s.traces) || len(b.evicted) != maxLatencies {
+		t.Fatalf("retained %d live for %d traces, %d samples", len(b.live), len(s.traces), len(b.evicted))
+	}
+	for _, sp := range b.live[len(b.live):cap(b.live)] {
+		if sp != nil {
+			t.Fatal("retained an evicted span")
+		}
+	}
+}
+
+func TestCursorBelongsToOneQueryAndHistory(t *testing.T) {
+	s := New(DefaultBytes, now)
+	for i := range 4 {
+		s.Add(appview.Batch{Spans: []appview.ObservedSpan{observed(fmt.Sprint(i), "s", "", "api", "db", int64(10+i), 7, false)}}, now)
+	}
+	first := read(t, s, &fleetgrpc.QueryApplicationTelemetryRequest{Limit: 1})
+	if first.NextCursor == "" {
+		t.Fatal("missing cursor")
+	}
+	for _, req := range []*fleetgrpc.QueryApplicationTelemetryRequest{
+		{Kind: "logs"}, {Slowest: true}, {ErrorsOnly: true}, {Since: 1}, {Text: "get"}, {Nodes: []string{"api"}},
+	} {
+		req.Cursor = first.NextCursor
+		if _, err := s.Query(t.Context(), req); err == nil || !strings.Contains(err.Error(), "cursor") {
+			t.Errorf("wrong filters accepted: %v", req)
+		}
+	}
+	same := &fleetgrpc.QueryApplicationTelemetryRequest{Kind: "traces", Limit: 2, Cursor: first.NextCursor}
+	if got := read(t, s, same); len(got.Traces) != 2 {
+		t.Error("same query with new page size", got)
+	}
+	for _, other := range []*Store{nil, New(DefaultBytes, now)} {
+		if _, err := other.Query(t.Context(), same); err == nil || !strings.Contains(err.Error(), "cursor") {
+			t.Error("cursor survived loss of history")
+		}
+	}
+}
+
+func TestTraceContinuationAfterLateRoot(t *testing.T) {
+	s := New(DefaultBytes, now)
+	for i := range 500 {
+		s.Add(appview.Batch{Spans: []appview.ObservedSpan{observed("long", fmt.Sprintf("%016x", 1+i), "root", "api", "db", 100, 7, false)}}, now)
+	}
+	req := &fleetgrpc.QueryApplicationTelemetryRequest{TraceId: "long"}
+	req.Cursor = read(t, s, req).NextCursor
+	if req.Cursor == "" {
+		t.Fatal("missing cursor")
+	}
+	s.Add(appview.Batch{Spans: []appview.ObservedSpan{observed("long", "root", "", "api", "", 20, 100, false)}}, now)
+	if _, err := s.Query(t.Context(), req); err == nil {
+		t.Fatal("appended spans with incompatible start offsets")
+	}
+}
+
+func TestTraceListPagingAcrossLateRoots(t *testing.T) {
+	for _, slowest := range []bool{false, true} {
+		s := New(DefaultBytes, now)
+		for i, id := range []string{"third", "second", "first"} {
+			s.Add(appview.Batch{Spans: []appview.ObservedSpan{observed(id, "child", "parent", "api", "db", int64(100+10*i), int64(1+i), false)}}, now)
+		}
+		req := &fleetgrpc.QueryApplicationTelemetryRequest{Limit: 1, Slowest: slowest}
+		var got []string
+		for i := range 5 {
+			out := read(t, s, req)
+			if len(out.Traces) == 0 {
+				break
+			}
+			got = append(got, out.Traces[0].Id)
+			if out.NextCursor == "" {
+				break
+			}
+			req.Cursor = out.NextCursor
+			if i == 0 {
+				// The first result moves behind both other traces by
+				// timestamp. The third is now slowest by duration.
+				s.Add(appview.Batch{Spans: []appview.ObservedSpan{
+					observed("first", "parent", "", "api", "", 50, 80, false),
+					observed("third", "parent", "", "api", "", 40, 200, false),
+				}}, now)
+			}
+		}
+		if !slices.Equal(got, []string{"first", "second", "third"}) {
+			t.Errorf("slowest=%t: got %v", slowest, got)
+		}
+		fresh := read(t, s, &fleetgrpc.QueryApplicationTelemetryRequest{Slowest: slowest})
+		if slowest && fresh.Traces[0].Id != "third" || !slowest && fresh.Traces[0].Id != "second" {
+			t.Errorf("stale order on a new search: %v", fresh)
+		}
+	}
+}
+
+func TestProvisionalEdgesReleaseCapacity(t *testing.T) {
+	for _, peer := range []string{"", "app", "external/proxy.example"} {
+		s := New(DefaultBytes, now)
+		for i := range maxEdges {
+			child := observed(fmt.Sprint(i), "response", "request", "app", "", 5, 2, false)
+			child.Span.Kind, child.Caller = "server", fmt.Sprintf("proxy-%d", i)
+			s.Add(appview.Batch{Spans: []appview.ObservedSpan{child}}, now)
+		}
+		for i := range maxEdges {
+			parent := observed(fmt.Sprint(i), "request", "", "client", peer, 4, 3, false)
+			s.Add(appview.Batch{Spans: []appview.ObservedSpan{parent}}, now)
+		}
+		m := s.Summary(now.Add(time.Second))
+		if m.missed || len(m.edges) != 1 || m.edges[0].From != "client" || m.edges[0].GetRps() != maxEdges {
+			t.Errorf("peer=%q lost calls: %v, missed %v", peer, m.edges, m.missed)
+		}
+	}
+}
+
+func TestExternalBrokerDeliveryBeforeProducer(t *testing.T) {
+	broker := appview.ExternalPrefix + "broker.example"
+	s := New(DefaultBytes, now)
+	send := observed("1", "send", "", "api", broker, 1, 2, false)
+	send.Span.Kind = "producer"
+	receive := observed("1", "receive", "send", "worker", "", 5, 3, false)
+	receive.Span.Kind = "consumer"
+	s.Add(appview.Batch{Spans: []appview.ObservedSpan{send, receive}}, now)
+	m := s.Summary(now.Add(time.Second))
+	if len(m.edges) != 2 {
+		t.Fatal(m.edges)
+	}
+	if m.edges[0].From != broker {
+		slices.Reverse(m.edges)
+	}
+	for range 2 {
+		v := appview.NewView(&fleetgrpc.AppSources{})
+		v.Nodes["api"], v.Nodes["worker"] = &fleetgrpc.AppNode{Id: "api"}, &fleetgrpc.AppNode{Id: "worker"}
+		m.Apply(v)
+		if len(v.Edges) != 2 || v.Nodes[broker] == nil {
+			t.Errorf("missing external broker or delivery: %v", v.Edges)
+		}
+		slices.Reverse(m.edges)
+	}
 }

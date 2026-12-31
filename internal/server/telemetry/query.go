@@ -7,8 +7,10 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"hash/maphash"
 	"maps"
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
@@ -21,13 +23,32 @@ const pageBytes = 128 << 10
 // Sequence breaks ties between log lines with identical timestamps. A
 // trace-id lookup instead uses the start and id of the last span returned.
 type cursor struct {
-	Duration int64
-	Time     int64
-	Sequence uint64
-	Span     string `json:",omitempty"`
+	Through   uint64 `json:"u,omitempty"`
+	Duration  int64  `json:"d,omitempty"`
+	Time      int64  `json:"t"`
+	Sequence  uint64 `json:"s"`
+	Span      string `json:"p,omitempty"`
+	SpanCount int    `json:"n,omitempty"`
+	Check     uint64 `json:"c,omitempty"`
 }
 
-func (k cursor) encode() string {
+// Catch a stale store, mixed filters or a damaged position without
+// keeping per-viewer state or including the search text in the cursor.
+func (q query) encode(seed maphash.Seed, k cursor) string {
+	if k.Sequence == 0 {
+		return ""
+	}
+	k.Check = 0
+	position, _ := json.Marshal(k)
+	r := proto.CloneOf(q.req)
+	r.Cursor, r.Limit = string(position), 0
+	if r.Kind == "" {
+		r.Kind = "traces"
+	}
+	r.Text, r.TraceId = q.text, strings.ToLower(r.TraceId)
+	r.Nodes = slices.Sorted(maps.Keys(q.nodes))
+	data, _ := proto.Marshal(r)
+	k.Check = maphash.Bytes(seed, data)
 	b, _ := json.Marshal(k)
 	return base64.RawURLEncoding.EncodeToString(b)
 }
@@ -36,10 +57,19 @@ func (k cursor) compare(b cursor) int {
 	return cmp.Or(cmp.Compare(k.Duration, b.Duration), cmp.Compare(k.Time, b.Time), cmp.Compare(k.Sequence, b.Sequence))
 }
 
-func (e *entry) key(slowest bool) cursor {
-	k := cursor{Time: e.at, Sequence: e.seq}
-	if slowest && e.trace != nil {
-		k.Duration = e.trace.end - e.at
+// Keep the order of the first page, even if late spans have since
+// moved a trace across the cursor. Filters and totals still see live data.
+func (h selection) key(e *entry) cursor {
+	k := cursor{Time: e.at, Sequence: e.seq, Through: h.through}
+	if t := e.trace; t != nil {
+		end := t.end
+		if v := t.previous; len(v) != 0 && v[len(v)-1].through >= h.through {
+			i := sort.Search(len(v), func(i int) bool { return v[i].through >= h.through })
+			k.Time, end = v[i].at, v[i].end
+		}
+		if h.slowest {
+			k.Duration = end - k.Time
+		}
 	}
 	return k
 }
@@ -54,12 +84,31 @@ type query struct {
 }
 
 func newQuery(req *fleetgrpc.QueryApplicationTelemetryRequest) (query, error) {
-	q := query{req: req, text: strings.ToLower(strings.TrimSpace(req.Text)), nodes: make(map[string]bool)}
-	if _, ok := levels[req.Level]; !ok || req.Kind != "" && req.Kind != "traces" && req.Kind != "logs" ||
-		len(req.Nodes) > 256 || len(req.Text) > 4096 || len(req.TraceId) > 64 || req.Since < 0 || req.Until < 0 || req.Since > req.Until && req.Until != 0 {
-		return q, errors.New("Invalid telemetry filter.")
+	q := query{req: req}
+	switch {
+	case req.Kind != "" && req.Kind != "traces" && req.Kind != "logs":
+		return q, errors.New("Choose traces or logs.")
+	case req.Level != "" && req.Kind != "logs":
+		return q, errors.New("Level applies only to logs.")
+	case req.Level != "" && levels[req.Level] == 0:
+		return q, errors.New("Use debug, info, warn or error for the log level.")
+	case req.Slowest && req.Kind == "logs":
+		return q, errors.New("Slowest applies only to traces.")
+	case req.Since < 0 || req.Until < 0:
+		return q, errors.New("Since and until must be non-negative Unix milliseconds.")
+	case req.Since > req.Until && req.Until != 0:
+		return q, errors.New("Since cannot be later than until.")
+	case len(req.Text) > 4096:
+		return q, errors.New("Search text is limited to 4096 bytes.")
+	case len(req.Nodes) > 256:
+		return q, errors.New("Select at most 256 nodes.")
 	}
+	q.text = strings.ToLower(strings.TrimSpace(req.Text))
+	q.nodes = make(map[string]bool, len(req.Nodes))
 	for _, id := range req.Nodes {
+		if len(id) > 1024 || strings.TrimSpace(id) == "" || strings.ContainsRune(id, 0) {
+			return q, errors.New("Use a node id from the application map.")
+		}
 		q.nodes[id] = true
 	}
 	if req.Cursor != "" {
@@ -126,11 +175,12 @@ func (q query) matchTrace(t *trace) bool {
 type selection struct {
 	items   []*entry
 	slowest bool
+	through uint64
 }
 
 func (h selection) Len() int { return len(h.items) }
 func (h selection) Less(i, j int) bool {
-	return h.items[i].key(h.slowest).compare(h.items[j].key(h.slowest)) < 0
+	return h.key(h.items[i]).compare(h.key(h.items[j])) < 0
 }
 func (h selection) Swap(i, j int) { h.items[i], h.items[j] = h.items[j], h.items[i] }
 func (h *selection) Push(x any)   { h.items = append(h.items, x.(*entry)) }
@@ -141,14 +191,21 @@ func (h *selection) Pop() any {
 	return e
 }
 
-// Query reads a single bounded page. No returned message aliases writable
+// Query reads a single bounded page. A nil store validates the request
+// before first open. No returned message aliases writable
 // state, including the peer of a client that might still gain a child.
 func (s *Store) Query(ctx context.Context, req *fleetgrpc.QueryApplicationTelemetryRequest) (*fleetgrpc.QueryApplicationTelemetryReply, error) {
 	q, err := newQuery(req)
 	if err != nil {
 		return nil, err
 	}
+	if req.Cursor != "" && (s == nil || req.Cursor != q.encode(s.cursorSeed, q.after)) {
+		return nil, errors.New("Invalid or expired telemetry cursor. Run the query again.")
+	}
 	out := &fleetgrpc.QueryApplicationTelemetryReply{}
+	if s == nil {
+		return out, ctx.Err()
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := ctx.Err(); err != nil {
@@ -156,10 +213,13 @@ func (s *Store) Query(ctx context.Context, req *fleetgrpc.QueryApplicationTeleme
 	}
 	if q.oneTrace() {
 		e := s.traces[strings.ToLower(req.TraceId)]
-		if e != nil && q.inScope(e) && q.matchTrace(e.trace) && (q.after.Sequence == 0 || q.after.Sequence == e.seq) {
+		if q.after.Sequence != 0 && (e == nil || q.after.Sequence != e.seq || q.after.SpanCount != len(e.trace.spans)) {
+			return nil, errors.New("The trace changed or expired. Query it again without a cursor.")
+		}
+		if e != nil && q.inScope(e) && q.matchTrace(e.trace) {
 			t, _, next := e.page(pageBytes, q.after)
 			out.Traces = []*fleetgrpc.AppTrace{t}
-			out.NextCursor = next
+			out.NextCursor = q.encode(s.cursorSeed, next)
 		}
 		return out, nil
 	}
@@ -167,7 +227,7 @@ func (s *Store) Query(ctx context.Context, req *fleetgrpc.QueryApplicationTeleme
 	if limit == 0 {
 		limit = 100
 	}
-	best := selection{slowest: req.Slowest, items: make([]*entry, 0, min(len(s.history), limit+1))}
+	best := selection{slowest: req.Slowest, through: cmp.Or(q.after.Through, s.sequence), items: make([]*entry, 0, min(len(s.history), limit+1))}
 	var total, failed, matching uint32
 	// Most recent entries tend to be near the back of the eviction heap.
 	for _, e := range slices.Backward(s.history) {
@@ -189,10 +249,10 @@ func (s *Store) Query(ctx context.Context, req *fleetgrpc.QueryApplicationTeleme
 			}
 			matching++
 		}
-		if q.after.Sequence != 0 && e.key(req.Slowest).compare(q.after) >= 0 {
+		if e.seq > best.through || q.after.Sequence != 0 && best.key(e).compare(q.after) >= 0 {
 			continue
 		}
-		if best.Len() > limit && e.key(req.Slowest).compare(best.items[0].key(req.Slowest)) <= 0 {
+		if best.Len() > limit && best.key(e).compare(best.key(best.items[0])) <= 0 {
 			continue
 		}
 		if e.log != nil && (!q.inScope(e) || !q.matchLog(e.log)) {
@@ -209,7 +269,7 @@ func (s *Store) Query(ctx context.Context, req *fleetgrpc.QueryApplicationTeleme
 		out.TotalTraces, out.FailedTraces, out.MatchingTraces = &total, &failed, &matching
 	}
 	matched := best.items
-	slices.SortFunc(matched, func(a, b *entry) int { return b.key(req.Slowest).compare(a.key(req.Slowest)) })
+	slices.SortFunc(matched, func(a, b *entry) int { return best.key(b).compare(best.key(a)) })
 	left := pageBytes
 	var last *entry
 	for i, e := range matched {
@@ -237,7 +297,7 @@ func (s *Store) Query(ctx context.Context, req *fleetgrpc.QueryApplicationTeleme
 		last = e
 	}
 	if last != nil && last != matched[len(matched)-1] {
-		out.NextCursor = last.key(req.Slowest).encode()
+		out.NextCursor = q.encode(s.cursorSeed, best.key(last))
 	}
 	return out, nil
 }
@@ -248,7 +308,7 @@ func jsonSize(value any) int {
 	return len(b) + 192
 }
 
-func (e *entry) page(budget int, after cursor) (*fleetgrpc.AppTrace, int, string) {
+func (e *entry) page(budget int, after cursor) (*fleetgrpc.AppTrace, int, cursor) {
 	t := e.trace
 	out := &fleetgrpc.AppTrace{Id: t.id, Name: t.root.data.Name, Time: e.at / 1e6, Duration: float64(t.end-e.at) / 1e6, Error: t.failed}
 	size := jsonSize(out)
@@ -266,11 +326,11 @@ func (e *entry) page(budget int, after cursor) (*fleetgrpc.AppTrace, int, string
 		cost := jsonSize(data)
 		if size+cost > budget && last != nil {
 			out.MoreSpans = true
-			return out, size, cursor{Sequence: e.seq, Time: last.start, Span: last.data.Id}.encode()
+			return out, size, cursor{Sequence: e.seq, Time: last.start, Span: last.data.Id, SpanCount: len(t.spans)}
 		}
 		size += cost
 		out.Spans = append(out.Spans, data)
 		last = s
 	}
-	return out, size, ""
+	return out, size, cursor{}
 }

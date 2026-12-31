@@ -21,6 +21,7 @@ import (
 )
 
 var errDockerEvents = errors.New("Docker events disconnected")
+var errDockerScope = errors.New("Fleet could not tell which containers belong to this instance.")
 
 const dockerSamplePeriod = 4 * time.Second
 
@@ -43,7 +44,7 @@ func watchDocker(ctx context.Context, config Config, publish func(engineUpdate))
 		err := os.ErrNotExist
 		if filepath.IsAbs(socket) {
 			if scope.self == "" && !config.Private {
-				publish(engineUpdate{Engine: "none", Detail: "Fleet could not tell which Docker containers belong to this instance."})
+				publish(engineUpdate{Engine: "none", Detail: errDockerScope.Error()})
 				return
 			}
 			api := newDockerAPI(socket)
@@ -70,6 +71,8 @@ func watchDocker(ctx context.Context, config Config, publish func(engineUpdate))
 				if u, err := user.Current(); err == nil {
 					update.User = maskText(u.Username)
 				}
+			case errors.Is(err, errDockerScope):
+				update.Detail = errDockerScope.Error()
 			case socket != "":
 				update.Detail = "Docker is not responding."
 			case os.Getenv("DOCKER_HOST") != "" || os.Getenv("DOCKER_CONTEXT") != "":
@@ -159,6 +162,25 @@ func (d *dockerAPI) watch(ctx context.Context, cfg Config, scope *dockerScope, p
 		publish(engineUpdate{})
 		return nil
 	}
+	if cfg.Host && v.scope.missingProjectDir() {
+		// No safe host filter. Do not list or subscribe by name alone.
+		publish(engineUpdate{Engine: "shared", Detail: missingComposeDir, ambiguous: true})
+		return nil
+	}
+	sidecar := false
+	if cfg.Private && !v.scope.shared {
+		path, err := filepath.EvalSymlinks(d.socket)
+		sidecar = err == nil && path == "/opt/fleet/docker/docker.sock"
+	}
+	if !v.scope.shared && !sidecar {
+		// A filtered host socket can return 404 for the instance.
+		// Only a local peer can establish a private engine. Enforce it
+		// on subsequent connections too, including a replaced socket.
+		d.localOnly.Store(true)
+		if !d.local.Load() {
+			return errDockerScope
+		}
+	}
 	if !cfg.Host && cfg.Socket == "" {
 		_, err := exec.LookPath("docker")
 		v.scope.shell = err == nil
@@ -225,10 +247,20 @@ func (d *dockerAPI) watch(ctx context.Context, cfg Config, scope *dockerScope, p
 				return err
 			}
 		case <-stats.C:
+			// A second checkout may have taken the same workspace path
+			// since the last event. Drop uncertain targets before stats.
+			if v.scope.shared && !v.scope.host {
+				if err := v.refresh(ctx, dirty); err != nil {
+					return err
+				}
+				clear(dirty)
+			} else if len(v.update.Containers) == 0 {
+				continue
+			}
 			if len(v.update.Containers) != 0 {
 				v.sample(ctx)
-				publish(v.update)
 			}
+			publish(v.update)
 			continue
 		}
 		clear(dirty)
@@ -253,8 +285,8 @@ func (v *dockerView) subscribe(ctx context.Context) (<-chan dockerEvent, func())
 		"pause", "unpause", "destroy", "remove", "rename", "health_status", "update",
 	}
 	if !v.scope.host {
-		// Network membership grants visibility and can change on either
-		// end without a container event.
+		// Forwardable addresses can change on either end without a
+		// container event.
 		filters["type"] = append(filters["type"], "network")
 		filters["event"] = append(filters["event"], "connect", "disconnect")
 	}
@@ -289,7 +321,7 @@ func (v *dockerView) subscribe(ctx context.Context) (<-chan dockerEvent, func())
 			if !dockerID.MatchString(e.ID) {
 				continue
 			}
-			if v.guard != nil && e.Actor.Attributes[tapLabel] == "" {
+			if !v.scope.shared && v.guard != nil && e.Actor.Attributes[tapLabel] == "" {
 				v.guard.event(ctx, v.api, e)
 			}
 			select {
@@ -309,6 +341,9 @@ func (v *dockerView) filters() map[string][]string {
 	f := make(map[string][]string)
 	if v.scope.host {
 		f["label"] = []string{dockerComposeLabel + "project=" + v.scope.project}
+		if dir := v.scope.projectDir; dir != "" {
+			f["label"] = append(f["label"], dockerComposeLabel+"project.working_dir="+dir)
+		}
 	}
 	return f
 }
@@ -340,6 +375,7 @@ func (v *dockerView) refresh(ctx context.Context, dirty map[string]bool) error {
 	}
 	slices.SortFunc(all, func(a, b dockerSummary) int { return strings.Compare(a.ID, b.ID) })
 	all = slices.CompactFunc(all, func(a, b dockerSummary) bool { return a.ID == b.ID })
+	v.scope.checkWorkspace(all)
 	if v.scope.self != "" && !v.scope.host {
 		self := slices.IndexFunc(all, func(c dockerSummary) bool { return strings.HasPrefix(c.ID, v.scope.self) })
 		if v.scope.shared != (self >= 0) {
@@ -420,6 +456,12 @@ func (v *dockerView) refresh(ctx context.Context, dirty map[string]bool) error {
 		}
 	})
 	v.update.Detail = ""
+	v.update.ambiguous = v.scope.ambiguous || v.scope.missingProjectDir()
+	if v.scope.missingProjectDir() {
+		v.update.Detail = missingComposeDir
+	} else if v.scope.ambiguous {
+		v.update.Detail = "Several checkouts use this workspace path. Fleet hides containers it cannot match to this checkout."
+	}
 	if slices.Contains(failed, true) {
 		v.update.Detail = "Some containers could not be inspected."
 	}

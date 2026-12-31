@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"time"
 
 	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
@@ -181,6 +182,8 @@ func (s *service) SetApplicationTelemetry(_ context.Context, r *fleetgrpc.SetApp
 	return &fleetgrpc.SetApplicationTelemetryReply{}, nil
 }
 
+var queryTraceID = regexp.MustCompile(`^[a-fA-F0-9]{32}$`)
+
 func (s *service) QueryApplicationTelemetry(ctx context.Context, r *fleetgrpc.QueryApplicationTelemetryRequest) (*fleetgrpc.QueryApplicationTelemetryReply, error) {
 	key := applicationKey{r.GetFleet(), r.GetInstance()}
 	inst, err := resolveServerInstance(key.fleet, key.instance)
@@ -191,7 +194,21 @@ func (s *service) QueryApplicationTelemetry(ctx context.Context, r *fleetgrpc.Qu
 	h.mu.Lock()
 	history := h.histories[key]
 	h.mu.Unlock()
-	if !history.matches(inst) {
+	if id := r.TraceId; id != "" && (!queryTraceID.MatchString(id) || id == "00000000000000000000000000000000") {
+		return nil, status.Error(codes.InvalidArgument, "Use a nonzero 32-digit hexadecimal trace id.")
+	}
+	var store *telemetry.Store
+	if history.matches(inst) {
+		store = history.store
+	}
+	reply, err := store.Query(ctx, r)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	if store == nil {
 		h.preferenceMu.Lock()
 		p, err := preference(key, inst)
 		h.preferenceMu.Unlock()
@@ -205,13 +222,6 @@ func (s *service) QueryApplicationTelemetry(ctx context.Context, r *fleetgrpc.Qu
 			sources.TelemetryDetail = "The instance is stopped."
 		}
 		return &fleetgrpc.QueryApplicationTelemetryReply{Sources: sources}, nil
-	}
-	reply, err := history.store.Query(ctx, r)
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
 	// The watcher may have gone idle while the search was running.
 	// Only a stop or replacement invalidates the history itself.
@@ -240,7 +250,9 @@ func (s *applicationSource) collection() *telemetry.Store {
 	w := s.w
 	w.hub.mu.Lock()
 	defer w.hub.mu.Unlock()
-	if w.helper != s || w.ctx.Err() != nil || !w.collecting {
+	// Node ids can be the same on a private engine and a shared one.
+	// Only the current private source can contribute background records.
+	if w.helper != s || w.ctx.Err() != nil || !w.collecting || s.view.Sources.GetEngine() != "own" {
 		return nil
 	}
 	return w.store
@@ -261,7 +273,7 @@ func (s *applicationSource) console(batch *fleetgrpc.ApplicationLogsReply) {
 			}
 		}
 	}
-	store.Console(lines, batch.Dropped != 0)
+	store.Console(lines, batch.Dropped != 0 || len(lines) != len(batch.Lines))
 }
 
 func (s *applicationSource) ingest(r *tap.Record) {
@@ -272,10 +284,11 @@ func (s *applicationSource) ingest(r *tap.Record) {
 		return
 	}
 	now := time.Now()
-	if r.Missed {
+	known := s.view.Nodes[r.Node] != nil
+	if r.Missed || !known {
 		store.Add(appview.Batch{Missed: true}, now)
 	}
-	if s.view.Nodes[r.Node] == nil {
+	if !known {
 		return
 	}
 	if r.TLS {
@@ -284,6 +297,11 @@ func (s *applicationSource) ingest(r *tap.Record) {
 	}
 	if len(r.Body) > 0 {
 		b := appview.DecodeOTLP(r, s.routes, now)
+		// A ratio sampler can be visible only in the exporter settings.
+		// Preserve that qualification when its traces outlive discovery.
+		if len(b.Spans) != 0 && s.view.Sources.GetSampled() {
+			b.Sampled = true
+		}
 		for i, span := range b.Spans {
 			if span.Caller != "" && s.view.Nodes[span.Caller] == nil {
 				b.Spans[i].Caller = "" // the route and map can change in separate frames
@@ -297,7 +315,7 @@ func (w *applicationWatch) missedTelemetry() {
 	w.records.Lock()
 	defer w.records.Unlock()
 	w.hub.mu.Lock()
-	collecting := w.collecting
+	collecting := w.collecting && w.main.Sources.GetEngine() == "own"
 	w.hub.mu.Unlock()
 	if collecting {
 		w.store.Add(appview.Batch{Missed: true}, time.Now())

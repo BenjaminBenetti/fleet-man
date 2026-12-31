@@ -13,6 +13,8 @@ import (
 	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
 	"github.com/BenjaminBenetti/fleet-man/internal/appview"
 	"github.com/BenjaminBenetti/fleet-man/internal/fleetclient"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -32,6 +34,16 @@ func TestApplicationView(t *testing.T) {
 	}
 	defer cc.Close()
 	client := cc.Service()
+	// Agents can query before a viewer opens. Validate filters even
+	// without a history, and leave first open to WatchApplication.
+	q := &fleetgrpc.QueryApplicationTelemetryRequest{Fleet: fleet, Instance: instance, Kind: "logs", Level: "typo"}
+	if _, err := client.QueryApplicationTelemetry(ctx, q); status.Code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "level") {
+		t.Fatalf("invalid log level before first open: %v", err)
+	}
+	q.Level = "info"
+	if r, err := client.QueryApplicationTelemetry(ctx, q); err != nil || r.GetSources().GetHelper() != "" || r.GetSources().GetTelemetryDetail() == "" {
+		t.Fatalf("expected an unopened application: %v, %v", r, err)
+	}
 	stream, err := client.WatchApplication(ctx, &fleetgrpc.WatchApplicationRequest{Fleet: fleet, Instance: instance})
 	if err != nil {
 		t.Fatal(err)
@@ -179,5 +191,8 @@ func TestApplicationView(t *testing.T) {
 	// viewer. Explicitly turn off the background collector first.
 	if _, err := client.SetApplicationTelemetry(ctx, &fleetgrpc.SetApplicationTelemetryRequest{Fleet: fleet, Instance: instance}); err != nil {
 		t.Fatal(err)
+	}
+	if r, err := client.QueryApplicationTelemetry(ctx, q); err != nil || r.GetSources().GetTelemetry() != "off" || strings.Contains(r.String(), "qa-log-marker") {
+		t.Fatal("unexpected telemetry status or unmasked log after switching off", err)
 	}
 }
