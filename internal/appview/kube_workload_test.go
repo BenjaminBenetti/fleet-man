@@ -131,3 +131,29 @@ func TestKubePodHealth(t *testing.T) {
 		})
 	}
 }
+
+func TestKubeConcurrentContainerFailures(t *testing.T) {
+	var pod kubeObject
+	if err := json.Unmarshal([]byte(`{
+		"metadata":{"creationTimestamp":"2026-01-02T00:00:00Z"},
+		"status":{"containerStatuses":[
+			{"name":"app","restartCount":3,"state":{"terminated":{"exitCode":23,"finishedAt":"2026-01-02T00:00:30Z"}}},
+			{"name":"sidecar","restartCount":1,"state":{"waiting":{"reason":"ImagePullBackOff"}}}
+		]}
+	}`), &pod); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		h := pod.health("app")
+		if h.container.Name != "app" || h.reason != "Exited with code 23" || h.cause != "" ||
+			h.exit == nil || *h.exit != 23 || h.at.Second() != 30 || h.restarts != 4 {
+			t.Fatalf("app failure mixed with sidecar: %+v", h)
+		}
+		h = pod.health("sidecar")
+		if h.container.Name != "sidecar" || h.cause != "Image pull failed" || h.exit != nil ||
+			h.at != pod.Metadata.CreationTimestamp || h.restarts != 4 {
+			t.Fatalf("image failure mixed with terminated container: %+v", h)
+		}
+		slices.Reverse(pod.Status.ContainerStatuses)
+	}
+}
