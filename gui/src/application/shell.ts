@@ -10,6 +10,8 @@ export function shellCommand(target: ShellTarget): string[] {
     switch (target.dockerSocket) {
       case "host": return ["docker", "--host=unix:///var/run/docker-host.sock", ...args];
       case "podman": return ["docker", "--host=unix:///run/podman/podman.sock", ...args];
+      case "container-host":
+        return ["sh", "-c", 'case "$CONTAINER_HOST" in unix:///*) exec docker --host="$CONTAINER_HOST" exec -it -- "$1" sh ;; *) exit 1 ;; esac', "sh", target.dockerId];
       case "home":
         return ["sh", "-c", 'exec docker --host="unix://$HOME/.docker/run/docker.sock" exec -it -- "$1" sh', "sh", target.dockerId];
       case "runtime":

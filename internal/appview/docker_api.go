@@ -61,7 +61,10 @@ func dockerEndpoint() (socket string, selected bool, shellSocket string) {
 	}
 	if name == "" && host == "" {
 		host = os.Getenv("CONTAINER_HOST")
-		if host == "" && os.Getenv("CONTAINER_CONNECTION") != "" {
+		if host != "" {
+			// Docker's CLI ignores Podman's endpoint selection.
+			shellSocket = "container-host"
+		} else if os.Getenv("CONTAINER_CONNECTION") != "" {
 			return "", true, ""
 		}
 	}
@@ -70,7 +73,7 @@ func dockerEndpoint() (socket string, selected bool, shellSocket string) {
 		if !ok || !filepath.IsAbs(sock) {
 			return "", true, ""
 		}
-		return sock, true, ""
+		return sock, true, shellSocket
 	}
 	runtime := os.Getenv("XDG_RUNTIME_DIR")
 	if !filepath.IsAbs(runtime) {

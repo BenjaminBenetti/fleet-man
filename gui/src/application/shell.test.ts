@@ -15,6 +15,16 @@ it("uses the detected rootless socket when the Docker CLI has no endpoint config
   expect(argv.at(-1)).toBe(target.dockerId);
 });
 
+it("uses a local CONTAINER_HOST when the Docker CLI would use its default", () => {
+  const id = "d".repeat(64);
+  const argv = shellCommand({ dockerId: id, dockerSocket: "container-host" });
+  expect(argv.slice(0, 2)).toEqual(["sh", "-c"]);
+  expect(argv[2]).toContain("unix:///*");
+  expect(argv[2]).toContain('docker --host="$CONTAINER_HOST"');
+  expect(argv[2]).not.toContain(id);
+  expect(argv.at(-1)).toBe(id);
+});
+
 it("only constructs local Docker endpoints from known socket kinds", () => {
   const cmd = (dockerSocket: string) => shellCommand({ dockerId: "a".repeat(64), dockerSocket });
   expect(cmd("host")[1]).toBe("--host=unix:///var/run/docker-host.sock");

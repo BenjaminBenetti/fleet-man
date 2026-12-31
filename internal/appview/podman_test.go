@@ -120,15 +120,15 @@ func TestPodmanSocketSelection(t *testing.T) {
 	t.Setenv("DOCKER_HOST", "")
 	t.Setenv("DOCKER_CONTEXT", "")
 	t.Setenv("CONTAINER_HOST", "unix:///run/user/12345/podman.sock")
-	if got := dockerSocket(); got != "/run/user/12345/podman.sock" {
-		t.Errorf("missed local Podman selection: %q", got)
+	if got, selected, kind := dockerEndpoint(); got != "/run/user/12345/podman.sock" || !selected || kind != "container-host" {
+		t.Errorf("missed local Podman selection for Docker shell: %q, %q", got, kind)
 	}
 	t.Setenv("CONTAINER_HOST", "ssh://unreachable.invalid")
 	if got := dockerSocket(); got != "" {
 		t.Errorf("fell through to a different engine: %q", got)
 	}
 	t.Setenv("DOCKER_HOST", "unix:///selected.sock")
-	if got := dockerSocket(); got != "/selected.sock" {
-		t.Errorf("overrode explicit Docker selection: %q", got)
+	if got, _, kind := dockerEndpoint(); got != "/selected.sock" || kind != "" {
+		t.Errorf("overrode explicit Docker selection: %q, %q", got, kind)
 	}
 }
