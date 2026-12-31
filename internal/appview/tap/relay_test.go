@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -16,7 +17,7 @@ func TestDrainRejectsUntrustedRoutes(t *testing.T) {
 	local := netip.MustParseAddr("10.12.0.5")
 	for _, target := range []string{"10.12.0.5", "0.0.0.0", "127.0.0.1", "::1", "fe80::1", "224.0.0.1"} {
 		r := Drain{Alias: "receiver", Local: []netip.Addr{local}, Target: []netip.Addr{netip.MustParseAddr(target)}, Until: time.Now().Add(DrainLimit)}
-		if err := r.serve(t.Context(), Scope{}); err == nil {
+		if err := r.serve(t.Context(), Scope{}, nil); err == nil {
 			t.Fatalf("accepted %s", target)
 		}
 	}
@@ -25,7 +26,7 @@ func TestDrainRejectsUntrustedRoutes(t *testing.T) {
 // Two loopback addresses let the old and new endpoints listen on exactly
 // the same port, without changing DNS or using a non-local interface.
 func TestRelay(t *testing.T) {
-	for _, action := range []string{"finish", "cancel", "alias changed", "refused", "unrelated"} {
+	for _, action := range []string{"finish", "queued", "cancel", "alias changed", "refused", "unrelated"} {
 		t.Run(action, func(t *testing.T) {
 			old, dst := netip.MustParseAddr("127.0.0.2"), netip.MustParseAddr("127.0.0.1")
 			test, err := net.ListenTCP("tcp4", net.TCPAddrFromAddrPort(netip.AddrPortFrom(old, 0)))
@@ -54,7 +55,23 @@ func TestRelay(t *testing.T) {
 			owner := &aliasOwner{check: func() bool { return !changed.Load() }, retire: make(chan struct{})}
 			r := Drain{Local: []netip.Addr{old}, Target: []netip.Addr{dst}}
 			done := make(chan error, 1)
-			go func() { done <- r.relay(ctx, scope, owner) }()
+			prepared := make(relayListeners)
+			if action == "queued" {
+				if runtime.GOOS != "linux" {
+					t.Skip("FREEBIND requires Linux")
+				}
+				prepared.bind(ctx, r.Local, scope.Ports)
+				if len(prepared) != 1 {
+					t.Fatal("could not queue a connection during reattachment")
+				}
+			}
+			serve := func() {
+				defer prepared.close()
+				done <- r.relay(ctx, scope, owner, prepared)
+			}
+			if action != "queued" {
+				go serve()
+			}
 			open := func() *net.TCPConn {
 				t.Helper()
 				for {
@@ -76,6 +93,16 @@ func TestRelay(t *testing.T) {
 			}
 			client := open()
 			defer client.Close()
+			var early []byte
+			if action == "queued" {
+				// Send the first bytes before the observer approves
+				// the endpoint and the helper begins accepting.
+				early = []byte("before approval")
+				if _, err := client.Write(early); err != nil {
+					t.Fatal(err)
+				}
+				go serve()
+			}
 			if action == "refused" || action == "unrelated" {
 				_, _ = client.Write([]byte("no collector"))
 				n, err := client.Read(make([]byte, 32))
@@ -99,7 +126,7 @@ func TestRelay(t *testing.T) {
 				defer upstream.Close()
 				_ = upstream.SetDeadline(end)
 				switch action {
-				case "finish":
+				case "finish", "queued":
 					payload := bytes.Repeat([]byte{0, 1, 255, 42}, 20000)
 					if _, err := client.Write(payload); err != nil {
 						t.Fatal(err)
@@ -107,7 +134,7 @@ func TestRelay(t *testing.T) {
 					if err := client.CloseWrite(); err != nil {
 						t.Fatal(err)
 					}
-					if got, err := io.ReadAll(upstream); err != nil || !bytes.Equal(got, payload) {
+					if got, err := io.ReadAll(upstream); err != nil || !bytes.Equal(got, append(early, payload...)) {
 						t.Fatalf("request changed, %d bytes, %v", len(got), err)
 					}
 					reply := []byte("collector response\x00\xff")
