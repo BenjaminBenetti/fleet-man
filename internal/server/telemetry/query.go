@@ -94,6 +94,8 @@ func newQuery(req *fleetgrpc.QueryApplicationTelemetryRequest) (query, error) {
 		return q, errors.New("Use debug, info, warn or error for the log level.")
 	case req.Slowest && req.Kind == "logs":
 		return q, errors.New("Slowest applies only to traces.")
+	case req.GetGroupByRoot() && (req.Kind == "logs" || req.TraceId != ""):
+		return q, errors.New("Grouping applies only to trace searches.")
 	case req.Since < 0 || req.Until < 0:
 		return q, errors.New("Since and until must be non-negative Unix milliseconds.")
 	case req.Since > req.Until && req.Until != 0:
@@ -232,7 +234,11 @@ func (s *Store) Query(ctx context.Context, req *fleetgrpc.QueryApplicationTeleme
 		limit = 100
 	}
 	best := selection{slowest: req.Slowest, through: cmp.Or(q.after.Through, s.sequence), items: make([]*entry, 0, min(len(s.history), limit+1))}
-	var total, failed, matching uint32
+	var total, failed, matching, matchingFailed uint32
+	var groups traceGroups
+	if req.GetGroupByRoot() {
+		groups = make(traceGroups)
+	}
 	// Most recent entries tend to be near the back of the eviction heap.
 	for _, e := range slices.Backward(s.history) {
 		if ctx.Err() != nil {
@@ -252,6 +258,12 @@ func (s *Store) Query(ctx context.Context, req *fleetgrpc.QueryApplicationTeleme
 				continue
 			}
 			matching++
+			if e.trace.failed {
+				matchingFailed++
+			}
+			if groups != nil {
+				groups.add(e)
+			}
 		}
 		if e.seq > best.through || q.after.Sequence != 0 && best.key(e).compare(q.after) >= 0 {
 			continue
@@ -270,7 +282,12 @@ func (s *Store) Query(ctx context.Context, req *fleetgrpc.QueryApplicationTeleme
 		}
 	}
 	if req.Kind != "logs" {
-		out.TotalTraces, out.FailedTraces, out.MatchingTraces = &total, &failed, &matching
+		out.TotalTraces, out.FailedTraces = &total, &failed
+		out.MatchingTraces, out.MatchingFailedTraces = &matching, &matchingFailed
+		if groups != nil {
+			out.Groups = groups.top()
+			budget = max(1, budget-jsonSize(out.Groups))
+		}
 	}
 	matched := best.items
 	slices.SortFunc(matched, func(a, b *entry) int { return best.key(b).compare(best.key(a)) })

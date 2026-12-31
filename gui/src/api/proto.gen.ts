@@ -350,6 +350,19 @@ export interface AppTrace {
   moreSpans: boolean;
 }
 
+export interface AppTraceGroup {
+  node: string;
+  name: string;
+  total: number;
+  failed: number;
+  latestFailure: string;
+  slowestSuccess: string;
+  minFailedMs: number;
+  maxFailedMs: number;
+  minSuccessMs: number;
+  maxSuccessMs: number;
+}
+
 export interface ApplicationActionReply {
 }
 
@@ -1668,6 +1681,8 @@ export interface QueryApplicationTelemetryReply {
   totalTraces?: number;
   failedTraces?: number;
   matchingTraces?: number;
+  matchingFailedTraces?: number;
+  groups: AppTraceGroup[];
 }
 
 export interface QueryApplicationTelemetryRequest {
@@ -1685,6 +1700,7 @@ export interface QueryApplicationTelemetryRequest {
   limit: number;
   cursor: string;
   pageBytes?: number;
+  groupByRoot?: boolean;
 }
 
 export interface RebuildInstanceRequest {

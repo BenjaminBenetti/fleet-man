@@ -197,6 +197,22 @@ message QueryApplicationTelemetryRequest {
   // Ask for smaller pages. Always return at least one matching row or
   // span, even if it alone exceeds the requested byte budget.
   optional uint32 page_bytes = 14;
+  // Include up to five groups of matching traces, by root service and
+  // operation. The counts and example IDs cover all pages.
+  optional bool group_by_root = 15;
+}
+
+message AppTraceGroup {
+  string node = 1;
+  string name = 2;
+  uint32 total = 3;
+  uint32 failed = 4;
+  string latest_failure = 5; // trace id, empty if none
+  string slowest_success = 6; // trace id, empty if none
+  double min_failed_ms = 7;
+  double max_failed_ms = 8;
+  double min_success_ms = 9;
+  double max_success_ms = 10;
 }
 
 message QueryApplicationTelemetryReply {
@@ -205,10 +221,12 @@ message QueryApplicationTelemetryReply {
   repeated AppLogLine lines = 3;
   string next_cursor = 4; // empty at the end
   // Trace lists only. Counts cover the full time and node scope, before
-  // pagination. Only matching_traces applies text and errors_only.
+  // pagination. The matching counts also apply text and errors_only.
   optional uint32 total_traces = 5;
   optional uint32 failed_traces = 6;
   optional uint32 matching_traces = 7;
+  optional uint32 matching_failed_traces = 8;
+  repeated AppTraceGroup groups = 9; // most failures, then longest success
 }
 
 message SetApplicationTelemetryRequest {

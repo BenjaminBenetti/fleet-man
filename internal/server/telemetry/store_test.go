@@ -764,3 +764,36 @@ func TestExternalBrokerDeliveryBeforeProducer(t *testing.T) {
 		slices.Reverse(m.edges)
 	}
 }
+
+func TestTraceGroups(t *testing.T) {
+	s := New(DefaultBytes, now)
+	for i := range 40 {
+		sp := observed(fmt.Sprint(i), "s", "", "api", "db", int64(i), int64(i+1), i%3 == 0)
+		s.Add(appview.Batch{Spans: []appview.ObservedSpan{sp}}, now)
+	}
+	for i := range 6 {
+		sp := observed(fmt.Sprintf("other%d", i), "s", "", fmt.Sprint(i), "", 12, 1, true)
+		s.Add(appview.Batch{Spans: []appview.ObservedSpan{sp}}, now)
+	}
+	s.Add(appview.Batch{Spans: []appview.ObservedSpan{observed("slow", "s", "", "billing", "", 10, 2000, false)}}, now)
+	q := &fleetgrpc.QueryApplicationTelemetryRequest{GroupByRoot: proto.Bool(true), Limit: 1}
+	out := read(t, s, q)
+	if len(out.Groups) != 5 || len(out.Traces) != 1 || out.NextCursor == "" || out.Groups[4].SlowestSuccess != "slow" ||
+		out.GetMatchingFailedTraces() != 20 || out.GetMatchingTraces() != 47 {
+		t.Fatal(out)
+	}
+	g := out.Groups[0]
+	if g.Total != 40 || g.Failed != 14 || g.LatestFailure != "39" || g.SlowestSuccess != "38" ||
+		g.MinFailedMs != 1 || g.MaxFailedMs != 40 || g.MinSuccessMs != 2 || g.MaxSuccessMs != 39 {
+		t.Fatal(g)
+	}
+	q.Nodes, q.ErrorsOnly, q.Since = []string{"db"}, true, 38
+	out = read(t, s, q)
+	if len(out.Groups) != 1 || out.Groups[0].Total != 1 || out.Groups[0].SlowestSuccess != "" || out.GetMatchingFailedTraces() != 1 {
+		t.Fatal(out)
+	}
+	q.Text = "other"
+	if out = read(t, s, q); len(out.Groups) != 0 || out.GetMatchingFailedTraces() != 0 || out.GetFailedTraces() != 1 {
+		t.Fatal(out)
+	}
+}
