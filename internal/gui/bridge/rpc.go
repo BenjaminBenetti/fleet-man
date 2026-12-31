@@ -34,6 +34,8 @@ type rpcParams struct {
 type instanceVersion struct {
 	Gen         int    `json:"gen"`
 	ContainerID string `json:"containerId"`
+	// A saved shell can be restored in another connection generation.
+	Endpoint *string `json:"endpoint,omitempty"`
 }
 
 func (l *link) checkInstance(v *instanceVersion, ref instanceRef) error {
@@ -42,7 +44,7 @@ func (l *link) checkInstance(v *instanceVersion, ref instanceRef) error {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if v.Gen != l.gen {
+	if v.Gen != l.gen || v.Endpoint != nil && *v.Endpoint != endpointKey() {
 		return status.Error(codes.Aborted, "The Fleet daemon changed.")
 	}
 	for _, i := range fleetNamed(l.state, ref.Fleet).GetInstances() {

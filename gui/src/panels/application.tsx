@@ -2,7 +2,7 @@
 // selection, while a fleet row or a restored layout leaves the last map up.
 import type { IDockviewPanelProps } from "dockview-react";
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
-import { openBrowserAt, plainShell, showLogs, startInstance } from "../actions/instances";
+import { openBrowserAt, showLogs, startInstance } from "../actions/instances";
 import { bridge } from "../api/client";
 import type { Instance } from "../api/proto.gen";
 import { HistoryProvider } from "../application/history";
@@ -99,10 +99,9 @@ export function ApplicationPanel({ api }: IDockviewPanelProps) {
       return !!n.actions?.includes(action);
     },
     shell(id) {
-      const n = watch.get().app.nodes.find((node) => node.id === id);
-      if (!n || !actions.can?.(id, "shell")) return;
-      if (n.shell) openShell(ref, undefined, { name: n.name, shell: n.shell });
-      else plainShell(ref);
+      const n = snapshot.app.nodes.find((node) => node.id === id);
+      if (!n || !actions.can?.(id, "shell") || watch.get().app.nodes.find((node) => node.id === id)?.actionToken !== n.actionToken) return;
+      openShell(ref, undefined, { name: n.name, shell: n.shell, endpoint, containerId: viewer.target.containerId });
     },
     openPort(id, port) {
       if (!actions.can?.(id, "openPort", port)) return;

@@ -423,6 +423,12 @@ try {
   await p.waitForFunction(() => document.querySelector(".av-said")?.textContent === "");
   await p.evaluate(() => fixture.replaceApi());
   await news.filter({ hasText: "api" }).waitFor({ state: "attached" });
+  await click(label("api"));
+  await click(".av-detail [aria-label=Shell]");
+  await p.waitForFunction(() => fixture.calls.some((c) => c.m === "pty.attach"));
+  const shell = await p.evaluate(() => fixture.calls.findLast((c) => c.m === "pty.attach").p);
+  assert.deepEqual(shell.command, ["docker", "exec", "-it", "--", "123abc", "sh"]);
+  assert.deepEqual(shell.target, { endpoint: "ssh:legacy", gen: 2, containerId: "rebuilt" });
   assert.deepEqual(errors, []);
   console.log("Application browser checks passed");
 } catch (error) {
