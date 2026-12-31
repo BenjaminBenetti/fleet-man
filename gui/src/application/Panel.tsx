@@ -69,7 +69,7 @@ export function Panel({ instances, at, onInstance, live, actions, visible, remot
   }, []);
 
   const [time, setTime] = useState(Date.now);
-  const running = visible && !situation && !live.lost && live.sources.helper === "ready";
+  const running = visible && !situation && !live.lost && !live.trying && live.sources.helper === "ready";
   useEffect(() => {
     if (!running) return;
     setTime(Date.now());
@@ -251,6 +251,10 @@ export function Panel({ instances, at, onInstance, live, actions, visible, remot
         {!situation && live.lost ? (
           <Banner tone="warning" icon={<Unplug size={15} aria-hidden />} action={<Button size="sm" busy={live.trying} icon={<RefreshCw size={13} />} onClick={actions.again}>Try now</Button>}>
             <b>The connection to Fleet is lost.</b> This is how it was at {clock(live.lost)}. Fleet keeps trying.
+          </Banner>
+        ) : !situation && live.trying && halted ? (
+          <Banner tone="info" icon={<Spinner />}>
+            <b>Refreshing.</b> Showing the last update from {clock(halted.at)}.
           </Banner>
         ) : showNotices.map((n) => {
           const { action } = n;

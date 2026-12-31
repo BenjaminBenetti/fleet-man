@@ -96,7 +96,7 @@
         map = id;
         const { instance, contexts } = p.request;
         active.set(id, p.method);
-        return queueMicrotask(() => {
+        const snapshot = () => {
           if (!active.has(id)) return;
           if (instance === "waiting") return;
           if (instance === "signals") return fixture.signals.snapshot();
@@ -109,7 +109,13 @@
             groups: [{ id: "shop", kind: "kubernetes", name: "tools", where: "Staging" }],
           });
           frame(variants[instance] ?? { ...empty(), groups, nodes, edges });
-        });
+        };
+        if (fixture.delayWatch) {
+          fixture.delayWatch = false;
+          fixture.resumeWatch = snapshot;
+          return;
+        }
+        return queueMicrotask(snapshot);
       }
       if (p?.method === "QueryApplicationTelemetry") r = fixture.signals.query(p.request);
       if (p?.method === "SetApplicationTelemetry") fixture.signals.turn(p.request.enabled);

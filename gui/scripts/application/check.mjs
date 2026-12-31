@@ -165,8 +165,14 @@ try {
   await active("ApplicationLogs", "WatchApplication");
   await p.evaluate(() => fixture.visible(false));
   await active();
-  await p.evaluate(() => fixture.visible(true));
+  await p.evaluate(() => { fixture.delayWatch = true; fixture.visible(true); });
+  await active("WatchApplication");
+  await wait(".av-map.is-stale");
+  assert.match(await p.locator(".av-banner[role=status]").allTextContents().then((s) => s.join(" ")), /Refreshing/);
+  assert.equal(await p.locator(".av-d-acts").count(), 0);
+  await p.evaluate(() => fixture.resumeWatch());
   await active("ApplicationLogs", "WatchApplication");
+  assert.doesNotMatch(await body(), /Refreshing/);
   await p.evaluate(() => fixture.frame({ sources: fixture.sources({ helper: "failed", detail: "stopped" }) }));
   await wait(".av-map.is-stale");
   await active("WatchApplication");

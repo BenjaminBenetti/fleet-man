@@ -46,6 +46,7 @@ export function situationOf(i: Instance | undefined, live: Live, step?: string):
   if (live.unsupported) return { state: "unsupported" };
   if (live.app.nodes.length) return; // The last picture, with a banner if stale.
   if (live.lost) return { state: "disconnected" };
+  if (live.trying) return { state: "helper-starting" };
   const s = live.sources;
   if (s.helper === "starting") return { state: "helper-starting", step: s.detail };
   if (s.helper === "failed") return { state: "helper-failed", error: s.detail || "The helper stopped without a message." };
