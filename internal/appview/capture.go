@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/BenjaminBenetti/fleet-man/internal/appview/tap"
+	"google.golang.org/protobuf/proto"
 )
 
 // SharedTelemetryDetail applies equally to a mounted socket and to
@@ -241,7 +242,7 @@ func (w *captureWatch) reconcile(engine engineUpdate) {
 		if s.alias != "" && (engine.reserved[networkName{s.network, s.alias}] ||
 			engine.reserved[networkName{s.network, ""}] || w.guard.draining(s)) {
 			delete(w.plan.specs, key)
-			w.plan.missing = true
+			w.plan.note(s.alias, s.scope.Ports...)
 		}
 	}
 	// Running scopes are replaced in place, preserving open TCP streams.
@@ -432,13 +433,14 @@ func (w *captureWatch) apply(v *View, engine engineUpdate) {
 	} else {
 		v.sockets(p.links)
 	}
-	missing := p.missing
+	unserved := p.unserved
+	listening := false
 	receivers := make(map[string]bool)
 	for key, spec := range p.specs {
 		j := w.jobs[key]
 		if spec.alias == "" {
 			if !w.retry[key].after.IsZero() {
-				s.TelemetryDetail = "Fleet could not capture some traffic. Docker must allow NET_RAW."
+				s.TelemetryDetail = "Fleet could not capture some traffic. Check the Fleet installation and Docker permissions."
 				if engine.api != nil && engine.api.libpod != nil {
 					s.TelemetryDetail = "Podman could not start capture. Fleet needs access to the bridge network and NET_RAW."
 				}
@@ -452,18 +454,26 @@ func (w *captureWatch) apply(v *View, engine engineUpdate) {
 			continue
 		}
 		if j != nil && !j.ready || j == nil && !engine.receivers[spec.name("")] {
-			missing = true
+			unserved.note(spec.alias, spec.scope.Ports...)
 			continue
 		}
+		// A name in a Docker listing alone does not prove the receiver
+		// has finished its probe and opened its sockets.
+		listening = listening || j != nil && j.ready
 		for _, port := range spec.scope.Ports {
 			receivers[spec.alias+":"+strconv.Itoa(int(port))] = true
 		}
 	}
 	s.StandIn = display(strings.Join(slices.Sorted(maps.Keys(receivers)), ", "))
+	s.UnservedTarget = nil
+	if unserved.target != "" {
+		s.UnservedTarget = proto.String(unserved.target)
+	}
 	switch {
 	case p.encrypted:
 		s.Telemetry = "encrypted"
-	case missing:
+	case unserved.missing:
 		s.Telemetry = "nothing-listening"
 	}
+	s.Waiting = proto.Bool(listening && s.Telemetry == "none-seen")
 }

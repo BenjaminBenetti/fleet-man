@@ -114,10 +114,14 @@ func (r *Routes) peer(node string, a map[string]string) string {
 }
 
 func (r *Routes) caller(node string, a map[string]string) string {
+	var caller string
 	for _, key := range []string{"client.address", "network.peer.address", "net.sock.peer.addr", "net.peer.ip", "http.client_ip"} {
 		if peer := r.resolve(node, peerHost(a[key])); peer != "" {
-			return peer
+			if caller != "" && peer != caller {
+				return "" // conflicting client and proxy addresses
+			}
+			caller = peer
 		}
 	}
-	return ""
+	return caller
 }

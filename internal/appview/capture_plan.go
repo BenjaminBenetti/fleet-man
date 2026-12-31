@@ -2,8 +2,10 @@ package appview
 
 import (
 	"maps"
+	"net"
 	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -13,12 +15,30 @@ import (
 // A plan is made from one scoped Docker listing. Keep the current addresses
 // and generation together so an engine restart cannot reuse a joined tap.
 type capturePlan struct {
-	specs                       map[string]tapSpec
-	owners                      ownership
-	links                       map[link]bool
-	routes                      []Route
-	missing, encrypted, sampled bool
-	detail                      string
+	specs              map[string]tapSpec
+	owners             ownership
+	links              map[link]bool
+	routes             []Route
+	encrypted, sampled bool
+	detail             string
+	unserved
+}
+
+type unserved struct {
+	missing bool
+	target  string
+}
+
+// Report one stable destination even when several exporters have no
+// listener. Reconstruct it only from the parsed host and numeric port.
+func (u *unserved) note(host string, ports ...uint16) {
+	u.missing = true
+	for _, port := range ports {
+		addr := net.JoinHostPort(host, strconv.Itoa(int(port)))
+		if port != 0 && host != "" && display(addr) == addr && (u.target == "" || addr < u.target) {
+			u.target = addr
+		}
+	}
 }
 
 func captureFor(cs []container, tables []socketTable, drivers map[string]string, prev ownership, now time.Time) capturePlan {
@@ -84,7 +104,7 @@ func captureFor(cs []container, tables []socketTable, drivers map[string]string,
 			if e.local {
 				custom = true
 				if !tables[i].loopback(e.port) {
-					p.missing = true
+					p.note(e.host, e.port)
 				}
 			} else if e.alias {
 				p.receiver(cs, tables, c, e, drivers)
@@ -212,7 +232,7 @@ func (p *capturePlan) receiver(cs []container, tables []socketTable, sender cont
 		}
 	}
 	if found || len(eligible) == 0 {
-		p.missing = true
+		p.note(e.host, e.port)
 		return
 	}
 	slices.Sort(eligible)

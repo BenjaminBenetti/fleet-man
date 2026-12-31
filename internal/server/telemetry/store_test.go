@@ -64,6 +64,58 @@ func TestSpanJoinAndDedup(t *testing.T) {
 	}
 }
 
+func TestCallerQueryAndLateParent(t *testing.T) {
+	for _, node := range []string{"worker", "client"} {
+		s := New(DefaultBytes, now)
+		child := observed("t", "server", "parent", "worker", "", 1002, 10, true)
+		child.Span.Kind, child.Caller = "server", "router"
+		s.Add(appview.Batch{Spans: []appview.ObservedSpan{child}}, now)
+		filter := &fleetgrpc.QueryApplicationTelemetryRequest{Nodes: []string{"router"}}
+		before := read(t, s, filter)
+		if len(before.Traces) != 1 || before.Traces[0].Spans[0].GetCaller() != "router" {
+			t.Fatal("absent parent hid a measured caller", before)
+		}
+		parent := observed("t", "parent", "", node, "", 1000, 12, false)
+		s.Add(appview.Batch{Spans: []appview.ObservedSpan{parent}}, now)
+		if len(read(t, s, filter).Traces) != 0 || before.Traces[0].Spans[0].GetCaller() != "router" {
+			t.Fatal("stale caller or changed previous page")
+		}
+		after := read(t, s, &fleetgrpc.QueryApplicationTelemetryRequest{TraceId: "t", Nodes: []string{node}})
+		if len(after.Traces) != 1 || after.Traces[0].Spans[1].Caller != nil {
+			t.Fatal("observed parent did not win", after)
+		}
+		edges := s.Summary(now).edges
+		if node == "worker" && len(edges) != 0 || node == "client" && (len(edges) != 1 || edges[0].From != "client") {
+			t.Fatal("stale edge", edges)
+		}
+	}
+}
+
+func TestFirstListenAndTraceArrival(t *testing.T) {
+	s := New(1400, now)
+	check := func(at time.Time, waiting, hasTraces bool, state string) {
+		t.Helper()
+		src := &fleetgrpc.AppSources{Helper: "ready", StandIn: "otel:4317", Waiting: proto.Bool(true)}
+		s.UpdateSources(at, src)
+		if src.Waiting == nil || src.GetWaiting() != waiting || src.HasTraces == nil || src.GetHasTraces() != hasTraces || src.Telemetry != state {
+			t.Fatalf("waiting=%v traces=%v state=%s, got %v", waiting, hasTraces, state, src)
+		}
+	}
+	check(now, true, false, "none-seen")
+	s.Console([]*fleetgrpc.AppLogLine{{Node: "api", Text: "started"}}, false)
+	check(now, true, false, "none-seen")
+	s.Add(appview.Batch{Logs: []*fleetgrpc.AppLogLine{{Node: "api", Text: "exported"}}}, now)
+	check(now, false, false, "receiving")
+	check(now.Add(4*time.Minute), false, false, "none-seen")
+	s.Add(appview.Batch{Spans: []appview.ObservedSpan{observed("t", "root", "", "api", "", 1, 3, false)}}, now)
+	check(now, false, true, "receiving")
+	s.Console([]*fleetgrpc.AppLogLine{{Time: 2, Text: strings.Repeat("a", 1200)}}, false)
+	if len(s.traces) != 0 {
+		t.Fatal("trace not evicted")
+	}
+	check(now.Add(4*time.Minute), false, true, "none-seen")
+}
+
 func TestByteEvictionAndEdgeWindow(t *testing.T) {
 	s := New(3300, now)
 	for _, item := range []appview.ObservedSpan{
