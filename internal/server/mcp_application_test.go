@@ -188,7 +188,9 @@ func TestMCPAppQueriesDoNotStartDiscovery(t *testing.T) {
 		for _, tool := range []string{"traces", "logs"} {
 			var got map[string]any
 			appTool(t, cs, tool, nil, &got)
-			if got["telemetry"].(map[string]any)["state"] != "not-started" || got["failed_traces"] != nil || len(a.opens) != 0 {
+			info := got["telemetry"].(map[string]any)
+			if info["state"] != "not-started" || !strings.Contains(info["detail"].(string), "private container engine") ||
+				got["failed_traces"] != nil || len(a.opens) != 0 {
 				t.Fatal(got)
 			}
 		}
@@ -253,6 +255,12 @@ func TestMCPAppMapDoesNotCollect(t *testing.T) {
 			}
 			time.Sleep(a.applications.linger + time.Second)
 			synctest.Wait()
+			var history FleetAppLogsOutput
+			appTool(t, cs, "logs", nil, &history)
+			if status := history.Telemetry; status.Engine != engine || status.State != want || len(a.opens) != 0 ||
+				want == "unsupported" && !strings.Contains(status.Detail, "last discovery") {
+				t.Fatalf("idle %s: %+v", engine, status)
+			}
 		}
 	})
 }

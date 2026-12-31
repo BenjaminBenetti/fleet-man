@@ -270,6 +270,7 @@ func (s *service) QueryApplicationTelemetry(ctx context.Context, r *fleetgrpc.Qu
 			Telemetry: src.Telemetry, StandIn: src.StandIn, Sampled: src.Sampled, Missed: src.Missed, TelemetryDetail: src.TelemetryDetail,
 			UnservedTarget: src.UnservedTarget, Waiting: src.Waiting, HasTraces: src.HasTraces}
 	} else {
+		sources.Engine = history.lastEngine
 		history.inactiveSources(sources)
 	}
 	h.mu.Unlock()

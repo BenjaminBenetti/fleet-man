@@ -71,6 +71,9 @@ func appInfo(src *fleetgrpc.AppSources) mcpAppInfo {
 		t.Detail = "Telemetry is off for this instance. Turn it on in Application. Only earlier records are searchable."
 	case detail == applicationNotStarted:
 		t.State, t.Detail = "not-started", "Open Application or set auto_start_telemetry with fleet_edit to begin collection."
+		if src.Engine == "" {
+			t.Detail = "Collection needs a private container engine. Shared engines and native processes alone are unsupported. " + t.Detail
+		}
 	case src.Telemetry == "encrypted":
 		t.Detail = "Fleet cannot read encrypted OTLP. Check the receiving collector for traces."
 	case src.Telemetry == "nothing-listening":
@@ -84,7 +87,11 @@ func appInfo(src *fleetgrpc.AppSources) mcpAppInfo {
 	case t.State == "none-seen" && detail == "":
 		t.Detail = "No OTLP received yet. Check the app's trace exporter and send a request. Console logs may be available."
 	}
-	if detail != "" && detail != applicationNotStarted && detail != appview.SharedTelemetryDetail {
+	if t.State == "unsupported" || t.State == "denied" {
+		if src.Helper == "" && src.Telemetry == "off" {
+			t.Detail += " Based on last discovery. fleet_app_map refreshes it."
+		}
+	} else if detail != "" && detail != applicationNotStarted && detail != appview.SharedTelemetryDetail {
 		t.Detail = strings.TrimSpace(t.Detail + " " + detail)
 	}
 	if endpoint := src.GetUnservedTarget(); endpoint != "" {

@@ -57,10 +57,11 @@ func newApplicationHub() *applicationHub {
 // An instance can outlive its last viewer and its discovery helper. Only
 // the bounded store and its summary need to survive that interval.
 type applicationHistory struct {
-	inst    *fleet.Instance
-	store   *telemetry.Store
-	summary telemetry.Summary
-	mode    collectionMode
+	inst       *fleet.Instance
+	store      *telemetry.Store
+	summary    telemetry.Summary
+	mode       collectionMode
+	lastEngine string // last discovery for this run, while the helper is idle
 }
 
 type applicationWatch struct {
@@ -219,6 +220,9 @@ func (w *applicationWatch) settings() ([]string, bool) {
 
 func (w *applicationWatch) stopLocked() {
 	w.cancelIdleLocked()
+	if w.view.Sources.Helper == "ready" {
+		w.lastEngine = w.view.Sources.Engine
+	}
 	w.cancel()
 	delete(w.hub.watches, w.key)
 }
