@@ -18,11 +18,18 @@ import (
 // a line fits easily in a frame.
 const maxLogChars = 16_384
 
+type logSource struct {
+	multiplex bool
+	started   time.Time // Docker includes earlier runs in the same stream
+	previous  bool      // Kubernetes exposes the previous run separately
+	kube      bool
+}
+
 // readLogStream consumes a timestamped HTTP body whose request owns ctx.
 // Docker without a TTY wraps each write in an 8-byte header. A write can
 // split a line (even a rune) or contain several lines. Keep stdout and
 // stderr independent, and never allocate the size a header claims.
-func readLogStream(ctx context.Context, r io.Reader, multiplex bool, emit func(*fleetgrpc.AppLogLine)) error {
+func readLogStream(ctx context.Context, r io.Reader, source logSource, emit func(*fleetgrpc.AppLogLine)) error {
 	var (
 		stream    byte
 		remaining uint32
@@ -37,7 +44,7 @@ func readLogStream(ctx context.Context, r io.Reader, multiplex bool, emit func(*
 		return errors.New("could not read container logs")
 	}
 	for ctx.Err() == nil {
-		if multiplex && remaining == 0 {
+		if source.multiplex && remaining == 0 {
 			_, err := io.ReadFull(r, header[:])
 			if err == io.EOF {
 				break
@@ -52,18 +59,18 @@ func readLogStream(ctx context.Context, r io.Reader, multiplex bool, emit func(*
 			}
 		}
 		p := buf[:]
-		if multiplex {
+		if source.multiplex {
 			p = p[:min(remaining, uint32(len(p)))]
 		}
 		n, err := r.Read(p)
-		if multiplex {
+		if source.multiplex {
 			remaining -= uint32(n)
 		}
 		for p = p[:n]; len(p) > 0 && ctx.Err() == nil; {
 			line, rest, newline := bytes.Cut(p, []byte{'\n'})
 			lines[stream].append(line)
-			if newline {
-				lines[stream].flush(stream == 1, emit)
+			if newline && !lines[stream].flush(stream == 1, source, emit) {
+				return readErr()
 			}
 			p = rest
 		}
@@ -75,8 +82,8 @@ func readLogStream(ctx context.Context, r io.Reader, multiplex bool, emit func(*
 		}
 	}
 	for i := range lines {
-		if ctx.Err() == nil && len(lines[i].buf) != 0 {
-			lines[i].flush(i == 1, emit)
+		if ctx.Err() == nil && len(lines[i].buf) != 0 && !lines[i].flush(i == 1, source, emit) {
+			return readErr()
 		}
 	}
 	return ctx.Err()
@@ -115,13 +122,21 @@ func (b *logBuffer) append(p []byte) {
 	b.tail = append(b.tail[:0], b.tail[len(b.tail)-overlap:]...)
 }
 
-func (b *logBuffer) flush(stderr bool, emit func(*fleetgrpc.AppLogLine)) {
+func (b *logBuffer) flush(stderr bool, source logSource, emit func(*fleetgrpc.AppLogLine)) bool {
 	text := string(b.buf)
-	at := time.Now()
+	var at time.Time
 	if stamp, rest, ok := strings.Cut(text, " "); ok && len(stamp) <= 40 {
 		if t, err := time.Parse(time.RFC3339Nano, stamp); err == nil {
 			at, text = t, rest
 		}
+	}
+	if at.IsZero() {
+		// A kubelet can return HTTP 200 with an unframed runtime error
+		// when the old container was collected. Never emit it as a log.
+		if source.kube {
+			return false
+		}
+		at = time.Now()
 	}
 	inside := b.inKey
 	text, b.inKey = maskPrivateKeys(plainText(text), inside)
@@ -139,9 +154,14 @@ func (b *logBuffer) flush(stderr bool, emit func(*fleetgrpc.AppLogLine)) {
 		text = text[:i]
 	}
 	if !inside || text != "" {
-		emit(&fleetgrpc.AppLogLine{Time: at.UnixMilli(), Level: logLevel(text, stderr), Text: text, Cut: uint32(min(b.cut, 1<<32-1)), TraceId: logTraceID(text)})
+		emit(&fleetgrpc.AppLogLine{
+			Time: at.UnixMilli(), Level: logLevel(text, stderr), Text: text, Cut: uint32(min(b.cut, 1<<32-1)),
+			TraceId:  logTraceID(text),
+			Previous: source.previous || at.Before(source.started),
+		})
 	}
 	*b = logBuffer{buf: b.buf[:0], inKey: b.inKey}
+	return true
 }
 
 var (

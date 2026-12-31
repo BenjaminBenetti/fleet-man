@@ -214,7 +214,7 @@ func (d *dockerAPI) target(scope dockerScope, id string, tty bool, status string
 				return errors.New("Docker could not read the container logs")
 			}
 			defer r.Body.Close()
-			err = readLogStream(ctx, r.Body, !tty, emit)
+			err = readLogStream(ctx, r.Body, logSource{multiplex: !tty, started: started}, emit)
 			if err != nil && !errors.Is(err, io.EOF) && ctx.Err() == nil {
 				return errors.New("the container log stream ended unexpectedly")
 			}

@@ -185,7 +185,7 @@ func (c kubeClient) mapWorkloads(e kubeEndpoint, uid string, objects map[string]
 		}
 		if container.State.Running != nil || container.State.Terminated != nil || container.LastState.Terminated != nil {
 			n.Actions = append(n.Actions, "logs")
-			p.Targets[n.Id] = c.logTarget(pod, container.Name, container.RestartCount)
+			p.Targets[n.Id] = c.logTarget(pod, container)
 		}
 		if container.State.Running != nil {
 			n.Actions = append(n.Actions, "shell")
