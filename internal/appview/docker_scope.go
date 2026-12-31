@@ -208,9 +208,10 @@ func (c dockerSummary) hidden() bool {
 
 func (c dockerSummary) cluster() (clusterNode, bool) {
 	l := c.Labels
-	n := clusterNode{ID: c.ID, Running: c.State == "running"}
+	n := clusterNode{ID: c.ID, Running: c.State == "running", Stopped: c.State == "exited"}
 	switch {
 	case l["created_by.minikube.sigs.k8s.io"] == "true":
+		n.Driver = "minikube"
 		n.Name = l["profile.minikube.sigs.k8s.io"]
 		if n.Name == "" {
 			n.Name = l["name.minikube.sigs.k8s.io"]
@@ -219,8 +220,10 @@ func (c dockerSummary) cluster() (clusterNode, bool) {
 			n.Name = strings.TrimPrefix(c.Names[0], "/")
 		}
 	case l["io.x-k8s.kind.cluster"] != "":
+		n.Driver = "kind"
 		n.Name = "kind-" + l["io.x-k8s.kind.cluster"]
 	case l["k3d.cluster"] != "":
+		n.Driver = "k3d"
 		n.Name = "k3d-" + l["k3d.cluster"]
 	default:
 		return clusterNode{}, false
