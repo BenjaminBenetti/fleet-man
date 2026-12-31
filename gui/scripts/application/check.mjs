@@ -59,6 +59,11 @@ try {
   await wait(".av-d-acts");
   await clean();
   assert.equal(await p.getByText("Open in browser", { exact: true }).count(), 1);
+  await p.getByText("Open in browser", { exact: true }).click();
+  await p.waitForFunction(() => fixture.calls.some((c) => c.m === "browser.open"));
+  const browser = await p.evaluate(() => fixture.calls.find((c) => c.m === "browser.open").p);
+  assert.equal(browser.targetPort, 8080);
+  assert.equal(browser.instance, "box");
   await click(".av-detail [role=radio]:has-text('Logs')");
   await wait(".av-d-line");
   await clean();
@@ -133,7 +138,7 @@ try {
   await click(".av-detail [data-tip=Close]");
   await active("WatchApplication");
   for (const [name, message] of [
-    ["stopped", "is stopped"], ["rebuild", "being rebuilt"], ["failed", "failed"],
+    ["stopped", "is stopped"], ["starting", "is starting"], ["rebuild", "being rebuilt"], ["failed", "failed"],
     ["new", "Getting ready"], ["empty", "Nothing is running"], ["denied", "No permission"],
     ["cluster", "cluster mini is off"], ["gone", "helper did not start"], ["old", "does not support"],
     ["files", "found in the workspace"],
@@ -159,6 +164,15 @@ try {
   await click(".menu :text('Staging')");
   await wait(label("pod"));
   assert.deepEqual(await contexts(), ["staging"]);
+  await click("[data-tip='Remote Kubernetes contexts']");
+  await click(".menu :text('Staging')");
+  await p.locator(".av-state").filter({ hasText: "No Docker" }).waitFor();
+  assert.deepEqual(await contexts(), []);
+  await p.evaluate(() => fixture.connected("error"));
+  await p.locator(".av-state").filter({ hasText: "connection to Fleet is lost" }).waitFor();
+  await active();
+  await p.evaluate(() => fixture.connected("connected"));
+  await active("WatchApplication");
   await select("box");
   await sameMap();
   await p.locator(".tab[data-tip=Application]").click({ button: "right" });

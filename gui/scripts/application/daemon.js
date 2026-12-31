@@ -2,8 +2,8 @@
 // the production renderer. All state, including prefs, belongs to this page.
 (() => {
   if (location.protocol !== "http:" || location.pathname.endsWith("popout.html")) return;
-  const instances = ["box", "worker", "stopped", "rebuild", "failed", "empty", "denied", "cluster", "new", "old", "gone", "remote", "files", "quiet"];
-  const status = { stopped: "STOPPED", rebuild: "REBUILDING", failed: "FAILED" };
+  const instances = ["box", "worker", "stopped", "starting", "rebuild", "failed", "empty", "denied", "cluster", "new", "old", "gone", "remote", "files", "quiet"];
+  const status = { stopped: "STOPPED", starting: "STARTING", rebuild: "REBUILDING", failed: "FAILED" };
   const rows = instances.map((name) => ({
     name, status: "INSTANCE_STATUS_" + (status[name] ?? "RUNNING"), containerId: name + "-id",
     backend: "BACKEND_TYPE_DEVCONTAINER", automated: false, warnings: [], workflowRun: "",
@@ -70,6 +70,7 @@
       calls.push({ m, p });
       let r = {};
       if (m === "app.info") r = { hostname: "fixture", platform: "linux", version: "fixture" };
+      if (m === "browser.open") r = { port: 8081 };
       if (m === "prefs.get") r = prefs;
       if (m === "prefs.set") { Object.assign(prefs, p); sessionStorage.setItem("prefs", JSON.stringify(prefs)); }
       if (p?.method === "WatchApplication") {
