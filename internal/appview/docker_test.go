@@ -33,7 +33,7 @@ func TestDockerFailedCheckDetail(t *testing.T) {
 			t.Fatal(err)
 		}
 		n := new(fleetgrpc.AppNode)
-		s.apply(n, exitUnobserved)
+		(&dockerInspect{State: s}).apply(n, exitUnobserved)
 		want := "Health check failing"
 		if tc.reason != "" {
 			want += ": " + tc.reason
@@ -74,7 +74,7 @@ func TestDockerStatus(t *testing.T) {
 		if tc.kill {
 			exit = dockerStopped
 		}
-		s.apply(n, exit)
+		(&dockerInspect{State: s}).apply(n, exit)
 		if n.Status != tc.want || tc.oom && n.Cause != "Out of memory" {
 			t.Errorf("%+v: got %s (%s)", tc, n.Status, n.Cause)
 		}
@@ -335,4 +335,23 @@ func TestDockerWorkerNeedsListenerEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("worker")
+}
+
+func TestDockerRestartDetails(t *testing.T) {
+	for _, tc := range []struct {
+		json, reason string
+	}{
+		{`{"State":{"Status":"restarting","ExitCode":1},"RestartCount":12}`, "Crash loop: exited with code 1, restarted 12 times"},
+		{`{"State":{"Status":"exited","ExitCode":23},"RestartCount":5}`, "Exited with code 23, restarted 5 times"},
+		{`{"State":{"Status":"restarting","OOMKilled":true,"ExitCode":137},"HostConfig":{"Memory":33554432},"RestartCount":1}`, "OOMKilled (limit 32 MiB): exited with code 137, restarted once"},
+	} {
+		var i dockerInspect
+		if err := json.Unmarshal([]byte(tc.json), &i); err != nil {
+			t.Fatal(err)
+		}
+		n := (&dockerAPI{}).describe(t.Context(), &i, dockerScope{}, container{}, exitUnobserved).Node
+		if n.Status != "failing" || n.Reason != tc.reason || n.ExitCode == nil || n.GetRestarts() != i.RestartCount {
+			t.Errorf("got %v, want %q", n, tc.reason)
+		}
+	}
 }
