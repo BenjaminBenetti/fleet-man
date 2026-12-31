@@ -1,0 +1,131 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { startBridge } from "../api/client";
+import type { AppTrace } from "../api/proto.gen";
+import { History, mergeLogs, readPage } from "./history";
+import type { LogLine } from "./model";
+
+const ref = { fleet: "tools", instance: "shop" };
+const trace = (id: string, moreSpans = false, span = "1"): AppTrace => ({
+  id, name: "checkout", time: "1000", error: false, duration: 4, moreSpans,
+  spans: [{ id: span, parent: "", name: "work", node: "api", kind: "server", start: 0, duration: 3, attributes: {}, peer: "", error: "" }],
+});
+const line = (time: number): LogLine => ({ time, node: "api", level: "info", text: "ok", traceId: "a" });
+interface Call { id: number; p: { method: string; request: object }; cancel?: boolean }
+let calls: Call[], socket: WebSocket;
+const reply = async (i: number, page: object) => {
+  socket.onmessage!.call(socket, { data: JSON.stringify({ id: calls[i]!.id, r: { traces: [], lines: [], nextCursor: "", ...page } }) } as MessageEvent);
+  await vi.advanceTimersByTimeAsync(0);
+};
+beforeEach(() => {
+  vi.useFakeTimers();
+  calls = [];
+  vi.stubGlobal("WebSocket", class {
+    constructor() { socket = this as unknown as WebSocket; }
+    send(message: string) { calls.push(JSON.parse(message)); }
+  });
+  startBridge("ws://test").connect();
+  socket.onopen!(new Event("open"));
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe("retained application telemetry", () => {
+  it("uses the daemon for filtering and keeps a list cursor separate from a span cursor", async () => {
+    const query = { nodes: ["api"], text: "cart", slowest: true, errorsOnly: true };
+    const history = new History(ref, query);
+    const stop = history.start();
+    await vi.advanceTimersByTimeAsync(180);
+    expect(calls[0]!.p).toMatchObject({ method: "QueryApplicationTelemetry", request: { ...ref, ...query } });
+    expect(calls[0]!.p).not.toHaveProperty("signal");
+    await reply(0, { traces: [trace("a", true)], nextCursor: "older" });
+    expect(history.get().traces[0]?.moreSpans).toBe(true);
+    history.get().more!();
+    expect(calls[1]!.p.request).toMatchObject({ ...query, cursor: "older" });
+    await reply(1, { traces: [trace("b")] });
+    await vi.advanceTimersByTimeAsync(2_000);
+    await reply(2, { traces: [trace("c"), trace("a")], nextCursor: "newer" });
+    expect(history.get().traces.map((t) => t.id)).toEqual(["c", "a", "b"]);
+    expect(history.get().more).toBeUndefined();
+    stop();
+  });
+
+  it("stitches a large trace without painting partial results and handles an earlier root", async () => {
+    const history = new History(ref, { traceId: "a" });
+    const stop = history.start();
+    await reply(0, { traces: [trace("a", true)], nextCursor: "part2" });
+    expect(history.get().loading).toBe(true);
+    expect(history.get().traces).toEqual([]);
+    expect(calls[1]!.p.request).toMatchObject({ traceId: "a", cursor: "part2" });
+    await reply(1, { traces: [{ ...trace("a", false, "2"), time: "999", duration: 5 }] });
+    expect(history.get().traces[0]).toMatchObject({
+      time: 999, duration: 5, moreSpans: false, spans: [{ id: "1", start: 1 }, { id: "2", start: 0 }],
+    });
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(calls).toHaveLength(2);
+    stop();
+  });
+
+  it("does not paint an incomplete trace if its remaining spans have expired", async () => {
+    const request = readPage(ref, { traceId: "a" }, new AbortController().signal);
+    await reply(0, { traces: [trace("a", true)], nextCursor: "spans" });
+    await reply(1, {});
+    expect((await request).traces).toEqual([]);
+  });
+
+  it("cancels current and pending requests while hidden and ignores late results", async () => {
+    const history = new History(ref, {});
+    const first = history.start();
+    first();
+    expect(calls[1]).toEqual({ id: calls[0]!.id, cancel: true });
+    const stop = history.start();
+    await reply(2, { traces: [trace("a")] });
+    await reply(0, { traces: [trace("b")] });
+    stop();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(calls).toHaveLength(3);
+    expect(history.get().traces[0]!.id).toBe("a");
+    new History(ref, { text: "pending" }).start()();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(calls).toHaveLength(3);
+  });
+
+  it("retrieves the trace when its console line preceded the span batch", async () => {
+    const history = new History(ref, { traceId: "a" });
+    const stop = history.start();
+    await reply(0, {});
+    expect(history.get().loading).toBe(false);
+    await vi.advanceTimersByTimeAsync(2_000);
+    await reply(1, { traces: [trace("a")] });
+    expect(history.get().traces[0]!.id).toBe("a");
+    stop();
+  });
+
+  it("reads trace logs in time order, retaining repeated lines but removing overlapping live copies", async () => {
+    const request = readPage(ref, { kind: "logs", traceId: "a", since: 1, until: 5 }, new AbortController().signal);
+    expect(calls[0]!.p.request).toMatchObject({ kind: "logs", traceId: "a", since: "1", until: "5" });
+    await reply(0, { lines: [line(4), line(3)], nextCursor: "before" });
+    await reply(1, { lines: [line(3), line(1)] });
+    const { lines } = await request;
+    expect(lines.map((l) => l.time)).toEqual([1, 3, 3, 4]);
+    const live = [{ ...line(3), previous: true }, line(4), line(4)];
+    const merged = mergeLogs(live, lines);
+    expect(merged.map((l) => l.time)).toEqual([1, 3, 3, 4, 4]);
+    expect(merged[1]).toBe(live[0]);
+    expect(mergeLogs(live, [line(3)])).toBe(live);
+  });
+
+  it("stops a non-progressing cursor, reports the problem and can retry", async () => {
+    const history = new History(ref, { traceId: "a" });
+    const stop = history.start();
+    await reply(0, { traces: [trace("a", true)], nextCursor: "stuck" });
+    await reply(1, { traces: [trace("a", true)], nextCursor: "stuck" });
+    expect(history.get().error).toContain("rest of this trace");
+    history.get().retry();
+    await reply(2, { traces: [trace("a")] });
+    expect(history.get().error).toBeUndefined();
+    expect(history.get().traces).toHaveLength(1);
+    stop();
+  });
+});

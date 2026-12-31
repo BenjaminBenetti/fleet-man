@@ -27,7 +27,8 @@ const WORK = {
 };
 type Action = keyof typeof WORK;
 interface ActionOptions { actionToken?: string; kind?: Kind; product?: string }
-const MAX_LINES = 4000, MAX_CHARS = 2_000_000;
+export const MAX_LINES = 4000;
+const MAX_CHARS = 2_000_000;
 // One observer accepts 128 log streams. Allow two full-size viewers per
 // instance. Larger selections read finite tails in small batches.
 const MAX_FOLLOWS = 64;
@@ -366,7 +367,7 @@ export class ApplicationWatch {
     }
     const logs = recent(lines).map((l) => {
       const same = before.get(l.time);
-      const index = same?.findIndex((old) => old.node === l.node && old.text === l.text && old.level === l.level && old.cut === l.cut && old.previous === l.previous);
+      const index = same?.findIndex((old) => old.node === l.node && old.text === l.text && old.level === l.level && old.cut === l.cut && old.previous === l.previous && old.traceId === l.traceId);
       return index !== undefined && index >= 0 ? same!.splice(index, 1)[0]! : l;
     });
     this.update({ logs, loadingLogs: false, logError: error, droppedLogs: dropped });

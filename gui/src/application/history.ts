@@ -1,0 +1,188 @@
+// Only visible details ask for history. WatchApplication remains the source
+// of current measurements and collection state, even with no detail open.
+import { createContext, useContext, useEffect, useMemo, useSyncExternalStore } from "react";
+import { errorText, rpc } from "../api/client";
+import type { Ref } from "../lib/instance";
+import { logLines, tracesOf } from "./messages";
+import type { LogLine, Trace } from "./model";
+import { cleanText } from "./shared/clean";
+import { MAX_LINES, recent } from "./streams";
+
+export interface HistoryQuery {
+  kind?: "traces" | "logs";
+  nodes?: readonly string[];
+  text?: string;
+  errorsOnly?: boolean;
+  slowest?: boolean;
+  traceId?: string;
+  since?: number;
+  until?: number;
+  limit?: number;
+}
+
+interface Page {
+  traces: readonly Trace[];
+  lines: readonly LogLine[];
+  cursor?: string;
+}
+
+interface HistoryResult extends Pick<Page, "traces" | "lines"> {
+  loading: boolean;
+  fetching: boolean;
+  error?: string;
+  retry(): void;
+  more?(): void;
+}
+
+const EMPTY: HistoryResult = { traces: [], lines: [], loading: false, fetching: false, retry() {} };
+const Context = createContext<{ ref: Ref; active: boolean } | undefined>(undefined);
+export const HistoryProvider = Context.Provider;
+
+/** A Docker line can also be in the daemon's retained history. Keep the live
+ * copy (it knows the previous run) and the multiplicity of genuine repeats. */
+export function mergeLogs(live: readonly LogLine[], stored: readonly LogLine[]): readonly LogLine[] {
+  if (!stored.length) return live;
+  if (!live.length) return stored;
+  const counts = new Map<string, number>();
+  const key = (l: LogLine) => JSON.stringify([l.time, l.node, l.level, l.text, l.traceId]);
+  for (const l of live) {
+    const k = key(l);
+    counts.set(k, (counts.get(k) ?? 0) + 1);
+  }
+  const add = stored.filter((l) => {
+    const k = key(l), n = counts.get(k);
+    if (!n) return true;
+    counts.set(k, n - 1);
+    return false;
+  });
+  return add.length ? recent([...live, ...add]) : live;
+}
+
+/** A trace list cursor addresses the next trace. Only a query for a specific
+ * trace has a span cursor. Never draw a partial waterfall as a complete one. */
+export async function readPage(ref: Ref, query: HistoryQuery, signal: AbortSignal, cursor?: string): Promise<Page> {
+  const logs = query.kind === "logs";
+  const request = {
+    ...ref, ...query, kind: query.kind ?? "traces", nodes: query.nodes ? [...query.nodes] : undefined,
+    since: query.since?.toString(), until: query.until?.toString(), limit: query.limit ?? (logs ? 500 : 100),
+  };
+  const lines: LogLine[] = [], visited = new Set<string>();
+  let trace: Trace | undefined;
+  for (;;) {
+    const reply = await rpc("QueryApplicationTelemetry", { ...request, cursor }, { timeoutMs: 15_000, signal });
+    signal.throwIfAborted();
+    const next = reply.nextCursor || undefined;
+    if (logs) {
+      lines.push(...logLines(reply));
+      // A single trace's output can run to several pages. Normal console
+      // views already have a live tail and need just the latest SDK records.
+      if (!query.traceId || !next || lines.length >= MAX_LINES) return { lines: recent(lines.reverse()), traces: [] };
+    } else {
+      const traces = tracesOf(reply);
+      if (!query.traceId) return { traces, lines, cursor: next };
+      const part = traces[0];
+      if (!part) return { traces: [], lines };
+      if (trace) {
+        // An earlier span may have arrived while paging. Start offsets are
+        // relative to the earliest timestamp known at the time of each page.
+        if (part.time !== trace.time) for (const span of trace.spans) span.start += trace.time - part.time;
+        trace.spans.push(...part.spans);
+        trace = { ...part, spans: trace.spans };
+      } else trace = part;
+      if (!next && !part.moreSpans) return { traces: [trace], lines };
+    }
+    if (!next || visited.has(next)) throw new Error("Fleet could not read the rest of this trace.");
+    visited.add(next);
+    cursor = next;
+  }
+}
+
+// The latest page refreshes while the user reads. Once they ask for older
+// traces their cursor stays at the end, even as newer traces arrive.
+export class History {
+  private value: HistoryResult = EMPTY;
+  private listeners = new Set<() => void>();
+  private timer?: ReturnType<typeof setTimeout>;
+  private request?: AbortController;
+  private cursor?: string;
+  private older?: readonly Trace[];
+  private lookups = 0;
+  private active = false;
+
+  constructor(private readonly ref: Ref, private readonly query: HistoryQuery) {}
+
+  get = () => this.value;
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
+  };
+  private update(value: Partial<HistoryResult>) {
+    this.value = { ...this.value, ...value };
+    for (const listener of this.listeners) listener();
+  }
+
+  start = () => {
+    this.active = true;
+    if (this.query.text) {
+      if (this.value === EMPTY) this.update({ loading: true });
+      this.timer = setTimeout(this.retry, 180);
+    } else this.retry();
+    return () => {
+      this.active = false;
+      clearTimeout(this.timer);
+      this.request?.abort();
+      this.request = undefined;
+    };
+  };
+
+  private retry = () => void this.load();
+  private more = () => void this.load(this.cursor);
+
+  private async load(cursor?: string) {
+    if (!this.active || this.request) return;
+    clearTimeout(this.timer);
+    const controller = this.request = new AbortController();
+    const { signal } = controller;
+    if (this.value === EMPTY || cursor || this.value.error) {
+      this.update({ loading: this.value === EMPTY, fetching: true, error: undefined });
+    }
+    try {
+      const page = await readPage(this.ref, this.query, signal, cursor);
+      if (signal.aborted) return;
+      const single = this.query.traceId && this.query.kind !== "logs";
+      let traces = page.traces;
+      if (cursor || this.older) {
+        // Keep explicitly requested pages, not the union of every poll.
+        const before = cursor ? this.value.traces : page.traces;
+        const after = cursor ? page.traces : this.older!;
+        const known = new Set(before.map((t) => t.id));
+        traces = [...before, ...after.filter((t) => !known.has(t.id))];
+        if (cursor) this.older = traces;
+      }
+      if (!this.older || cursor) this.cursor = page.cursor;
+      this.update({ traces, lines: page.lines, loading: false, fetching: false, retry: this.retry,
+        more: this.cursor ? this.more : undefined });
+      // Console lines can precede the batch that contains their spans.
+      if (!single || (!traces.length && ++this.lookups < 4)) this.timer = setTimeout(this.retry, 2_000);
+    } catch (error) {
+      if (!signal.aborted) this.update({ error: cleanText(errorText(error)), loading: false, fetching: false,
+        retry: cursor ? this.more : this.retry });
+    } finally {
+      if (this.request === controller) this.request = undefined;
+    }
+  }
+}
+
+const idle = () => () => {};
+const empty = () => EMPTY;
+const FIRST = { ...EMPTY, loading: true };
+
+export function useHistory(query?: HistoryQuery): HistoryResult {
+  const ctx = useContext(Context);
+  const key = query && JSON.stringify(query);
+  const ref = ctx?.ref;
+  const history = useMemo(() => ref && key ? new History(ref, JSON.parse(key)) : undefined, [ref, key]);
+  useEffect(() => ctx?.active && history ? history.start() : undefined, [history, ctx?.active]);
+  const result = useSyncExternalStore(history?.subscribe ?? idle, history?.get ?? empty, empty);
+  return history && ctx?.active && result === EMPTY ? FIRST : result;
+}

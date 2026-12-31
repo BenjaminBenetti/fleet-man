@@ -88,11 +88,23 @@ export class BridgeClient {
     return () => set.delete(fn as PushHandler);
   }
 
-  call<T = unknown>(m: string, p: unknown = {}): Promise<T> {
+  call<T = unknown>(m: string, p: unknown = {}, signal?: AbortSignal): Promise<T> {
     return new Promise<T>((resolve, reject) => {
+      signal?.throwIfAborted();
       const id = this.next++;
-      this.pending.set(id, { result: (v) => resolve(v as T), fail: reject });
-      this.send(JSON.stringify({ id, m, p }));
+      const message = JSON.stringify({ id, m, p });
+      const abort = () => {
+        if (!this.pending.delete(id)) return;
+        if (this.open) this.send(JSON.stringify({ id, cancel: true }));
+        else this.queue = this.queue.filter((item) => item !== message);
+        reject(signal!.reason);
+      };
+      signal?.addEventListener("abort", abort, { once: true });
+      this.pending.set(id, {
+        result: (v) => { signal?.removeEventListener("abort", abort); resolve(v as T); },
+        fail: (e) => { signal?.removeEventListener("abort", abort); reject(e); },
+      });
+      this.send(message);
     });
   }
 
@@ -178,8 +190,8 @@ export interface RpcOptions {
 }
 
 /** Calls a unary FleetService RPC. */
-export function rpc<M extends keyof UnaryMethods>(method: M, request?: DeepPartial<UnaryMethods[M]["req"]>, opts: RpcOptions = {}): Promise<UnaryMethods[M]["res"]> {
-  return bridge().call("rpc", { method, request: request ?? {}, ...opts });
+export function rpc<M extends keyof UnaryMethods>(method: M, request?: DeepPartial<UnaryMethods[M]["req"]>, { signal, ...opts }: RpcOptions & { signal?: AbortSignal } = {}): Promise<UnaryMethods[M]["res"]> {
+  return bridge().call("rpc", { method, request: request ?? {}, ...opts }, signal);
 }
 
 /** Runs a server-streaming FleetService RPC. */
