@@ -79,10 +79,14 @@ func TestApplicationTelemetrySourcesAndCaller(t *testing.T) {
 		if err != nil || r.Sources.GetWaiting() || !r.Sources.GetHasTraces() || len(r.Traces) != 1 || r.Traces[0].Spans[0].GetCaller() != "gateway" {
 			t.Fatal("missing verified root caller or stale state", r, err)
 		}
-		time.Sleep(time.Second)
 		synctest.Wait()
-		if f := <-frames; !f.Sources.GetHasTraces() || f.Sources.GetWaiting() || len(f.Edges) != 1 || f.Edges[0].From != "gateway" {
-			t.Fatal("map and query disagree", f)
+		select {
+		case <-time.After(time.Millisecond):
+			t.Fatal("map still waiting after trace search returned a request")
+		case f := <-frames:
+			if !f.Sources.GetHasTraces() || f.Sources.GetWaiting() || len(f.Edges) != 1 || f.Edges[0].From != "gateway" {
+				t.Fatal("map and query disagree", f)
+			}
 		}
 		a.collect(t, false)
 		if f := <-frames; f.Sources.Telemetry != "off" || !f.Sources.GetHasTraces() || !f.Sources.Sampled || f.Sources.StandIn != "" || len(f.RemovedEdges) != 1 {
@@ -265,6 +269,9 @@ func TestApplicationSharedTelemetry(t *testing.T) {
 		p.send(t, log)
 		if r := a.query(t); len(r.Lines) != 1 || r.Sources.Telemetry != "receiving" {
 			t.Fatalf("private control: %v", r)
+		}
+		if f := <-frames; f.Sources.Telemetry != "receiving" {
+			t.Fatal("missing first private log", f)
 		}
 		shared := appSnapshot("shared")
 		shared.Frame.Sources.StandIn = "old:4317"

@@ -144,9 +144,12 @@ func (s *Store) trim() {
 
 // Add takes ownership of the decoded batch. Charge not just the payload
 // bytes but the decoded objects, map slots, links and heap entries too.
-func (s *Store) Add(b appview.Batch, now time.Time) {
+// Add reports the first export and first trace so a newly collecting
+// map can leave the waiting state without waiting for the next tick.
+func (s *Store) Add(b appview.Batch, now time.Time) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	first := !s.hasTraces && len(b.Spans) != 0 || !s.received && len(b.Logs) != 0
 	s.missed = s.missed || b.Missed
 	s.sampled = s.sampled || b.Sampled
 	s.hasTraces = s.hasTraces || len(b.Spans) != 0
@@ -159,6 +162,7 @@ func (s *Store) Add(b appview.Batch, now time.Time) {
 		s.observe(l.Node, now)
 		s.log(l)
 	}
+	return first
 }
 
 func (s *Store) log(l *fleetgrpc.AppLogLine) {

@@ -341,7 +341,9 @@ func (s *applicationSource) ingest(r *tap.Record) {
 				b.Spans[i].Caller = "" // the route and map can change in separate frames
 			}
 		}
-		store.Add(b, now)
+		if store.Add(b, now) {
+			s.w.publishTelemetry(now)
+		}
 	}
 }
 
@@ -356,8 +358,19 @@ func (w *applicationWatch) missedTelemetry() {
 	}
 }
 
-// Do not recompute every viewer's map on each export. A slow reader of
-// history never owns the hub lock or delays other instances.
+// Called with records locked. A slow reader of history never owns the
+// hub lock or delays other instances.
+func (w *applicationWatch) publishTelemetry(now time.Time) {
+	m := w.store.Summary(now)
+	w.hub.mu.Lock()
+	defer w.hub.mu.Unlock()
+	if w.mode.collecting() {
+		w.summary = m
+		w.publishLocked()
+	}
+}
+
+// After the first export, batch measurements across all viewers.
 func (w *applicationWatch) refreshTelemetry() {
 	t := time.NewTicker(time.Second)
 	defer t.Stop()
@@ -370,17 +383,9 @@ func (w *applicationWatch) refreshTelemetry() {
 			w.hub.mu.Lock()
 			collecting := w.mode.collecting()
 			w.hub.mu.Unlock()
-			if !collecting {
-				w.records.Unlock()
-				continue
+			if collecting {
+				w.publishTelemetry(now)
 			}
-			m := w.store.Summary(now)
-			w.hub.mu.Lock()
-			if w.mode.collecting() {
-				w.summary = m
-				w.publishLocked()
-			}
-			w.hub.mu.Unlock()
 			w.records.Unlock()
 		}
 	}
