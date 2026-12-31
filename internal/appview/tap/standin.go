@@ -66,6 +66,7 @@ type receiver struct {
 	emit     func(Record)
 	changes  <-chan Scope
 	withdraw <-chan struct{}
+	detached <-chan struct{}
 	drain    <-chan *Drain
 }
 
@@ -172,15 +173,29 @@ serving:
 		}
 	}
 	a.emit(Record{DrainUntil: until.UnixMilli()})
-	// Even if the observer froze, give up the name on our own. No new
-	// listener until Docker has reattached us without the alias.
-	select {
-	case <-ctx.Done():
-	case <-time.After(750 * time.Millisecond):
-	case route := <-a.drain:
+	if route := a.waitForRoute(ctx); route != nil {
 		return a.forward(ctx, route, *allowed.Load())
 	}
 	return nil
+}
+
+// The short timeout protects the name if the observer hangs. Once
+// Docker has removed the endpoint we can safely wait for a slow start
+// under the original lease and deadline, without holding the network.
+func (a receiver) waitForRoute(ctx context.Context) *Drain {
+	select {
+	case <-ctx.Done():
+		return nil
+	case <-time.After(750 * time.Millisecond):
+		return nil
+	case <-a.detached:
+	}
+	select {
+	case <-ctx.Done():
+		return nil
+	case route := <-a.drain:
+		return route
+	}
 }
 
 func receiverServer(h http.Handler) *http.Server {
