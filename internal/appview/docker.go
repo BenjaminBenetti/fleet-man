@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -101,6 +102,13 @@ type dockerEntry struct {
 	container
 	cpu      dockerCPU
 	reserved []networkName
+	links    map[string]dockerNetwork
+}
+
+func sameEndpoints(a, b map[string]dockerNetwork) bool {
+	return maps.EqualFunc(a, b, func(x, y dockerNetwork) bool {
+		return x.NetworkID == y.NetworkID && x.IPAddress == y.IPAddress && x.GlobalIPv6Address == y.GlobalIPv6Address
+	})
 }
 
 // A stopped container has no DNS entry, but Docker can restore its
@@ -267,9 +275,9 @@ func (d *dockerAPI) watch(ctx context.Context, cfg Config, scope *dockerScope, p
 				return err
 			}
 		case <-stats.C:
-			// A second checkout may have taken the same workspace path
-			// since the last event. Drop uncertain targets before stats.
-			if v.scope.shared && !v.scope.host {
+			// Recheck ownership before stats. The host's project filter
+			// can also miss a network change on the workspace itself.
+			if v.scope.shared {
 				if err := v.refresh(ctx, dirty); err != nil {
 					return err
 				}
@@ -396,13 +404,19 @@ func (v *dockerView) refresh(ctx context.Context, dirty map[string]bool) error {
 	slices.SortFunc(all, func(a, b dockerSummary) int { return strings.Compare(a.ID, b.ID) })
 	all = slices.CompactFunc(all, func(a, b dockerSummary) bool { return a.ID == b.ID })
 	v.scope.checkWorkspace(all)
-	if v.scope.self != "" && !v.scope.host {
+	if v.scope.self != "" {
 		self := slices.IndexFunc(all, func(c dockerSummary) bool { return strings.HasPrefix(c.ID, v.scope.self) })
-		if v.scope.shared != (self >= 0) {
+		if !v.scope.host && v.scope.shared != (self >= 0) {
 			return errors.New("Docker list and inspect disagree about the instance")
 		}
 		if self >= 0 {
-			v.scope.networks = all[self].NetworkSettings.Networks
+			networks := all[self].NetworkSettings.Networks
+			// Forward actions depend on both endpoints. A connect event
+			// on the workspace alone leaves the service inspections clean.
+			if !sameEndpoints(v.scope.networks, networks) {
+				dirty = nil
+			}
+			v.scope.networks = networks
 		}
 	}
 	v.update.Other, v.update.Finished = 0, 0
@@ -439,6 +453,9 @@ func (v *dockerView) refresh(ctx context.Context, dirty map[string]bool) error {
 			}
 			continue
 		}
+		if prev := v.entries[c.ID]; v.scope.shared && dirty != nil && prev != nil && !sameEndpoints(prev.links, c.NetworkSettings.Networks) {
+			dirty[c.ID] = true
+		}
 		ids = append(ids, c.ID)
 	}
 	next := make([]*dockerEntry, len(ids))
@@ -460,6 +477,9 @@ func (v *dockerView) refresh(ctx context.Context, dirty map[string]bool) error {
 			return
 		}
 		e := &dockerEntry{}
+		if v.scope.shared {
+			e.links = i.NetworkSettings.Networks
+		}
 		next[j] = e
 		if i.finished(now) {
 			e.reserved = i.reservedNames()

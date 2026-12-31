@@ -699,3 +699,52 @@ func TestDockerWithoutCgroups(t *testing.T) {
 		t.Error("showed instance totals as per-container stats or did not explain their absence")
 	}
 }
+
+// Connecting only the workspace changes reachability for every service.
+// The event names the workspace and leaves their cached inspections clean.
+func TestDockerSharedNetworkChange(t *testing.T) {
+	me, db := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	for _, host := range []bool{false, true} {
+		t.Run(fmt.Sprintf("host=%t", host), func(t *testing.T) {
+			var connected atomic.Bool
+			var detached atomic.Bool
+			var replaced atomic.Bool
+			const labels = `"Labels":{"com.docker.compose.project":"shop"}`
+			path := testDockerSocket(t, func(w http.ResponseWriter, r *http.Request) {
+				net := `"NetworkSettings":{"Networks":{"app":{"NetworkID":"shop","IPAddress":"172.23.0.4"}}}`
+				if detached.Load() {
+					net = `"NetworkSettings":{"Networks":{}}`
+				} else if replaced.Load() {
+					net = strings.Replace(net, "shop", "replacement", 1)
+				}
+				switch r.URL.Path {
+				case "/containers/json":
+					networks := "{}"
+					if connected.Load() {
+						networks = `{"app":{"NetworkID":"shop","IPAddress":"172.23.0.2"}}`
+					}
+					fmt.Fprintf(w, `[{"Id":%q,%s,"NetworkSettings":{"Networks":%s}},{"Id":%q,%s,%s}]`, me, labels, networks, db, labels, net)
+				case "/containers/" + db + "/json":
+					fmt.Fprintf(w, `{"Id":%q,"Path":"postgres",%s,"Config":{%s,"ExposedPorts":{"5432/tcp":{}}},"State":{"Status":"running"}}`, db, net, labels)
+				default:
+					t.Errorf("unexpected request %s", r.URL)
+				}
+			})
+			v := dockerView{api: newDockerAPI(path), scope: dockerScope{host: host, shared: true, project: "shop", self: me}}
+			defer v.api.client.CloseIdleConnections()
+			for _, state := range []string{"apart", "together", "detached", "replaced", "together", "apart"} {
+				connected.Store(state != "apart")
+				detached.Store(state == "detached")
+				replaced.Store(state == "replaced")
+				if err := v.refresh(t.Context(), map[string]bool{me: true}); err != nil || len(v.update.Containers) != 1 {
+					t.Fatalf("missing service: %v", err)
+				}
+				n := v.update.Containers[0].Node
+				on := state == "together"
+				if slices.Contains(n.Forwardable, 5432) != on || slices.Contains(n.Actions, "forward") != on {
+					t.Errorf("%s: offered %v", state, n.Forwardable)
+				}
+			}
+		})
+	}
+}

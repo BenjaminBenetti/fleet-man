@@ -29,10 +29,10 @@ func (i *dockerInspect) forwardHost(scope dockerScope) string {
 	}
 	networks := i.NetworkSettings.Networks
 	for _, name := range slices.Sorted(maps.Keys(networks)) {
-		if _, ok := scope.networks[name]; scope.shared && !scope.localPorts && !ok {
+		n := networks[name]
+		if self, ok := scope.networks[name]; scope.shared && !scope.localPorts && (!ok || self.NetworkID != n.NetworkID) {
 			continue
 		}
-		n := networks[name]
 		for _, addr := range []string{n.IPAddress, n.GlobalIPv6Address} {
 			if ip, err := netip.ParseAddr(addr); err == nil && ip.IsGlobalUnicast() {
 				return ip.String()
