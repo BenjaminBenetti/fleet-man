@@ -176,6 +176,9 @@ try {
   assert.equal(await p.locator(".av-d-acts").count(), 0);
   await p.evaluate(() => fixture.resumeWatch());
   await active("ApplicationLogs", "WatchApplication");
+  await p.locator(".av-map.is-stale").waitFor({ state: "detached" });
+  // The first batch of log lines can follow the fresh map.
+  await p.locator(".av-detail [role=status]").filter({ hasText: "Refreshing logs" }).waitFor({ state: "detached" });
   assert.doesNotMatch(await body(), /Refreshing/);
   await p.evaluate(() => fixture.frame({ sources: fixture.sources({ helper: "failed", detail: "stopped" }) }));
   await wait(".av-map.is-stale");
