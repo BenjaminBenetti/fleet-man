@@ -575,3 +575,27 @@ func TestComposeSinceWhenMissing(t *testing.T) {
 		t.Fatal("removed service lost its stop time")
 	}
 }
+
+func TestComposeGroupLocation(t *testing.T) {
+	root, now := t.TempDir(), time.Now()
+	dir := filepath.Join(root, "shop")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ dir, where string }{
+		{dir, "shop/compose.yaml"},
+		{t.TempDir(), "compose.yaml"},
+	} {
+		var h History
+		cfg := Config{Workspace: root}
+		c := serviceContainer(writeCompose(t, tc.dir, shop), "app", now)
+		e := engineUpdate{ID: "docker", Engine: "own", Containers: []container{c}}
+		for range 2 {
+			got := h.dockerPart(cfg, e, true, now)
+			if len(got.Groups) != 1 || got.Groups[0].Where != tc.where {
+				t.Errorf("groups %v, want location %q", got.Groups, tc.where)
+			}
+			e.Containers = nil
+		}
+	}
+}
