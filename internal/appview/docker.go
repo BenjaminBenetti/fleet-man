@@ -83,12 +83,12 @@ type dockerView struct {
 	api     *dockerAPI
 	scope   dockerScope
 	update  engineUpdate
-	killed  map[string]bool
+	exits   map[string]dockerExit
 	entries map[string]*dockerEntry
 }
 
 func (d *dockerAPI) watch(ctx context.Context, cfg Config, self string, publish func(engineUpdate)) error {
-	v := dockerView{api: d, killed: make(map[string]bool)}
+	v := dockerView{api: d, exits: make(map[string]dockerExit)}
 	v.scope = dockerScope{host: cfg.Host, workspace: cfg.Workspace, localPorts: !cfg.Host}
 	if err := d.ping(ctx); err != nil {
 		return err
@@ -150,9 +150,14 @@ func (d *dockerAPI) watch(ctx context.Context, cfg Config, self string, publish 
 			}
 			switch event.Action {
 			case "kill", "stop":
-				v.killed[event.ID] = true
+				v.exits[event.ID] = dockerStopped
+			case "die":
+				// "stop" may arrive before or after "die".
+				if v.exits[event.ID] != dockerStopped {
+					v.exits[event.ID] = exitedOnOwn
+				}
 			case "start", "remove", "destroy":
-				delete(v.killed, event.ID)
+				delete(v.exits, event.ID)
 			}
 			dirty[event.ID] = true
 			if flush == nil {
@@ -319,7 +324,7 @@ func (v *dockerView) refresh(ctx context.Context, dirty map[string]bool) error {
 		if prev != nil {
 			last = prev.container
 		}
-		e.container = v.api.describe(ctx, &i, v.scope, last, v.killed[id])
+		e.container = v.api.describe(ctx, &i, v.scope, last, v.exits[id])
 		if prev != nil && last.Node != nil && last.Started.Equal(e.Started) && i.State.Status == "running" {
 			e.cpu = prev.cpu
 			e.Node.Cpu, e.Node.Memory = last.Node.Cpu, last.Node.Memory
@@ -341,9 +346,9 @@ func (v *dockerView) refresh(ctx context.Context, dirty map[string]bool) error {
 			v.update.Containers = append(v.update.Containers, e.container)
 		}
 	}
-	for id := range v.killed {
+	for id := range v.exits {
 		if v.entries[id] == nil {
-			delete(v.killed, id)
+			delete(v.exits, id)
 		}
 	}
 	return ctx.Err()

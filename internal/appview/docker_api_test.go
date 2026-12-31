@@ -120,7 +120,7 @@ func TestDockerWatch(t *testing.T) {
 		case "/v1.44/containers/" + db + "/json":
 			state, exit := "running", 0
 			if phase == 1 || phase == 3 {
-				state, exit = "exited", 3
+				state, exit = "exited", 137 // only the first exit was requested through Docker
 			}
 			fmt.Fprintf(w, `{
 				"Id":%q,"Name":"/dev-db-1","Path":"start.sh","Args":["--password","do-not-show"],
