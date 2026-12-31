@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
@@ -126,15 +127,20 @@ func (w *applicationWatch) forwardSibling(ctx context.Context, addr string, read
 	src := w.helper
 	if src == nil || src.ctx.Err() != nil || w.main.Sources.Engine == "shared" || w.main.Sources.Helper != "ready" {
 		w.hub.mu.Unlock()
-		return applicationDisconnected()
+		return errors.New("the application helper disconnected")
 	}
 	cmd := appview.Command{Op: "forward", Peer: addr}
 	call := src.registerLocked(&cmd)
 	w.hub.mu.Unlock()
-	return src.runCall(ctx, cmd, call, func(e appview.Event) error {
+	err := src.runCall(ctx, cmd, call, func(e appview.Event) error {
 		ready(e.Forward.Port)
 		return nil
 	})
+	// The sibling observer sends this text back through the outer RPC.
+	if st, ok := status.FromError(err); ok && st != nil {
+		return errors.New(st.Message())
+	}
+	return err
 }
 
 func (src *applicationSource) registerLocked(cmd *appview.Command) *applicationCall {
