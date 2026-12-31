@@ -214,6 +214,16 @@ func TestDockerWatch(t *testing.T) {
 	if tops.Load() != 2 || posts.Load() != 3 {
 		t.Errorf("top requests=%d actions=%d", tops.Load(), posts.Load())
 	}
+	// docker kill --signal=HUP can just reload configuration. Once
+	// the program was seen alive again, a future die is a new event.
+	stage.Store(2)
+	events <- "start"
+	check("running")
+	events <- "kill"
+	check("running")
+	stage.Store(3)
+	events <- "die"
+	check("failing")
 	// Lose an event during a disconnect. The next list must remove db.
 	stage.Store(4)
 	events <- ""
