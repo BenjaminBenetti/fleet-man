@@ -1,6 +1,7 @@
 // One viewer for the lifetime of a running instance. The map and log streams
 // share the GUI bridge with terminals, so batch log updates and bound history.
-import { BridgeError, errorText, rpc, rpcStream, type Stream } from "../api/client";
+import { BridgeError, errorText, rpc, rpcStream, type RpcOptions, type Stream } from "../api/client";
+import type { ApplicationLogsReply } from "../api/proto.gen";
 import type { Ref } from "../lib/instance";
 import { ApplicationFrames, EMPTY, logLines, STARTING, type Snapshot } from "./messages";
 import type { AppNode, ForwardedPort, Kind, LogLine } from "./model";
@@ -12,8 +13,10 @@ export interface Live extends Snapshot {
   unsupported?: boolean;
   contexts: readonly string[];
   trying: boolean;
+  changingTelemetry?: boolean;
   busy: Readonly<Record<string, string>>;
   forwards: readonly ForwardedPort[];
+  logNodes: readonly string[];
   logs: readonly LogLine[];
   loadingLogs: boolean;
   pollingLogs?: boolean;
@@ -27,7 +30,8 @@ const WORK = {
 };
 type Action = keyof typeof WORK;
 interface ActionOptions { actionToken?: string; kind?: Kind; product?: string }
-const MAX_LINES = 4000, MAX_CHARS = 2_000_000;
+export const MAX_LINES = 4000;
+const MAX_CHARS = 2_000_000;
 // One observer accepts 128 log streams. Allow two full-size viewers per
 // instance. Larger selections read finite tails in small batches.
 const MAX_FOLLOWS = 64;
@@ -41,19 +45,75 @@ export function recent(lines: LogLine[]): LogLine[] {
   return from ? lines.slice(from) : lines;
 }
 
-interface Follow {
+/** Limit the burst between paints too. Only drops before the first paint
+ * are losses, rolling old lines out of the displayed history is expected. */
+class LogBatch {
+  lines: LogLine[] = [];
+  dropped = 0;
+  private chars = 0;
+
+  add(node: string, reply: ApplicationLogsReply) {
+    this.dropped += reply.dropped;
+    for (const l of logLines(reply)) {
+      if (l.node !== node) continue;
+      this.lines.push(l);
+      this.chars += l.text.length;
+    }
+    // Leave headroom so a busy stream doesn't sort the tail on every line.
+    if (this.lines.length >= MAX_LINES * 2 || this.chars >= MAX_CHARS * 2) this.trim();
+  }
+
+  keep(lines: LogLine[]) {
+    this.lines = lines;
+    this.chars = lines.reduce((n, l) => n + l.text.length, 0);
+  }
+
+  trim() {
+    if (this.lines.length <= MAX_LINES && this.chars <= MAX_CHARS) return;
+    const kept = recent(this.lines);
+    this.dropped += this.lines.length - kept.length;
+    this.keep(kept);
+  }
+}
+
+/** Match each occurrence once. Equal timestamps can be shared by several
+ * containers and by repeated lines in a burst. */
+export function logMatches(before: readonly LogLine[], sameRun = true) {
+  const byTime = new Map<number, LogLine[]>();
+  for (const l of before) {
+    const same = byTime.get(l.time) ?? [];
+    same.push(l);
+    byTime.set(l.time, same);
+  }
+  return (l: LogLine) => {
+    const same = byTime.get(l.time);
+    const index = same?.findIndex((old) => old.node === l.node && old.text === l.text && old.level === l.level
+      && old.traceId === l.traceId && old.cut === l.cut && (!sameRun || old.previous === l.previous));
+    if (index !== undefined && index >= 0) return same!.splice(index, 1)[0];
+  };
+}
+
+/** Preserve scroll anchors while a polled log is paused. */
+export function reuseLines(before: readonly LogLine[], lines: readonly LogLine[]): readonly LogLine[] {
+  if (!before.length || !lines.length) return lines;
+  const match = logMatches(before);
+  const next = lines.map((l) => match(l) ?? l);
+  return next.length === before.length && next.every((l, i) => l === before[i]) ? before : next;
+}
+
+type Run = Pick<AppNode, "actionToken" | "since" | "restarts" | "status">;
+
+interface Follow extends Run {
   stream: Stream;
   first: boolean;
   ended: boolean;
-  since?: number;
-  restarts?: number;
-  status: string;
   error?: string;
 }
 
 interface Poll {
-  ids: Set<string>;
-  active: Set<Stream>;
+  runs: Map<string, Run>;
+  active: Map<string, Stream>;
+  errors: Map<string, string>;
   timer?: ReturnType<typeof setTimeout>;
 }
 
@@ -68,28 +128,41 @@ export function canForward(n: AppNode, port: number): boolean {
     && !!n.forwardable?.includes(port) && !n.published?.includes(port) && !isOff(n.status);
 }
 
+export type ApplicationRef = Ref & Pick<RpcOptions, "target">;
+
+/** Some daemon versions can draw a map but lack individual calls. */
+export function applicationError(error: unknown, feature = "this Application action"): string {
+  return error instanceof BridgeError && error.code === "Unimplemented"
+    ? `This daemon does not support ${feature}. Update the Fleet daemon.`
+    : cleanText(errorText(error));
+}
+
 export class ApplicationWatch {
   private value: Live = {
     app: EMPTY, sources: STARTING, contexts: [], trying: false, busy: {}, forwards: [],
-    logs: [], loadingLogs: false, droppedLogs: 0,
+    logNodes: [], logs: [], loadingLogs: false, droppedLogs: 0,
   };
   private listeners = new Set<() => void>();
   private stream?: Stream;
   private retry?: ReturnType<typeof setTimeout>;
   private delay = 1000;
   private online = false;
-  private wanted: readonly string[] = [];
   private following = new Map<string, Follow>();
   private forwards = new Set<Forward>();
   private maxFollows = MAX_FOLLOWS;
   private poll?: Poll;
-  private pending: LogLine[] = [];
+  private pending = new LogBatch();
   private replace = new Set<string>();
-  private dropped = 0;
   private flush?: ReturnType<typeof setTimeout>;
   private quiet?: ReturnType<typeof setTimeout>;
 
-  constructor(private readonly ref: Ref) {}
+  private readonly ref: Ref;
+  private readonly target: RpcOptions["target"];
+
+  constructor({ target, ...ref }: ApplicationRef) {
+    this.ref = ref;
+    this.target = target;
+  }
 
   subscribe = (fn: () => void) => {
     this.listeners.add(fn);
@@ -135,7 +208,7 @@ export class ApplicationWatch {
       this.update({ ...next, lost: undefined, trying: false });
       this.checkForwards();
       this.follow();
-    });
+    }, { target: this.target });
     this.stream = stream;
     const end = (err?: unknown) => {
       if (this.stream !== stream) return;
@@ -169,6 +242,19 @@ export class ApplicationWatch {
     return this.online && !!this.stream && !v.trying && !v.lost && !v.unsupported && v.sources.helper === "ready";
   }
 
+  /** WatchApplication starts collection. Only an explicit user choice changes
+   * that preference. All viewers learn the new state from the watch. */
+  async setTelemetry(enabled: boolean) {
+    const { sources, changingTelemetry } = this.value;
+    if (!this.ready || changingTelemetry || !sources.telemetry || enabled === (sources.telemetry !== "off")) return;
+    this.update({ changingTelemetry: true });
+    try {
+      await rpc("SetApplicationTelemetry", { ...this.ref, enabled }, { timeoutMs: 15_000, target: this.target });
+    } finally {
+      this.update({ changingTelemetry: false });
+    }
+  }
+
   /** Use the version from the click that opened the dialog or menu. A new
    * workload can take the same name while the user is deciding. */
   async act(action: Action, target: string, options: ActionOptions = {}): Promise<void> {
@@ -193,7 +279,7 @@ export class ApplicationWatch {
     this.update({ busy: { ...busy, [key]: WORK[action] } });
     try {
       const timeoutMs = action === "start-cluster" ? 300_000 : action === "start-file" ? 180_000 : 60_000;
-      await rpc("ApplicationAction", { ...this.ref, action, target, ...options }, { timeoutMs });
+      await rpc("ApplicationAction", { ...this.ref, action, target, ...options }, { timeoutMs, target: this.target });
     } finally {
       const { [key]: _done, ...remaining } = this.value.busy;
       this.update({ busy: remaining });
@@ -216,7 +302,7 @@ export class ApplicationWatch {
       f.target = { node, port, instancePort: reply.port };
       this.publishForwards();
       onReady?.(reply.port);
-    });
+    }, { target: this.target });
     const f: Forward = { stream, target: { node, port }, actionToken };
     this.forwards.add(f);
     this.publishForwards();
@@ -259,7 +345,7 @@ export class ApplicationWatch {
   }
 
   requestLogs = (ids: readonly string[]) => {
-    this.wanted = ids;
+    this.update({ logNodes: ids });
     this.follow();
   };
 
@@ -271,7 +357,7 @@ export class ApplicationWatch {
   private stopLogs() {
     if (this.poll) {
       clearTimeout(this.poll.timer);
-      for (const stream of this.poll.active) stream.cancel();
+      for (const stream of this.poll.active.values()) stream.cancel();
       this.poll = undefined;
     }
     for (const f of this.following.values()) f.stream.cancel();
@@ -279,22 +365,48 @@ export class ApplicationWatch {
     clearTimeout(this.flush);
     clearTimeout(this.quiet);
     this.flush = undefined;
-    this.pending = [];
+    this.pending = new LogBatch();
     this.replace.clear();
-    this.dropped = 0;
   }
 
   private follow() {
-    if (!this.ready || !this.wanted.length) {
+    if (!this.ready || !this.value.logNodes.length) {
       this.stopLogs();
       return;
     }
     const nodes = new Map(this.value.app.nodes.map((n) => [n.id, n]));
-    const want = new Set(this.wanted.filter((id) => nodes.get(id)?.actions?.includes("logs")));
-    if (want.size > this.maxFollows) {
-      if (this.poll?.ids.size === want.size && [...want].every((id) => this.poll!.ids.has(id))) return;
+    const want = new Set(this.value.logNodes.filter((id) => nodes.get(id)?.actions?.includes("logs")));
+    if (!want.size) {
+      // SDK-only selections read history, with no Docker tail or retry.
       this.stopLogs();
-      this.poll = { ids: want, active: new Set() };
+      const { logs, loadingLogs, pollingLogs, logError, droppedLogs } = this.value;
+      if (logs.length || loadingLogs || pollingLogs || logError || droppedLogs) {
+        this.update({ logs: [], loadingLogs: false, pollingLogs: false, logError: undefined, droppedLogs: 0 });
+      }
+      return;
+    }
+    if (want.size > this.maxFollows) {
+      const poll = this.poll;
+      if (poll?.runs.size === want.size && [...want].every((id) => poll.runs.has(id))) {
+        // A busy project may restart several containers during one pass.
+        // Retire their old tails without restarting the whole queue.
+        const replaced = new Set<string>();
+        for (const [id, run] of poll.runs) {
+          const n = nodes.get(id)!;
+          if (!this.restarted(run, n)) continue;
+          replaced.add(id);
+          poll.runs.set(id, n);
+          poll.active.get(id)?.cancel();
+          poll.errors.delete(id);
+        }
+        if (replaced.size) this.update({
+          logs: this.value.logs.filter((l) => !replaced.has(l.node)),
+          logError: poll.errors.values().next().value,
+        });
+        return;
+      }
+      this.stopLogs();
+      this.poll = { runs: new Map([...want].map((id) => [id, nodes.get(id)!])), active: new Map(), errors: new Map() };
       this.update({ loadingLogs: true, pollingLogs: true, logError: undefined, droppedLogs: 0 });
       void this.readTails(this.poll);
       return;
@@ -311,7 +423,7 @@ export class ApplicationWatch {
     }
     // The helper may see a pod restart before the map does. Discard the old
     // subscription's queued lines before a fresh tail reuses the same node ID.
-    if (changed) this.pending = this.pending.filter((l) => this.following.has(l.node));
+    if (changed) this.pending.keep(this.pending.lines.filter((l) => this.following.has(l.node)));
     const tail = Math.min(500, Math.max(20, Math.floor(MAX_LINES / want.size)));
     for (const id of want) {
       if (this.following.has(id)) continue;
@@ -330,66 +442,61 @@ export class ApplicationWatch {
   }
 
   private async readTails(poll: Poll) {
-    const tail = Math.max(1, Math.floor(MAX_LINES / poll.ids.size));
-    const queue = poll.ids.values();
-    const lines: LogLine[] = [];
-    let error: string | undefined, dropped = 0;
+    const tail = Math.max(1, Math.floor(MAX_LINES / poll.runs.size));
+    const queue = poll.runs.entries(), started = new Map<string, Run>();
+    const batch = new LogBatch();
     const read = async () => {
       while (this.poll === poll) {
         const next = queue.next();
         if (next.done) return;
-        const node = next.value;
+        const [node, run] = next.value;
+        started.set(node, run);
         const stream = rpcStream("ApplicationLogs", { ...this.ref, node, follow: false, tail }, (reply) => {
-          dropped += reply.dropped;
-          for (const l of logLines(reply)) if (l.node === node) lines.push(l);
-        }, { timeoutMs: 10_000 });
-        poll.active.add(stream);
+          if (this.poll === poll) batch.add(node, reply);
+        }, { timeoutMs: 10_000, target: this.target });
+        poll.active.set(node, stream);
         try {
           await stream.done;
+          poll.errors.delete(node);
         } catch (e) {
+          if (poll.runs.get(node) !== run) continue;
           const name = this.value.app.nodes.find((n) => n.id === node)?.name;
-          error ??= `${name ?? "Logs"}: ${cleanText(errorText(e))}`;
+          poll.errors.set(node, `${name ?? "Logs"}: ${applicationError(e, "Application logs")}`);
         } finally {
-          poll.active.delete(stream);
+          poll.active.delete(node);
         }
       }
     };
     await Promise.all(Array.from({ length: 8 }, read));
     if (this.poll !== poll) return;
-    // Keep the scroll anchors of overlapping lines. Equal timestamps can be
-    // shared by several containers and by consecutive lines in one burst.
-    const before = new Map<number, LogLine[]>();
-    for (const l of this.value.logs) {
-      const same = before.get(l.time) ?? [];
-      same.push(l);
-      before.set(l.time, same);
-    }
-    const logs = recent(lines).map((l) => {
-      const same = before.get(l.time);
-      const index = same?.findIndex((old) => old.node === l.node && old.text === l.text && old.level === l.level && old.cut === l.cut && old.previous === l.previous);
-      return index !== undefined && index >= 0 ? same!.splice(index, 1)[0]! : l;
-    });
-    this.update({ logs, loadingLogs: false, logError: error, droppedLogs: dropped });
-    poll.timer = setTimeout(() => void this.readTails(poll), 3000);
+    batch.keep(batch.lines.filter((l) => started.get(l.node) === poll.runs.get(l.node)));
+    batch.trim();
+    const logs = reuseLines(this.value.logs, recent(batch.lines));
+    this.update({ logs, loadingLogs: false, logError: poll.errors.values().next().value, droppedLogs: batch.dropped });
+    if (this.poll === poll) poll.timer = setTimeout(() => void this.readTails(poll), 3000);
   }
 
-  private restarted(f: Follow, n: AppNode): boolean {
-    return !isOff(n.status) && (n.restarts !== f.restarts ||
-      (f.ended && (n.status !== f.status || n.since !== f.since)));
+  private restarted(f: Run & { ended?: boolean }, n: AppNode): boolean {
+    // A manual Docker restart can leave RestartCount at zero and the
+    // helper's stream open. Only a fresh tail labels the previous attempt.
+    if (n.actionToken !== f.actionToken) return true;
+    if (isOff(n.status)) return false;
+    if (n.restarts !== f.restarts || isOff(f.status)) return true;
+    if (!n.actionToken && n.status === "running" && f.status === "running" && n.since !== f.since) return true;
+    return !!f.ended && (n.status !== f.status || n.since !== f.since);
   }
 
   private startLog(n: AppNode, tail: number) {
     const id = n.id;
+    // A quiet replacement might never send a first message.
+    this.replace.add(id);
     const stream = rpcStream("ApplicationLogs", { ...this.ref, node: id, follow: true, tail }, (reply) => {
       if (this.following.get(id) !== f) return;
-      if (f.first) this.replace.add(id);
       f.first = false;
-      this.dropped += reply.dropped;
-      for (const l of logLines(reply)) if (l.node === id) this.pending.push(l);
-      if (this.pending.length > MAX_LINES) this.pending = recent(this.pending);
+      this.pending.add(id, reply);
       this.batch();
-    });
-    const f: Follow = { stream, first: true, ended: false, since: n.since, restarts: n.restarts, status: n.status };
+    }, { target: this.target });
+    const f: Follow = { stream, first: true, ended: false, actionToken: n.actionToken, since: n.since, restarts: n.restarts, status: n.status };
     this.following.set(id, f);
     const end = (err?: unknown) => {
       if (this.following.get(id) !== f) return;
@@ -402,7 +509,7 @@ export class ApplicationWatch {
         return;
       }
       f.ended = true;
-      if (err) f.error = `${n.name}: ${cleanText(errorText(err))}`;
+      if (err) f.error = `${n.name}: ${applicationError(err, "Application logs")}`;
       this.batch();
     };
     void stream.done.then(() => end(), end);
@@ -413,15 +520,16 @@ export class ApplicationWatch {
       this.flush = undefined;
       const following = [...this.following.values()];
       const keep = this.value.logs.filter((l) => this.following.has(l.node) && !this.replace.has(l.node));
-      const logs = recent(keep.concat(this.pending.filter((l) => this.following.has(l.node))));
-      this.pending = [];
+      const batch = this.pending;
+      this.pending = new LogBatch();
+      batch.trim();
+      const logs = recent(keep.concat(batch.lines));
       this.replace.clear();
       this.update({
-        logs, droppedLogs: this.value.droppedLogs + this.dropped,
+        logs, droppedLogs: this.value.droppedLogs + batch.dropped,
         loadingLogs: this.value.loadingLogs && !logs.length && following.some((f) => f.first && !f.ended),
         logError: following.find((f) => f.error)?.error,
       });
-      this.dropped = 0;
     }, 60);
   }
 }

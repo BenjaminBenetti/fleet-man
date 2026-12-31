@@ -17,6 +17,13 @@ describe("the entrance", () => {
     expect(cleanTraces(TRACES)).toBe(cleanTraces(TRACES));
     expect(cleanLogs([...LOGS])[3]).toBe(cleanLogs([...LOGS])[3]);
   });
+  it("removes terminal escapes before checking span attribute names and values", () => {
+    const trace = TRACES[0]!, span = trace.spans[0]!;
+    const attributes = { "db.pass\x1b[31mword": "private", message: "tok\x1b[0men=private", "token=private": "abc" };
+    const [safe] = cleanTraces([{ ...trace, spans: [{ ...span, attributes }] }]);
+    expect(safe!.spans[0]!.attributes).toMatchObject({ "db.password": HIDDEN, message: `token=${HIDDEN}` });
+    expect(JSON.stringify(safe)).not.toContain("private");
+  });
   it.each(["0123456789abcdef", "eyJhbGciOiJIUzI1NiJ9+/", "3f1a-99bc-token-"])("cuts a line of 1 MB of %s at once, and says so", (part) => {
     const text = part.repeat(1_000_000 / part.length);
     cleanLogs([{ time: 0, node: "a", level: "info", text: `${text} ` }]);

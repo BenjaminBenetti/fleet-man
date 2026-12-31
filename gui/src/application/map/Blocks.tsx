@@ -9,7 +9,7 @@ import type { Item } from "./prepare";
 import { FOOT, footprint, paint, solidOf, type Paint, type Solid } from "./shapes";
 import { cx } from "../shared/kit";
 
-const look = (i: Item) => `${i.form}-${i.form === "group" ? (i.cubes ?? []).map((s) => s.slice(0, 3)).join("") : i.state}${i.slices && i.slices.want > 1 && !i.cubes ? `-${i.slices.ready}-${Math.min(4, i.slices.want)}` : ""}`;
+const look = (i: Item) => `${i.form}-${i.form === "group" ? (i.cubes ?? []).map((s) => s.slice(0, 3)).join("") : i.state}${i.slices && i.slices.want > 1 && !i.cubes ? `-${i.slices.ready}-${i.slices.want}` : ""}`;
 
 export function Drawing({ id, solid: s, view, state }: { id: string; solid: Solid; view: View; state: string }) {
   const paints = paint(s, view);
@@ -28,11 +28,13 @@ const wall = (p: Paint, light: number) => { const tone = p.tone === "danger" || 
 const fill = (p: Paint, id: string) => (p.tone === "off" ? undefined : p.shade ? { fill: `url(#${id})` } : p.as === "wall" ? { fill: wall(p, p.light ?? 0.3) } : undefined);
 
 export const Blocks = memo(function Blocks({ world, view, prefix, selected, lit, onPoint, onPick }: { world: World; view: View; prefix: string; selected?: string; lit?: Lit; onPoint: (id: string | undefined) => void; onPick: (i: Item, e: MouseEvent) => void }) {
+  // Counter samples change the nodes but leave their SVG drawings alone.
+  const shapes = [...new Set(world.nodes.map(({ item }) => look(item)))].join(" ");
   const looks = useMemo(() => {
     const out = new Map<string, { solid: Solid; state: string }>();
     for (const { item } of world.nodes) if (!out.has(look(item))) out.set(look(item), { solid: solidOf(item, view.pitch), state: item.form === "external" ? "outside" : item.state });
     return out;
-  }, [world, view]);
+  }, [shapes, view]);
   const drawings = useMemo(() => [...looks].map(([k, s]) => <Drawing key={k} id={`${prefix}-${k}`} solid={s.solid} state={s.state} view={view} />), [looks, view, prefix]);
   // Nearer over farther.
   const order = useMemo(() => [...world.nodes].sort((a, b) => view.near(a.x, a.y) - view.near(b.x, b.y)), [world, view]);

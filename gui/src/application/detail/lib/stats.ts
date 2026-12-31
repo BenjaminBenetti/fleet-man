@@ -1,10 +1,3 @@
-/** The value that a share `p` (0..1) of all values does not exceed. */
-export function percentile(values: readonly number[], p: number): number | undefined {
-  if (!values.length) return undefined;
-  const sorted = [...values].sort((a, b) => a - b);
-  return sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil(p * sorted.length) - 1))];
-}
-
 /** Round steps from 0 to at least `max`, about `count` of them. */
 export function ticks(max: number, count = 4): number[] {
   if (!(max > 0) || !Number.isFinite(max)) return [0];
@@ -13,15 +6,6 @@ export function ticks(max: number, count = 4): number[] {
   const out: number[] = [];
   for (let i = 0; i === 0 || out[out.length - 1]! < max * 0.999; i++) out.push(Number((i * step).toPrecision(12)));
   return out;
-}
-
-/** What a node is asked for, over all lines to it. Percentiles of several lines
- * cannot be put together, so there are none. */
-export function demand(edges: readonly { rps?: number; errors?: number }[]): { rps: number; errors: number } | undefined {
-  const known = edges.filter((e) => e.rps !== undefined);
-  if (!known.length) return undefined;
-  const rps = known.reduce((sum, e) => sum + e.rps!, 0);
-  return { rps, errors: rps ? known.reduce((sum, e) => sum + e.rps! * (e.errors ?? 0), 0) / rps : 0 };
 }
 
 /** The least and the most of a list of any length: Math.max(...list) ends in an error on a long one. */

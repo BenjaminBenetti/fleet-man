@@ -1,5 +1,4 @@
-export { Beside, type BesideProps } from "./Beside";
-export { Detail, type DetailProps } from "./Detail";
-export { type DetailAction, type DetailActions } from "./context";
-export { placeFor, type Mode } from "./lib/place";
+export { Beside } from "./Beside";
+export { Detail } from "./Detail";
+export type { DetailActions } from "./context";
 import "./detail.css";

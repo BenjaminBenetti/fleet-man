@@ -17,10 +17,11 @@ export function dotsFor(rps: number, length: number, now = 0): number {
 }
 
 interface Dot { el: HTMLElement; run: Animation }
-interface Way { points: readonly P[]; view: string; frames: Keyframe[]; time: number; dots: Dot[]; bad: boolean }
+interface Way { points: readonly P[]; view: string; frames: Keyframe[]; time: number; dots: Dot[] }
 
 export class Flow {
   private readonly ways = new Map<string, Way>();
+  private readonly phases = new Map<string, number>();
   private paused = false;
   constructor(private readonly host: HTMLElement) {}
 
@@ -28,12 +29,14 @@ export class Flow {
   sync(lines: readonly Line[], routes: ReadonlyMap<string, Route>, view: View, shown: (l: Line) => boolean, fails: (l: Line) => boolean): void {
     const at = `${view.yaw} ${view.pitch}`, seen = new Set<string>();
     let left = ALL;
-    // The busiest first, should there be more lines than dots to go round.
-    for (const l of [...lines].sort((a, b) => (b.rps ?? 0) - (a.rps ?? 0))) {
+    // The busiest first. At the limit let a dot keep its place through
+    // small fluctuations, up to a tenth of the measured rate.
+    const priority = (l: Line) => (l.rps ?? 0) * (this.ways.has(l.id) || this.phases.has(l.id) ? 1.1 : 1);
+    for (const l of [...lines].sort((a, b) => priority(b) - priority(a))) {
+      if (!left) break;
       const r = routes.get(l.id);
-      if (!r || l.source !== "traces" || !l.rps || !shown(l) || !left) continue;
-      const line = pieces(r.points), all = lengthOf(line), bad = fails(l);
-      let way = this.ways.get(l.id), phase = hash(l.id);
+      if (!r || l.source !== "traces" || l.rps === undefined || l.rps <= 0 || !shown(l)) continue;
+      let way = this.ways.get(l.id), phase = this.phases.get(l.id) ?? hash(l.id);
       if (way && (way.points !== r.points || way.view !== at)) {
         // Where the first dot was, so that a new angle does not start it over.
         phase = progress(way.dots[0]) ?? phase;
@@ -41,24 +44,27 @@ export class Flow {
         way = undefined;
       }
       if (!way) {
+        const line = pieces(r.points), all = lengthOf(line);
+        if (!all) continue;
         let sum = 0;
         const frames = line.map((p, i) => {
           if (i) sum += Math.hypot(p.x - line[i - 1]!.x, p.y - line[i - 1]!.y);
           const s = view.at(p.x, p.y);
           return { offset: Math.min(1, sum / all), transform: `translate(${s.x.toFixed(1)}px, ${s.y.toFixed(1)}px)` };
         });
-        way = { points: r.points, view: at, frames, time: (all / SPEED) * 1000, dots: [], bad };
+        way = { points: r.points, view: at, frames, time: (all / SPEED) * 1000, dots: [] };
         this.ways.set(l.id, way);
       }
-      const many = Math.min(left, dotsFor(l.rps, all, way.dots.length)), fresh = !way.dots.length;
+      const many = Math.min(left, dotsFor(l.rps, (way.time / 1000) * SPEED, way.dots.length)), fresh = !way.dots.length;
       seen.add(l.id);
       left -= many;
       while (way.dots.length > many) this.remove(way.dots.pop()!);
       while (way.dots.length < many) way.dots.push(this.make(way, fresh ? phase + way.dots.length / many : gap(way.dots)));
-      way.bad = bad;
+      const bad = fails(l);
       // Failing calls are square, and every other one of a failing line's.
       way.dots.forEach((d, i) => { const look = bad && i % 2 === 0 ? "is-failing" : ""; if (d.el.className !== look) d.el.className = look; });
     }
+    this.phases.clear();
     for (const [id, way] of this.ways) if (!seen.has(id)) { this.drop(way); this.ways.delete(id); }
   }
   private make(way: Way, phase: number): Dot {
@@ -74,7 +80,17 @@ export class Flow {
     this.paused = on;
     for (const w of this.ways.values()) for (const d of w.dots) if (on) d.run.pause(); else d.run.play();
   }
+  /** During a turn there are no dots to project each frame. Keep each
+   * line's progress for when its new path becomes visible. */
+  hide(): void {
+    for (const [id, way] of this.ways) {
+      this.phases.set(id, progress(way.dots[0]) ?? hash(id));
+      this.drop(way);
+    }
+    this.ways.clear();
+  }
   clear(): void {
+    this.phases.clear();
     for (const w of this.ways.values()) this.drop(w);
     this.ways.clear();
   }

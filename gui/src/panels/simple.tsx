@@ -592,9 +592,12 @@ export function LogsPanel({ params: r }: IDockviewPanelProps<Ref>) {
 
 /** An instance shell, a shell in its application, or a workflow question. */
 export function ShellPanel({ params, api }: IDockviewPanelProps<PanelParams["shell"]>) {
-  const { fleet, instance, question } = params;
+  const { fleet, instance, question, applicationTarget } = params;
   const t = useTerminal(() => new FleetTerminal({ method: "pty.attach", params: {
     fleet, instance, command: params.application && shellCommand(params.application),
+    // Layouts keep the endpoint and container. The connection generation
+    // belongs to this particular attach, even after restoring a layout.
+    target: applicationTarget && { ...applicationTarget, gen: data().conn?.gen },
     session: question?.session ?? "", pane: question?.pane, containerId: question?.containerId, questionId: question?.questionId,
     runId: question?.runId, stage: question?.stage, round: question?.round,
   } }), api, (s) => {

@@ -92,8 +92,19 @@ export interface Span {
   start: number /* ms after the trace began */; duration: number; error?: string; attributes: Record<string, string>;
   /** The node this client or producer span called, when fleet could tell. A database or a queue sends no spans of its own. */
   peer?: string;
+  /** Verified caller of a server or consumer step with no observed parent. */
+  caller?: string;
 }
-export interface Trace { id: string; name: string; time: number; duration: number; error: boolean; spans: Span[] }
+export interface Trace {
+  id: string;
+  name: string;
+  time: number;
+  duration: number;
+  error: boolean;
+  spans: Span[];
+  /** A list page did not fit the whole trace. Fetch by id before opening it. */
+  moreSpans?: boolean;
+}
 
 export type Selection = { type: "node"; id: string } | { type: "edge"; id: string } | { type: "trace"; id: string } | undefined;
 
@@ -124,5 +135,13 @@ export interface Sources {
   telemetry?: "receiving" | "nothing-listening" | "encrypted" | "none-seen" | "off";
   /** Where fleet itself takes the telemetry in, because nothing else listens there: "otel-collector:4317". */
   standIn?: string;
+  /** The verified destination where neither the collector nor Fleet can listen. */
+  unservedTarget?: string;
+  /** Older daemons don't distinguish a first listen from later silence. */
+  waiting?: boolean;
+  hasTraces?: boolean;
+  sampled?: boolean;
+  missed?: boolean;
+  telemetryDetail?: string;
   helper: "ready" | "starting" | "failed";
 }

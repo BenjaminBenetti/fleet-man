@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { checkTelemetry } from "./telemetry.mjs";
 
 const { chromium } = createRequire(import.meta.url)(process.argv[2] || "playwright");
 const b = await chromium.launch({ args: ["--disable-dev-shm-usage"] });
@@ -18,7 +19,8 @@ await c.route("**/*", async (r) => {
   const u = new URL(r.request().url());
   if (u.origin !== "http://localhost") { errors.push(u.origin); return r.abort(); }
   const path = u.pathname === "/" ? "index.html" : u.pathname.slice(1);
-  if (!/^[\w/-]+\.[\w]+$/.test(path)) return r.fulfill({ status: 404 });
+  // Vite keeps the extra dot in first.worker-<hash>.js.
+  if (!/^(?:[\w-]+\/)*[\w-]+(?:\.[\w-]+)+$/.test(path)) return r.fulfill({ status: 404 });
   return r.fulfill({ path: fileURLToPath(new URL(path, base)) });
 });
 const p = await c.newPage();
@@ -64,7 +66,7 @@ try {
   const overlaps = await p.locator(".av-panel").evaluate((panel) => {
     const header = panel.querySelector(".av-p-head");
     const original = panel.style.width;
-    const bad = [288, 320, 480, 641, 650, 760, 830, 900, 1200, 1280].filter((width) => {
+    const bad = [260, 288, 320, 480, 641, 650, 760, 830, 900, 1200, 1280].filter((width) => {
       panel.style.width = width + "px";
       const counts = header.querySelector(".av-p-counts").getBoundingClientRect();
       const find = header.querySelector(".av-find").getBoundingClientRect();
@@ -107,6 +109,7 @@ try {
   const browser = await p.evaluate(() => fixture.calls.find((c) => c.m === "browser.open").p);
   assert.equal(browser.targetPort, 8080);
   assert.equal(browser.instance, "box");
+  assert.deepEqual(browser.target, { gen: 1, containerId: "box-id" });
   await click(".av-d-ports button:has-text('Forward')");
   await active("ApplicationForward", "ApplicationLogs", "WatchApplication");
   await p.waitForFunction(() => fixture.calls.some((c) => c.m === "browser.open" && c.p.targetPort === 50001 && c.p.forwardedFrom === 80));
@@ -116,6 +119,15 @@ try {
   await click("[data-tip='Stop forwarding port 80']");
   await active("ApplicationLogs", "WatchApplication");
   await wait(".av-d-ports button:has-text('Forward')");
+  // Planning a profile switch can outlive the workload that published a port.
+  await p.evaluate(() => { fixture.delayBrowser = true; });
+  await p.getByText("Open in browser", { exact: true }).click();
+  await p.evaluate(async () => {
+    fixture.replaceApi();
+    fixture.finishBrowser();
+    await new Promise(requestAnimationFrame);
+  });
+  assert.equal(await p.evaluate(() => fixture.calls.filter((c) => c.m === "browser.open").length), 2);
   await click(".av-detail [role=radio]:has-text('Logs')");
   await wait(".av-d-line");
   await clean();
@@ -128,6 +140,20 @@ try {
   await wait(".av-d-nothing:has-text('No line matches')");
   await click(".av-d-nothing button:has-text('Show every line')");
   await wait(".av-d-line");
+  await p.evaluate(() => fixture.stack());
+  const searchLog = p.locator("[aria-label='Search the log']");
+  await searchLog.fill(" finalProcess ");
+  const hit = p.locator(".av-d-line .is-cut mark").filter({ hasText: "finalProcess" });
+  await hit.waitFor({ state: "attached" });
+  assert.ok(await hit.evaluate((el) => el.getBoundingClientRect().bottom <= el.closest(".is-cut").getBoundingClientRect().bottom));
+  await searchLog.fill("Request failed");
+  await click(".av-d-line button:has-text('Show all 16 rows')");
+  await searchLog.fill("line 8");
+  await p.locator(".av-d-line:has-text('Request failed')").waitFor({ state: "detached" });
+  await searchLog.fill("Request failed");
+  await wait(".av-d-line:has-text('Request failed')");
+  assert.equal(await p.locator(".av-d-line .is-cut").count(), 0);
+  await searchLog.fill("");
   await p.evaluate(() => fixture.interruptLogs());
   await wait(".av-d-log-warning:has-text('2 lines skipped')");
   await wait(".av-d-log-warning:has-text('Log read stopped')");
@@ -144,8 +170,17 @@ try {
   await active("ApplicationLogs", "WatchApplication");
   await p.evaluate(() => fixture.visible(false));
   await active();
-  await p.evaluate(() => fixture.visible(true));
+  await p.evaluate(() => { fixture.delayWatch = true; fixture.visible(true); });
+  await active("WatchApplication");
+  await wait(".av-map.is-stale");
+  assert.match(await p.locator(".av-banner[role=status]").allTextContents().then((s) => s.join(" ")), /Refreshing/);
+  assert.equal(await p.locator(".av-d-acts").count(), 0);
+  await p.evaluate(() => fixture.resumeWatch());
   await active("ApplicationLogs", "WatchApplication");
+  await p.locator(".av-map.is-stale").waitFor({ state: "detached" });
+  // The first batch of log lines can follow the fresh map.
+  await p.locator(".av-detail [role=status]").filter({ hasText: "Refreshing logs" }).waitFor({ state: "detached" });
+  assert.doesNotMatch(await body(), /Refreshing/);
   await p.evaluate(() => fixture.frame({ sources: fixture.sources({ helper: "failed", detail: "stopped" }) }));
   await wait(".av-map.is-stale");
   await active("WatchApplication");
@@ -209,6 +244,32 @@ try {
   await click(".av-detail [data-tip='Show the map again']");
   await click(".av-detail [data-tip=Close]");
   await active("WatchApplication");
+  // A failed worker falls back to a synchronous layout. Check that a
+  // wide project actually receives the worker's result and releases it.
+  await select("waiting");
+  await p.locator(".av-state").filter({ hasText: "Getting ready" }).waitFor();
+  await active("WatchApplication");
+  await p.evaluate(() => {
+    const Worker = window.Worker;
+    window.Worker = class extends Worker {
+      constructor(...args) {
+        super(...args);
+        window.Worker = Worker;
+        this.addEventListener("message", () => { fixture.laidOut = true; });
+      }
+      terminate() { fixture.terminated = true; super.terminate(); }
+    };
+    const groups = ["a", "b"].map((id) => ({ id, name: id, kind: "compose" }));
+    const nodes = Array.from({ length: 12 }, (_, i) => ({
+      id: "job" + i, name: "job" + i, kind: "service", group: groups[i % 2].id, status: "running",
+      ports: [], published: [], actions: [],
+    }));
+    fixture.frame({ snapshot: true, groups, nodes, sources: fixture.sources() });
+  });
+  await wait(".av-block");
+  assert.ok(await p.evaluate(() => fixture.laidOut && fixture.terminated));
+  await select("box");
+  await sameMap();
   // An instance can stop before its pending map request ever completes.
   await select("waiting");
   await p.locator(".av-state").filter({ hasText: "Getting ready" }).waitFor();
@@ -264,7 +325,7 @@ try {
   assert.match(await p.locator(".av-d-title").innerText(), /Redis cache/);
   assert.equal((await mutations()).at(-1).product, "redis");
   await click(".av-detail [aria-label='Change type']");
-  await click(".menu :text('Use what fleet detects')");
+  await click(".menu :text('Use what Fleet detects')");
   await p.locator(".av-d-title").filter({ hasText: "Worker" }).waitFor();
   assert.equal((await mutations()).at(-1).kind, undefined);
   const before = (await mutations()).length;
@@ -328,8 +389,16 @@ try {
   const popup = p.waitForEvent("popup");
   await click(".menu :text('Move to a window')");
   const q = await popup;
-  await q.setViewportSize({ width: 320, height: 700 });
+  await q.setViewportSize({ width: 260, height: 700 });
   await q.locator(".av-row").first().waitFor();
+  const view = q.getByRole("radiogroup", { name: "Application view" });
+  assert.equal(await view.getByRole("radio", { name: "List", checked: true }).count(), 1);
+  await view.getByRole("radio", { name: "List" }).press("ArrowLeft");
+  await q.locator(".av-block").first().waitFor();
+  assert.equal(await view.getByRole("radio", { name: "Map", checked: true }).count(), 1);
+  await q.keyboard.press("ArrowRight");
+  await q.locator(".av-row").first().waitFor();
+  await q.setViewportSize({ width: 320, height: 700 });
   await q.locator(".av-row").first().click();
   await q.locator(".av-detail.is-cover").waitFor();
   await q.keyboard.press("Escape");
@@ -345,10 +414,71 @@ try {
   await q.locator(".av-p-at").click();
   await q.locator(".av-p-choice").first().waitFor();
   await q.keyboard.press("Escape");
+  // Mount fresh details in the pop-out. Once its window has closed the
+  // layout still has to respond to the main window's dimensions.
+  await q.locator(".av-p-at").click();
+  await p.evaluate(() => { fixture.delayWatch = true; });
+  await q.locator(".av-p-choice").filter({ hasText: /^worker$/ }).click();
+  await q.locator(".av-state").waitFor();
+  await p.evaluate(() => fixture.resumeWatch());
+  await q.locator('[data-row="other"]').click();
+  await q.locator(".av-detail.is-cover").waitFor();
   await q.locator("[data-tip='Back to the main window']").click();
+  const panel = p.locator(".av-panel");
+  await panel.evaluate((el) => { el.style.width = "580px"; });
+  await wait(".av-detail.is-below");
+  await panel.evaluate((el) => { el.style.removeProperty("width"); });
+  await wait(".av-d-gutter");
+  await click(".av-detail [data-tip=Close]");
+  await select("box");
   await sameMap();
   await active("WatchApplication");
   await clean();
+  await checkTelemetry(p, { select, click, wait, key, active });
+  const requests = await p.evaluate(() => fixture.calls.filter((c) => c.p?.method?.includes("Application")).map((c) => c.p));
+  for (const { method, request, target } of requests) {
+    assert.deepEqual(target, { gen: 1, containerId: request.instance + "-id" }, method);
+    assert.ok(!("target" in request) || method === "ApplicationAction");
+  }
+  // The remote has the same names and IDs. Its oldest version lacks the
+  // panel, a later one can draw the map but has no telemetry calls.
+  await p.evaluate(() => fixture.remote(2));
+  await active();
+  await key("Control+Shift+P");
+  await p.keyboard.type("Application");
+  await key("Enter");
+  await wait(".av-state");
+  await select("old");
+  await wait(".av-state:has-text('does not support Application')");
+  assert.match(await body(), /This daemon does not support Application.*Update the Fleet daemon/s);
+  await select("box");
+  await sameMap();
+  assert.match(await body(), /remote daemon does not support Application telemetry.*Update the Fleet daemon/s);
+  assert.equal(await p.locator(".av-p-whole[aria-label=Traces]").count(), 0);
+  assert.deepEqual(await p.evaluate(() => fixture.calls.findLast((c) => c.p?.method === "WatchApplication").p.target),
+    { gen: 2, containerId: "box-id" });
+  // A rebuild reuses the instance and service names. Neither a crash
+  // loop nor a selection belongs to the new container.
+  await click(".av-p-count.is-failing");
+  await wait(".av-detail h2:has-text('worker')");
+  await p.evaluate(() => fixture.rebuildBox());
+  await wait("[data-label=worker] .av-name:has-text('new worker')");
+  assert.equal(await p.locator(".av-p-count.is-failing").count(), 0);
+  assert.equal(await p.locator(".av-detail").count(), 0);
+  assert.deepEqual(await p.evaluate(() => fixture.calls.findLast((c) => c.p?.method === "WatchApplication").p.target),
+    { gen: 2, containerId: "rebuilt" });
+  const news = p.locator(".av-said[aria-live=polite]");
+  await news.filter({ hasText: "api" }).waitFor({ state: "attached" });
+  await p.evaluate(() => fixture.frame({ removedNodes: ["api"] }));
+  await p.waitForFunction(() => document.querySelector(".av-said")?.textContent === "");
+  await p.evaluate(() => fixture.replaceApi());
+  await news.filter({ hasText: "api" }).waitFor({ state: "attached" });
+  await click(label("api"));
+  await click(".av-detail [aria-label=Shell]");
+  await p.waitForFunction(() => fixture.calls.some((c) => c.m === "pty.attach"));
+  const shell = await p.evaluate(() => fixture.calls.findLast((c) => c.m === "pty.attach").p);
+  assert.deepEqual(shell.command, ["docker", "exec", "-it", "--", "123abc", "sh"]);
+  assert.deepEqual(shell.target, { endpoint: "ssh:legacy", gen: 2, containerId: "rebuilt" });
   assert.deepEqual(errors, []);
   console.log("Application browser checks passed");
 } catch (error) {

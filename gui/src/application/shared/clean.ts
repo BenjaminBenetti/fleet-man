@@ -45,7 +45,11 @@ export const cleanLogs = all(once<LogLine>((l) => {
 
 const span = (s: Span): Span => ({
   ...s, name: said(s.name), ...(s.error !== undefined && { error: said(s.error) }),
-  attributes: Object.fromEntries(Object.entries(s.attributes).map(([k, v]) => [k, maskValue(k, v.length > CUT ? `${v.slice(0, CUT)}…` : v)])),
+  attributes: Object.fromEntries(Object.entries(s.attributes).map(([k, v]) => {
+    const key = k.replace(ANSI, "");
+    const value = v.slice(0, CUT).replace(ANSI, "");
+    return [said(key), maskValue(key, v.length > CUT ? `${value}…` : value)];
+  })),
 });
 export const cleanTraces = all(once<Trace>((t) => ({ ...t, name: said(t.name), spans: t.spans.map(span) })));
 

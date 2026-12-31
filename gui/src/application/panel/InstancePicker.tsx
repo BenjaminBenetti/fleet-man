@@ -7,6 +7,7 @@ import type { State } from "../shared/words";
 
 export interface InstanceChoice {
   key: string;
+  containerId?: string;
   fleet: string;
   name: string;
   state: Extract<State, "running" | "starting" | "stopped" | "failing" | "unknown">;

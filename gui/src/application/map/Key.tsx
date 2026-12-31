@@ -8,7 +8,7 @@ import { IconButton } from "../shared/kit";
 import { Glyph, Mark } from "../shared/marks";
 import type { Scene } from "./prepare";
 import { FOOT, footprint, solid, type Form } from "./shapes";
-import { KIND, sentence, STATE, type State } from "../shared/words";
+import { isFailing, KIND, sentence, share, STATE, type State } from "../shared/words";
 import type { AppNode, Kind } from "../model";
 
 const view = viewOf(HOME);
@@ -24,8 +24,16 @@ function Shape({ form, state = "running", ring }: { form: Form; state?: State; r
     </svg>
   );
 }
+const Sample = ({ name }: { name: string }) => (
+  <svg className={`av-line ${name}`} width="40" height="12" viewBox="0 0 40 12" aria-hidden>
+    <path className="av-wire" d="M1 6H33" strokeWidth="2" />
+    {name.includes("traces") ? <path className="av-head" d="M39 6 31 2.5V9.5Z" /> : <path className="av-head is-open" d="M33 2.5 38 6 33 9.5" />}
+  </svg>
+);
+
 const SEEN: State[] = ["failing", "unhealthy", "starting", "stopped", "absent", "completed", "unknown"];
 export function Key({ scene, onClose }: { scene: Scene; onClose: () => void }) {
+  const error = scene.lines.find((l) => !l.plumbing && isFailing(l))?.errors;
   const forms = [...new Set(scene.items.map((i) => i.form))].filter((f) => f !== "group").sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b)), states = new Set(scene.items.map((i) => i.state));
   return (
     <aside className="av-key" aria-label="What the signs mean">
@@ -34,17 +42,17 @@ export function Key({ scene, onClose }: { scene: Scene; onClose: () => void }) {
         <h5>States</h5>
         <span><Shape form="service" />Running, no sign</span>
         {SEEN.filter((s) => s !== "unknown" || states.has(s)).map((s) => <span key={s}><i className="av-key-state"><Shape form="service" state={s} ring={s === "failing" || s === "unhealthy" || s === "unknown" ? s : undefined} /><Mark state={s} /></i>{STATE[s].word}</span>)}
-        <span><i className="av-key-state"><Shape form="service" state="stopped" ring="stopped" /><Mark state="stopped" /></i>Stopped after an error</span>
+        <span><i className="av-key-state"><Shape form="service" state="stopped" ring="stopped" /><Mark state="stopped" /></i>Stopped after an error or still called</span>
       </section>
       <section>
         <h5>Lines</h5>
-        <span>
-          <svg className="av-line is-declared" width="40" height="12" viewBox="0 0 40 12" aria-hidden>
-            <path className="av-wire" d="M1 6H33" strokeWidth="2" />
-            <path className="av-head is-open" d="M33 2.5 38 6 33 9.5" />
-          </svg>
-          Points to a dependency declared in Compose
-        </span>
+        <span><Sample name="is-traces" />Calls seen in traces, thicker for more. Dots move with them</span>
+        <span><Sample name="is-traces is-failing" />Some of these calls fail</span>
+        <span><Sample name="is-sockets" />Open connection, call rate unknown</span>
+        <span><Sample name="is-sockets is-past" />Was connected, one side does not run now</span>
+        <span><Sample name="is-declared" />Points to a dependency declared in Compose</span>
+        {scene.lines.some((l) => l.plumbing) && <span><Sample name="is-sockets is-plumbing" />Carries telemetry to a collector</span>}
+        <span><i className="av-chip is-failing">{error === undefined ? "%" : share(error)} fail</i>Share of the calls that fail</span>
       </section>
       <section>
         <h5>Kinds</h5>

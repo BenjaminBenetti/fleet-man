@@ -18,6 +18,9 @@ const TRIED = 3, SHAPES = [0.5, 0.75, 1, 1.4, 2, 3];
 const MANY = 120;
 /** About how high the map is in the panel. */
 const HIGH = 654;
+// Leave room for removed projects to come back, without packing every
+// temporary project the instance has ever run into the next arrangement.
+const SPARE_GROUPS = 16;
 
 interface Shape { spots: Record<string, Spot>; cols: number; rows: number }
 interface Try { places: Places; cost: number }
@@ -90,8 +93,12 @@ export function settle(scene: Scene, before: Places | undefined, wide = 1.3): Pl
   const plots: Places["plots"] = Object.create(null);
   for (const [id, plot] of Object.entries(before.plots)) plots[id] = { ...plot };
   const closed = folded(scene), here = new Set(scene.items.map((i) => i.id)), sizes = () => sizesOf(Object.keys(plots), plots, closed, col);
-  let changed = false;
-  for (const id of groupsOf(scene)) {
+  const groups = new Set(groupsOf(scene));
+  const forgotten = Object.keys(plots).filter((id) => !groups.has(id)).slice(0, -SPARE_GROUPS);
+  let changed = forgotten.length > 0;
+  for (const id of forgotten) delete plots[id];
+  if (changed) for (const [id, s] of Object.entries(spots)) if (!plots[s.g]) delete spots[id];
+  for (const id of groups) {
     const items = scene.items.filter((i) => i.group === id), known = plots[id], one = closed.has(id);
     const fresh = items.filter((i) => spots[i.id]?.g !== id), mixed = clash(items, spots);
     if (known && (one || (!fresh.length && !mixed))) continue;
@@ -103,7 +110,9 @@ export function settle(scene: Scene, before: Places | undefined, wide = 1.3): Pl
       plots[id] = { x: 0, y: 0, cols: a.cols, rows: a.rows };
       Object.assign(plots[id], pack(sizes(), linksOf(scene), wide, standing)[0]!.at[id]);
     } else if (fresh.length === items.length) {
-      // Opened for the first time: nobody has seen its places yet.
+      // First opening or a wholly new set of workloads. Old positions can
+      // be outside the smaller replacement, invalidating the saved layout.
+      for (const [key, s] of Object.entries(spots)) if (s.g === id) delete spots[key];
       const a = arrange(items, scene.lines, 1.2, false, col);
       Object.assign(spots, a.spots);
       Object.assign(known, { cols: a.cols, rows: a.rows });

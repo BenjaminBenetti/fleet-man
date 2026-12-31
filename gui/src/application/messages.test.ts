@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type * as Wire from "../api/proto.gen";
-import { ApplicationFrames, EMPTY, logLines, STARTING } from "./messages";
+import { ApplicationFrames, EMPTY, logLines, STARTING, tracesOf } from "./messages";
 
 const frame = (part: Partial<Wire.ApplicationFrame>): Wire.ApplicationFrame => ({
   snapshot: false, more: false, groups: [], nodes: [], edges: [], removedGroups: [], removedNodes: [], removedEdges: [], ...part,
@@ -58,15 +58,51 @@ describe("WatchApplication", () => {
     expect(stream.receive(frame({ snapshot: true }))).toEqual({ app: EMPTY, sources: STARTING });
   });
 
-  it("keeps forward-compatible nodes and groups and draws only declared dependencies", () => {
+  it("keeps forward-compatible nodes and groups and skips unknown kinds of connections", () => {
     const stream = new ApplicationFrames();
     const node = { ...web, kind: "constructor", product: "new-web", status: "__proto__" };
     const snap = stream.receive(frame({ snapshot: true, groups: [{ ...site, kind: "next" }], nodes: [node, db], edges: [depends] }))!;
     expect(snap.app.nodes[0]).toMatchObject({ kind: "unknown", product: "new-web", status: "unknown" });
     expect(snap.app.groups[0]!.kind).toBe("containers");
-    for (const source of ["traces", "sockets", "new"]) {
-      expect(stream.receive(frame({ edges: [{ ...depends, source }] }))!.app.edges).toEqual([]);
-    }
+    expect(stream.receive(frame({ edges: [{ ...depends, source: "new" }] }))!.app.edges).toEqual([]);
+  });
+
+  it("drops measurements when a call becomes a socket or a declaration, including across split frames", () => {
+    const stream = new ApplicationFrames();
+    const traffic = { ...depends, source: "traces", rps: 0.5, errors: 0, p50: 0, p95: 1.25 };
+    const first = stream.receive(frame({ snapshot: true, nodes: [web, db], edges: [traffic] }))!;
+    expect(first.app.edges[0]).toMatchObject({ source: "traces", rps: 0.5, errors: 0, p50: 0, p95: 1.25 });
+    stream.receive(frame({ edges: [{ ...traffic, source: "sockets", plumbing: true }], more: true }));
+    expect(stream.receive(frame({}))!.app.edges).toEqual([{ ...declared, source: "sockets", plumbing: true }]);
+    expect(stream.receive(frame({ edges: [{ ...traffic, source: "declared" }] }))!.app.edges).toEqual([declared]);
+    expect(first.app.edges[0]!.rps).toBe(0.5);
+    const bad = { ...traffic, rps: -1, errors: 4, p50: Infinity, p95: undefined };
+    expect(stream.receive(frame({ edges: [bad] }))!.app.edges).toEqual([{ ...declared, source: "traces" }]);
+  });
+
+  it("preserves source limitations and distinguishes a missing signal from false", () => {
+    const s = { ...sources, telemetry: "receiving", standIn: "collector:4317", sampled: true, missed: true, telemetryDetail: "token=not-for-display" };
+    const stream = new ApplicationFrames();
+    const first = stream.receive(frame({ nodes: [{ ...web, telemetry: true }, { ...db, telemetry: false }], sources: s }))!;
+    expect(first.app.nodes.map((n) => n.telemetry)).toEqual([true, false]);
+    expect(first.sources).toMatchObject({ telemetry: "receiving", sampled: true, missed: true, standIn: "collector:4317" });
+    expect(first.sources.telemetryDetail).not.toContain("not-for-display");
+    const old = stream.receive(frame({ nodes: [web], sources }))!;
+    expect(old.app.nodes[0]!.telemetry).toBeUndefined();
+    expect(old.sources.telemetry).toBeUndefined();
+    expect(old.sources.standIn).toBeUndefined();
+  });
+
+  it("keeps a verified first listen distinct from later silence and an older daemon", () => {
+    const stream = new ApplicationFrames();
+    const next = (s: Partial<Wire.AppSources>) => stream.receive(frame({ sources: { ...sources, ...s } }))!.sources;
+    expect(next({ telemetry: "none-seen", waiting: true, hasTraces: false, standIn: "otel:4317" }))
+      .toMatchObject({ waiting: true, hasTraces: false, standIn: "otel:4317" });
+    expect(next({ telemetry: "nothing-listening", waiting: false, hasTraces: true, unservedTarget: "collector:4318" }))
+      .toMatchObject({ waiting: false, hasTraces: true, unservedTarget: "collector:4318" });
+    expect(next({ unservedTarget: "password=not-for-display" }).unservedTarget).not.toContain("not-for-display");
+    expect(next({}).hasTraces).toBeUndefined();
+    expect(next({}).waiting).toBeUndefined();
   });
 
   it("keeps distinct cluster contexts and explicit pod targets", () => {
@@ -99,6 +135,27 @@ describe("WatchApplication", () => {
     expect(JSON.stringify(snap)).not.toContain("123secret");
     expect(snap.sources.files![0]).toMatchObject({ canStart: false, canOpen: false });
   });
+});
+
+it("decodes links to traces and cleans span data before it can be shown or copied", () => {
+  const id = "a".repeat(32), time = "1800000123456";
+  const reply: Wire.QueryApplicationTelemetryReply = {
+    traces: [{
+      id, time, name: "GET /?password=private", error: true, duration: 5.125, moreSpans: true,
+      spans: [{ id: "01", parent: "", name: "sql", node: "web", kind: "client", peer: "db", start: 0.125,
+        duration: 4.75, error: "token=private", attributes: { "db.password": "private", "db.system": "postgresql" } },
+      { id: "02", parent: "", name: "request", node: "web", kind: "server", caller: "gateway",
+        peer: "", start: 0, duration: 5.125, error: "", attributes: {} }],
+    }],
+    lines: [{ time, node: "web", level: "error", text: "query failed", cut: 0, previous: false, traceId: id }],
+    nextCursor: "",
+  };
+  const [trace] = tracesOf(reply);
+  expect(logLines(reply)[0]!.traceId).toBe(trace!.id);
+  expect(trace).toMatchObject({ id, time: Number(time), error: true, duration: 5.125, moreSpans: true });
+  expect(trace!.spans[0]).toMatchObject({ parent: undefined, peer: "db", start: 0.125, duration: 4.75, attributes: { "db.system": "postgresql" } });
+  expect(trace!.spans[1]?.caller).toBe("gateway");
+  expect(JSON.stringify(trace)).not.toContain("private");
 });
 
 it("converts log timestamps, keeps cuts and masks secrets before display or copy", () => {

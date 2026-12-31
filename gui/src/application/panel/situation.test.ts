@@ -44,6 +44,12 @@ describe("Application before there is a map", () => {
     expect(notices(APP, sources).map((n) => n.id)).toEqual(["cluster-test", "shared", "finished"]);
   });
 
+  it("does not offer to start a project from a hidden tab's old empty snapshot", () => {
+    const files = [{ path: "compose.yaml", services: ["worker"], canStart: true }];
+    expect(situationOf(i(), live({ files }, { trying: true }))).toMatchObject({ state: "helper-starting" });
+    expect(situationOf(i(), live({ files }, { trying: true, app: APP }))).toBeUndefined();
+  });
+
   it("offers the declared local cluster in the empty view and beside a running project", () => {
     const clusters = [
       { name: "other", context: "other", state: "off" as const },

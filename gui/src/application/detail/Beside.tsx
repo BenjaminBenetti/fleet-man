@@ -3,13 +3,14 @@
 // keeps its element, so it never starts again.
 import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { cx } from "../shared/kit";
+import { usePanelResize } from "../visibility";
 import { useKeptFocus } from "./parts";
 import { placeFor, sizeFor, type Mode } from "./lib/place";
 
 const SHARE = { beside: 0.4, below: 0.54 };
 
-export interface BesideProps {
-  map: ReactNode;
+interface BesideProps {
+  map: (covered: boolean) => ReactNode;
   open: boolean;
   /** The detail has the whole panel. */
   expanded: boolean;
@@ -21,18 +22,9 @@ export function Beside({ map, open, expanded, children }: BesideProps) {
   const kept = useKeptFocus(root);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [share, setShare] = useState(SHARE);
-  useLayoutEffect(() => {
-    const el = root.current!;
-    const look = () => {
-      const { clientWidth: width, clientHeight: height } = el;
-      if (width && height) setSize((s) => s.width === width && s.height === height ? s : { width, height });
-    };
-    const Observer = el.ownerDocument.defaultView?.ResizeObserver ?? ResizeObserver;
-    const observer = new Observer(look);
-    observer.observe(el);
-    look();
-    return () => observer.disconnect();
-  }, []);
+  usePanelResize(root, ({ clientWidth: width, clientHeight: height }) => {
+    if (width && height) setSize((s) => s.width === width && s.height === height ? s : { width, height });
+  });
   // What has the keyboard goes behind the details: the keyboard moves over with
   // them, in the same step. An element that is inert takes no keys, and hands none on.
   const under = useRef<HTMLDivElement>(null), side = useRef<HTMLDivElement>(null);
@@ -67,7 +59,7 @@ export function Beside({ map, open, expanded, children }: BesideProps) {
     <div ref={root} {...kept} tabIndex={-1} className={cx("av-beside", `is-${mode}`, open && "is-open", open && alone && "is-alone")} style={{ "--av-size": `${px}px` } as CSSProperties}>
       <div ref={under} className="av-d-map" inert={open && alone} onPointerDownCapture={(e) => {
         if (!open) opening.current = { x: e.clientX, y: e.clientY, time: e.timeStamp };
-      }}>{map}</div>
+      }}>{map(open && alone)}</div>
       {open && !alone && (
         <div className="av-d-gutter" role="separator" tabIndex={0} aria-label="Size of the details" aria-orientation={across ? "vertical" : "horizontal"} aria-valuenow={Math.round((px / (whole || 1)) * 100)}
           onPointerDown={drag} onDoubleClick={() => setShare(SHARE)}

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { APP } from "../../../test/application/shop";
 import type { App, AppNode } from "../model";
-import { breakdown, causeOf, count, countOf, gist, isFailing, isPast, lasting, list, ms, noteOf, rate, share, short, tick, troubles, whatIs, worst } from "./words";
+import { breakdown, causeOf, count, countOf, describe as description, gist, isFailing, isPast, lasting, list, ms, noteOf, rate, share, short, tick, troubles, whatIs, worst } from "./words";
 
 const node = (id: string) => APP.nodes.find((n) => n.id === id)!;
 
@@ -43,6 +43,11 @@ describe("what wants a look", () => {
   const app = (change: Partial<App>): App => ({ ...APP, ...change }), stopped = (id: string, more: Partial<AppNode> = {}) => APP.nodes.map((n): AppNode => (n.id === id ? { ...n, status: "stopped", ...more } : n));
   it("is what fails, before what is unhealthy", () => expect([...troubles(APP)]).toEqual([["search/indexer", "failing"], ["storefront/api", "unhealthy"]]));
   it("is also one that is stopped but still called", () => expect([...troubles(app({ nodes: stopped("storefront/orders") }))].at(-1)).toEqual(["storefront/orders", "called"]));
+  it("does not count telemetry exports or self calls as a live caller", () => {
+    const to = "storefront/orders";
+    const edge = { id: "export", source: "traces" as const, from: "storefront/api", to, rps: 12 };
+    expect(troubles(app({ nodes: stopped(to), edges: [{ ...edge, plumbing: true }, { ...edge, id: "own", from: to }] })).has(to)).toBe(false);
+  });
   it("and one that ended with an error", () => {
     expect([...troubles(app({ nodes: stopped("platform/minio", { exitCode: 137 }) }))].at(-1)).toEqual(["platform/minio", "ended"]);
     expect(troubles(app({ nodes: stopped("platform/minio", { exitCode: 0 }) })).size).toBe(2);
@@ -59,6 +64,16 @@ describe("causes", () => {
 });
 
 describe("notes and lines", () => {
+  it("keeps the warning about incoming calls beside an earlier stop reason", () => {
+    const n = { ...node("storefront/email-worker"), cause: "Exit 0", reason: "Exited with code 0" };
+    expect(noteOf(n, "called")).toEqual({ text: "Stopped, still called", full: "Stopped, still called. Exited with code 0" });
+  });
+  it("distinguishes socket evidence from observed calls in the accessible name", () => {
+    const n = node("storefront/web");
+    const label = description(n, { ...APP, edges: [{ id: "c", from: n.id, to: "storefront/api", source: "sockets" }] });
+    expect(label).toContain("Connection seen with api, call rate unknown");
+    expect(label).not.toContain("Calls api");
+  });
   it("shows a published port on the map even when internal ports come first", () => {
     const web = { ...node("storefront/web"), ports: [80, 8080], published: [8080] };
     expect(noteOf(web)).toEqual({ text: "Node.js · :8080", port: ":8080" });
