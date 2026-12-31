@@ -23,7 +23,7 @@ const estimate = (_: Trace, width: number) => (width < 620 ? 52 : 34);
  * from an older page. The daemon searches the complete trace, including
  * routes and spans omitted from a list page. */
 export function traceQuery(place: Place | undefined, settings: TraceSettings, edge?: AppEdge): HistoryQuery | undefined {
-  if (edge?.source === "traces") return { nodes: [edge.to] };
+  if (edge?.source === "traces") return { kind: "calls", nodes: [edge.to] };
   if (place?.tab !== "traces") return;
   return {
     nodes: place.selection?.type === "node" ? [place.selection.id] : undefined,

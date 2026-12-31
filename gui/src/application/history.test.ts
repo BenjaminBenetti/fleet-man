@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { startBridge } from "../api/client";
 import type { AppTrace } from "../api/proto.gen";
+import { callsOn } from "./detail/lib/spans";
 import { History, mergeLogs, readPage } from "./history";
 import type { LogLine } from "./model";
 
@@ -48,6 +49,30 @@ describe("retained application telemetry", () => {
     await reply(2, { traces: [trace("c"), trace("a")], nextCursor: "newer" });
     expect(history.get().traces.map((t) => t.id)).toEqual(["c", "a", "b"]);
     expect(history.get().more).toBeUndefined();
+    stop();
+  });
+
+  it("finds a call beyond a trace preview without losing the connection's list cursor", async () => {
+    const history = new History(ref, { kind: "calls", nodes: ["db"] });
+    const stop = history.start();
+    expect(calls[0]!.p.request).toMatchObject({ kind: "traces", nodes: ["db"] });
+    const preview = { traces: [trace("a", true)], nextCursor: "older" };
+    await reply(0, preview);
+    expect(calls[1]!.p.request).toMatchObject({ kind: "traces", traceId: "a" });
+    await reply(1, { traces: preview.traces, nextCursor: "spans" });
+    expect(calls[2]!.p.request).toMatchObject({ traceId: "a", cursor: "spans" });
+    const end = trace("a", false, "2");
+    Object.assign(end.spans[0]!, { parent: "1", kind: "client", peer: "db" });
+    await reply(2, { traces: [end] });
+    const edge = { id: "api-db", from: "api", to: "db", source: "traces" as const };
+    expect(callsOn(edge, history.get().traces)).toMatchObject([{ span: { id: "2" } }]);
+    await vi.advanceTimersByTimeAsync(2_000);
+    await reply(3, preview);
+    expect(calls).toHaveLength(4); // Don't download the same old trace on every refresh.
+    history.get().more!();
+    expect(calls[4]!.p.request).toMatchObject({ cursor: "older", nodes: ["db"] });
+    await reply(4, { traces: [trace("b")] });
+    expect(history.get().traces.map((t) => t.id)).toEqual(["a", "b"]);
     stop();
   });
 

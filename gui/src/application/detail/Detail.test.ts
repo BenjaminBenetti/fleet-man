@@ -256,7 +256,7 @@ describe("Trace history", () => {
     expect(traceQuery({ selection: undefined, tab: "traces" }, { query: "", show: "slowest" }))
       .toEqual({ nodes: undefined, errorsOnly: false, slowest: true, text: undefined });
     expect(traceQuery({ ...from, tab: "overview" }, { query: "", show: "newest" })).toBeUndefined();
-    expect(traceQuery(undefined, { query: "", show: "newest" }, { ...app.edges[0]!, source: "traces" })).toEqual({ nodes: ["db"] });
+    expect(traceQuery(undefined, { query: "", show: "newest" }, { ...app.edges[0]!, source: "traces" })).toEqual({ kind: "calls", nodes: ["db"] });
   });
 
   it("offers another page, retry and loading without replacing the filter", () => {

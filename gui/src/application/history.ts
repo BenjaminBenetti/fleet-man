@@ -9,7 +9,8 @@ import { cleanText } from "./shared/clean";
 import { logMatches, MAX_LINES, recent, reuseLines } from "./streams";
 
 export interface HistoryQuery {
-  kind?: "traces" | "logs";
+  /** Connections need individual calls, including steps beyond a list preview. */
+  kind?: "traces" | "calls" | "logs";
   nodes?: readonly string[];
   text?: string;
   errorsOnly?: boolean;
@@ -48,12 +49,14 @@ export function mergeLogs(live: readonly LogLine[], stored: readonly LogLine[]):
   return add.length ? recent([...live, ...add]) : live;
 }
 
+const isRecent = (t: Trace) => Date.now() - (t.time + t.duration) < 10_000;
+
 /** A trace list cursor addresses the next trace. Only a query for a specific
  * trace has a span cursor. Never draw a partial waterfall as a complete one. */
-export async function readPage(ref: Ref, query: HistoryQuery, signal: AbortSignal, cursor?: string): Promise<Page> {
+export async function readPage(ref: Ref, query: HistoryQuery, signal: AbortSignal, cursor?: string, previous?: readonly Trace[]): Promise<Page> {
   const logs = query.kind === "logs";
   const request = {
-    ...ref, ...query, kind: query.kind ?? "traces", nodes: query.nodes ? [...query.nodes] : undefined,
+    ...ref, ...query, kind: logs ? "logs" : "traces", nodes: query.nodes ? [...query.nodes] : undefined,
     since: query.since?.toString(), until: query.until?.toString(), limit: query.limit ?? (logs ? 500 : 100),
   };
   const lines: LogLine[] = [], visited = new Set<string>();
@@ -69,6 +72,19 @@ export async function readPage(ref: Ref, query: HistoryQuery, signal: AbortSigna
       if (!query.traceId || !next || lines.length >= MAX_LINES) return { lines: recent(lines.reverse()), traces: [] };
     } else {
       const traces = tracesOf(reply);
+      if (query.kind === "calls" && traces.some((t) => t.moreSpans)) {
+        // The call being inspected can be the last step in a large trace.
+        // Reuse a finished trace on refresh, but allow for late SDK batches.
+        const full: Trace[] = [];
+        for (const t of traces) {
+          if (!t.moreSpans) { full.push(t); continue; }
+          const known = previous?.find((p) => p.id === t.id && !p.moreSpans && p.time === t.time
+            && p.duration === t.duration && p.error === t.error && p.name === t.name);
+          if (known && !isRecent(t)) full.push(known);
+          else full.push(...(await readPage(ref, { traceId: t.id }, signal)).traces);
+        }
+        return { traces: full, lines, cursor: next };
+      }
       if (!query.traceId) return { traces, lines, cursor: next };
       const part = traces[0];
       if (!part) return { traces: [], lines };
@@ -145,7 +161,7 @@ export class History {
       this.update({ loading: this.value === EMPTY, fetching: true, error: undefined });
     }
     try {
-      const page = await readPage(this.ref, this.query, signal, cursor);
+      const page = await readPage(this.ref, this.query, signal, cursor, this.value.traces);
       if (signal.aborted) return;
       const single = this.query.traceId && this.query.kind !== "logs";
       let traces = page.traces;
@@ -162,7 +178,7 @@ export class History {
       // span, may arrive several seconds before the root and its siblings.
       // Give a fresh trace time to fill in, then leave the waterfall still.
       const trace = traces[0];
-      const recent = !trace || Date.now() - (trace.time + trace.duration) < 10_000;
+      const recent = !trace || isRecent(trace);
       const again = !single || (recent && ++this.lookups < 4);
       this.update({ traces, lines: reuseLines(this.value.lines, page.lines), loading: !!single && !trace && again,
         fetching: false, retry: this.retry, more: this.cursor ? this.more : undefined });
