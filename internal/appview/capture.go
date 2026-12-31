@@ -170,8 +170,13 @@ func newCaptureWatch(ctx context.Context, wg *sync.WaitGroup) *captureWatch {
 }
 
 func (w *captureWatch) update(enabled bool, engine engineUpdate) {
-	if !enabled || engine.Engine != "own" || w.api != engine.api {
+	previous := w.plan.owners
+	switched := engine.Engine != "own" || w.api != engine.api
+	if switched {
+		previous = nil
 		w.sampleSidecar(engineUpdate{})
+	}
+	if switched || !enabled && w.plan.specs != nil {
 		for key, job := range w.jobs {
 			job.cancel()
 			delete(w.jobs, key)
@@ -186,6 +191,18 @@ func (w *captureWatch) update(enabled bool, engine engineUpdate) {
 		w.console = newConsole()
 	}
 	if !enabled {
+		if engine.Engine == "own" && engine.api != nil {
+			w.api = engine.api
+			now := time.Now()
+			if engine.sidecar {
+				// The sidecar's PIDs do not refer to our /proc. Its
+				// networkless reader is independent of packet capture.
+				w.plan = capturePlan{owners: previous.observe(engine.Containers, now)}
+				w.sampleSidecar(engine)
+			} else {
+				w.plan, _ = socketPlan(engine.Containers, readTables("/proc", engine.Containers, now), previous, now)
+			}
+		}
 		return
 	}
 	switch engine.Engine {
@@ -221,7 +238,7 @@ func (w *captureWatch) update(enabled bool, engine engineUpdate) {
 	} else {
 		tables = readTables("/proc", engine.Containers, now)
 	}
-	w.plan = captureFor(engine.Containers, tables, w.drivers, w.plan.owners, now)
+	w.plan = captureFor(engine.Containers, tables, w.drivers, previous, now)
 	w.sampleSidecar(engine)
 	w.reconcile(engine)
 }
@@ -421,17 +438,8 @@ func (w *captureWatch) apply(v *View, engine engineUpdate) {
 	s.Telemetry = "none-seen"
 	s.Sampled = p.sampled
 	s.TelemetryDetail = p.detail
-	if w.reader != nil {
-		links := make(map[link]bool)
-		for _, c := range w.reader.reply.Pairs {
-			c.add(links, engine.Containers, nil)
-		}
-		v.sockets(links)
-		if w.reader.reply.Partial {
-			s.TelemetryDetail = "Fleet could not read all connections in the Docker sidecar."
-		}
-	} else {
-		v.sockets(p.links)
+	if w.reader != nil && w.reader.reply.Partial {
+		s.TelemetryDetail = "Fleet could not read all connections in the Docker sidecar."
 	}
 	unserved := p.unserved
 	listening := false

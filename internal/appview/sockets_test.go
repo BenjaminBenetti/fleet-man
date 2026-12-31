@@ -112,6 +112,26 @@ func TestSocketTables(t *testing.T) {
 	}
 }
 
+func TestSocketDiscoveryWithoutCapture(t *testing.T) {
+	now := time.Now()
+	app := socketContainer("a", "web", "10.0.0.2", now)
+	app.Exporter = exporterConfig{endpoints: []endpoint{{host: "missing", port: 4317, alias: true}}, sampled: true}
+	db := socketContainer("b", "db", "10.0.0.3", now)
+	cs := []container{app, db}
+	tables := make([]socketTable, len(cs))
+	tables[0].read(strings.NewReader("0: 0200000A:BB00 0300000A:1538 01 - -"), now)
+	tables[1].read(strings.NewReader("0: 0300000A:1538 00000000:0000 0A - -"), now)
+	p, _ := socketPlan(cs, tables, nil, now)
+	if _, ok := p.links[link{app.nodeID(), db.nodeID()}]; !ok || len(p.specs)+len(p.routes) != 0 || p.sampled || p.missing {
+		t.Fatal("socket-only discovery also planned telemetry or lost a connection", p)
+	}
+	tables[0] = socketTable{}
+	p, _ = socketPlan(cs, tables, p.owners, now.Add(time.Second))
+	if len(p.links) != 0 {
+		t.Fatal("stale connection", p.links)
+	}
+}
+
 func TestProcessIdentity(t *testing.T) {
 	proc := t.TempDir()
 	p := filepath.Join(proc, "1234")

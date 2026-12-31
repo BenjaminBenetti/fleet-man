@@ -135,9 +135,17 @@ func (s *service) SetApplicationTelemetry(_ context.Context, r *fleetgrpc.SetApp
 	if err := savePreference(key, inst, r.Enabled); err != nil {
 		return nil, err
 	}
+	if p.Off && r.Enabled {
+		h.mu.Lock()
+		history := h.histories[key]
+		h.mu.Unlock()
+		if history.matches(inst) {
+			history.store.Resume(time.Now())
+		}
+	}
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	if h.closed || s.bgCtx.Err() != nil {
+		h.mu.Unlock()
 		return nil, status.Error(codes.Unavailable, "The daemon is stopping.")
 	}
 	w := h.watches[key]
@@ -145,18 +153,30 @@ func (s *service) SetApplicationTelemetry(_ context.Context, r *fleetgrpc.SetApp
 		w = h.ensureLocked(s.bgCtx, key, inst, true)
 		w.cancelIdleLocked()
 	}
-	if w != nil && w.matches(inst) && (w.store != nil) != r.Enabled {
-		w.store = nil
-		w.summary = telemetry.Summary{}
-		if r.Enabled {
-			w.store = telemetry.New(telemetry.DefaultBytes, time.Now())
+	if w == nil || !w.matches(inst) || w.collecting == r.Enabled {
+		h.mu.Unlock()
+		return &fleetgrpc.SetApplicationTelemetryReply{}, nil
+	}
+	w.collecting = r.Enabled
+	select {
+	case w.changed <- struct{}{}:
+	default:
+	}
+	w.publishLocked()
+	w.idleLocked()
+	h.mu.Unlock()
+	if !r.Enabled {
+		// Wait for a batch already being decoded without holding the hub
+		// lock. Subsequent batches see collecting=false and are discarded.
+		w.records.Lock()
+		m := w.store.Pause()
+		w.records.Unlock()
+		h.mu.Lock()
+		w.summary = m
+		if h.watches[key] == w {
+			w.publishLocked()
 		}
-		select {
-		case w.changed <- struct{}{}:
-		default:
-		}
-		w.publishLocked()
-		w.idleLocked()
+		h.mu.Unlock()
 	}
 	return &fleetgrpc.SetApplicationTelemetryReply{}, nil
 }
@@ -169,52 +189,49 @@ func (s *service) QueryApplicationTelemetry(ctx context.Context, r *fleetgrpc.Qu
 	}
 	h := s.applications
 	h.mu.Lock()
-	var store *telemetry.Store
-	var sources *fleetgrpc.AppSources
-	if w := h.watches[key]; w != nil && w.matches(inst) {
-		store = w.store
-		// A query includes the reason for the current collection state,
-		// never unrelated workspace files or the entire discovery report.
-		src := w.view.Sources
-		sources = &fleetgrpc.AppSources{Engine: src.Engine, Helper: src.Helper, Detail: src.Detail,
-			Telemetry: src.Telemetry, StandIn: src.StandIn, Sampled: src.Sampled, Missed: src.Missed, TelemetryDetail: src.TelemetryDetail,
-			UnservedTarget: src.UnservedTarget, Waiting: src.Waiting, HasTraces: src.HasTraces}
-	}
+	history := h.histories[key]
 	h.mu.Unlock()
-	if sources == nil {
+	if !history.matches(inst) {
 		h.preferenceMu.Lock()
 		p, err := preference(key, inst)
 		h.preferenceMu.Unlock()
 		if err != nil {
 			return nil, err
 		}
-		sources = &fleetgrpc.AppSources{Telemetry: "none-seen", TelemetryDetail: "Open the application panel to start collection."}
+		sources := &fleetgrpc.AppSources{Telemetry: "none-seen", TelemetryDetail: "Open the application panel to start collection."}
 		if p != nil && p.Off {
 			sources.Telemetry, sources.TelemetryDetail = "off", ""
 		} else if inst.Status != fleet.StatusRunning {
 			sources.TelemetryDetail = "The instance is stopped."
 		}
-	}
-	if store == nil {
 		return &fleetgrpc.QueryApplicationTelemetryReply{Sources: sources}, nil
 	}
-	reply, err := store.Query(ctx, r)
+	reply, err := history.store.Query(ctx, r)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
-	store.UpdateSources(time.Now(), sources)
-	// Do not return the old collection after the switch was turned off,
-	// or the instance replaced, while processing a large search.
+	// The watcher may have gone idle while the search was running.
+	// Only a stop or replacement invalidates the history itself.
 	h.mu.Lock()
-	w := h.watches[key]
-	current := w != nil && w.store == store
-	h.mu.Unlock()
-	if !current {
+	if h.histories[key] != history {
+		h.mu.Unlock()
 		return nil, status.Error(codes.Aborted, "Telemetry collection changed. Try again.")
 	}
+	sources := &fleetgrpc.AppSources{}
+	if w := h.watches[key]; w != nil {
+		// Omit unrelated workspace files and the discovery report.
+		src := w.view.Sources
+		sources = &fleetgrpc.AppSources{Engine: src.Engine, Helper: src.Helper, Detail: src.Detail,
+			Telemetry: src.Telemetry, StandIn: src.StandIn, Sampled: src.Sampled, Missed: src.Missed, TelemetryDetail: src.TelemetryDetail,
+			UnservedTarget: src.UnservedTarget, Waiting: src.Waiting, HasTraces: src.HasTraces}
+	} else {
+		history.summary.Off(sources)
+	}
+	h.mu.Unlock()
+	history.store.UpdateSources(time.Now(), sources)
 	reply.Sources = sources
 	return reply, nil
 }
@@ -223,13 +240,15 @@ func (s *applicationSource) collection() *telemetry.Store {
 	w := s.w
 	w.hub.mu.Lock()
 	defer w.hub.mu.Unlock()
-	if w.helper != s || w.ctx.Err() != nil {
+	if w.helper != s || w.ctx.Err() != nil || !w.collecting {
 		return nil
 	}
 	return w.store
 }
 
 func (s *applicationSource) console(batch *fleetgrpc.ApplicationLogsReply) {
+	s.w.records.Lock()
+	defer s.w.records.Unlock()
 	store := s.collection()
 	if store == nil {
 		return
@@ -246,6 +265,8 @@ func (s *applicationSource) console(batch *fleetgrpc.ApplicationLogsReply) {
 }
 
 func (s *applicationSource) ingest(r *tap.Record) {
+	s.w.records.Lock()
+	defer s.w.records.Unlock()
 	store := s.collection()
 	if store == nil {
 		return
@@ -273,11 +294,13 @@ func (s *applicationSource) ingest(r *tap.Record) {
 }
 
 func (w *applicationWatch) missedTelemetry() {
+	w.records.Lock()
+	defer w.records.Unlock()
 	w.hub.mu.Lock()
-	store := w.store
+	collecting := w.collecting
 	w.hub.mu.Unlock()
-	if store != nil {
-		store.Add(appview.Batch{Missed: true}, time.Now())
+	if collecting {
+		w.store.Add(appview.Batch{Missed: true}, time.Now())
 	}
 }
 
@@ -291,19 +314,22 @@ func (w *applicationWatch) refreshTelemetry() {
 		case <-w.ctx.Done():
 			return
 		case now := <-t.C:
+			w.records.Lock()
 			w.hub.mu.Lock()
-			store := w.store
+			collecting := w.collecting
 			w.hub.mu.Unlock()
-			if store == nil {
+			if !collecting {
+				w.records.Unlock()
 				continue
 			}
-			m := store.Summary(now)
+			m := w.store.Summary(now)
 			w.hub.mu.Lock()
-			if w.store == store {
+			if w.collecting {
 				w.summary = m
 				w.publishLocked()
 			}
 			w.hub.mu.Unlock()
+			w.records.Unlock()
 		}
 	}
 }

@@ -82,6 +82,30 @@ func TestApplicationTelemetrySourcesAndCaller(t *testing.T) {
 		if f := <-frames; !f.Sources.GetHasTraces() || f.Sources.GetWaiting() || len(f.Edges) != 1 || f.Edges[0].From != "gateway" {
 			t.Fatal("map and query disagree", f)
 		}
+		a.collect(t, false)
+		if f := <-frames; f.Sources.Telemetry != "off" || !f.Sources.GetHasTraces() || f.Sources.StandIn != "" || len(f.RemovedEdges) != 1 {
+			t.Fatal("old rate or receiver while off", f)
+		}
+		leave()
+		synctest.Wait()
+		time.Sleep(a.applications.linger + time.Second)
+		synctest.Wait()
+		if len(a.applications.watches) != 0 {
+			t.Fatal("kept discovery alive for history")
+		}
+		r, err = a.QueryApplicationTelemetry(t.Context(), &fleetgrpc.QueryApplicationTelemetryRequest{Fleet: "alpha", Instance: "i1", Nodes: []string{"gateway"}})
+		if err != nil || r.Sources.Telemetry != "off" || !r.Sources.GetHasTraces() || len(r.Traces) != 1 || len(a.opens) != 0 {
+			t.Fatal("lost idle history or restarted collection", r, err)
+		}
+		st, err := state.Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		st.Fleets["alpha"].Instances[0].Status = fleet.StatusStopped
+		a.applications.onState(st)
+		if len(a.applications.histories) != 0 || a.query(t).Sources.GetHasTraces() {
+			t.Fatal("retained idle history after stop")
+		}
 	})
 }
 
@@ -213,8 +237,13 @@ func TestApplicationConsoleHistory(t *testing.T) {
 		}
 		a.collect(t, false)
 		p.send(t, event)
-		if r := a.query(t); len(r.Lines) != 0 || r.Sources.Telemetry != "off" {
+		if r := a.query(t); len(r.Lines) != 1 || r.Sources.Telemetry != "off" || r.Lines[0].Text != "trace_id=deadbeefdeadbeefdeadbeefdeadbeef token=••••••" {
 			t.Fatal("console history while off", r)
+		}
+		a.collect(t, true)
+		p.send(t, event)
+		if r := a.query(t); len(r.Lines) != 2 || r.Sources.Telemetry != "none-seen" {
+			t.Fatal("reenabling lost the prior log", r)
 		}
 	})
 }

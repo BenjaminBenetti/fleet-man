@@ -20,7 +20,7 @@ type Config struct {
 	Workspace   string
 	Host        bool
 	Private     bool   // a Kubernetes instance has an engine of its own
-	Collect     bool   // copy telemetry and observe connections
+	Collect     bool   // copy telemetry and follow console output
 	Socket      string // original socket when retrying with elevated privileges
 	// Only the host knows the address of a Compose sibling. The listener
 	// still belongs to the instance and must be closed with its helper.

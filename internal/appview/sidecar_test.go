@@ -97,6 +97,45 @@ func TestSidecarSample(t *testing.T) {
 	}
 }
 
+func TestSidecarRefreshesSocketsWithCollectionOff(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	defer cancel()
+	w := newCaptureWatch(ctx, &wg)
+	now := time.Now()
+	cs := []container{socketContainer("a", "api", "10.0.0.2", now), socketContainer("b", "cache", "10.0.0.3", now)}
+	cs[0].PID, cs[1].PID = 41, 42
+	engine := engineUpdate{api: newDockerAPI(filepath.Join(t.TempDir(), "no-socket")), sidecar: true, Engine: "own", Containers: cs}
+	w.api = engine.api
+	w.plan.specs = map[string]tapSpec{"capture": {mode: "host"}}
+	requests := make(chan *socketQuery, 1)
+	w.reader = &socketReader{cancel: cancel, requests: requests}
+	for _, pid := range []int{42, 52} {
+		cs[1].PID = pid
+		w.update(false, engine)
+		if len(w.jobs) != 0 || w.plan.specs != nil {
+			t.Fatal("started capture while off")
+		}
+		select {
+		case q := <-requests:
+			if q.Processes[1].PID != pid {
+				t.Fatal("stale sidecar process")
+			}
+			if len(w.socketLinks(engine)) != 0 {
+				t.Fatal("kept a connection to the previous process")
+			}
+			res := socketReply{Pairs: []connection{{0, 1, netip.MustParseAddrPort("10.0.0.3:8080")}}}
+			w.sampled(socketResult{w.reader, q, res})
+			if _, ok := w.socketLinks(engine)[link{cs[0].nodeID(), cs[1].nodeID()}]; !ok {
+				t.Fatal("missing socket edge with telemetry off")
+			}
+		default:
+			t.Fatal("stopped sampling the private sidecar when collection was turned off")
+		}
+	}
+}
+
 func TestSidecarFailureBacksOff(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	var wg sync.WaitGroup

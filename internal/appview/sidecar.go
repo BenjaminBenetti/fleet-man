@@ -127,6 +127,17 @@ type socketResult struct {
 	reply  socketReply
 }
 
+func (w *captureWatch) socketLinks(engine engineUpdate) map[link]bool {
+	if w.reader == nil {
+		return w.plan.links
+	}
+	links := make(map[link]bool)
+	for _, c := range w.reader.reply.Pairs {
+		c.add(links, engine.Containers, nil)
+	}
+	return links
+}
+
 func (w *captureWatch) sampleSidecar(engine engineUpdate) {
 	if !engine.sidecar || engine.Engine != "own" || len(w.plan.owners) == 0 {
 		w.readAfter = time.Time{}

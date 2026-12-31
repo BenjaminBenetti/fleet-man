@@ -26,6 +26,7 @@ type applicationKey struct{ fleet, instance string }
 type applicationHub struct {
 	mu           sync.Mutex
 	watches      map[applicationKey]*applicationWatch
+	histories    map[applicationKey]*applicationHistory
 	closed       bool
 	wg           sync.WaitGroup
 	memoryMu     sync.Mutex
@@ -39,16 +40,25 @@ type applicationHub struct {
 
 func newApplicationHub() *applicationHub {
 	return &applicationHub{
-		watches: make(map[applicationKey]*applicationWatch),
-		linger:  4 * time.Second, retry: time.Second,
+		watches:   make(map[applicationKey]*applicationWatch),
+		histories: make(map[applicationKey]*applicationHistory),
+		linger:    4 * time.Second, retry: time.Second,
 		open: openApplication, stage: stageApplication, siblings: appview.WatchSiblings,
 	}
 }
 
+// An instance can outlive its last viewer and its discovery helper. Only
+// the bounded store and its summary need to survive that interval.
+type applicationHistory struct {
+	inst    *fleet.Instance
+	store   *telemetry.Store
+	summary telemetry.Summary
+}
+
 type applicationWatch struct {
+	*applicationHistory
 	hub    *applicationHub
 	key    applicationKey
-	inst   *fleet.Instance
 	ctx    context.Context
 	cancel context.CancelFunc
 
@@ -59,8 +69,8 @@ type applicationWatch struct {
 
 	helper, host         *applicationSource
 	main, siblings, view *appview.View
-	store                *telemetry.Store
-	summary              telemetry.Summary
+	collecting           bool
+	records              sync.Mutex // serialize in-flight exports with turning collection off
 	corrections          map[string]applicationKind
 }
 
@@ -70,8 +80,8 @@ type applicationViewer struct {
 	wake     chan struct{}
 }
 
-func (w *applicationWatch) matches(inst *fleet.Instance) bool {
-	return inst != nil && inst.Status == fleet.StatusRunning && w.inst.ContainerID == inst.ContainerID &&
+func (w *applicationHistory) matches(inst *fleet.Instance) bool {
+	return w != nil && inst != nil && inst.Status == fleet.StatusRunning && w.inst.ContainerID == inst.ContainerID &&
 		w.inst.CreatedAt.Equal(inst.CreatedAt) && w.inst.WorkspaceDir == inst.WorkspaceDir && w.inst.Backend == inst.Backend
 }
 
@@ -106,14 +116,17 @@ func (h *applicationHub) ensureLocked(ctx context.Context, key applicationKey, i
 		w = nil
 	}
 	if w == nil {
+		history := h.histories[key]
+		if !history.matches(inst) {
+			history = &applicationHistory{inst: inst, store: telemetry.New(telemetry.DefaultBytes, time.Now())}
+			h.histories[key] = history
+		}
 		bg, cancel := context.WithCancel(ctx)
 		initial := appview.NewView(&fleetgrpc.AppSources{Engine: "none", Helper: "starting"})
 		w = &applicationWatch{
-			hub: h, key: key, inst: inst, ctx: bg, cancel: cancel, main: initial, view: initial,
+			hub: h, key: key, applicationHistory: history, collecting: enabled,
+			ctx: bg, cancel: cancel, main: initial, view: initial,
 			viewers: make(map[*applicationViewer]bool), changed: make(chan struct{}, 1),
-		}
-		if enabled {
-			w.store = telemetry.New(telemetry.DefaultBytes, time.Now())
 		}
 		w.publishLocked()
 		h.watches[key] = w
@@ -143,7 +156,7 @@ func (v *applicationViewer) leave() {
 }
 
 func (w *applicationWatch) idleLocked() {
-	if len(w.viewers) != 0 || w.store != nil || w.idle != nil {
+	if len(w.viewers) != 0 || w.collecting || w.idle != nil {
 		return
 	}
 	// Only discovery without collection idles out after a panel switch.
@@ -179,7 +192,7 @@ func (w *applicationWatch) selectContextsLocked() {
 func (w *applicationWatch) settings() ([]string, bool) {
 	w.hub.mu.Lock()
 	defer w.hub.mu.Unlock()
-	return w.contexts, w.store != nil
+	return w.contexts, w.collecting
 }
 
 func (w *applicationWatch) stopLocked() {
@@ -191,14 +204,19 @@ func (w *applicationWatch) stopLocked() {
 func (h *applicationHub) onState(st *state.State) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	for key, w := range h.watches {
+	for key, history := range h.histories {
 		var inst *fleet.Instance
 		if f := st.Fleets[key.fleet]; f != nil {
 			inst, _ = f.GetInstance(key.instance)
 		}
-		if !w.matches(inst) {
+		if !history.matches(inst) {
+			delete(h.histories, key)
+			w := h.watches[key]
+			if w == nil {
+				continue
+			}
 			w.stopLocked()
-			if w.store != nil {
+			if w.collecting {
 				h.wg.Go(w.retireCollection)
 			}
 		}
@@ -211,6 +229,7 @@ func (h *applicationHub) close() {
 	for _, w := range h.watches {
 		w.stopLocked()
 	}
+	clear(h.histories)
 	h.mu.Unlock()
 	h.wg.Wait()
 }
@@ -246,14 +265,12 @@ func (w *applicationWatch) publishLocked() {
 			v.Sources.Detail = strings.TrimSpace(v.Sources.Detail + " " + detail)
 		}
 	}
-	if w.store != nil {
+	if w.collecting {
 		w.summary.Apply(v)
 	} else {
-		v.Sources.Telemetry, v.Sources.StandIn, v.Sources.TelemetryDetail = "off", "", ""
-		v.Sources.UnservedTarget, v.Sources.Waiting, v.Sources.HasTraces = nil, proto.Bool(false), proto.Bool(false)
-		v.Sources.Sampled, v.Sources.Missed = false, false
+		w.summary.Off(v.Sources)
 		for id, edge := range v.Edges {
-			if edge.Source == "sockets" || edge.Source == "traces" {
+			if edge.Source == "traces" || edge.Source == "sockets" && v.Sources.Helper != "ready" {
 				delete(v.Edges, id)
 			}
 		}

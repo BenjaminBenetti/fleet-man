@@ -163,7 +163,7 @@ func TestApplicationRejectsNullEntries(t *testing.T) {
 		`{"frame":{"sources":{"helper":"ready","clusters":[null]}}}`,
 		`{"id":1,"logs":{"lines":[null]}}`,
 	} {
-		w := &applicationWatch{ctx: t.Context(), hub: newApplicationHub()}
+		w := &applicationWatch{ctx: t.Context(), hub: newApplicationHub(), applicationHistory: &applicationHistory{}}
 		s := w.source(false)
 		if err := s.accept(appSnapshot("own")); err != nil {
 			t.Fatal(err)
