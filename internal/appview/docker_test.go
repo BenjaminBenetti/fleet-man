@@ -354,10 +354,12 @@ func TestDockerIdentityAndSockets(t *testing.T) {
 
 func TestDockerShellSocketKinds(t *testing.T) {
 	locations := localSockets("/home/test", "/tmp/private run dir")
+	// A system Podman unit can leave /run/podman inaccessible even
+	// when it is off. It must not mask either rootless service.
 	want := []localSocket{
 		{"/var/run/docker.sock", ""}, {"/var/run/docker-host.sock", "host"},
-		{"/run/podman/podman.sock", "podman"}, {"/tmp/private run dir/docker.sock", "runtime"},
-		{"/tmp/private run dir/podman/podman.sock", "runtime-podman"}, {"/home/test/.docker/run/docker.sock", "home"},
+		{"/tmp/private run dir/docker.sock", "runtime"}, {"/tmp/private run dir/podman/podman.sock", "runtime-podman"},
+		{"/home/test/.docker/run/docker.sock", "home"}, {"/run/podman/podman.sock", "podman"},
 	}
 	if !slices.Equal(locations, want) {
 		t.Fatalf("unexpected local endpoints or shell kinds: %v", locations)

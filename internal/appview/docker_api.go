@@ -93,14 +93,15 @@ func localSockets(home, runtime string) []localSocket {
 	paths := []localSocket{
 		{"/var/run/docker.sock", ""},
 		{"/var/run/docker-host.sock", "host"},
-		{"/run/podman/podman.sock", "podman"},
 		{filepath.Join(runtime, "docker.sock"), "runtime"},
 		{filepath.Join(runtime, "podman/podman.sock"), "runtime-podman"},
 	}
 	if filepath.IsAbs(home) {
 		paths = append(paths, localSocket{filepath.Join(home, ".docker/run/docker.sock"), "home"})
 	}
-	return paths
+	// A system Podman socket belongs to a different store from the
+	// session user's, and even its parent may be private to root.
+	return append(paths, localSocket{"/run/podman/podman.sock", "podman"})
 }
 
 func readDockerConfig(path string, v any) bool {
