@@ -446,6 +446,8 @@ An agent can inspect services inside an instance with five read-only tools.
 even if the application recovered.
 `fleet_app_map` shows service IDs, health and connections. `fleet_app_traces`
 filters by service, route, time or error and can show the slowest first.
+The summary and the first page for a route highlight values associated with
+failures or slow successes, with counts and an example on each side.
 A trace ID links the spans in `fleet_app_trace` to the lines in `fleet_app_logs`.
 
 Collection normally starts when someone opens

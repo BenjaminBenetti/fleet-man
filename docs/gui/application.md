@@ -138,6 +138,21 @@ even in a request that recovered. Its route filter leaves the map and error
 logs instance-wide. `fleet_app_map` shows service IDs and recent connections.
 Only measured calls have rates, error fractions and latency percentiles.
 
+The summary and the first page of a `fleet_app_traces` route search can
+show differences within a root operation. For example, five of five
+checkouts with `region=EU` failed, compared with zero of 15 others.
+Each trace counts once, even after retries. The others include traces
+missing that value. The two example trace IDs show one affected request
+with the value and one unaffected request without it. This is evidence
+of an association. It does not establish the cause.
+
+Fleet compares attributes, services and peers. Failures are compared with
+successes even when `errors_only` filters the list. A separate comparison
+uses only successes with a clear gap in duration. `slow_at_ms` gives the
+start of the slower group. Small or weak differences are omitted.
+`comparison_limited` means only the newest whole traces fit the comparison
+limit of 1,024 requests or 4 MiB per operation.
+
 `fleet_app_traces` and `fleet_app_logs` accept those IDs or unique service
 names. A `trace_id` links the spans in `fleet_app_trace` to logs. Nearby
 errors without that ID are separate. A cursor continues the same query.
