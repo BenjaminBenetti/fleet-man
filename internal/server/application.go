@@ -108,7 +108,7 @@ func (s *service) applicationCall(ctx context.Context, key applicationKey, cmd a
 	call := &applicationCall{events: make(chan appview.Event, 9)}
 	src.seq++
 	cmd.ID = src.seq
-	if len(src.calls) >= 32 {
+	if len(src.calls) >= appview.MaxRequests || cmd.Op == "logs" && len(src.calls) >= appview.MaxLogStreams {
 		h.mu.Unlock()
 		return status.Error(codes.ResourceExhausted, "Too many application requests.")
 	}

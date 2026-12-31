@@ -18,6 +18,11 @@ const (
 	Lease      = 15 * time.Second
 	maxLine    = 160 << 10
 	MaxHistory = 4 << 20
+
+	// Two panels can each follow every service in a 60-container map.
+	// Keep capacity for controls even if all log slots are occupied.
+	MaxLogStreams = 128
+	MaxRequests   = MaxLogStreams + 8
 )
 
 type Command struct {

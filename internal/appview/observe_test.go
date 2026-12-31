@@ -141,3 +141,40 @@ func TestLogCancelUnblocksBusyWriter(t *testing.T) {
 		t.Fatal("log reader leaked")
 	}
 }
+
+func TestAllLogsLeavesRoomForControls(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	var wg sync.WaitGroup
+	defer func() { cancel(); wg.Wait() }()
+	r := newRequests(ctx, &wg)
+	v := NewView(&fleetgrpc.AppSources{Helper: "ready"})
+	v.Nodes["web"] = &fleetgrpc.AppNode{Id: "web", Actions: []string{"logs", "stop"}}
+	handles := map[string]target{"web": {
+		Logs: func(ctx context.Context, _ uint32, _ bool, _ func(*fleetgrpc.AppLogLine)) error {
+			<-ctx.Done()
+			return ctx.Err()
+		},
+		Action: func(ctx context.Context, action string) error { return nil },
+	}}
+	var rejected []uint64
+	send := func(e Event) error { rejected = append(rejected, e.ID); return nil }
+	for i := range MaxLogStreams + 1 {
+		if err := r.begin(Command{Op: "logs", Target: "web", ID: uint64(i + 1), Follow: true}, v, handles, send); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := r.begin(Command{Op: "action", Action: "stop", Target: "web", ID: MaxRequests}, v, handles, send); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.active) != MaxLogStreams+1 || len(rejected) != 1 || rejected[0] != MaxLogStreams+1 {
+		t.Fatalf("%d active, rejected %v", len(r.active), rejected)
+	}
+	select {
+	case result := <-r.results:
+		if result.event.ID != MaxRequests || !result.event.Done {
+			t.Fatal("action stalled")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("action starved by logs")
+	}
+}
