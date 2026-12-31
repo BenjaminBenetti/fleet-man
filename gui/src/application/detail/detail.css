@@ -261,7 +261,9 @@ button.av-d-chip:hover { border-color: var(--border-strong); }
 .av-d-ticks { position: relative; height: 100%; }
 .av-d-ticks i { position: absolute; top: 4px; padding-left: 4px; font-style: normal; white-space: nowrap; }
 .av-d-ticks i.is-last { translate: -100% 0; padding: 0 4px 0 0; }
-.av-d-fall .av-d-list { scrollbar-gutter: stable; }
+/* A fractional header height can leave the last step just past the
+   scroll limit. Give its failure highlight and focus ring room. */
+.av-d-fall .av-d-list { scrollbar-gutter: stable; padding-block-end: 4px; }
 .av-d-fall .av-d-list-all > div { width: 100%; }
 .av-d-span { position: relative; width: 100%; min-height: 28px; padding: 0 10px; border: 0; background: none; text-align: left; }
 .av-d-span:hover { background: var(--hover-soft); }

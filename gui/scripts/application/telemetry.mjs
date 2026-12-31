@@ -11,7 +11,12 @@ function signals() {
   const traces = [
     { id: "a".repeat(32), name: "POST /order", time: String(time), duration: 1300, error: true,
       spans: [span("1", "web", "", "", 0, 1300), span("2", "web", "1", "api", 2, 1240),
-        span("3", "api", "2", "", 10, 1230), span("4", "api", "3", "db", 20, 1200, "write timed out")] },
+        span("3", "api", "2", "", 10, 1230),
+        // Put the failure below the fold, as in a multi-service checkout.
+        ...Array.from({ length: 24 }, (_, i) => ({
+          ...span("step-" + i, "api", "3", "", 11 + i / 4, 0.2), kind: "internal", name: "validate field " + i,
+        })),
+        span("4", "api", "3", "db", 20, 1200, "write timed out")] },
     { id: "b".repeat(32), name: "GET /cart", time: String(time + 1500), duration: 16, error: false,
       spans: [span("5", "api", "", "", 0, 16), span("6", "api", "5", "db", 4, 6)] },
   ];
@@ -95,6 +100,11 @@ export async function checkTelemetry(p, { select, click, wait, key, active }) {
   await click(".av-d-nothing button");
   await click(".av-d-trace.is-failed");
   await wait(".av-d-why:has-text('write timed out')");
+  await p.waitForFunction(() => {
+    const row = document.querySelector(".av-d-span.is-cause")?.getBoundingClientRect();
+    const list = document.querySelector(".av-d-fall .av-d-list")?.getBoundingClientRect();
+    return row && list && row.top >= list.top && row.bottom <= list.bottom;
+  });
   await wait(".av-chip.is-failing:visible");
   assert.equal(await p.locator(".av-chip.is-failing:visible").count(), 1);
   await click(".av-d-why button");
