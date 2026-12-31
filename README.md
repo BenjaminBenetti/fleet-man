@@ -271,7 +271,7 @@ can be open side by side, and sessions and their pane layouts are shared.
   *Application* to see its Docker containers, Compose projects, Kubernetes
   workloads and listening processes. Click a failure to see what went wrong,
   read logs from the previous run or restart a container or local workload.
-  Fleet starts collecting telemetry on first open. Follow a request across
+  By default, Fleet starts collecting telemetry on first open. Follow a request across
   services with **Traces**, or click a connection for call rates and latency.
   Switch to **List** for a compact view with problems at the top.
 - **[File browser](docs/gui/files.md).** Right-click an instance → *File
