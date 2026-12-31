@@ -13,6 +13,7 @@ import (
 	"github.com/BenjaminBenetti/fleet-man/internal/appview/tap"
 	common "go.opentelemetry.io/proto/otlp/common/v1"
 	logs "go.opentelemetry.io/proto/otlp/logs/v1"
+	metrics "go.opentelemetry.io/proto/otlp/metrics/v1"
 	trace "go.opentelemetry.io/proto/otlp/trace/v1"
 	"google.golang.org/protobuf/proto"
 )
@@ -200,5 +201,91 @@ func TestOTLPFormatDetection(t *testing.T) {
 	b := DecodeOTLP(&tap.Record{Node: "api", Body: []byte("\n " + `{"resourceLogs":[{"scopeLogs":[{"logRecords":[{"eventName":"start"}]}]}]}`)}, nil, time.Now())
 	if b.Missed || len(b.Logs) != 1 || b.Logs[0].Text != "start" {
 		t.Error("lost indented JSON")
+	}
+}
+
+func TestOTLPPartialBatch(t *testing.T) {
+	// A malformed record has its own length. We can still read its
+	// siblings. The same applies to an invalid id in a JSON record.
+	good := otlpSpan()
+	bad := otlpSpan()
+	bad.Name = "bad"
+	wire := otlpData(t, &trace.TracesData{ResourceSpans: []*trace.ResourceSpans{{ScopeSpans: []*trace.ScopeSpans{{Spans: []*trace.Span{bad, good}}}}}}, false)
+	wire = bytes.Replace(wire, []byte("bad"), []byte{0xff, 0xff, 0xff}, 1)
+	b := DecodeOTLP(&tap.Record{Node: "api", Signal: "traces", Body: wire}, nil, time.Now())
+	if !b.Missed || len(b.Spans) != 1 || b.Spans[0].Span.Name != good.Name {
+		t.Errorf("protobuf lost rest of batch: %+v", b)
+	}
+	const data = `{"resourceLogs":[{"scopeLogs":[{"logRecords":[{"traceId":"!"},{"eventName":"valid"}]}]}]}`
+	b = DecodeOTLP(&tap.Record{Node: "api", Body: []byte(data)}, nil, time.Now())
+	if !b.Missed || len(b.Logs) != 1 || b.Logs[0].Text != "valid" {
+		t.Errorf("json lost rest of batch: %+v", b)
+	}
+}
+
+func TestOTLPSignalWithoutHeaders(t *testing.T) {
+	wire := otlpData(t, &logs.LogsData{ResourceLogs: []*logs.ResourceLogs{{ScopeLogs: []*logs.ScopeLogs{{LogRecords: []*logs.LogRecord{
+		{EventName: "checkout", SeverityText: "error"}, {TimeUnixNano: 123, EventName: "confirmed"},
+	}}}}}}, false)
+	b := DecodeOTLP(&tap.Record{Node: "api", Body: wire}, nil, time.Now())
+	if b.Missed || len(b.Logs) != 2 || b.Logs[0].Text != "checkout" || b.Logs[0].Level != "error" {
+		t.Errorf("lost bodyless event: %+v", b)
+	}
+	s := otlpSpan()
+	s.SpanId = nil
+	wire = otlpData(t, &trace.TracesData{ResourceSpans: []*trace.ResourceSpans{{ScopeSpans: []*trace.ScopeSpans{{Spans: []*trace.Span{s}}}}}}, false)
+	if b := DecodeOTLP(&tap.Record{Node: "api", Body: wire}, nil, time.Now()); !b.Missed {
+		t.Errorf("unreported malformed span: %+v", b)
+	}
+	// A gauge has the same wire number as a log body. A collector
+	// receiving metrics along with logs should not signal loss.
+	gauge := &metrics.Metric{Name: "orders", Data: &metrics.Metric_Gauge{Gauge: &metrics.Gauge{}}}
+	wire = otlpData(t, &metrics.MetricsData{ResourceMetrics: []*metrics.ResourceMetrics{{ScopeMetrics: []*metrics.ScopeMetrics{{Metrics: []*metrics.Metric{gauge}}}}}}, false)
+	if b := DecodeOTLP(&tap.Record{Node: "api", Body: wire}, nil, time.Now()); b.Missed || len(b.Logs) != 0 || len(b.Spans) != 0 {
+		t.Errorf("misclassified metric: %+v", b)
+	}
+}
+
+// A few hundred KiB can describe tens of thousands of empty submessages.
+// Check shape as well as byte size before building the protobuf object graph.
+func TestOTLPExpansionBounds(t *testing.T) {
+	s := otlpSpan()
+	s.Events = make([]*trace.Span_Event, 65537)
+	data := &trace.TracesData{ResourceSpans: []*trace.ResourceSpans{{ScopeSpans: []*trace.ScopeSpans{{Spans: []*trace.Span{s}}}}}}
+	jsonBody := `{"resourceLogs":[{"scopeLogs":[{"logRecords":[{"body":{"arrayValue":{"values":[` +
+		strings.Repeat("{},", 65536) + `{}]}}}]}]}]}`
+	for name, body := range map[string][]byte{
+		"many events":          otlpData(t, data, true),
+		"many log values":      []byte(jsonBody),
+		"many empty resources": []byte(`{"resourceSpans":[` + strings.Repeat("{},", 65536) + `{}]}`),
+	} {
+		b := DecodeOTLP(&tap.Record{Node: "api", Body: body}, nil, time.Now())
+		if !b.Missed || len(b.Spans)+len(b.Logs) != 0 {
+			t.Errorf("%s was not bounded and reported", name)
+		}
+	}
+	// A large opaque value is still a single field.
+	s.Events = nil
+	s.Attributes = append(s.Attributes, field("large", strings.Repeat("{,", 1<<19)))
+	b := DecodeOTLP(&tap.Record{Node: "api", Body: otlpData(t, data, false)}, nil, time.Now())
+	if b.Missed || len(b.Spans) != 1 || b.Spans[0].Span.Attributes["large"] != "…" {
+		t.Fatal("lost large but shallow record")
+	}
+}
+
+func TestOTLPBodyLimit(t *testing.T) {
+	body := append([]byte("{}"), bytes.Repeat([]byte{' '}, tap.MaxBody)...)
+	var compressed bytes.Buffer
+	w := gzip.NewWriter(&compressed)
+	if _, err := w.Write(body); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, raw := range [][]byte{body, compressed.Bytes()} {
+		if b := DecodeOTLP(&tap.Record{Node: "api", Body: raw}, nil, time.Now()); !b.Missed {
+			t.Error("oversize request not reported")
+		}
 	}
 }

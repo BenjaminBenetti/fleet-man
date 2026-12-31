@@ -53,6 +53,9 @@ func DecodeOTLP(r *tap.Record, routes *Routes, now time.Time) Batch {
 		return Batch{}
 	}
 	b := r.Body
+	if len(b) > tap.MaxBody {
+		return Batch{Missed: true}
+	}
 	if bytes.HasPrefix(b, []byte{0x1f, 0x8b}) {
 		z, err := gzip.NewReader(bytes.NewReader(b))
 		if err != nil {
@@ -86,7 +89,10 @@ func records(b []byte, depth int, fn func([]byte) error) error {
 		if l < 0 {
 			return errInvalidExport
 		}
-		if n == field && t == protowire.BytesType {
+		if n == field {
+			if t != protowire.BytesType {
+				return errInvalidExport
+			}
 			_, _, k := protowire.ConsumeTag(b)
 			body, m := protowire.ConsumeBytes(b[k:l])
 			if m < 0 {
@@ -108,10 +114,10 @@ func records(b []byte, depth int, fn func([]byte) error) error {
 }
 
 // Header compression state is unavailable on a connection joined midway.
-// Distinguish a trace's two fixed-size IDs from log timestamps/severity and
-// metric data, independent of the order in which fields were marshalled.
+// Span clocks, log timestamps and severity numbers have distinct wire
+// types. A log without any of them can still have a body or event name.
 func signalOf(b []byte) string {
-	var hasName, traceID, spanID, start, body bool
+	var hasName, metric, log bool
 	for len(b) > 0 {
 		n, t, l := protowire.ConsumeTag(b)
 		if l < 0 {
@@ -121,22 +127,19 @@ func signalOf(b []byte) string {
 		if (n == 1 || n == 11) && t == protowire.Fixed64Type || n == 2 && t == protowire.VarintType {
 			return "logs"
 		}
-		if n == 7 && t == protowire.Fixed64Type {
-			start = true
+		if (n == 7 || n == 8) && t == protowire.Fixed64Type {
+			return "traces"
 		}
 		if t == protowire.BytesType {
-			v, k := protowire.ConsumeBytes(b)
-			if k < 0 {
-				return ""
-			}
 			switch n {
 			case 1:
 				hasName = true
-				traceID = len(v) == 16
-			case 2:
-				spanID = len(v) == 8
-			case 5:
-				body = true
+			case 3, 6, 12:
+				log = true
+			case 5, 9, 10:
+				log, metric = true, true
+			case 7, 11:
+				metric = true
 			}
 		}
 		l = protowire.ConsumeFieldValue(n, t, b)
@@ -145,19 +148,20 @@ func signalOf(b []byte) string {
 		}
 		b = b[l:]
 	}
-	if traceID && spanID && start {
-		return "traces"
+	if hasName && metric {
+		return "metrics"
 	}
-	if !hasName && body {
+	if !hasName && log {
 		return "logs"
 	}
 	return ""
 }
 
 func (d *decoder) binary(b []byte, signal string) error {
-	options := proto.UnmarshalOptions{DiscardUnknown: true, RecursionLimit: 32}
+	count := 0
 	return records(b, 0, func(item []byte) error {
-		if len(item) > tap.MaxBody || len(d.Logs)+len(d.Spans) >= 65536 {
+		count++
+		if count > maxRecords {
 			return errInvalidExport
 		}
 		if signal == "" {
@@ -166,16 +170,22 @@ func (d *decoder) binary(b []byte, signal string) error {
 		switch signal {
 		case "traces":
 			var span trace.Span
-			if options.Unmarshal(item, &span) != nil {
-				return errInvalidExport
+			if decodeRecord(item, &span) != nil {
+				d.Missed = true
+				return nil // The next record has its own length prefix.
 			}
 			d.span(&span)
 		case "logs":
 			var record logs.LogRecord
-			if options.Unmarshal(item, &record) != nil {
-				return errInvalidExport
+			if decodeRecord(item, &record) != nil {
+				d.Missed = true
+				return nil
 			}
 			d.log(&record)
+		case "metrics":
+			// Deliberately outside the application view.
+		default:
+			d.Missed = true
 		}
 		return nil
 	})
@@ -215,18 +225,21 @@ func (d *decoder) json(b []byte) error {
 			ScopeLogs []struct{ LogRecords []json.RawMessage }
 		}
 	}
-	if json.Unmarshal(b, &envelope) != nil {
+	if !boundedJSON(b) || json.Unmarshal(b, &envelope) != nil {
 		return errInvalidExport
 	}
+	count := 0
 	for _, resource := range envelope.ResourceSpans {
 		for _, scope := range resource.ScopeSpans {
 			for _, raw := range scope.Spans {
-				if len(d.Spans) >= 65536 {
+				count++
+				if count > maxRecords {
 					return errInvalidExport
 				}
 				var span trace.Span
 				if jsonRecord(raw, &span) != nil {
-					return errInvalidExport
+					d.Missed = true
+					continue
 				}
 				d.span(&span)
 			}
@@ -235,12 +248,14 @@ func (d *decoder) json(b []byte) error {
 	for _, resource := range envelope.ResourceLogs {
 		for _, scope := range resource.ScopeLogs {
 			for _, raw := range scope.LogRecords {
-				if len(d.Logs) >= 65536 {
+				count++
+				if count > maxRecords {
 					return errInvalidExport
 				}
 				var record logs.LogRecord
 				if jsonRecord(raw, &record) != nil {
-					return errInvalidExport
+					d.Missed = true
+					continue
 				}
 				d.log(&record)
 			}
