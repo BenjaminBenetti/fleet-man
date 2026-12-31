@@ -137,7 +137,7 @@ it.each(["Escape", "unlock", "focusout", "blur", "hidden", "toggle", "dispose"])
     }
     if (reason === "toggle") v.controls.toggle();
     if (reason === "dispose") v.controls.dispose();
-    expect(v.canvas.blur).toHaveBeenCalledOnce();
+    expect(v.canvas.blur).toHaveBeenCalledTimes(reason === "Escape" ? 0 : 1);
     expect(v.doc.pointerLockElement).toBeNull();
     expect(v.options.changed).toHaveBeenLastCalledWith(false);
     expect(socket.frames).toEqual([[0, 0, 1], [0, 0, 1], [0, 0, 0], [0, 0, 65535]]);
