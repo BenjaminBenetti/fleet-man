@@ -116,9 +116,15 @@ func TestReleaseReceiver(t *testing.T) {
 		})
 		d := newDockerAPI(path)
 		d.releaseReceiver("shop", "receiver")
-		d.client.CloseIdleConnections()
+		defer d.client.CloseIdleConnections()
 		if released.Load() == paused {
 			t.Fatalf("early disconnect when paused=%t: %t", paused, released.Load())
+		}
+		released.Store(false)
+		d.libpod = &dockerAPI{}
+		d.releaseReceiver("shop", "receiver")
+		if released.Load() {
+			t.Error("raced Podman container cleanup with network disconnect")
 		}
 	}
 }

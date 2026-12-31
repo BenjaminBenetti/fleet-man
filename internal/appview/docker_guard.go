@@ -199,6 +199,11 @@ func (c creation) shutdown(ctx context.Context) {
 		if d.get(ctx, "/containers/"+c.Name+"/json", &i) != nil || !c.owns(&i) {
 			continue
 		}
+		if d.libpod != nil {
+			// Keep Podman's network and DNS cleanup together, as in releaseReceiver.
+			d.removeTap(i.ID, c.Token)
+			return
+		}
 		if d.leaveNetwork(ctx, c.Network, i.ID) == nil {
 			return
 		}

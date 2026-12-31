@@ -477,6 +477,12 @@ func (session *tapSession) control(ctx context.Context, commands *json.Encoder, 
 }
 
 func (d *dockerAPI) releaseReceiver(network, id string) {
+	// Podman removes the DNS record during container cleanup. A concurrent
+	// disconnect after exit can lose the endpoint before Netavark removes
+	// its alias. Let AutoRemove (or our deferred removal) do both.
+	if d.libpod != nil {
+		return
+	}
 	// A paused process cannot close its TCP sockets on stdin EOF.
 	// Removing its address first would strand clients on those sockets.
 	// Let the deferred remove terminate the paused receiver directly.

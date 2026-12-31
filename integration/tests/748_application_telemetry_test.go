@@ -174,6 +174,12 @@ func TestApplicationTelemetryLifecycle(t *testing.T) {
 			}
 			checkApplicationPort(t, client, fleet, instance, int(port.Port))
 			closeForward()
+			// A stale DNS alias survives the container and prevents the next
+			// stand-in from ever claiming the name.
+			set(false)
+			wait("stand-in removed", noHelpers)
+			set(true)
+			view("stand-in returns after switching off", standIn)
 			docker("run", "-d", "--network", project, "--network-alias", "receiver", "--name", project+"-receiver",
 				"--label", "com.docker.compose.project="+project, "--label", "com.docker.compose.service=receiver",
 				project+":test", "/fixture", "collector")
