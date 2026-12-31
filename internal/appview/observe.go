@@ -236,7 +236,7 @@ func (r *requests) begin(c Command, v *View, targets map[string]target, send fun
 	if !v.Allows(action, c.Target) || c.Op == "logs" && t.Logs == nil || c.Op == "action" && t.Action == nil {
 		return send(Event{ID: c.ID, Done: true, Error: "This action is not available."})
 	}
-	if len(r.active) >= 32 || r.active[c.ID] != nil {
+	if len(r.active) >= MaxRequests || c.Op == "logs" && len(r.active) >= MaxLogStreams || r.active[c.ID] != nil {
 		return send(Event{ID: c.ID, Done: true, Error: "Too many application requests."})
 	}
 	r.start(c, t, 0)

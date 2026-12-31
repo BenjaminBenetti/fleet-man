@@ -28,7 +28,7 @@ func (w *applicationWatch) source(host bool) *applicationSource {
 	ctx, cancel := context.WithCancel(w.ctx)
 	return &applicationSource{
 		w: w, ctx: ctx, cancel: cancel, host: host,
-		commands: make(chan appview.Command, 128), calls: make(map[uint64]*applicationCall),
+		commands: make(chan appview.Command, 2*appview.MaxRequests), calls: make(map[uint64]*applicationCall),
 	}
 }
 
