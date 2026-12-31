@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
 )
@@ -12,6 +13,7 @@ import (
 // panel's explicit log streams can still request older and previous runs.
 // A slow telemetry reader must not hold a container's log stream open.
 type console struct {
+	since   time.Time
 	streams map[string]*consoleStream
 	lines   chan *fleetgrpc.AppLogLine
 	dropped atomic.Uint32
@@ -38,22 +40,41 @@ func (c *console) miss() {
 }
 
 func (c *console) follow(ctx context.Context, wg *sync.WaitGroup, containers []container) {
+	if c.since.IsZero() {
+		c.since = time.Now()
+	}
 	next := make(map[string]bool)
+	active := 0
 	for _, app := range containers {
-		if app.Target.Logs == nil || !isLive(app.Node) || app.Started.IsZero() {
+		if app.Target.Logs == nil || app.Started.IsZero() {
+			continue
+		}
+		live, fresh := isLive(app.Node), app.Started.After(c.since)
+		if !live && !(fresh && app.Node.Status == "failing") {
 			continue
 		}
 		key := logKey(app)
-		if len(next) >= MaxLogStreams {
-			c.miss()
-			break
+		prev := c.streams[key]
+		if prev != nil && !live && prev.done.Load() {
+			next[key] = true // already read this run, no live stream slot
+			continue
 		}
+		if active == MaxLogStreams {
+			c.miss()
+			continue
+		}
+		active++
 		next[key] = true
-		if prev := c.streams[key]; prev != nil {
+		var tail uint32
+		if prev != nil {
 			if !prev.done.Load() {
 				continue
 			}
 			prev.cancel()
+		} else if fresh {
+			// A process may log and die before we even see its start.
+			// Read a bounded tail once for runs started during collection.
+			tail = 128
 		}
 		child, cancel := context.WithCancel(ctx)
 		s := &consoleStream{cancel: cancel}
@@ -62,7 +83,8 @@ func (c *console) follow(ctx context.Context, wg *sync.WaitGroup, containers []c
 		wg.Go(func() {
 			defer s.done.Store(true)
 			defer cancel()
-			err := logs(child, 0, true, func(line *fleetgrpc.AppLogLine) {
+			opened := time.Now().UnixMilli()
+			err := logs(child, tail, live, func(line *fleetgrpc.AppLogLine) {
 				if child.Err() != nil || line.Previous {
 					return
 				}
@@ -71,6 +93,14 @@ func (c *console) follow(ctx context.Context, wg *sync.WaitGroup, containers []c
 				case c.lines <- line:
 				default:
 					c.miss()
+				}
+				// A full tail of startup lines may have left out older
+				// output. Do not count subsequent live output toward it.
+				if tail > 0 && line.Time < opened {
+					tail--
+					if tail == 0 {
+						c.miss()
+					}
 				}
 			})
 			if err != nil && child.Err() == nil {
