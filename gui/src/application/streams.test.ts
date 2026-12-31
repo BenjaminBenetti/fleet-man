@@ -22,7 +22,7 @@ class Daemon {
   fail(c: Call, code: string) { this.reply(c, { e: { code, message: "failed password=hidden" } }); }
   cancelled(c: Call) { return this.calls.some((item) => item.cancel && item.id === c.id); }
   lines(c: Call, time: number, dropped = 0) {
-    this.reply(c, { ev: { dropped, lines: [{ node: c.p.request.node, text: "line " + time, time: String(time), level: "info", cut: 0 }] } });
+    this.reply(c, { ev: { dropped, lines: [{ node: c.p.request.node, text: "line " + time, time: String(time), level: "info", cut: 0, previous: false, traceId: "" }] } });
   }
 }
 
@@ -33,6 +33,7 @@ const node = (id: string): Wire.AppNode => ({
   forwardable: [], corrected: false, actionToken: "",
 });
 const sources: Wire.AppSources = {
+  telemetry: "", standIn: "", sampled: false, missed: false, telemetryDetail: "",
   engine: "own", helper: "ready", detail: "", user: "", socket: "", files: [], clusters: [], otherContainers: 0, finishedContainers: 0,
 };
 const picture = { snapshot: true, sources, nodes: [node("api"), node("worker")] };

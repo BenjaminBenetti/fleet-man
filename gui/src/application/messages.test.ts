@@ -14,8 +14,10 @@ const web: Wire.AppNode = {
 };
 const db: Wire.AppNode = { ...web, id: "db", name: "data", kind: "vector-db", runtime: "", product: "qdrant", shell: undefined };
 const site: Wire.AppGroup = { id: "site", name: "shop", kind: "compose", where: "compose.yaml", canForget: false };
-const depends = { id: "web>db", from: "web", to: "db", source: "declared" };
+const declared = { id: "web>db", from: "web", to: "db", source: "declared" };
+const depends = { ...declared, plumbing: false };
 const sources: Wire.AppSources = {
+  telemetry: "", standIn: "", sampled: false, missed: false, telemetryDetail: "",
   engine: "own", helper: "ready", detail: "", socket: "", user: "", otherContainers: 0, finishedContainers: 0,
   files: [{ path: "compose.yaml", services: ["web", "data"], canStart: true }], clusters: [],
 };
@@ -26,14 +28,14 @@ describe("WatchApplication", () => {
     expect(stream.receive(frame({ snapshot: true, more: true, groups: [site], nodes: [web], edges: [depends] }))).toBeUndefined();
     const first = stream.receive(frame({ nodes: [db], sources }))!;
     expect(first.app.groups).toEqual([site]);
-    expect(first.app.edges).toEqual([depends]);
+    expect(first.app.edges).toEqual([declared]);
     expect(first.app.nodes[0]).toMatchObject({
       memory: 10485760, since: 1800000123456, cpu: 0, restarts: 0, exitCode: undefined,
       ports: [80, 8080], published: [8080], shell: { dockerId: web.shell!.dockerId },
       actions: web.actions, product: undefined, runtime: "nodejs",
     });
     expect(first.app.nodes[1]).toMatchObject({ kind: "database", product: "qdrant" });
-    expect(first.sources).toMatchObject(sources);
+    expect(first.sources).toMatchObject({ engine: sources.engine, helper: sources.helper, files: sources.files, clusters: [] });
     expect(first.sources.telemetry).toBeUndefined();
 
     expect(stream.receive(frame({ more: true, nodes: [{ ...db, status: "stopped", exitCode: 0, cpu: undefined }] }))).toBeUndefined();
@@ -100,7 +102,7 @@ describe("WatchApplication", () => {
 });
 
 it("converts log timestamps, keeps cuts and masks secrets before display or copy", () => {
-  const line = { time: "1800000123456", node: "web", text: "password=123secret", level: "warn", cut: 30, previous: true };
+  const line = { time: "1800000123456", node: "web", text: "password=123secret", level: "warn", cut: 30, previous: true, traceId: "" };
   const lines = logLines({ lines: [line, { ...line, level: "new", text: "ok", cut: 0, previous: false }], dropped: 0 });
   expect(lines[0]).toMatchObject({ node: "web", time: 1800000123456, level: "warn", cut: 30, previous: true });
   expect(lines[0]!.text).not.toContain("123secret");
