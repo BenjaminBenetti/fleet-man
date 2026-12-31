@@ -102,7 +102,7 @@ func (coderBackend *CoderBackend) CopyFile(workspaceDir string, src io.Reader, r
 	}
 	defer cleanup()
 
-	name := coderWorkspaceName(workspaceDir)
+	name := coderBackend.resolveWorkspaceName(workspaceDir)
 	target := coderBackend.resolveSSHTarget(name)
 	remoteTmp := remoteStageName()
 

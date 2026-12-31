@@ -76,3 +76,25 @@ func TestLocalFileForCopyReader(t *testing.T) {
 		t.Fatalf("cleanup did not remove temp %q (err %v)", path, err)
 	}
 }
+
+func TestCopyFileTargetsRegisteredWorkspace(t *testing.T) {
+	dir := t.TempDir()
+	// The install commands and scp must land on the same workspace agent,
+	// even if its name bears no relation to the local checkout.
+	for name, body := range map[string]string{
+		"coder": `[ "$1" = ssh ] && [ "$2" = custom.dev ]`,
+		"scp":   `for dest do :; done; case "$dest" in custom.dev:/tmp/.fleet-scp.*) ;; *) exit 1 ;; esac`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+body+"\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", dir)
+	t.Setenv("SSH_AUTH_SOCK", "")
+	const workspace = "/workspaces/shop/alpha/shop"
+	b := New()
+	b.RegisterName(workspace, "custom.dev")
+	if err := b.CopyFile(workspace, strings.NewReader("helper"), "/tmp/fleet", 0600); err != nil {
+		t.Fatal(err)
+	}
+}
