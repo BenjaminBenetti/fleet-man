@@ -90,6 +90,26 @@ contexts:
 	}
 }
 
+func TestKubeMemoryScaleDownTime(t *testing.T) {
+	k := kubeTarget{cluster: "one", kind: "Deployment", uid: "web", generation: 3}
+	next := func(last ClusterMemory) ClusterMemory {
+		n := &fleetgrpc.AppNode{Id: "web", Status: "stopped", Actions: []string{"start"}, ActionToken: k.token()}
+		return kubeMemory(last, "dev", kubeResult{online: true, uid: k.cluster, part: part{Nodes: []*fleetgrpc.AppNode{n}}})
+	}
+	m := next(ClusterMemory{})
+	if m.ScaledDown[k.token()] <= 0 {
+		t.Fatal("missing first observation")
+	}
+	m.ScaledDown[k.token()] = 1234
+	if at := next(m).ScaledDown[k.token()]; at != 1234 {
+		t.Fatalf("reopened at %d", at)
+	}
+	k.generation++
+	if got := next(m).ScaledDown; len(got) != 1 || got[k.token()] <= 1234 {
+		t.Fatalf("reused the previous scale-down: %v", got)
+	}
+}
+
 func TestKubeMemory(t *testing.T) {
 	live := &fleetgrpc.AppNode{Id: "web", Status: "running", Cpu: proto.Float64(1), Actions: []string{"logs", "shell"}, Shell: &fleetgrpc.AppShell{Pod: "web-pod"}, Replicas: &fleetgrpc.AppReplicas{Ready: 1, Want: 1}}
 	m := kubeMemory(ClusterMemory{}, "dev", kubeResult{online: true, uid: "one", part: part{Nodes: []*fleetgrpc.AppNode{live}}})

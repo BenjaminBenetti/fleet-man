@@ -83,8 +83,9 @@ type kubeInput struct {
 
 // ClusterMemory is the last view of a local cluster whose node still exists.
 type ClusterMemory struct {
-	Name, UID string
-	Groups    []*fleetgrpc.AppGroup
-	Nodes     []*fleetgrpc.AppNode
-	Replicas  map[string]uint32 `json:",omitempty"` // last nonzero desired count by controller UID
+	Name, UID  string
+	Groups     []*fleetgrpc.AppGroup
+	Nodes      []*fleetgrpc.AppNode
+	Replicas   map[string]uint32 `json:",omitempty"` // last nonzero desired count by controller UID
+	ScaledDown map[string]int64  `json:",omitempty"` // first observation at zero by controller revision
 }
