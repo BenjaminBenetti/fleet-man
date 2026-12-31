@@ -64,8 +64,9 @@ Fleet measured.
 
 Open **Traces** at the top for the application or on a service for just
 its requests. Filter by name or trace ID, or switch from **Newest** to
-**Slowest** or **Failed**. Use **Load more** for the next page. A recent
-trace can gain steps as each service sends its batch of spans.
+**Slowest** or **Failed**. The counts cover the results shown. Use
+**Load more** for the next page. A recent trace can gain steps as each
+service sends its batch of spans.
 
 Select a trace to see its path on the map. The timeline shows when each
 step started and how long it took. Expand repeated calls, choose a step
@@ -102,8 +103,10 @@ there, check the configured address and start your own collector.
 In **What the map shows**, **Show connections that carry telemetry** reveals
 the lines to the collector. They are hidden initially. To stop collection
 for this instance, uncheck **Collect it from this instance**. This clears
-its telemetry history and affects every viewer. The choice survives an
-instance restart. Use **Turn on** or check the option again to resume.
+its telemetry history for every viewer. Fleet also stops observing open
+connections. Declared Compose dependencies remain visible. The choice
+survives an instance restart. Use **Turn on** or check the option again
+to resume.
 
 ## Follow logs
 
