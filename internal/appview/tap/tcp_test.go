@@ -1,0 +1,147 @@
+package tap
+
+import (
+	"bytes"
+	"encoding/binary"
+	"net/netip"
+	"slices"
+	"testing"
+	"time"
+)
+
+func examplePacket(ip netip.Addr, port uint16, seq uint32, flags byte, data []byte) []byte {
+	var b []byte
+	if ip.Is4() {
+		b = make([]byte, 20)
+		b[0], b[9] = 0x45, 6
+		copy(b[12:], ip.AsSlice())
+		copy(b[16:], []byte{10, 0, 0, 3})
+	} else {
+		b = make([]byte, 40)
+		b[0], b[6] = 0x60, 6
+		copy(b[8:], ip.AsSlice())
+		b[39] = 1
+	}
+	tcp := make([]byte, 20)
+	binary.BigEndian.PutUint16(tcp, 12345)
+	binary.BigEndian.PutUint16(tcp[2:], port)
+	binary.BigEndian.PutUint32(tcp[4:], seq)
+	tcp[12], tcp[13] = 0x50, flags
+	return append(append(b, tcp...), data...)
+}
+
+func frame(kind, flags byte, id uint32, data []byte) []byte {
+	b := make([]byte, 9)
+	binary.BigEndian.PutUint32(b, uint32(len(data))<<8)
+	b[3], b[4] = kind, flags
+	binary.BigEndian.PutUint32(b[5:], id)
+	return append(b, data...)
+}
+
+func rpc(id uint32, s string) []byte {
+	return append(frame(1, 4, id, []byte("h")), frame(0, 1, id, append(binary.BigEndian.AppendUint32([]byte{0}, uint32(len(s))), s...))...)
+}
+
+const post = "POST /v1/traces HTTP/1.1\r\nContent-Length: 3\r\nAuthorization: Bearer SECRET\r\n\r\none"
+
+func TestStream(t *testing.T) {
+	chunked := "POST /v1/logs HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n1;ext\r\nt\r\n2\r\nwo\r\n0\r\nTrailer: value\r\n\r\n"
+	multi := bytes.Join([][]byte{
+		[]byte(preface), frame(4, 0, 0, nil), frame(1, 4, 1, []byte("a")), frame(1, 4, 3, []byte("b")),
+		frame(0, 0, 1, []byte{0, 0, 0}), frame(0, 9, 3, []byte{1, 1, 0, 0, 0, 3, 't', 'w', 'o', 0}), frame(0, 1, 1, []byte{0, 3, 'o', 'n', 'e'}),
+	}, nil)
+	for _, tc := range []struct {
+		name string
+		data []byte
+		want []string
+	}{
+		{"chunked", []byte(post + chunked + post), []string{"one", "two", "one"}},
+		{"h2 interleaved", multi, []string{"two", "one"}},
+		{"h2 midstream", append([]byte("garbage ... "), rpc(33, "ok")...), []string{"ok"}},
+		{"http midstream", []byte("body from before" + post), []string{"one"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, step := range []int{1, 7, len(tc.data)} {
+				var got []string
+				p := parser{emit: func(r Record) { got = append(got, string(r.Body)) }, miss: func() { t.Error("unexpected loss") }}
+				for b := tc.data; len(b) > 0; {
+					n := min(step, len(b))
+					p.feed(b[:n])
+					b = b[n:]
+				}
+				if !slices.Equal(got, tc.want) || p.buffered != 0 {
+					t.Fatalf("step %d got %v buffered %d", step, got, p.buffered)
+				}
+			}
+		})
+	}
+}
+
+func TestReassembly(t *testing.T) {
+	for _, protocol := range []string{"gRPC", "HTTP"} {
+		t.Run(protocol, func(t *testing.T) {
+			start := uint32(0xfffffff1)
+			ip := netip.MustParseAddr("fd00::2")
+			var got []Record
+			gaps := 0
+			c := capture{emit: func(r Record) { got = append(got, r) }, miss: func() { gaps++ }}
+			c.configure(Scope{Sources: map[netip.Addr]string{ip: "api"}, Ports: []uint16{5317}})
+			now := time.Now()
+			put := func(off int, b []byte) { c.packet(examplePacket(ip, 5317, start+uint32(off), 0, b), now) }
+			a, b := []byte(preface+string(rpc(1, "one"))), rpc(3, "two")
+			if protocol == "HTTP" {
+				a, b = []byte(post), []byte(post)
+			}
+			c.packet(examplePacket(ip, 5317, start-1, 2, nil), now)
+			put(0, a[:10])
+			put(20, a[20:])
+			put(20, a[20:])
+			put(7, a[7:25])
+			put(0, a)
+			if len(got) != 1 || string(got[0].Body) != "one" || gaps != 0 {
+				t.Fatalf("retransmit: %v gaps %d", got, gaps)
+			}
+			put(len(a), b[:8])
+			rest := append([]byte("undecodable tail"), b...)
+			put(len(a)+32, rest[:18])
+			put(len(a)+50, rest[18:])
+			c.sweep(now.Add(2 * time.Second))
+			if len(got) != 2 || !bytes.Equal(got[1].Body, b[len(b)-3:]) || gaps != 1 || c.bytes != 0 {
+				t.Fatalf("recovery: %v gaps %d bytes %d", got, gaps, c.bytes)
+			}
+			c.configure(Scope{Sources: map[netip.Addr]string{ip: "other"}, Ports: []uint16{5317}})
+			if len(c.flows) != 0 {
+				t.Error("old connection survived reassignment")
+			}
+			c.packet(examplePacket(netip.MustParseAddr("fd00::3"), 5317, 0, 0, a), now)
+			c.packet(examplePacket(ip, 4317, 0, 0, a), now)
+			if len(got) != 2 {
+				t.Fatal("out of scope data")
+			}
+		})
+	}
+}
+
+func TestEncrypted(t *testing.T) {
+	var got []Record
+	p := parser{emit: func(r Record) { got = append(got, r) }, miss: func() { t.Error("missed") }}
+	p.feed([]byte{0x16, 3})
+	p.feed([]byte{1, 1, 2})
+	p.feed([]byte(post))
+	if len(got) != 1 || !got[0].TLS || len(got[0].Body) != 0 {
+		t.Fatalf("encrypted traffic decoded: %v", got)
+	}
+}
+
+func FuzzParser(f *testing.F) {
+	f.Add([]byte(post))
+	f.Add([]byte("POST / HTTP/1.1\r\nContent-Length: -1\r\n\r\n"))
+	f.Add(append([]byte(preface), frame(0, 9, 1, []byte{42})...))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		splitPacket(data)
+		p := parser{emit: func(Record) {}, miss: func() {}}
+		p.feed(data)
+		p.gap()
+		p.feed(data)
+	})
+}
