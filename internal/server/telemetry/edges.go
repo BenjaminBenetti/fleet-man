@@ -67,10 +67,21 @@ func (s *statistics) unlink(sp *span) *bucket {
 }
 
 func (s *statistics) clear(sp *span) {
+	k := sp.call
 	if b := s.unlink(sp); b != nil {
 		b.count--
 		if sp.failed {
 			b.failures--
+		}
+		// Make room for the corrected call before the next snapshot.
+		if b.count == 0 {
+			h := s.edges[k]
+			for i := range h {
+				if h[i].count != 0 {
+					return
+				}
+			}
+			delete(s.edges, k)
 		}
 	}
 }
@@ -325,13 +336,17 @@ func (m Summary) Apply(v *appview.View) {
 		current[pair{e.From, e.To}] = id
 	}
 	for _, e := range m.edges {
-		if v.Nodes[e.From] == nil {
+		if v.Nodes[e.From] == nil && v.Nodes[e.To] == nil {
 			continue
 		}
-		if host, ok := strings.CutPrefix(e.To, appview.ExternalPrefix); ok {
-			v.Nodes[e.To] = &fleetgrpc.AppNode{Id: e.To, Name: host, Kind: "external", Status: "running"}
+		// A delivery from an external broker may precede the publish
+		// edge in this snapshot, or outlive it in the rate window.
+		for _, id := range []string{e.From, e.To} {
+			if host, ok := strings.CutPrefix(id, appview.ExternalPrefix); ok && v.Nodes[id] == nil {
+				v.Nodes[id] = &fleetgrpc.AppNode{Id: id, Name: host, Kind: "external", Status: "running"}
+			}
 		}
-		if v.Nodes[e.To] == nil {
+		if v.Nodes[e.From] == nil || v.Nodes[e.To] == nil {
 			continue
 		}
 		if id := current[pair{e.From, e.To}]; id != "" {
