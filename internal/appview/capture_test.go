@@ -31,6 +31,10 @@ func TestCapturePlan(t *testing.T) {
 	if len(p.specs) != 2 || !p.sampled || len(p.routes) != 2 || !slices.Equal(p.specs["host"].scope.Ports, []uint16{4317, 4318, 5318}) {
 		t.Fatalf("unexpected scope %+v", p)
 	}
+	scope := p.specs["host"].scope
+	if !scope.Host || scope.Sender(netip.MustParseAddr("10.0.0.2"), 5318) != "" || scope.Sender(netip.MustParseAddr("10.0.0.3"), 5318) != b.nodeID() {
+		t.Fatal("accepted another application's custom port")
+	}
 	if r := p.specs[key]; r.alias != "collector" || !r.members[a.ID] || !r.members[b.ID] || !slices.Equal(r.scope.Ports, []uint16{4317, 5318}) {
 		t.Fatalf("missing joint alias %+v", r)
 	}

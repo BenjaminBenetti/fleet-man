@@ -194,3 +194,32 @@ func TestBorrowedInput(t *testing.T) {
 		t.Fatal("retained packet buffer")
 	}
 }
+
+func TestSkipUnrelatedHTTP(t *testing.T) {
+	ordinary := "POST /login HTTP/1.1\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 6\r\n\r\nSECRET"
+	jsonPost := "POST /orders HTTP/1.1\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: 8\r\n\r\n\"SECRET\""
+	chunked := "POST /v1/metrics HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n6\r\nSECRET\r\n0\r\n\r\n"
+	var got []string
+	p := parser{emit: func(r Record) { got = append(got, string(r.Body)) }, miss: func() { t.Error("unexpected loss") }}
+	for _, b := range []byte(ordinary + chunked + jsonPost + post) {
+		p.feed([]byte{b})
+	}
+	if !slices.Equal(got, []string{"one"}) {
+		t.Fatalf("forwarded unrelated traffic: %v", got)
+	}
+}
+
+func TestSuppressPublishedPortCopy(t *testing.T) {
+	source := netip.MustParseAddr("10.0.0.2")
+	var got []string
+	c := capture{emit: func(r Record) { got = append(got, string(r.Body)) }, miss: func() { t.Error("unexpected loss") }}
+	c.configure(Scope{Host: true, Sources: map[netip.Addr]string{source: "api"}, Ports: []uint16{34317, 4317}})
+	now := time.Now()
+	for _, port := range []uint16{34317, 4317} {
+		c.packet(examplePacket(source, port, 0, 2, nil), now)
+		c.packet(examplePacket(source, port, 1, 0, []byte(post+post)), now)
+	}
+	if !slices.Equal(got, []string{"one", "one"}) {
+		t.Fatal("should keep both original requests but not their copies", got)
+	}
+}

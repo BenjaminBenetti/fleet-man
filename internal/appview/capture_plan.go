@@ -103,10 +103,17 @@ func captureFor(cs []container, tables []socketTable, drivers map[string]string,
 		s := p.specs[key]
 		if s.scope.Sources == nil {
 			s = tapSpec{mode: mode, scope: tap.Scope{Sources: make(map[netip.Addr]string)}}
+			if mode == "host" {
+				s.scope.Host = true
+				s.scope.BySource = make(map[netip.Addr][]uint16)
+			}
 		}
 		for ip, owner := range p.owners {
 			if owner.index == i {
 				s.scope.Sources[ip] = app.nodeID()
+				if s.scope.Host {
+					s.scope.BySource[ip] = ports
+				}
 			}
 		}
 		if custom {

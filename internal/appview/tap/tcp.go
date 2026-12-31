@@ -3,6 +3,7 @@ package tap
 import (
 	"bytes"
 	"encoding/binary"
+	"hash/maphash"
 	"maps"
 	"net/netip"
 	"slices"
@@ -14,10 +15,27 @@ import (
 type Scope struct {
 	Sources map[netip.Addr]string // address to visible node id
 	Ports   []uint16
+	// Host capture sees both sides of published-port translation.
+	Host bool
+	// Each sender may use its own custom OTLP ports. The socket filter
+	// uses their union, reassembly must check the sender's actual set.
+	BySource map[netip.Addr][]uint16
 }
 
 func (s Scope) Equal(other Scope) bool {
-	return maps.Equal(s.Sources, other.Sources) && slices.Equal(s.Ports, other.Ports)
+	return s.Host == other.Host && maps.Equal(s.Sources, other.Sources) && slices.Equal(s.Ports, other.Ports) &&
+		maps.EqualFunc(s.BySource, other.BySource, slices.Equal[[]uint16])
+}
+
+func (s Scope) Sender(ip netip.Addr, port uint16) string {
+	ports := s.Ports
+	if s.BySource != nil {
+		ports = s.BySource[ip]
+	}
+	if !slices.Contains(ports, port) {
+		return ""
+	}
+	return s.Sources[ip]
 }
 
 type flowKey struct {
@@ -38,20 +56,53 @@ type flow struct {
 }
 
 type capture struct {
-	scope Scope
-	flows map[flowKey]*flow
-	bytes int
-	emit  func(Record)
-	miss  func()
+	scope  Scope
+	flows  map[flowKey]*flow
+	seed   maphash.Seed
+	recent map[exportKey]destination
+	bytes  int
+	emit   func(Record)
+	miss   func()
+}
+
+type exportKey struct {
+	client netip.AddrPort
+	digest uint64
+}
+
+type destination struct {
+	server netip.AddrPort
+	at     time.Time
+}
+
+// Docker can present the same stream twice, either side of destination
+// translation. Suppress a second copy of the very same request from this
+// client socket. Preserve repeated records on the original connection.
+// Span identity in fleetd also covers retries and re-encoded requests.
+func (c *capture) forward(k flowKey, now time.Time, r Record) {
+	if c.scope.Host && len(r.Body) > 0 {
+		key := exportKey{k.client, maphash.Bytes(c.seed, r.Body)}
+		if prev, ok := c.recent[key]; ok && prev.server != k.server && now.Sub(prev.at) < 2*time.Second {
+			return
+		}
+		if len(c.recent) >= 4096 {
+			clear(c.recent)
+		}
+		c.recent[key] = destination{k.server, now}
+	}
+	c.emit(r)
 }
 
 func (c *capture) configure(s Scope) {
 	c.scope = s
+	if s.Host {
+		c.seed, c.recent = maphash.MakeSeed(), make(map[exportKey]destination)
+	}
 	if c.flows == nil {
 		c.flows = make(map[flowKey]*flow)
 	}
 	for k, f := range c.flows {
-		if s.Sources[k.client.Addr()] != f.endpoints.Node || !slices.Contains(s.Ports, k.server.Port()) {
+		if s.Sender(k.client.Addr(), k.server.Port()) != f.endpoints.Node {
 			c.remove(k, f)
 		}
 	}
@@ -116,8 +167,8 @@ func (c *capture) packet(b []byte, now time.Time) {
 	if len(tcp) < 20 {
 		return
 	}
-	node := c.scope.Sources[k.client.Addr()]
-	if node == "" || !slices.Contains(c.scope.Ports, k.server.Port()) {
+	node := c.scope.Sender(k.client.Addr(), k.server.Port())
+	if node == "" {
 		return
 	}
 	off := int(tcp[12]>>4) * 4
@@ -145,8 +196,9 @@ func (c *capture) packet(b []byte, now time.Time) {
 		}
 		f = &flow{next: seq, parser: parser{
 			endpoints: Record{Source: k.client.Addr(), Destination: k.server, Node: node},
-			emit:      c.emit, miss: c.miss,
+			miss:      c.miss,
 		}}
+		f.emit = func(r Record) { c.forward(k, f.active, r) }
 		if !syn {
 			f.mode = hunt
 		}

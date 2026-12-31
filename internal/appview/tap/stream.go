@@ -49,8 +49,14 @@ func (p *parser) gap() {
 }
 
 func (p *parser) export(signal string, body []byte) {
-	if len(body) == 0 || signal == "metrics" {
+	if len(body) == 0 {
 		return
+	}
+	if signal == "json" {
+		if !bytes.HasPrefix(body, []byte{0x1f, 0x8b}) && !bytes.Contains(body, []byte(`"resourceSpans"`)) && !bytes.Contains(body, []byte(`"resourceLogs"`)) {
+			return
+		}
+		signal = ""
 	}
 	r := p.endpoints
 	r.Signal, r.Body = signal, body
@@ -177,13 +183,21 @@ func (p *parser) readRequest() bool {
 		// Parse the headers only. Stream the body from subsequent feeds.
 		_ = req.Body.Close()
 		q := &request{length: int(req.ContentLength), chunked: len(req.TransferEncoding) != 0}
+		mime, _, _ := strings.Cut(req.Header.Get("Content-Type"), ";")
+		mime = strings.ToLower(strings.TrimSpace(mime))
 		switch {
+		case req.Method != http.MethodPost || strings.HasSuffix(req.URL.Path, "/metrics"):
+			q.signal = "skip"
 		case strings.HasSuffix(req.URL.Path, "/traces"):
 			q.signal = "traces"
 		case strings.HasSuffix(req.URL.Path, "/logs"):
 			q.signal = "logs"
-		case strings.HasSuffix(req.URL.Path, "/metrics"):
-			q.signal = "metrics"
+		case mime == "application/x-protobuf" || mime == "application/protobuf":
+			// Signal-specific endpoint settings can override the path.
+		case mime == "application/json":
+			q.signal = "json"
+		default:
+			q.signal = "skip"
 		}
 		p.http1, p.buf = q, p.buf[end+4:]
 	}
@@ -193,14 +207,17 @@ func (p *parser) readRequest() bool {
 			p.gap()
 			return false
 		}
-		if q.body == nil {
+		if q.signal != "skip" && q.body == nil {
 			q.body = make([]byte, 0, q.length)
 			p.buffered = cap(q.body)
 		}
-		take := min(q.length-len(q.body), len(p.buf))
-		q.body = append(q.body, p.buf[:take]...)
+		take := min(q.length, len(p.buf))
+		if q.signal != "skip" {
+			q.body = append(q.body, p.buf[:take]...)
+		}
 		p.buf = p.buf[take:]
-		if len(q.body) < q.length {
+		q.length -= take
+		if q.length > 0 {
 			return false
 		}
 		p.export(q.signal, q.body)
@@ -242,7 +259,9 @@ func (p *parser) readRequest() bool {
 		p.gap()
 		return false
 	}
-	q.body = append(q.body, p.buf[end+2:next]...)
+	if q.signal != "skip" {
+		q.body = append(q.body, p.buf[end+2:next]...)
+	}
 	p.buffered = cap(q.body)
 	p.buf = p.buf[next+2:]
 	return true

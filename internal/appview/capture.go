@@ -299,8 +299,7 @@ func (w *captureWatch) valid(r tap.Record) bool {
 		return true
 	}
 	for _, j := range w.jobs {
-		if j.spec.alias == "" && r.Node != "" && j.spec.scope.Sources[r.Source] == r.Node &&
-			slices.Contains(j.spec.scope.Ports, r.Destination.Port()) {
+		if j.spec.alias == "" && r.Node != "" && j.spec.scope.Sender(r.Source, r.Destination.Port()) == r.Node {
 			return true
 		}
 	}
