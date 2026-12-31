@@ -1,0 +1,199 @@
+// Package telemetry owns fleetd's per-instance application history. Nothing
+// here depends on a watch, the GUI, the instance's filesystem or a database.
+package telemetry
+
+import (
+	"container/heap"
+	"sync"
+	"time"
+
+	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
+	"github.com/BenjaminBenetti/fleet-man/internal/appview"
+	"google.golang.org/protobuf/proto"
+)
+
+const (
+	DefaultBytes = 64 << 20
+	recent       = 3 * time.Minute
+)
+
+type Store struct {
+	mu              sync.Mutex
+	limit, used     int
+	sequence        uint64
+	history         byAge
+	traces          map[string]*entry
+	seen            map[string]time.Time
+	encrypted       time.Time
+	missed, sampled bool
+	stats           statistics
+}
+
+func New(limit int, now time.Time) *Store {
+	return &Store{limit: limit, traces: make(map[string]*entry), seen: make(map[string]time.Time),
+		stats: statistics{start: now, edges: make(map[pair]*series)}}
+}
+
+// One heap entry per whole trace or log. A late, earlier root moves the
+// complete trace toward the front of the eviction queue.
+type entry struct {
+	seq         uint64
+	at          int64 // Unix ns
+	index, size int
+	trace       *trace
+	log         *fleetgrpc.AppLogLine
+}
+
+type byAge []*entry
+
+func (h byAge) Len() int { return len(h) }
+func (h byAge) Less(i, j int) bool {
+	return h[i].at < h[j].at || h[i].at == h[j].at && h[i].seq < h[j].seq
+}
+func (h byAge) Swap(i, j int) { h[i], h[j] = h[j], h[i]; h[i].index = i; h[j].index = j }
+func (h *byAge) Push(x any)   { e := x.(*entry); e.index = len(*h); *h = append(*h, e) }
+func (h *byAge) Pop() any {
+	last := len(*h) - 1
+	e := (*h)[last]
+	(*h)[last] = nil
+	*h = (*h)[:last]
+	return e
+}
+
+type trace struct {
+	id      string
+	end     int64
+	root    *span
+	failed  bool
+	spans   map[string]*span
+	waiting map[string][]*span
+}
+
+type span struct {
+	data   *fleetgrpc.AppSpan
+	start  int64
+	epoch  int64 // observation bucket, independent of SDK clock
+	call   pair
+	failed bool
+}
+
+func (s *Store) insert(e *entry) {
+	s.sequence++
+	e.seq = s.sequence
+	s.used += e.size
+	heap.Push(&s.history, e)
+}
+
+func (s *Store) trim() {
+	for s.used > s.limit && len(s.history) > 0 {
+		old := heap.Pop(&s.history).(*entry)
+		if old.trace != nil {
+			delete(s.traces, old.trace.id)
+		}
+		s.used -= old.size
+	}
+}
+
+// Add takes ownership of the decoded batch. Charge not just the payload
+// bytes but the decoded objects, map slots, links and heap entries too.
+func (s *Store) Add(b appview.Batch, now time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.missed = s.missed || b.Missed
+	s.sampled = s.sampled || b.Sampled
+	for _, item := range b.Spans {
+		s.observe(item.Span.Node, now)
+		s.addSpan(item, now)
+		s.trim()
+	}
+	for _, l := range b.Logs {
+		s.observe(l.Node, now)
+		s.insert(&entry{at: l.Time * 1e6, log: l, size: 256 + proto.Size(l)})
+		s.trim()
+	}
+}
+
+func (s *Store) observe(node string, now time.Time) {
+	if len(s.seen) < 4096 || !s.seen[node].IsZero() {
+		s.seen[node] = now
+	}
+}
+
+func (s *Store) Encrypted(now time.Time) {
+	s.mu.Lock()
+	s.encrypted = now
+	s.mu.Unlock()
+}
+
+func (s *Store) addSpan(item appview.ObservedSpan, now time.Time) {
+	p := item.Span
+	e := s.traces[item.TraceID]
+	if e == nil {
+		e = &entry{at: item.Start, size: 512 + len(item.TraceID), trace: &trace{id: item.TraceID, spans: make(map[string]*span)}}
+		s.traces[item.TraceID] = e
+		s.insert(e)
+	}
+	t := e.trace
+	if t.spans[p.Id] != nil {
+		return
+	} // retries, NAT, collector-to-collector hops
+	if item.Start < e.at {
+		e.at = item.Start
+		heap.Fix(&s.history, e.index)
+	}
+	t.end = max(t.end, item.End)
+	t.failed = t.failed || p.Error != ""
+	cost := 512 + proto.Size(p) + 96*len(p.Attributes)
+	e.size += cost
+	s.used += cost
+	child := &span{data: p, start: item.Start, epoch: epoch(now), failed: p.Error != ""}
+	t.spans[p.Id] = child
+	// Prefer the actual root over a child that started earlier because
+	// the two services' clocks differ.
+	if r := t.root; r == nil || r.data.Parent != "" && p.Parent == "" ||
+		(r.data.Parent == "") == (p.Parent == "") && item.Start < r.start {
+		t.root = child
+	}
+	if p.Peer != "" {
+		s.stats.set(child, p.Node, p.Peer, child.failed)
+	}
+	if p.Parent != "" {
+		if parent := t.spans[p.Parent]; parent != nil {
+			s.link(parent, child)
+		} else {
+			if t.waiting == nil {
+				t.waiting = make(map[string][]*span)
+			}
+			t.waiting[p.Parent] = append(t.waiting[p.Parent], child)
+		}
+	}
+	if item.Caller != "" && child.call == (pair{}) && (p.Parent == "" || t.spans[p.Parent] == nil) {
+		s.stats.set(child, item.Caller, p.Node, child.failed)
+	}
+	for _, other := range t.waiting[p.Id] {
+		s.link(child, other)
+	}
+	delete(t.waiting, p.Id)
+}
+
+// A client span and its downstream server span describe one call. Use
+// the client's duration. The remote span gives a more reliable target than
+// an address, and may be the only evidence that the call failed.
+func (s *Store) link(parent, child *span) {
+	p, c := parent.data, child.data
+	if p.Node == c.Node {
+		return
+	}
+	switch {
+	case p.Kind == "client" || p.Kind == "producer" && (p.Peer == "" || p.Peer == c.Node):
+		if child.call.to == c.Node {
+			s.stats.clear(child)
+		}
+		p.Peer = c.Node
+		s.stats.set(parent, p.Node, c.Node, parent.failed || child.failed)
+	case p.Kind == "producer":
+		s.stats.set(child, p.Peer, c.Node, child.failed)
+	case c.Kind == "server" || c.Kind == "consumer" || child.call == (pair{}):
+		s.stats.set(child, p.Node, c.Node, child.failed)
+	}
+}

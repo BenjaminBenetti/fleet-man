@@ -1,0 +1,239 @@
+package telemetry
+
+import (
+	"fmt"
+	"math"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
+	"github.com/BenjaminBenetti/fleet-man/internal/appview"
+	"google.golang.org/protobuf/proto"
+)
+
+var now = time.Unix(1800000000, 0)
+
+func observed(id, spanID, parent, node, peer string, start, duration int64, failed bool) appview.ObservedSpan {
+	p := &fleetgrpc.AppSpan{Id: spanID, Node: node, Kind: "client", Name: "GET /items", Parent: parent, Peer: peer, Duration: float64(duration)}
+	if failed {
+		p.Error = "Unreachable"
+	}
+	return appview.ObservedSpan{TraceID: id, Start: start * 1e6, End: (start + duration) * 1e6, Span: p}
+}
+
+func read(t *testing.T, s *Store, r *fleetgrpc.QueryApplicationTelemetryRequest) *fleetgrpc.QueryApplicationTelemetryReply {
+	t.Helper()
+	out, err := s.Query(t.Context(), r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func TestSpanJoinAndDedup(t *testing.T) {
+	for _, reverse := range []bool{false, true} {
+		s := New(DefaultBytes, now)
+		parent := observed("abc", "rpc", "", "api", "external/proxy.example", 1000, 12, false)
+		child := observed("abc", "remote", "rpc", "worker", "", 1002, 10, true)
+		child.Span.Kind = "server"
+		child.Caller = "api"
+		items := []appview.ObservedSpan{parent, child}
+		if reverse {
+			slices.Reverse(items)
+		}
+		for _, item := range items {
+			s.Add(appview.Batch{Spans: []appview.ObservedSpan{item, item}}, now)
+		}
+		m := s.Summary(now.Add(time.Second * 10))
+		if len(m.edges) != 1 {
+			t.Fatalf("double-count: %v", m.edges)
+		}
+		e := m.edges[0]
+		if e.From != "api" || e.To != "worker" || e.GetRps() != 0.1 || e.GetP95() != 12 || e.GetErrors() != 1 {
+			t.Errorf("wrong call: %v", e)
+		}
+		result := read(t, s, &fleetgrpc.QueryApplicationTelemetryRequest{TraceId: "abc"})
+		tr := result.Traces[0]
+		if tr.Name != "GET /items" || tr.Time != 1000 || tr.Duration != 12 || !tr.Error || len(tr.Spans) != 2 || tr.Spans[0].Peer != "worker" || tr.Spans[1].Start != 2 {
+			t.Errorf("bad trace: %v", tr)
+		}
+	}
+}
+
+func TestByteEvictionAndEdgeWindow(t *testing.T) {
+	s := New(3300, now)
+	for _, item := range []appview.ObservedSpan{
+		observed("first", "one", "", "a", "b", 1000, 1, false),
+		observed("last", "three", "", "a", "b", 3000, 100, true),
+		observed("first", "two", "one", "a", "b", 1001, 2, false),
+		observed("middle", "four", "", "a", "b", 2000, 3, false),
+	} {
+		s.Add(appview.Batch{Spans: []appview.ObservedSpan{item}}, now)
+		if s.used > s.limit {
+			t.Fatalf("used %d > %d", s.used, s.limit)
+		}
+	}
+	if s.traces["first"] != nil || s.traces["middle"] == nil || s.traces["last"] == nil {
+		t.Fatalf("retained %v", s.traces)
+	}
+	edge := s.Summary(now.Add(time.Second * 20)).edges[0]
+	if edge.GetRps() != .2 || edge.GetErrors() != .25 || edge.GetP50() != 2 || edge.GetP95() != 100 {
+		t.Errorf("eviction changed edge: %v", edge)
+	}
+	if len(s.Summary(now.Add(time.Minute)).edges) > 0 {
+		t.Error("stale edges")
+	}
+	s.Add(appview.Batch{Logs: []*fleetgrpc.AppLogLine{{Time: 9000, Text: strings.Repeat("x", 4096)}}}, now)
+	if s.used != 0 || len(s.history) != 0 {
+		t.Error("oversize log exceeded bound")
+	}
+}
+
+func TestNearestRank(t *testing.T) {
+	var v []float64
+	for i := 1; i <= 100; i++ {
+		v = append(v, float64(i))
+	}
+	if *percentile(v, 50) != 50 || *percentile(v, 95) != 95 || percentile(nil, 95) != nil || *percentile(v[:3], 50) != 2 {
+		t.Fatal("wrong nearest rank")
+	}
+	s := New(DefaultBytes, now)
+	for i := 0; i < 1000; i++ {
+		s.Add(appview.Batch{Spans: []appview.ObservedSpan{observed(fmt.Sprint(i), "a", "", "from", "to", 1, 3, false)}}, now)
+	}
+	m := s.Summary(now.Add(12 * time.Second))
+	if !m.sampled || len(m.edges) != 1 || math.Abs(m.edges[0].GetRps()-1000./12) > 1e-10 || m.edges[0].GetP95() != 3 {
+		t.Fatalf("wrong sampled edge: %v", m.edges)
+	}
+}
+
+func TestQuery(t *testing.T) {
+	s := New(DefaultBytes, now)
+	for i, id := range []string{"a", "b", "c", "d"} {
+		s.Add(appview.Batch{Spans: []appview.ObservedSpan{observed(id, "s", "", "api", "db", int64(10+i), int64(4-i), i%2 == 1)},
+			Logs: []*fleetgrpc.AppLogLine{{Node: "api", Level: []string{"debug", "info", "warn", "error"}[i], Time: 15, TraceId: id, Text: "Log " + id}}}, now)
+	}
+	q := &fleetgrpc.QueryApplicationTelemetryRequest{Nodes: []string{"db"}, Text: "ITems", Limit: 2}
+	a := read(t, s, q)
+	if len(a.Traces) != 2 || a.Traces[0].Id != "d" || a.NextCursor == "" {
+		t.Fatal(a)
+	}
+	s.Add(appview.Batch{Spans: []appview.ObservedSpan{observed("e", "q", "", "api", "db", 99, 1, false)}}, now)
+	q.Cursor = a.NextCursor
+	b := read(t, s, q)
+	if len(b.Traces) != 2 || b.Traces[0].Id != "b" || b.Traces[1].Id != "a" || b.NextCursor != "" {
+		t.Fatal(b)
+	}
+	q = &fleetgrpc.QueryApplicationTelemetryRequest{ErrorsOnly: true, Slowest: true, Since: 11, Until: 14}
+	c := read(t, s, q)
+	if len(c.Traces) != 2 || c.Traces[0].Id != "b" || c.Traces[1].Id != "d" {
+		t.Fatal(c)
+	}
+	q = &fleetgrpc.QueryApplicationTelemetryRequest{Kind: "logs", Level: "warn", Limit: 1, Nodes: []string{"another", "api"}}
+	first := read(t, s, q)
+	q.Cursor = first.NextCursor
+	second := read(t, s, q)
+	if len(first.Lines) != 1 || len(second.Lines) != 1 || first.Lines[0].TraceId != "d" || second.Lines[0].TraceId != "c" || second.NextCursor != "" {
+		t.Fatalf("pagination: %v %v", first, second)
+	}
+	logs := read(t, s, &fleetgrpc.QueryApplicationTelemetryRequest{Kind: "logs", TraceId: "a", Text: "LOG A"})
+	if len(logs.Lines) != 1 || logs.Lines[0].TraceId != "a" {
+		t.Fatal(logs)
+	}
+	for _, invalid := range []*fleetgrpc.QueryApplicationTelemetryRequest{{Cursor: "broken"}, {Kind: "metrics"}, {Since: 4, Until: 3}, {Level: "unknown"}} {
+		if _, err := s.Query(t.Context(), invalid); err == nil {
+			t.Error("ignored invalid query")
+		}
+	}
+}
+
+func TestLargeTrace(t *testing.T) {
+	s := New(DefaultBytes, now)
+	for i := range 1000 {
+		item := observed("long", fmt.Sprintf("%016x", i), "", "a", "", 1000, 7, false)
+		item.Span.Attributes = map[string]string{"large": strings.Repeat("x", 600)}
+		s.Add(appview.Batch{Spans: []appview.ObservedSpan{item}}, now)
+	}
+	first := read(t, s, &fleetgrpc.QueryApplicationTelemetryRequest{})
+	if len(first.Traces) != 1 || !first.Traces[0].MoreSpans {
+		t.Fatal("missing continuation")
+	}
+	q := &fleetgrpc.QueryApplicationTelemetryRequest{TraceId: "long"}
+	seen := make(map[string]bool)
+	for {
+		page := read(t, s, q)
+		if len(page.Traces) != 1 || proto.Size(page) > pageBytes || len(page.Traces[0].Spans) == 0 {
+			t.Fatalf("bad page (%d bytes)", proto.Size(page))
+		}
+		for _, sp := range page.Traces[0].Spans {
+			if seen[sp.Id] {
+				t.Fatal("duplicate span")
+			}
+			seen[sp.Id] = true
+		}
+		if page.NextCursor == "" {
+			break
+		}
+		q.Cursor = page.NextCursor
+	}
+	if len(seen) != 1000 {
+		t.Errorf("returned %d spans", len(seen))
+	}
+}
+
+func TestSnapshot(t *testing.T) {
+	s := New(DefaultBytes, now)
+	s.Encrypted(now)
+	newView := func() *appview.View {
+		v := appview.NewView(&fleetgrpc.AppSources{})
+		for _, id := range []string{"a", "b"} {
+			v.Nodes[id] = &fleetgrpc.AppNode{Id: id}
+		}
+		v.Edges["old"] = &fleetgrpc.AppEdge{Id: "old", From: "a", To: "b", Source: "sockets"}
+		return v
+	}
+	v := newView()
+	s.Summary(now).Apply(v)
+	if v.Sources.Telemetry != "encrypted" || v.Edges["old"].Rps != nil {
+		t.Fatalf("bad source %v", v)
+	}
+	s.Add(appview.Batch{Spans: []appview.ObservedSpan{observed("t", "a", "", "a", "b", 1, 7, false)}, Missed: true, Sampled: true}, now)
+	v = newView()
+	s.Summary(now).Apply(v)
+	if !v.Nodes["a"].GetTelemetry() || v.Nodes["b"].GetTelemetry() || v.Sources.Telemetry != "receiving" || !v.Sources.Sampled || !v.Sources.Missed || v.Sources.TelemetryDetail == "" ||
+		len(v.Edges) != 1 || v.Edges["old"].Source != "traces" {
+		t.Fatal("wrong overlay")
+	}
+	v = newView()
+	s.Summary(now.Add(4 * time.Minute)).Apply(v)
+	if v.Sources.Telemetry != "none-seen" || v.Nodes["a"].GetTelemetry() || v.Edges["old"].Source != "sockets" {
+		t.Fatal("stale data")
+	}
+}
+
+func TestConcurrentRead(t *testing.T) {
+	s := New(1<<16, now)
+	var wg sync.WaitGroup
+	for i := range 3 {
+		wg.Go(func() {
+			for j := range 100 {
+				s.Add(appview.Batch{Spans: []appview.ObservedSpan{observed(fmt.Sprint(j), fmt.Sprint(i), "1", "a", "b", int64(j), 1, false)}}, now)
+				page, err := s.Query(t.Context(), &fleetgrpc.QueryApplicationTelemetryRequest{Limit: 10})
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				if len(page.Traces) > 0 {
+					page.Traces[0].Spans[0].Peer = "changed"
+				}
+				if slices.ContainsFunc(s.Summary(now).edges, func(e *fleetgrpc.AppEdge) bool { return e.To == "changed" }) {
+					t.Error("shared mutable result")
+				}
+			}
+		})
+	}
+	wg.Wait()
+}

@@ -1,0 +1,203 @@
+package telemetry
+
+import (
+	"cmp"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
+	"google.golang.org/protobuf/proto"
+)
+
+const pageBytes = 128 << 10
+
+// Keyset pagination stays stable as other requests arrive or are evicted.
+// Sequence breaks ties between log lines with identical timestamps. A
+// trace-id lookup instead uses the start and id of the last span returned.
+type cursor struct {
+	Duration int64
+	Time     int64
+	Sequence uint64
+	Span     string `json:",omitempty"`
+}
+
+func (k cursor) encode() string {
+	b, _ := json.Marshal(k)
+	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+func (k cursor) compare(b cursor) int {
+	return cmp.Or(cmp.Compare(k.Duration, b.Duration), cmp.Compare(k.Time, b.Time), cmp.Compare(k.Sequence, b.Sequence))
+}
+
+func (e *entry) key(slowest bool) cursor {
+	k := cursor{Time: e.at, Sequence: e.seq}
+	if slowest && e.trace != nil {
+		k.Duration = e.trace.end - e.at
+	}
+	return k
+}
+
+var levels = map[string]int{"": 0, "debug": 1, "info": 2, "warn": 3, "error": 4}
+
+type query struct {
+	req   *fleetgrpc.QueryApplicationTelemetryRequest
+	text  string
+	nodes map[string]bool
+	after cursor
+}
+
+func newQuery(req *fleetgrpc.QueryApplicationTelemetryRequest) (query, error) {
+	q := query{req: req, text: strings.ToLower(strings.TrimSpace(req.Text)), nodes: make(map[string]bool)}
+	if _, ok := levels[req.Level]; !ok || req.Kind != "" && req.Kind != "traces" && req.Kind != "logs" ||
+		len(req.Nodes) > 256 || len(req.Text) > 4096 || len(req.TraceId) > 64 || req.Since < 0 || req.Until < 0 || req.Since > req.Until && req.Until != 0 {
+		return q, errors.New("Invalid telemetry filter.")
+	}
+	for _, id := range req.Nodes {
+		q.nodes[id] = true
+	}
+	if req.Cursor != "" {
+		if len(req.Cursor) > 256 {
+			return q, errors.New("Invalid telemetry cursor.")
+		}
+		b, err := base64.RawURLEncoding.DecodeString(req.Cursor)
+		if err != nil || json.Unmarshal(b, &q.after) != nil || q.after.Sequence == 0 || (q.after.Span != "") != q.oneTrace() {
+			return q, errors.New("Invalid telemetry cursor.")
+		}
+	}
+	return q, nil
+}
+
+func (q query) oneTrace() bool { return q.req.Kind != "logs" && q.req.TraceId != "" }
+
+func (q query) match(e *entry) bool {
+	r := q.req
+	if (r.Kind == "logs") != (e.log != nil) || e.at/1e6 < r.Since || r.Until > 0 && e.at/1e6 >= r.Until {
+		return false
+	}
+	if q.after.Sequence != 0 && !q.oneTrace() && e.key(r.Slowest).compare(q.after) >= 0 {
+		return false
+	}
+	if l := e.log; l != nil {
+		return (len(q.nodes) == 0 || q.nodes[l.Node]) && (!r.ErrorsOnly || l.Level == "error") &&
+			levels[l.Level] >= levels[r.Level] && (r.TraceId == "" || strings.EqualFold(l.TraceId, r.TraceId)) &&
+			(q.text == "" || strings.Contains(strings.ToLower(l.Text), q.text))
+	}
+	t := e.trace
+	if r.ErrorsOnly && !t.failed {
+		return false
+	}
+	matchNode, matchText := len(q.nodes) == 0, q.text == "" || strings.Contains(t.id, q.text)
+	for _, s := range t.spans {
+		if matchNode && matchText {
+			break
+		}
+		sp := s.data
+		matchNode = matchNode || q.nodes[sp.Node] || q.nodes[sp.Peer]
+		matchText = matchText || strings.Contains(strings.ToLower(sp.Name), q.text) || strings.Contains(strings.ToLower(sp.Attributes["http.route"]), q.text)
+	}
+	return matchNode && matchText
+}
+
+// Query reads a single bounded page. No returned message aliases writable
+// state, including the peer of a client that might still gain a child.
+func (s *Store) Query(ctx context.Context, req *fleetgrpc.QueryApplicationTelemetryRequest) (*fleetgrpc.QueryApplicationTelemetryReply, error) {
+	q, err := newQuery(req)
+	if err != nil {
+		return nil, err
+	}
+	out := &fleetgrpc.QueryApplicationTelemetryReply{}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if q.oneTrace() {
+		e := s.traces[strings.ToLower(req.TraceId)]
+		if e != nil && q.match(e) && (q.after.Sequence == 0 || q.after.Sequence == e.seq) {
+			t, _, next := e.page(pageBytes, q.after)
+			out.Traces = []*fleetgrpc.AppTrace{t}
+			out.NextCursor = next
+		}
+		return out, nil
+	}
+	var matched []*entry
+	for _, e := range s.history {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if q.match(e) {
+			matched = append(matched, e)
+		}
+	}
+	slices.SortFunc(matched, func(a, b *entry) int { return b.key(req.Slowest).compare(a.key(req.Slowest)) })
+	limit := min(1000, int(req.Limit))
+	if limit == 0 {
+		limit = 100
+	}
+	left := pageBytes
+	var last *entry
+	for i, e := range matched {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if i >= limit || left <= 0 {
+			break
+		}
+		if e.log != nil {
+			size := jsonSize(e.log)
+			if size > left && i > 0 {
+				break
+			}
+			out.Lines = append(out.Lines, proto.CloneOf(e.log))
+			left -= size
+		} else {
+			t, size, _ := e.page(left, cursor{})
+			if i > 0 && (t.MoreSpans || size > left) {
+				break
+			}
+			out.Traces = append(out.Traces, t)
+			left -= size
+		}
+		last = e
+	}
+	if last != nil && last != matched[len(matched)-1] {
+		out.NextCursor = last.key(req.Slowest).encode()
+	}
+	return out, nil
+}
+
+// Include slack for default fields written by the GUI's protojson bridge.
+func jsonSize(value any) int {
+	b, _ := json.Marshal(value)
+	return len(b) + 192
+}
+
+func (e *entry) page(budget int, after cursor) (*fleetgrpc.AppTrace, int, string) {
+	t := e.trace
+	out := &fleetgrpc.AppTrace{Id: t.id, Name: t.root.data.Name, Time: e.at / 1e6, Duration: float64(t.end-e.at) / 1e6, Error: t.failed}
+	size := jsonSize(out)
+	spans := slices.Collect(maps.Values(t.spans))
+	slices.SortFunc(spans, func(a, b *span) int {
+		return cmp.Or(cmp.Compare(a.start, b.start), strings.Compare(a.data.Id, b.data.Id))
+	})
+	var last *span
+	for _, s := range spans {
+		if after.Span != "" && (s.start < after.Time || s.start == after.Time && s.data.Id <= after.Span) {
+			continue
+		}
+		data := proto.CloneOf(s.data)
+		data.Start = float64(s.start-e.at) / 1e6
+		cost := jsonSize(data)
+		if size+cost > budget && last != nil {
+			out.MoreSpans = true
+			return out, size, cursor{Sequence: e.seq, Time: last.start, Span: last.data.Id}.encode()
+		}
+		size += cost
+		out.Spans = append(out.Spans, data)
+		last = s
+	}
+	return out, size, ""
+}

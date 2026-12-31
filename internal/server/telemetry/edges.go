@@ -1,0 +1,206 @@
+package telemetry
+
+import (
+	"math/rand/v2"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
+	"github.com/BenjaminBenetti/fleet-man/internal/appview"
+	"google.golang.org/protobuf/proto"
+)
+
+// Keep a minute of counters independent of trace retention. Counts are
+// exact. Bound latency storage even on an extremely busy or high-cardinality
+// deployment, and say when percentiles use a sample.
+const (
+	buckets      = 12
+	seconds      = 5
+	maxEdges     = 512
+	maxLatencies = 256
+)
+
+func epoch(t time.Time) int64 { return t.Unix() / seconds }
+
+type pair struct{ from, to string }
+type series [buckets]bucket
+type bucket struct {
+	epoch, count, failures int64
+	ms                     []float64
+}
+type statistics struct {
+	start  time.Time
+	edges  map[pair]*series
+	missed bool
+}
+
+func (s *statistics) clear(sp *span) {
+	series := s.edges[sp.call]
+	sp.call = pair{}
+	if series == nil {
+		return
+	}
+	b := &series[sp.epoch%buckets]
+	if b.epoch != sp.epoch || b.count == 0 {
+		return
+	}
+	b.count--
+	if sp.failed {
+		b.failures--
+	}
+	if i := slices.Index(b.ms, sp.data.Duration); i >= 0 {
+		b.ms = slices.Delete(b.ms, i, i+1)
+	}
+}
+
+func (s *statistics) set(sp *span, from, to string, failed bool) {
+	k := pair{from, to}
+	if k == sp.call && sp.failed == failed {
+		return
+	}
+	if sp.call != (pair{}) {
+		s.clear(sp)
+	}
+	if from == to || from == "" || to == "" {
+		return
+	}
+	h := s.edges[k]
+	if h == nil {
+		if len(s.edges) >= maxEdges {
+			s.missed = true
+			return
+		}
+		h = &series{}
+		s.edges[k] = h
+	}
+	b := &h[sp.epoch%buckets]
+	if b.epoch > sp.epoch {
+		return
+	}
+	if b.epoch != sp.epoch {
+		*b = bucket{epoch: sp.epoch}
+	}
+	sp.call, sp.failed = k, failed
+	b.count++
+	if failed {
+		b.failures++
+	}
+	if len(b.ms) < maxLatencies {
+		b.ms = append(b.ms, sp.data.Duration)
+	} else if i := rand.Int64N(b.count); i < maxLatencies {
+		b.ms[i] = sp.data.Duration
+	}
+}
+
+// Nearest rank, matching the detail view. The input is sorted once for
+// both percentiles. No interpolated or extrapolated durations.
+func percentile(sorted []float64, p int) *float64 {
+	if len(sorted) == 0 {
+		return nil
+	}
+	i := (p*len(sorted)+99)/100 - 1
+	return proto.Float64(sorted[max(0, min(i, len(sorted)-1))])
+}
+
+func (s *statistics) snapshot(now time.Time) ([]*fleetgrpc.AppEdge, bool) {
+	var edges []*fleetgrpc.AppEdge
+	sampled := false
+	window := max(1., min(float64(seconds*buckets), now.Sub(s.start).Seconds()))
+	var ms []float64
+	for k, h := range s.edges {
+		var count, failed int64
+		ms = ms[:0]
+		for i := range h {
+			b := &h[i]
+			if age := epoch(now) - b.epoch; age >= buckets || age < 0 || b.count == 0 {
+				continue
+			}
+			count += b.count
+			failed += b.failures
+			ms = append(ms, b.ms...)
+		}
+		if count == 0 {
+			delete(s.edges, k)
+			continue
+		}
+		sampled = sampled || int64(len(ms)) < count
+		slices.Sort(ms)
+		edges = append(edges, &fleetgrpc.AppEdge{
+			Id: k.from + ">" + k.to, From: k.from, To: k.to, Source: "traces",
+			Rps: proto.Float64(float64(count) / window), Errors: proto.Float64(float64(failed) / float64(count)),
+			P50: percentile(ms, 50), P95: percentile(ms, 95),
+		})
+	}
+	return edges, sampled
+}
+
+// Summary is immutable after publication and cheap to overlay on new
+// discovery frames. Neither map publication nor a viewer holds the store lock.
+type Summary struct {
+	active                     map[string]bool
+	edges                      []*fleetgrpc.AppEdge
+	encrypted, missed, sampled bool
+}
+
+func (s *Store) Summary(now time.Time) Summary {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	edges, sampled := s.stats.snapshot(now)
+	out := Summary{active: make(map[string]bool), edges: edges, missed: s.missed || s.stats.missed, sampled: s.sampled || sampled, encrypted: now.Sub(s.encrypted) < recent}
+	for id, last := range s.seen {
+		if now.Sub(last) < recent {
+			out.active[id] = true
+		} else {
+			delete(s.seen, id)
+		}
+	}
+	return out
+}
+
+func (m Summary) Apply(v *appview.View) {
+	s := v.Sources
+	s.Sampled = s.Sampled || m.sampled
+	s.Missed = s.Missed || m.missed
+	switch {
+	case len(m.active) > 0:
+		if (s.Telemetry == "encrypted" || m.encrypted) && s.TelemetryDetail == "" {
+			s.TelemetryDetail = "Some telemetry is encrypted."
+		}
+		s.Telemetry = "receiving"
+	case m.encrypted:
+		s.Telemetry = "encrypted"
+	case s.Telemetry == "":
+		s.Telemetry = "none-seen"
+	}
+	for id := range m.active {
+		if n := v.Nodes[id]; n != nil {
+			n = proto.CloneOf(n)
+			n.Telemetry = proto.Bool(true)
+			v.Nodes[id] = n
+		}
+	}
+	if len(m.edges) == 0 {
+		return
+	}
+	current := make(map[pair]string)
+	for id, e := range v.Edges {
+		current[pair{e.From, e.To}] = id
+	}
+	for _, e := range m.edges {
+		if v.Nodes[e.From] == nil {
+			continue
+		}
+		if host, ok := strings.CutPrefix(e.To, appview.ExternalPrefix); ok {
+			v.Nodes[e.To] = &fleetgrpc.AppNode{Id: e.To, Name: host, Kind: "external", Status: "running"}
+		}
+		if v.Nodes[e.To] == nil {
+			continue
+		}
+		if id := current[pair{e.From, e.To}]; id != "" {
+			e = proto.CloneOf(e)
+			e.Id = id
+		}
+		v.Edges[e.Id] = e
+	}
+}
