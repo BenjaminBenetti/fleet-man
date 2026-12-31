@@ -50,6 +50,7 @@ export function SituationView({ of: s, actions: a = {}, busy }: { of: Situation;
     case "disconnected":
       return <Notice icon={<CloudOff size={20} />} title="The connection to Fleet is lost" actions={again("Try now")}>Fleet keeps trying to reconnect.</Notice>;
     case "no-engine":
+      if (s.detail) return <Notice icon={<Container size={20} />} title="Container access unavailable" actions={again()}>{s.detail}</Notice>;
       return <Notice icon={<Container size={20} />} title="No Docker and no cluster here" actions={again()}>Fleet found no Docker, local cluster or listening application in {s.instance}. To use Docker in the instance, add the docker-in-docker feature to devcontainer.json and rebuild.</Notice>;
     case "nothing-running": {
       const { docker, cluster } = s.ready ?? { docker: true }, ready = [docker && "Docker is ready.", cluster && `The cluster ${cluster} answers.`].filter(Boolean).join(" "), one = s.files.length === 1;

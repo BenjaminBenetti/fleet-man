@@ -78,3 +78,16 @@ describe("Application before there is a map", () => {
     expect(situationOf(i(), first)).toMatchObject({ state: "cluster-starting", progress: expect.stringMatching(/Waiting/) });
   });
 });
+
+it("explains uncertain container ownership with or without native apps", () => {
+  const detail = "Fleet could not tell which containers belong to this instance.";
+  const current = live({ engine: "none", detail });
+  expect(situationOf(i(), current)).toMatchObject({ state: "no-engine", detail });
+  expect(notices(APP, current.sources)).toContainEqual(expect.objectContaining({ about: "engine", text: detail }));
+});
+
+it("explains read-only live remote clusters", () => {
+  const detail = "Remote clusters are read-only.";
+  const current = live({ clusters: [{ name: "shop", context: "dev", state: "on", detail }] });
+  expect(notices(APP, current.sources)).toContainEqual(expect.objectContaining({ about: "cluster", text: detail }));
+});

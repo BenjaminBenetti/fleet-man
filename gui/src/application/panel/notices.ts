@@ -37,7 +37,15 @@ export function notices(app: App, s: Sources, { busy, waiting, to }: NoticeOptio
   if (s.helper === "failed") out.push({ id: "helper", about: "helper", tone: "warning", title: "Fleet's helper has stopped", text: s.detail || "This is how it was then, nothing new comes in.", action: { id: "retry-helper", label: "Try again" }, stays: true });
   if (s.helper === "starting") out.push({ id: "helper-starting", about: "helper", tone: "info", title: "Fleet's helper is starting", text: "This is brought up to date once it is ready.", waiting: true, stays: true });
   if (s.engine === "denied") out.push({ id: "denied", about: "engine", tone: "warning", title: "No permission to use Docker", text: "Fleet cannot open the Docker socket. Its containers are missing here." });
+  if (s.helper === "ready" && s.engine !== "denied" && s.detail) out.push({
+    id: `engine-${s.detail}`, about: "engine", tone: "warning",
+    title: s.engine === "none" ? "Container access unavailable" : "Container information is incomplete", text: s.detail,
+  });
   for (const c of s.clusters ?? []) {
+    if (c.state === "on" && c.detail) out.push({
+      id: `cluster-info-${c.context || c.name}-${c.detail}`, about: "cluster", tone: "neutral",
+      title: `Cluster ${c.name}`, text: c.detail,
+    });
     if (c.state !== "off") continue;
     const progress = clusterProgress(c, busy);
     const id = `cluster-${c.context || c.name}`;
