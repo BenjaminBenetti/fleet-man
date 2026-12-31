@@ -49,6 +49,7 @@ type engineUpdate struct {
 // One visible container before Compose services and their replicas are folded.
 type container struct {
 	ID         string
+	PID        int // engine PID, verified locally before checking listeners
 	Node       *fleetgrpc.AppNode
 	Target     target
 	Project    string

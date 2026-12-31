@@ -1,8 +1,10 @@
 package appview
 
 import (
+	"bufio"
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -14,6 +16,7 @@ import (
 
 type dockerState struct {
 	Status                        string
+	PID                           int
 	Paused, Restarting, OOMKilled bool
 	ExitCode                      int32
 	Error                         string
@@ -225,6 +228,13 @@ func (d *dockerAPI) describe(ctx context.Context, i *dockerInspect, scope docker
 		OneOff: strings.EqualFold(l[dockerComposeLabel+"oneoff"], "true"), Depends: l[dockerComposeLabel+"depends_on"],
 		AutoRemove: i.HostConfig.AutoRemove, Started: i.State.StartedAt,
 	}
+	if i.State.Status == "running" && !scope.host && i.HostConfig.NetworkMode != "host" &&
+		!strings.HasPrefix(i.HostConfig.NetworkMode, "container:") && len(i.HostConfig.PortBindings) == 0 {
+		c.PID = i.State.PID
+		c.checkWorker("/proc", time.Now())
+	} else if !isLive(n) && n.Kind == "service" && prev.Node.GetKind() == "worker" && c.Started.Equal(prev.Started) {
+		n.Kind = "worker"
+	}
 	for _, path := range strings.Split(l[dockerComposeLabel+"project.config_files"], ",") {
 		if path == "" || path == "-" {
 			continue
@@ -238,4 +248,71 @@ func (d *dockerAPI) describe(ctx context.Context, i *dockerInspect, scope docker
 	}
 	c.Dir = scope.workspacePath(c.Dir)
 	return c
+}
+
+// An empty EXPOSE list says nothing about undeclared listeners. Give the
+// program a sample period to start, then recheck for late listeners at each
+// sample. Never infer a worker from an unavailable or partial socket table.
+func (c *container) checkWorker(proc string, now time.Time) {
+	n := c.Node
+	if c.PID <= 0 || c.OneOff || c.AutoRemove || n.Product != "" || len(n.Ports) != 0 ||
+		(n.Kind != "service" && n.Kind != "worker") || n.Status == "starting" ||
+		c.Started.IsZero() || now.Sub(c.Started) < dockerSamplePeriod {
+		return
+	}
+	// A socket-mounted engine can report an unrelated PID in this instance.
+	// Pin the process directory and require its full container id.
+	dir, err := os.OpenRoot(filepath.Join(proc, strconv.Itoa(c.PID)))
+	if err != nil {
+		return
+	}
+	defer dir.Close()
+	data, err := dir.ReadFile("cgroup")
+	if err != nil || len(c.ID) != 64 {
+		return
+	}
+	for line := range strings.SplitSeq(string(data), "\n") {
+		if strings.HasSuffix(line, "/"+c.ID) || strings.HasSuffix(line, "/docker-"+c.ID+".scope") {
+			// If the process disappears during sampling, keep the last
+			// observation of this run until Docker reports the exit.
+			if listening, known := containerListening(dir); known {
+				n.Kind = "service"
+				if !listening {
+					n.Kind = "worker"
+				}
+			}
+			return
+		}
+	}
+}
+
+func containerListening(dir *os.Root) (listening, known bool) {
+	for _, table := range []string{"tcp", "tcp6", "udp", "udp6"} {
+		f, err := dir.Open("net/" + table)
+		if err != nil {
+			return false, false
+		}
+		defer f.Close()
+		sc := bufio.NewScanner(f)
+		if !sc.Scan() || !strings.Contains(sc.Text(), "local_address") {
+			return false, false
+		}
+		for sc.Scan() {
+			fields := strings.Fields(sc.Text())
+			if len(fields) < 10 {
+				return false, false
+			}
+			// Docker's built-in DNS binds TCP and UDP on 127.0.0.11.
+			if strings.HasPrefix(fields[1], "0B00007F:") {
+				continue
+			}
+			if fields[3] == "0A" || table[0] == 'u' && fields[3] == "07" {
+				return true, true // TCP LISTEN or an unconnected UDP socket
+			}
+		}
+		if sc.Err() != nil {
+			return false, false
+		}
+	}
+	return false, true
 }

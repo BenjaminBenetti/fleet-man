@@ -46,6 +46,9 @@ func replicas(all []container, want uint32) (*fleetgrpc.AppNode, target) {
 	var keys []string
 	for _, c := range current {
 		m := c.Node
+		if n.Kind == "worker" && m.Kind != "worker" {
+			n.Kind = "service"
+		}
 		keys = append(keys, c.Target.Key)
 		if m.Status == "running" {
 			n.Replicas.Ready++

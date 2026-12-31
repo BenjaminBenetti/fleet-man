@@ -32,6 +32,7 @@ type serviceRecord struct {
 	Status                 string
 	ExitCode               *int32
 	Seen                   int64
+	Started                int64 `json:",omitempty"` // identify the observed run after a helper restart
 }
 
 const (
@@ -245,6 +246,9 @@ func (p *project) addTo(out *part, containers []container, e engineUpdate, root 
 			var t target
 			n, t = replicas(instances, last.Spec.Replicas)
 			out.Targets[id] = t
+			if !isLive(n) && n.Kind == "service" && last.Kind == "worker" && last.Started == instances[0].Started.UnixNano() {
+				n.Kind = "worker"
+			}
 			if jobs[name] && n.Status == "stopped" && n.ExitCode != nil && *n.ExitCode == 0 {
 				n.Status, n.Reason, n.Cause = "completed", "", ""
 			}
@@ -253,6 +257,7 @@ func (p *project) addTo(out *part, containers []container, e engineUpdate, root 
 					last.Seen = now.UnixMilli()
 				}
 				last.Kind, last.Product, last.Runtime = n.Kind, n.Product, n.Runtime
+				last.Started = instances[0].Started.UnixNano()
 				last.Status, last.ExitCode = n.Status, n.ExitCode
 				p.Services[name] = last
 			}
