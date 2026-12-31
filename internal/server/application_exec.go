@@ -65,8 +65,14 @@ exec "$HOME/.fleet/bin/fleet" appview`}
 		}}, nil
 	}
 	if launch.socket != "" {
-		if root, ok := b.(interface{ ApplicationRootCommand(string) *exec.Cmd }); ok {
-			return startApplicationPipe(root.ApplicationRootCommand(inst.ContainerID))
+		if root, ok := b.(interface {
+			ApplicationRootCommand(context.Context, string, bool) (*exec.Cmd, error)
+		}); ok {
+			cmd, err := root.ApplicationRootCommand(ctx, inst.ContainerID, launch.home)
+			if err != nil {
+				return nil, err
+			}
+			return startApplicationPipe(cmd)
 		}
 		return nil, errors.New("no root helper")
 	}

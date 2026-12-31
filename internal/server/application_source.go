@@ -121,6 +121,9 @@ func (w *applicationWatch) supervise() {
 			launch.socket, launch.workspace = "", ""
 			continue
 		case result.ready:
+			if launch.socket != "" {
+				launch.home = false // a verified system copy is now installed
+			}
 			delay, repaired = w.hub.retry, false
 			w.progress("failed", "The application helper stopped. Reconnecting…")
 		case !repaired:
@@ -183,6 +186,11 @@ func (s *applicationSource) serve(launch applicationLaunch, tryRoot bool) (out a
 		}
 		if f := e.Frame; tryRoot && f.GetSources().GetEngine() == "denied" && f.Sources.Socket != "" {
 			out.denied = f.Sources.Socket
+			break
+		}
+		if src := e.Frame.GetSources(); launch.socket != "" && src != nil && src.Engine != "own" && src.Engine != "shared" {
+			// Do not replace useful permission diagnostics with root's identity.
+			out.ready = false
 			break
 		}
 		if s.accept(e) != nil {
