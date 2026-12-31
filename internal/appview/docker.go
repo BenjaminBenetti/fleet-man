@@ -501,11 +501,11 @@ func (v *dockerView) refresh(ctx context.Context, dirty map[string]bool) error {
 		}
 	})
 	v.update.Detail = ""
-	v.update.ambiguous = v.scope.ambiguous || v.scope.missingProjectDir()
+	v.update.ambiguous = v.scope.ambiguous || v.scope.unmatched || v.scope.missingProjectDir()
 	if v.scope.missingProjectDir() {
 		v.update.Detail = missingComposeDir
-	} else if v.scope.ambiguous {
-		v.update.Detail = "Several checkouts use this workspace path. Fleet hides containers it cannot match to this checkout."
+	} else if v.scope.ambiguous || v.scope.unmatched {
+		v.update.Detail = "Fleet hides containers it cannot match to this checkout. Use a unique workspace path or bind a file from the host checkout."
 	}
 	if slices.Contains(failed, true) {
 		v.update.Detail = "Some containers could not be inspected."

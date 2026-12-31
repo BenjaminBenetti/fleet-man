@@ -110,7 +110,7 @@ type dockerScope struct {
 
 	forwardSibling                    func(context.Context, string, func(uint32)) error
 	host, shared, shell, localPorts   bool
-	ambiguous                         bool
+	ambiguous, unmatched              bool
 	self, project, service, workspace string
 	projectDir, shellSocket           string
 	networkOwner                      string
@@ -195,8 +195,9 @@ func (c dockerSummary) origin() (composeOrigin, bool) {
 // Compose started inside a devcontainer records its internal path.
 // Two different checkouts can have exactly the same path there.
 func (s *dockerScope) checkWorkspace(all []dockerSummary) {
-	s.ambiguous = false
+	s.ambiguous, s.unmatched = false, false
 	s.otherCheckouts, s.otherWorkspaces = nil, nil
+	previous := s.projects
 	s.projects = nil
 	if !s.shared || s.host || !filepath.IsAbs(s.workspace) {
 		return
@@ -224,6 +225,7 @@ func (s *dockerScope) checkWorkspace(all []dockerSummary) {
 	// Often only one service binds files from the checkout. Attribute
 	// its peers only if no service points at a different checkout.
 	s.projects = make(map[composeOrigin]bool)
+	var pending []dockerSummary
 	for _, c := range all {
 		key, ok := c.origin()
 		if !ok || c.ID == s.self || c.hidden() || c.Labels[tapLabel] != "" {
@@ -232,8 +234,42 @@ func (s *dockerScope) checkWorkspace(all []dockerSummary) {
 		local, foreign := s.checkoutEvidence(c)
 		if _, known := s.projects[key]; foreign || local && !known {
 			s.projects[key] = !foreign
+		} else if !known && dockerUnder(key.dir, s.workspace) {
+			pending = append(pending, c)
 		}
 	}
+	// A workspace can be removed before its stack. Don't adopt a
+	// disputed project mid-teardown, or trust a reused internal path
+	// over a contradictory checkout bind on a fresh connection.
+	files := make(map[composeOrigin]map[string]declaration)
+	for _, c := range pending {
+		key, _ := c.origin()
+		if _, known := s.projects[key]; known {
+			continue
+		}
+		if local, seen := previous[key]; s.ambiguous || seen && !local || s.unexplainedBind(c, key, files) {
+			s.projects[key] = false
+			s.unmatched = true
+		}
+	}
+}
+
+func (s dockerScope) unexplainedBind(c dockerSummary, key composeOrigin, files map[composeOrigin]map[string]declaration) bool {
+	for _, m := range c.Mounts {
+		if m.Type != "bind" || !filepath.IsAbs(m.Source) || dockerUnder(m.Source, s.workspace) {
+			continue
+		}
+		// A literal, external bind (e.g. /var/run/docker.sock) can be
+		// shared by many projects. Compare it without expanding variables
+		// or following any paths outside our own workspace.
+		if _, read := files[key]; !read {
+			_, files[key], _ = declarations(s.workspace, strings.Split(key.files, ","))
+		}
+		if files[key][c.Labels[dockerComposeLabel+"service"]].binds[m.Destination] != m.Source {
+			return true
+		}
+	}
+	return false
 }
 
 // A checkout nested inside another one owns its own subtree. Equal

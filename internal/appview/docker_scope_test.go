@@ -91,3 +91,50 @@ func TestDockerComposeCheckoutEvidence(t *testing.T) {
 		}
 	}
 }
+
+func TestSharedProjectOutlivesItsDevcontainer(t *testing.T) {
+	// The other instance was removed. Its app is still running with the
+	// same internal path as this workspace, but a different host bind.
+	inside := t.TempDir()
+	file := writeCompose(t, inside, `services:
+  api:
+    volumes:
+      - /one/compose.yaml:/config.yaml:ro
+  db: {}
+  tools:
+    volumes:
+      - type: bind
+        source: /var/run/docker.sock
+        target: /var/run/docker.sock
+`)
+	s := dockerScope{workspace: inside}
+	self := dockerInspect{}
+	self.ID = "dev"
+	self.Mounts = []dockerMount{{Type: "bind", Source: "/one", Destination: inside}}
+	s.setSelf(&self)
+	service := func(project, name string) dockerSummary {
+		c := dockerSummary{Labels: map[string]string{
+			dockerComposeLabel + "project": project, dockerComposeLabel + "service": name,
+			dockerComposeLabel + "project.working_dir": inside, dockerComposeLabel + "project.config_files": file,
+		}}
+		c.ID = project + "-" + name
+		return c
+	}
+	api, db := service("other", "api"), service("other", "db")
+	api.Mounts = []dockerMount{{Type: "bind", Source: "/two/compose.yaml", Destination: "/config.yaml"}}
+	tools := service("local", "tools")
+	tools.Mounts = []dockerMount{{Type: "bind", Source: "/var/run/docker.sock", Destination: "/var/run/docker.sock"}}
+	s.checkWorkspace([]dockerSummary{api, db, tools})
+	if s.includes(api) || s.includes(db) {
+		t.Error("adopted the old project when the other devcontainer disappeared")
+	}
+	if !s.includes(tools) {
+		t.Error("excluded a local service with an unrelated bind declared in its Compose file")
+	}
+	// The bind-bearing service goes first during compose down. That
+	// cannot make the database ours, even for a single update.
+	s.checkWorkspace([]dockerSummary{db, tools})
+	if s.includes(db) {
+		t.Error("adopted the old database during teardown")
+	}
+}

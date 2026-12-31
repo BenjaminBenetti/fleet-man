@@ -27,12 +27,16 @@ type declaration struct {
 	Ports    []uint32
 	Depends  map[string]string // service -> condition
 	Replicas uint32
+	// Only for comparing a shared-engine bind with the workspace file.
+	// Host paths must never be saved in service history.
+	binds map[string]string
 }
 
 type composeService struct {
 	Image    string
 	Profiles []string
 	Ports    []yaml.Node
+	Volumes  []yaml.Node
 	Expose   []string
 	Depends  yaml.Node `yaml:"depends_on"`
 	Scale    string
@@ -60,6 +64,23 @@ func parseCompose(data []byte, services map[string]declaration) error {
 		}
 		if n, err := strconv.ParseUint(cmp.Or(raw.Deploy.Replicas, raw.Scale), 10, 32); err == nil {
 			d.Replicas = uint32(n)
+		}
+		for _, volume := range raw.Volumes {
+			var mount struct{ Source, Target string }
+			if volume.Kind == yaml.MappingNode {
+				if volume.Decode(&mount) != nil {
+					continue
+				}
+			} else {
+				mount.Source, mount.Target, _ = strings.Cut(volume.Value, ":")
+				mount.Target, _, _ = strings.Cut(mount.Target, ":")
+			}
+			if filepath.IsAbs(mount.Target) {
+				if d.binds == nil {
+					d.binds = make(map[string]string)
+				}
+				d.binds[mount.Target] = mount.Source
+			}
 		}
 		for _, profile := range raw.Profiles {
 			if composeName.MatchString(profile) {
