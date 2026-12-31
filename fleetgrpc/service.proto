@@ -114,6 +114,8 @@ service FleetService {
   rpc WatchApplication(WatchApplicationRequest) returns (stream ApplicationFrame);
   rpc ApplicationLogs(ApplicationLogsRequest) returns (stream ApplicationLogsReply);
   rpc ApplicationAction(ApplicationActionRequest) returns (ApplicationActionReply);
+  // One ready reply. Keep the stream open for the lifetime of the forward.
+  rpc ApplicationForward(ApplicationForwardRequest) returns (stream ApplicationForwardReply);
   // IssueKubeExecCredential hands the daemon-host `fleet kube-exec` shim the
   // transport fleetd reaches a Kubernetes connection's API server with
   // (kube_exec.proto), so its direct-mode attaches run no credential plugin
