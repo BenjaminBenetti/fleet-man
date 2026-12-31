@@ -274,7 +274,7 @@ export class ApplicationWatch {
     }
     const logs = recent(lines).map((l) => {
       const same = before.get(l.time);
-      const index = same?.findIndex((old) => old.node === l.node && old.text === l.text && old.level === l.level && old.cut === l.cut);
+      const index = same?.findIndex((old) => old.node === l.node && old.text === l.text && old.level === l.level && old.cut === l.cut && old.previous === l.previous);
       return index !== undefined && index >= 0 ? same!.splice(index, 1)[0]! : l;
     });
     this.update({ logs, loadingLogs: false, logError: error, droppedLogs: dropped });

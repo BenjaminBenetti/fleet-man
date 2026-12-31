@@ -40,7 +40,7 @@ export function NodeView({ n, gone }: { n: AppNode; gone: boolean }) {
             ]} />
           )}
           {last && (
-            <Section title={last.level === "error" ? "Last error in its log" : "Last warning in its log"} note={clock(last.time)}
+            <Section title={last.level === "error" ? "Last error in its log" : "Last warning in its log"} note={last.previous ? `Previous run · ${clock(last.time)}` : clock(last.time)}
               actions={<button type="button" className="link" onClick={() => d.go({ selection: { type: "node", id: n.id }, tab: "logs" })}>Open the log</button>}>
               <pre className="av-output selectable"><Text text={last.text.slice(0, 2000)} /></pre>
             </Section>

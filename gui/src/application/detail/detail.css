@@ -165,6 +165,7 @@ button.av-d-chip:hover { border-color: var(--border-strong); }
 .av-d-line > .av-d-who { flex: 0 0 112px; font: 500 12px/18px var(--font); }
 .av-d-line-text { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; }
 .av-d-line-text > span:first-child { display: block; }
+.av-d-previous { padding: 1px 5px; border-radius: 4px; color: var(--muted); background: var(--hover-soft); font: 500 11px/16px var(--font); white-space: nowrap; }
 .av-d-line-text > span.is-cut:first-child { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 8; overflow: hidden; }
 .av-d-line-text .link { font: 500 12px/18px var(--font); }
 .av-d-line.is-error { background: color-mix(in srgb, var(--danger) 9%, transparent); }

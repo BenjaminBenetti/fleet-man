@@ -88,9 +88,10 @@ describe("Application details", () => {
     const error = (node: string, text: string) => ({ node, level: "error" as const, text, time: 123 });
     const html = render({
       app: { ...app, nodes: [{ ...api, status: "failing" }, db] },
-      logs: [error("api", "first failure"), error("api", "latest failure"), error("db", "other issue")],
+      logs: [error("api", "first failure"), { ...error("api", "latest failure"), previous: true }, error("db", "other issue")],
     });
     expect(html).toContain("latest failure");
+    expect(html).toContain("Previous run");
     expect(html).not.toMatch(/first failure|other issue/);
   });
 });

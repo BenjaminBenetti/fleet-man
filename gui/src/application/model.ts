@@ -66,7 +66,17 @@ export interface AppEdge {
 
 export interface App { groups: AppGroup[]; nodes: AppNode[]; edges: AppEdge[] }
 
-export interface LogLine { time: number; node: string; level: "debug" | "info" | "warn" | "error"; text: string; traceId?: string; /** How many characters were cut off at its end. */ cut?: number }
+export interface LogLine {
+  time: number;
+  node: string;
+  level: "debug" | "info" | "warn" | "error";
+  text: string;
+  /** From an earlier run of this container. */
+  previous?: boolean;
+  traceId?: string;
+  /** How many characters were cut off at its end. */
+  cut?: number;
+}
 export interface Span {
   id: string; parent?: string; node: string; name: string; kind: "server" | "client" | "producer" | "consumer" | "internal";
   start: number /* ms after the trace began */; duration: number; error?: string; attributes: Record<string, string>;

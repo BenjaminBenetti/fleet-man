@@ -93,7 +93,7 @@ export function Logs({ of, shown, available, onPick, remember, frozen, settings,
   const menus = useRef(menu);
   menus.current = menu;
   const openLine = useCallback((e: React.MouseEvent | HTMLElement, l: LogLine) => openMenu(e, menus.current(l)), []);
-  const copy = () => void copyText(lines.map((l) => `${clock(l.time, true)} ${several ? `${d.name(l.node)} ` : ""}${l.text}`).join("\n")).then(() => notify("success", `${count(lines.length, "line")} copied to clipboard`));
+  const copy = () => void copyText(lines.map((l) => `${clock(l.time, true)} ${several ? `${d.name(l.node)} ` : ""}${l.previous ? "[previous run] " : ""}${l.text}`).join("\n")).then(() => notify("success", `${count(lines.length, "line")} copied to clipboard`));
   // The width of a character of the log's font, for the rows a line will take.
   const estimate = useCallback((l: LogLine, width: number) => {
     const { text } = l;
@@ -101,7 +101,7 @@ export function Logs({ of, shown, available, onPick, remember, frozen, settings,
     // The same steps as in the style sheet.
     const stacked = width < (several ? 620 : 420);
     const beside = stacked ? 20 : (width < 620 ? 140 : 168) + (several ? 120 : 0);
-    const rows = rowsOf(text, Math.floor((width - beside) / 7.2));
+    const rows = rowsOf(l.previous ? `Previous run ${text}` : text, Math.floor((width - beside) / 7.2));
     return ROW * (rows > MOST + SPARE ? MOST + 1 : rows) + 4 + (stacked ? ROW : 0) + (l.cut ? ROW : 0);
   }, [settings.wrap, several]);
 
@@ -194,11 +194,14 @@ const Line = memo(function Line({ l, who, query, open, onOpen, onMenu }: LinePro
       <span className="av-d-level" role="img" aria-label={l.level}>{l.level === "error" ? <Mark state="failing" size={11} /> : l.level === "warn" ? <Mark state="unhealthy" size={11} /> : null}</span>
       {who && <Who id={l.node} />}
       <div className="av-d-line-text selectable">
-        <span className={cx(cut && "is-cut")}><Text text={shown} query={query} /></span>
+        <span className={cx(cut && "is-cut")}>
+          {l.previous && <><span className="av-d-previous">Previous run</span>{" "}</>}
+          <Text text={shown} query={query} />
+        </span>
         {cut && <button type="button" className="link" onClick={() => onOpen(l)}>Show all {text.includes("\n") ? count(text.split("\n").length, "row") : count(text.length, "character")}</button>}
         {!!l.cut && <span className="av-d-cut">The line goes on for {count(l.cut, "character")} that are not kept here.</span>}
       </div>
-      <button type="button" className="av-d-line-more" tabIndex={-1} data-tip="What can be done with this line" aria-label={`${clock(l.time)} ${text.slice(0, 200)}. More`} aria-haspopup="menu" onClick={(e) => onMenu(e.currentTarget, l)}><Ellipsis size={13} /></button>
+      <button type="button" className="av-d-line-more" tabIndex={-1} data-tip="What can be done with this line" aria-label={`${clock(l.time)} ${l.previous ? "Previous run. " : ""}${text.slice(0, 200)}. More`} aria-haspopup="menu" onClick={(e) => onMenu(e.currentTarget, l)}><Ellipsis size={13} /></button>
     </div>
   );
 });
