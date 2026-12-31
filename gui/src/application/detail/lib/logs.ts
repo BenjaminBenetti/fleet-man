@@ -18,6 +18,29 @@ export function filterLogs(lines: readonly LogLine[], f: LogFilter): LogLine[] {
   return lines.filter((l) => (!f.nodes || f.nodes.has(l.node)) && (!f.traceId || l.traceId === f.traceId) && LEVELS.indexOf(l.level) >= least && (!query || l.text.toLowerCase().includes(query)));
 }
 
+/** Keep the exception beside the error even when the engine split the stack
+ * into lines. A retry warning shouldn't hide why the last attempt failed. */
+export function lastProblem(lines: readonly LogLine[], node: string): LogLine | undefined {
+  let at = -1;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const l = lines[i]!;
+    if (l.node !== node) continue;
+    if (at !== -1 && !!l.previous !== !!lines[at]!.previous) break;
+    if (l.level === "error") { at = i; break; }
+    if (at === -1 && l.level === "warn") at = i;
+  }
+  if (at === -1) return;
+  const problem = lines[at]!;
+  let text = problem.text;
+  for (let i = at + 1; i < lines.length && i <= at + 4 && text.length < 2000; i++) {
+    const l = lines[i]!;
+    if (l.node !== node || !!l.previous !== !!problem.previous) break;
+    if (!/^(?:\s+at\s|Caused by: |[\w.$]+(?:Error|Exception)\b)/.test(l.text)) break;
+    text += "\n" + l.text;
+  }
+  return { ...problem, text: text.slice(0, 2000) };
+}
+
 export interface Part { text: string; hit: boolean }
 
 /** `text` in pieces, with those that match the search marked. */

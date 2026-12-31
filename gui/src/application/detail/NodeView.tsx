@@ -5,6 +5,7 @@ import { Button, confirm, copyText, cpuOf, IconButton, KeyValue, memoryOf, notif
 import { NodeIcon } from "../shared/marks";
 import { clock, hasPage, isOff, lasting, STATE, stateOf, whatIs } from "../shared/words";
 import { useDetail } from "./context";
+import { lastProblem } from "./lib/logs";
 import { previewLog } from "./lib/scope";
 import { Text } from "./Logs";
 import { moveFocus, Numbers, Section } from "./parts";
@@ -19,7 +20,7 @@ export function NodeView({ n, gone }: { n: AppNode; gone: boolean }) {
   const numbers = up && (n.cpu !== undefined || n.memory !== undefined);
   const ago = n.status === "completed" || n.status === "stopped";
   const dependencies = !gone && !!(into.length || out.length);
-  const last = useMemo(() => previewLog(n) && d.logs.findLast((l) => l.node === n.id && (l.level === "error" || l.level === "warn")), [d.logs, n]);
+  const last = useMemo(() => previewLog(n) && lastProblem(d.logs, n.id), [d.logs, n]);
   const forget = async () => {
     if (!group?.canForget || !d.actions.forget) return;
     const yes = await confirm({
@@ -42,7 +43,7 @@ export function NodeView({ n, gone }: { n: AppNode; gone: boolean }) {
           {last && (
             <Section title={last.level === "error" ? "Last error in its log" : "Last warning in its log"} note={last.previous ? `Previous run · ${clock(last.time)}` : clock(last.time)}
               actions={<button type="button" className="link" onClick={() => d.go({ selection: { type: "node", id: n.id }, tab: "logs" })}>Open the log</button>}>
-              <pre className="av-output selectable"><Text text={last.text.slice(0, 2000)} /></pre>
+              <pre className="av-output selectable"><Text text={last.text} /></pre>
             </Section>
           )}
           {dependencies && <>

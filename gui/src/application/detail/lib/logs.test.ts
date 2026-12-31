@@ -2,9 +2,33 @@ import { describe, expect, it } from "vitest";
 import type { LogLine } from "../../model";
 import { LOGS, manyLogs } from "../../../../test/application/shop";
 import { cleanLogs } from "../../shared/clean";
-import { filterLogs, rowsOf, searchParts } from "./logs";
+import { filterLogs, lastProblem, rowsOf, searchParts } from "./logs";
 
 const line = (text: string, more: Partial<LogLine> = {}): LogLine => ({ time: 0, node: "a", level: "info", text, ...more });
+
+describe("lastProblem", () => {
+  const error = line("Cannot load the catalogue", { level: "error", previous: true });
+  const retry = line("Retrying", { level: "warn", previous: true });
+  it("keeps the exception and its stack frames ahead of a retry warning", () => {
+    const stack = ["java.lang.OutOfMemoryError: Java heap space", "\tat CatalogReader.reserve(CatalogReader.java:11)"];
+    const problem = lastProblem([error, ...stack.map((t) => line(t, { previous: true })), retry], "a");
+    expect(problem).toEqual({ ...error, text: [error.text, ...stack].join("\n") });
+  });
+  it("keeps the most recent run's warning ahead of an earlier run's error", () => {
+    const current = line("Degraded", { level: "warn" });
+    expect(lastProblem([error, current], "a")).toEqual(current);
+    expect(lastProblem([retry, line("Ready")], "a")).toEqual(retry);
+  });
+  it("limits the preview and keeps other runs, other services and unrelated lines out", () => {
+    const frame = line("\tat Later", { previous: true });
+    for (const other of [{ ...frame, node: "b" }, { ...frame, previous: false }, line("INFO Listening", { previous: true })]) {
+      expect(lastProblem([error, other], "a")).toEqual(error);
+    }
+    expect(lastProblem([error, ...Array<LogLine>(40).fill(frame)], "a")?.text.split("\n")).toHaveLength(5);
+    expect(lastProblem([{ ...error, text: "a".repeat(3000) }], "a")?.text).toHaveLength(2000);
+    expect(lastProblem([line("OK"), { ...error, node: "b" }], "a")).toBeUndefined();
+  });
+});
 
 describe("filterLogs", () => {
   const lines = [line("start", { level: "debug" }), line("Ready"), line("slow", { level: "warn", node: "b" }), line("broke", { level: "error", node: "b", traceId: "t" })];

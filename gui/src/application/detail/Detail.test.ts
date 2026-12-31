@@ -94,4 +94,13 @@ describe("Application details", () => {
     expect(html).toContain("Previous run");
     expect(html).not.toMatch(/first failure|other issue/);
   });
+  it("labels a log containing only the terminated run once, above the lines", () => {
+    const first = { node: "api", level: "error" as const, text: "OOM", time: 123, previous: true };
+    const next = { ...first, text: "\tat example", time: 124 };
+    const log = render({ selection: undefined, logs: [first, next] });
+    expect(log.match(/class="av-d-previous"/g)).toHaveLength(1);
+    expect(log.indexOf("Previous run")).toBeLessThan(log.indexOf("Log lines"));
+    const mixed = render({ selection: undefined, logs: [first, { ...next, previous: false }] });
+    expect(mixed.split("Log lines")[0]).not.toContain("Previous run");
+  });
 });

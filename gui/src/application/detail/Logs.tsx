@@ -58,6 +58,9 @@ export function Logs({ of, shown, available, onPick, remember, frozen, settings,
   }, [d.logs, scope]);
   const lines = useMemo(() => filterLogs(inScope, { level: settings.level, query }), [inScope, settings.level, query]);
   const several = shown.length > 1;
+  // In backoff the entire log can belong to a terminated run. Label it
+  // once above the lines so that a stack trace keeps its indentation.
+  const previousOnly = !several && inScope.length > 0 && inScope.every((l) => l.previous);
   const n = shown.length === 1 ? d.nodes.get(shown[0]!) : undefined;
   const live = !d.halted && !frozen && shown.some((id) => {
     const node = d.nodes.get(id);
@@ -101,9 +104,9 @@ export function Logs({ of, shown, available, onPick, remember, frozen, settings,
     // The same steps as in the style sheet.
     const stacked = width < (several ? 620 : 420);
     const beside = stacked ? 20 : (width < 620 ? 140 : 168) + (several ? 120 : 0);
-    const rows = rowsOf(l.previous ? `Previous run ${text}` : text, Math.floor((width - beside) / 7.2));
+    const rows = rowsOf(l.previous && !previousOnly ? `Previous run ${text}` : text, Math.floor((width - beside) / 7.2));
     return ROW * (rows > MOST + SPARE ? MOST + 1 : rows) + 4 + (stacked ? ROW : 0) + (l.cut ? ROW : 0);
-  }, [settings.wrap, several]);
+  }, [settings.wrap, several, previousOnly]);
 
   // The arrow keys go from line to line; Enter opens what can be done with one.
   const walk = (e: React.KeyboardEvent<HTMLElement>) => {
@@ -126,6 +129,7 @@ export function Logs({ of, shown, available, onPick, remember, frozen, settings,
         {available.length > 1 && !frozen && !d.halted && (
           <LogScope of={of} shown={shown} available={available} onPick={(ids) => { onPick(ids); setFollow(true); }} />
         )}
+        {previousOnly && <span className="av-d-previous">Previous run</span>}
         <Segmented<Level> value={settings.level} onChange={(level) => set({ level })} options={[
           { value: "debug", label: "All", tip: "Every line" }, { value: "info", label: "Info", tip: "Info and worse" },
           { value: "warn", label: <>Warnings{warnings > 0 && <span className="av-d-count">{warnings}</span>}</>, tip: "Warnings and errors" },
@@ -164,7 +168,7 @@ export function Logs({ of, shown, available, onPick, remember, frozen, settings,
       ) : (
         <div className="av-d-log-body">
           <VirtualList<LogLine> ref={list} label="Log lines" className={cx("av-d-log", !settings.wrap && "is-flat", several && "is-several")} items={lines} keyOf={idOf} estimate={estimate} follow={follow} onFollow={changeFollow} remember={remember} onKeyDown={walk}>
-            {(l) => <Line l={l} who={several} query={query} open={opened.has(l)} onOpen={open} onMenu={openLine} />}
+            {(l) => <Line l={l} who={several} markPrevious={!!l.previous && !previousOnly} query={query} open={opened.has(l)} onOpen={open} onMenu={openLine} />}
           </VirtualList>
           {live && !following && (
             <button type="button" className="av-d-paused" onClick={() => (setFollow(true), list.current?.toEnd())}>
@@ -179,9 +183,9 @@ export function Logs({ of, shown, available, onPick, remember, frozen, settings,
   );
 }
 
-interface LineProps { l: LogLine; who: boolean; query: string; open: boolean; onOpen: (l: LogLine) => void; onMenu: (e: React.MouseEvent | HTMLElement, l: LogLine) => void }
+interface LineProps { l: LogLine; who: boolean; markPrevious: boolean; query: string; open: boolean; onOpen: (l: LogLine) => void; onMenu: (e: React.MouseEvent | HTMLElement, l: LogLine) => void }
 
-const Line = memo(function Line({ l, who, query, open, onOpen, onMenu }: LineProps) {
+const Line = memo(function Line({ l, who, markPrevious, query, open, onOpen, onMenu }: LineProps) {
   const { text } = l;
   const breaks = rowsOf(text, 160);
   const cut = !open && breaks > MOST + SPARE;
@@ -195,7 +199,7 @@ const Line = memo(function Line({ l, who, query, open, onOpen, onMenu }: LinePro
       {who && <Who id={l.node} />}
       <div className="av-d-line-text selectable">
         <span className={cx(cut && "is-cut")}>
-          {l.previous && <><span className="av-d-previous">Previous run</span>{" "}</>}
+          {markPrevious && <><span className="av-d-previous">Previous run</span>{" "}</>}
           <Text text={shown} query={query} />
         </span>
         {cut && <button type="button" className="link" onClick={() => onOpen(l)}>Show all {text.includes("\n") ? count(text.split("\n").length, "row") : count(text.length, "character")}</button>}
