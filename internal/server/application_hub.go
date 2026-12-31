@@ -234,6 +234,13 @@ func (w *applicationWatch) publishLocked() {
 		maps.Copy(v.Groups, s.Groups)
 		maps.Copy(v.Nodes, s.Nodes)
 		maps.Copy(v.Edges, s.Edges)
+		if v.Sources.Engine == "none" {
+			v.Sources.Engine = "shared"
+			if v.Sources.Detail == "" {
+				v.Sources.Detail = "Fleet sees Compose services through the host. A shell in a service needs a Docker socket in the instance."
+			}
+			v.Sources.TelemetryDetail = appview.SharedTelemetryDetail
+		}
 	}
 	if w.store != nil {
 		w.summary.Apply(v)

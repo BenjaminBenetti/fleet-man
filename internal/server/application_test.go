@@ -540,6 +540,12 @@ func TestApplicationSiblings(t *testing.T) {
 		if cmd := <-commands; cmd.Op != "cancel" || cmd.ID != follow.ID {
 			t.Fatalf("did not stop following: %+v", cmd)
 		}
+		p.send(t, appSnapshot("none"))
+		next.Apply(<-frames)
+		if next.Sources.Engine != "shared" || !strings.Contains(next.Sources.Detail, "host") ||
+			!strings.Contains(next.Sources.TelemetryDetail, "shared") || next.Nodes["host/n"] == nil {
+			t.Fatalf("host-only sibling access missing: %v", next.Sources)
+		}
 		p.send(t, appSnapshot("shared"))
 		next.Apply(<-frames)
 		if len(next.Nodes) != 1 || next.Nodes["n"] == nil || len(next.Edges) != 0 {

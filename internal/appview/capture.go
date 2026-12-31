@@ -14,6 +14,10 @@ import (
 	"github.com/BenjaminBenetti/fleet-man/internal/appview/tap"
 )
 
+// SharedTelemetryDetail applies equally to a mounted socket and to
+// Compose siblings observed from the host.
+const SharedTelemetryDetail = "Fleet cannot isolate telemetry on this shared Docker engine."
+
 // The Docker event reader can revoke a receiver without waiting for the
 // map debounce, a stats request, the next heartbeat or a writable stdout.
 type withdrawal struct {
@@ -167,7 +171,7 @@ func (w *captureWatch) update(enabled bool, engine engineUpdate) {
 	case "own":
 		w.api = engine.api
 	case "shared":
-		w.plan.detail = "Fleet cannot isolate telemetry on this shared Docker engine."
+		w.plan.detail = SharedTelemetryDetail
 		return
 	default:
 		w.plan.detail = "Telemetry needs an accessible Docker engine in the instance."
