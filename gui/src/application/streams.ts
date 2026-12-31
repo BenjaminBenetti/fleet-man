@@ -12,8 +12,10 @@ export interface Live extends Snapshot {
   unsupported?: boolean;
   contexts: readonly string[];
   trying: boolean;
+  changingTelemetry?: boolean;
   busy: Readonly<Record<string, string>>;
   forwards: readonly ForwardedPort[];
+  logNodes: readonly string[];
   logs: readonly LogLine[];
   loadingLogs: boolean;
   pollingLogs?: boolean;
@@ -72,14 +74,13 @@ export function canForward(n: AppNode, port: number): boolean {
 export class ApplicationWatch {
   private value: Live = {
     app: EMPTY, sources: STARTING, contexts: [], trying: false, busy: {}, forwards: [],
-    logs: [], loadingLogs: false, droppedLogs: 0,
+    logNodes: [], logs: [], loadingLogs: false, droppedLogs: 0,
   };
   private listeners = new Set<() => void>();
   private stream?: Stream;
   private retry?: ReturnType<typeof setTimeout>;
   private delay = 1000;
   private online = false;
-  private wanted: readonly string[] = [];
   private following = new Map<string, Follow>();
   private forwards = new Set<Forward>();
   private maxFollows = MAX_FOLLOWS;
@@ -168,6 +169,19 @@ export class ApplicationWatch {
   get ready(): boolean {
     const v = this.value;
     return this.online && !!this.stream && !v.trying && !v.lost && !v.unsupported && v.sources.helper === "ready";
+  }
+
+  /** WatchApplication starts collection. Only an explicit user choice changes
+   * that preference. All viewers learn the new state from the watch. */
+  async setTelemetry(enabled: boolean) {
+    const { sources, changingTelemetry } = this.value;
+    if (!this.ready || changingTelemetry || !sources.telemetry || enabled === (sources.telemetry !== "off")) return;
+    this.update({ changingTelemetry: true });
+    try {
+      await rpc("SetApplicationTelemetry", { ...this.ref, enabled }, { timeoutMs: 15_000 });
+    } finally {
+      this.update({ changingTelemetry: false });
+    }
   }
 
   /** Use the version from the click that opened the dialog or menu. A new
@@ -260,7 +274,7 @@ export class ApplicationWatch {
   }
 
   requestLogs = (ids: readonly string[]) => {
-    this.wanted = ids;
+    this.update({ logNodes: ids });
     this.follow();
   };
 
@@ -286,12 +300,12 @@ export class ApplicationWatch {
   }
 
   private follow() {
-    if (!this.ready || !this.wanted.length) {
+    if (!this.ready || !this.value.logNodes.length) {
       this.stopLogs();
       return;
     }
     const nodes = new Map(this.value.app.nodes.map((n) => [n.id, n]));
-    const want = new Set(this.wanted.filter((id) => nodes.get(id)?.actions?.includes("logs")));
+    const want = new Set(this.value.logNodes.filter((id) => nodes.get(id)?.actions?.includes("logs")));
     if (want.size > this.maxFollows) {
       if (this.poll?.ids.size === want.size && [...want].every((id) => this.poll!.ids.has(id))) return;
       this.stopLogs();

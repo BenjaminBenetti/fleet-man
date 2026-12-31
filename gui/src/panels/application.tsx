@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import { openBrowserAt, plainShell, showLogs, startInstance } from "../actions/instances";
 import { bridge, errorText } from "../api/client";
 import type { Instance } from "../api/proto.gen";
+import { HistoryProvider } from "../application/history";
 import type { MapMemory } from "../application/map";
 import { Panel, type PanelActions } from "../application/Panel";
 import type { InstanceChoice } from "../application/panel/InstancePicker";
@@ -18,6 +19,8 @@ import { openShell, openWorkspaceFile } from "../dock/open";
 import { displayName, isBusy, isFailed, isRunning, isStopped, parseRef, STATUS, stepLabel } from "../lib/instance";
 import { useData, useFleets } from "../store/data";
 import { notify, setPrefs, ui, useActiveKey, useUI } from "../store/ui";
+
+const failed = (e: unknown) => notify("error", cleanText(errorText(e)));
 
 function choice(fleet: string, i: Instance): InstanceChoice {
   return {
@@ -56,12 +59,16 @@ export function ApplicationPanel({ api }: IDockviewPanelProps) {
   const watching = visible && running;
   useEffect(() => watching ? watch.attach(connected) : undefined, [watch, watching, connected]);
   const snapshot = useSyncExternalStore(watch.subscribe, watch.get);
-  const failed = (e: unknown) => notify("error", cleanText(errorText(e)));
+  const telemetry = snapshot.sources.telemetry;
+  const collect = useCallback((on: boolean) => void watch.setTelemetry(on).catch(failed), [watch]);
+  const reading = watching && connected && watch.ready;
+  const history = useMemo(() => telemetry && telemetry !== "off" ? { ref, active: reading } : undefined, [ref, reading, telemetry]);
   const token = (id: string) => snapshot.app.nodes.find((n) => n.id === id)?.actionToken;
   const act = (action: "start" | "stop" | "restart", id: string) => void watch.act(action, id, { actionToken: token(id) }).catch(failed);
   const actions: PanelActions = {
     again: () => connected ? watch.refresh() : void bridge().call("daemon.reconnect").catch(failed),
     toggleContext: watch.toggleContext, onLogs: watch.requestLogs, retryLogs: watch.retryLogs,
+    collectTelemetry: reading && telemetry ? collect : undefined,
     startInstance: () => void startInstance(ref), showLogs: () => showLogs(ref),
     openFile: (path) => {
       if (watch.ready) { makeActive(ref); openWorkspaceFile(ref, path); }
@@ -76,7 +83,7 @@ export function ApplicationPanel({ api }: IDockviewPanelProps) {
     can(id, action, port) {
       const n = watch.get().app.nodes.find((node) => node.id === id);
       if (!n) return false;
-      if (action === "logs") return !!n.actions?.includes(action);
+      if (action === "logs") return !!n.actions?.includes(action) || !!(n.telemetry && history);
       if (!watch.ready) return false;
       if (action === "openPort") return !!port && port <= 65535 && (!!n.published?.includes(port) ||
         watch.get().forwards.some((f) => f.node === id && f.port === port && f.instancePort));
@@ -110,7 +117,9 @@ export function ApplicationPanel({ api }: IDockviewPanelProps) {
       void watch.act("set-kind", id, { kind, product, actionToken: token(id) }).catch(failed);
     },
   };
-  return <Panel key={conn?.gen} at={at} instances={instances} onInstance={(key) => makeActive(parseRef(key))}
-    live={snapshot} situation={situationOf(instance, snapshot, stepLabel(step))} actions={actions}
-    visible={visible} memory={ui().prefs.applicationMaps[key]} onMemory={save} />;
+  return <HistoryProvider value={history}>
+    <Panel key={conn?.gen} at={at} instances={instances} onInstance={(key) => makeActive(parseRef(key))}
+      live={snapshot} situation={situationOf(instance, snapshot, stepLabel(step))} actions={actions}
+      visible={visible} memory={ui().prefs.applicationMaps[key]} onMemory={save} />
+  </HistoryProvider>;
 }

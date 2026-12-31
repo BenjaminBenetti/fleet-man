@@ -53,6 +53,45 @@ afterEach(() => {
 });
 
 describe("a visible Application panel", () => {
+  it("starts with just a watch and waits for its frames before changing the telemetry state", async () => {
+    const enabled = { ...sources, telemetry: "receiving" };
+    d.frame({ ...picture, sources: enabled });
+    await w.setTelemetry(true);
+    expect(d.calls.map((c) => c.p.method)).toEqual(["WatchApplication"]);
+    const off = w.setTelemetry(false);
+    await w.setTelemetry(false);
+    expect(w.get().changingTelemetry).toBe(true);
+    const [call] = d.by("SetApplicationTelemetry");
+    expect(call!.p.request).toEqual({ ...ref, enabled: false });
+    expect(d.by("SetApplicationTelemetry")).toHaveLength(1);
+    d.reply(call!, { r: {} });
+    await off;
+    expect(w.get().changingTelemetry).toBe(false);
+    expect(w.get().sources.telemetry).toBe("receiving");
+    d.frame({ sources: { ...sources, telemetry: "off" } });
+    const on = w.setTelemetry(true);
+    const again = d.by("SetApplicationTelemetry")[1]!;
+    expect(again.p.request).toEqual({ ...ref, enabled: true });
+    d.fail(again, "PermissionDenied");
+    await expect(on).rejects.toThrow();
+    expect(w.get().changingTelemetry).toBe(false);
+    expect(w.get().sources.telemetry).toBe("off");
+  });
+
+  it("leaves disabled, hidden and older daemons alone and never streams Docker logs for telemetry-only nodes", async () => {
+    d.frame(picture);
+    await w.setTelemetry(false);
+    d.frame({ ...picture, nodes: [{ ...node("sdk"), actions: [], telemetry: true }, node("web")],
+      sources: { ...sources, telemetry: "off" } });
+    await w.setTelemetry(false);
+    w.requestLogs(["sdk", "web"]);
+    expect(w.get().logNodes).toEqual(["sdk", "web"]);
+    expect(d.by("ApplicationLogs").map((c) => c.p.request.node)).toEqual(["web"]);
+    close();
+    await w.setTelemetry(true);
+    expect(d.by("SetApplicationTelemetry")).toHaveLength(0);
+  });
+
   it("cancels both streams, ignores late replies and waits for a fresh map on return", () => {
     const watch = d.map;
     expect(watch.p.request).toEqual({ ...ref, contexts: [] });
