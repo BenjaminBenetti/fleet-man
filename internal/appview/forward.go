@@ -19,7 +19,7 @@ import (
 // A published host port and a port on a container's bridge have different
 // destinations. Only the helper inside the instance binds the listener.
 func (i *dockerInspect) forwardHost(scope dockerScope) string {
-	if scope.host || i.HostConfig.NetworkMode == "host" || i.HostConfig.NetworkMode == "none" {
+	if scope.host && !scope.shared || i.HostConfig.NetworkMode == "host" || i.HostConfig.NetworkMode == "none" {
 		return ""
 	}
 	networks := i.NetworkSettings.Networks
@@ -35,6 +35,19 @@ func (i *dockerInspect) forwardHost(scope dockerScope) string {
 		}
 	}
 	return ""
+}
+
+// The only sender of a peer address is the daemon's sibling observer.
+// ApplicationForward has no address field. Only numeric TCP endpoints
+// on the instance's Compose network can reach this path.
+func siblingPort(addr string) target {
+	ap, err := netip.ParseAddrPort(addr)
+	if err != nil || !ap.Addr().IsGlobalUnicast() || ap.Port() == 0 {
+		return target{}
+	}
+	return target{Forward: func(ctx context.Context, _ uint32, ready func(uint32)) error {
+		return forwardDocker(ctx, func() string { return addr }, ready)
+	}}
 }
 
 func forwardDocker(parent context.Context, address func() string, ready func(uint32)) error {

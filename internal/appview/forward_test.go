@@ -136,3 +136,29 @@ func TestDockerForwardClosesActiveConnections(t *testing.T) {
 		t.Fatal("accepted after cancellation")
 	}
 }
+
+func TestForwardableComposeSibling(t *testing.T) {
+	i := dockerInspect{}
+	i.ID = "aaaabbbbcccc"
+	i.State.Status = "running"
+	i.Config.ExposedPorts = map[string]struct{}{"80/tcp": {}}
+	i.NetworkSettings.Networks = map[string]dockerNetwork{"app": {IPAddress: "172.24.1.4"}}
+	scope := dockerScope{host: true, shared: true, networks: map[string]dockerNetwork{"app": {IPAddress: "172.24.1.3"}}}
+	n := (&dockerAPI{}).describe(t.Context(), &i, scope, container{}, exitUnobserved).Node
+	if !slices.Equal(n.Forwardable, []uint32{80}) || len(n.Published) != 0 {
+		t.Fatalf("same project bridge: %v", n)
+	}
+	scope.networks = map[string]dockerNetwork{"separate": {IPAddress: "172.25.1.3"}}
+	n = (&dockerAPI{}).describe(t.Context(), &i, scope, container{}, exitUnobserved).Node
+	if len(n.Forwardable) != 0 || len(n.Published) != 0 {
+		t.Fatalf("unreachable sibling: %v", n)
+	}
+}
+
+func TestSiblingPortRejectsNonContainerAddresses(t *testing.T) {
+	for _, addr := range []string{"", "127.0.0.1:22", "[::1]:22", "169.254.1.1:90", "host:1234", "172.24.5.6:0", "172.24.5.6:65536"} {
+		if siblingPort(addr).Forward != nil {
+			t.Errorf("accepted %q", addr)
+		}
+	}
+}

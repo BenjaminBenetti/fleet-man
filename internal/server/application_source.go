@@ -105,7 +105,7 @@ func (w *applicationWatch) run() {
 		sibling.Go(func() {
 			s := w.source(true)
 			defer s.cancel()
-			cfg := appview.Config{ContainerID: w.inst.ContainerID, Workspace: w.inst.WorkspaceDir}
+			cfg := appview.Config{ContainerID: w.inst.ContainerID, Workspace: w.inst.WorkspaceDir, ForwardSibling: w.forwardSibling}
 			_ = w.hub.siblings(s.ctx, cfg, s.load(), s.commands, s.accept)
 			w.hub.mu.Lock()
 			defer w.hub.mu.Unlock()

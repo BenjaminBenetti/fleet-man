@@ -293,7 +293,11 @@ func (r *requests) begin(c Command, v *View, targets map[string]target, send fun
 		id = clusterTarget(id)
 	}
 	t := targets[id]
-	if !v.AllowsCommand(c) || c.Op == "logs" && t.Logs == nil || c.Op == "action" && t.Action == nil || c.Op == "forward" && t.Forward == nil {
+	allowed := v.AllowsCommand(c)
+	if c.Op == "forward" && c.Peer != "" && c.Target == "" {
+		t, allowed = siblingPort(c.Peer), true
+	}
+	if !allowed || c.Op == "logs" && t.Logs == nil || c.Op == "action" && t.Action == nil || c.Op == "forward" && t.Forward == nil {
 		return send(Event{ID: c.ID, Done: true, Error: "This action is not available."})
 	}
 	if len(r.active) >= MaxRequests || c.Op != "action" && len(r.active) >= MaxLogStreams || r.active[c.ID] != nil {
@@ -373,7 +377,7 @@ func (r *requests) forward(res response, send func(Event) error) error {
 func (r *requests) reconcile(v *View, targets map[string]target, send func(Event) error) error {
 	for id, req := range r.active {
 		c := req.cmd
-		if c.Op != "forward" && (c.Op != "logs" || !c.Follow) {
+		if c.Peer != "" || c.Op != "forward" && (c.Op != "logs" || !c.Follow) {
 			continue
 		}
 		next := targets[c.Target]

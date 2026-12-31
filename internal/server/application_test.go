@@ -794,3 +794,45 @@ func TestApplicationCorrectedType(t *testing.T) {
 		}
 	})
 }
+
+func TestSiblingForwardUsesInstanceListener(t *testing.T) {
+	appTest(t, func(t *testing.T, a *testApplication) {
+		configuration := make(chan appview.Config, 1)
+		a.applications.siblings = func(ctx context.Context, cfg appview.Config, _ []byte, _ <-chan appview.Command, _ func(appview.Event) error) error {
+			configuration <- cfg
+			<-ctx.Done()
+			return nil
+		}
+		frames, stop := a.watch(t)
+		defer stop()
+		<-frames
+		p := <-a.opens
+		p.hello(t)
+		p.send(t, appSnapshot("own"))
+		<-frames
+		cfg := <-configuration
+		if cfg.ForwardSibling == nil {
+			t.Fatal("no route to helper")
+		}
+		ready := make(chan uint32, 1)
+		end := make(chan error, 1)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		go func() { end <- cfg.ForwardSibling(ctx, "172.19.1.9:80", func(port uint32) { ready <- port }) }()
+		cmd := p.next(t, "forward")
+		if cmd.Peer != "172.19.1.9:80" || cmd.Target != "" {
+			t.Fatalf("wrong peer %+v", cmd)
+		}
+		p.send(t, appview.Event{ID: cmd.ID, Forward: &fleetgrpc.ApplicationForwardReply{Port: 9876}})
+		if got := <-ready; got != 9876 {
+			t.Fatal(got)
+		}
+		cancel()
+		if next := p.next(t, "cancel"); next.ID != cmd.ID {
+			t.Fatal("host did not release helper listener")
+		}
+		if err := <-end; !errors.Is(err, context.Canceled) {
+			t.Fatal(err)
+		}
+	})
+}
