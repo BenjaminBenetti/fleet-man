@@ -203,7 +203,7 @@ func declarations(root string, paths []string) ([]string, map[string]declaration
 	return files, services, ok
 }
 
-func findCompose(ctx context.Context, workspace string, canStart bool) []*fleetgrpc.AppComposeFile {
+func findCompose(ctx context.Context, workspace string) []*fleetgrpc.AppComposeFile {
 	if workspace == "" || workspace == "/" {
 		return nil
 	}
@@ -237,7 +237,7 @@ func findCompose(ctx context.Context, workspace string, canStart bool) []*fleetg
 		if err != nil || maskText(rel) != rel {
 			return nil
 		}
-		file := &fleetgrpc.AppComposeFile{Path: rel, CanStart: canStart}
+		file := &fleetgrpc.AppComposeFile{Path: rel}
 		for service := range services {
 			file.Services = append(file.Services, service)
 		}

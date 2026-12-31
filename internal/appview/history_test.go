@@ -77,8 +77,8 @@ func TestComposeLife(t *testing.T) {
 	if got := h.dockerPart(cfg, e, true, now); len(got.Nodes) != 0 {
 		t.Fatal("files alone do not imply a project has run")
 	}
-	files := findCompose(t.Context(), dir, true)
-	if len(files) != 1 || files[0].Path != "compose.yaml" || !files[0].CanStart || !slices.Equal(files[0].Services, []string{"admin", "app", "db", "migrate"}) {
+	files := findCompose(t.Context(), dir)
+	if len(files) != 1 || files[0].Path != "compose.yaml" || !slices.Equal(files[0].Services, []string{"admin", "app", "db", "migrate"}) {
 		t.Fatal(files)
 	}
 	api, migration := serviceContainer(file, "app", now), serviceContainer(file, "migrate", now)

@@ -4,6 +4,8 @@ import (
 	"context"
 	"io"
 	"net"
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -11,6 +13,56 @@ import (
 
 	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
 )
+
+func TestWorkspaceSkipsUnusedComposeProbe(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte("#!/bin/sh\necho called >> probed\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	changes := make(chan workspace)
+	project := make(chan struct{})
+	var wg sync.WaitGroup
+	defer func() { cancel(); wg.Wait() }()
+	wg.Go(func() {
+		watchWorkspace(ctx, Config{Workspace: dir}, project, publisher(ctx, changes))
+	})
+	next := func() workspace {
+		t.Helper()
+		select {
+		case ws := <-changes:
+			return ws
+		case <-time.After(3 * time.Second):
+			t.Fatal("no workspace update")
+			return workspace{}
+		}
+	}
+	if ws := next(); len(ws.files) != 0 || ws.canStart {
+		t.Fatal("empty workspace offered compose")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "probed")); !os.IsNotExist(err) {
+		t.Fatal("started a docker process with no Compose files or known projects")
+	}
+	close(project)
+	if !next().canStart {
+		t.Fatal("missed a project using a non-standard file name")
+	}
+	cancel()
+	wg.Wait()
+
+	if err := os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte("services:\n  web: {image: web}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	wg.Go(func() {
+		watchWorkspace(ctx, Config{Workspace: dir}, make(chan struct{}), publisher(ctx, changes))
+	})
+	if ws := next(); !ws.canStart || len(ws.files) != 1 || !ws.files[0].CanStart {
+		t.Fatal("cannot start a discovered workspace file")
+	}
+}
 
 func TestHelperLifetime(t *testing.T) {
 	for _, cause := range []string{"lease", "EOF", "write-error", "stalled-write"} {
