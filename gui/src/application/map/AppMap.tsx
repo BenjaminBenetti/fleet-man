@@ -1,5 +1,5 @@
 import { CircleHelp, Maximize, SlidersHorizontal } from "lucide-react";
-import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
+import { memo, startTransition, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
 import type { App, AppNode, Selection } from "../model";
 import type { Highlight } from "../shared/highlight";
 import { cx, IconButton, openMenu, Segmented, type MenuItem } from "../shared/kit";
@@ -250,7 +250,9 @@ export const AppMap = memo(function AppMap({ app, view, query = "", selection, o
   const options = (): MenuItem[] => [
     ...(own.length || app.edges.some((e) => e.plumbing) ? [
       { heading: "Lines" },
-      { label: "Show every line", checked: !quiet, disabled: carpet, tip: carpet ? `There are ${own.length}, too many to follow. Collapse groups, or point at a block to see its lines` : undefined, run: () => setAll(quiet ? "all" : "pointed") },
+      // Cached paths can all come back at once. Let React yield between
+      // drawing them and handling the next click, even on the second opening.
+      { label: "Show every line", checked: !quiet, disabled: carpet, tip: carpet ? `There are ${own.length}, too many to follow. Collapse groups, or point at a block to see its lines` : undefined, run: () => startTransition(() => setAll(quiet ? "all" : "pointed")) },
       ...(app.edges.some((e) => e.plumbing) ? [{ label: "Show connections that carry telemetry", checked: plumbing, run: () => setPlumbing(!plumbing) }] : []),
     ] : []),
     ...(collecting ? [
