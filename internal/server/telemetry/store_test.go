@@ -684,3 +684,40 @@ func TestTraceContinuationAfterLateRoot(t *testing.T) {
 		t.Fatal("appended spans with incompatible start offsets")
 	}
 }
+
+func TestTraceListPagingAcrossLateRoots(t *testing.T) {
+	for _, slowest := range []bool{false, true} {
+		s := New(DefaultBytes, now)
+		for i, id := range []string{"third", "second", "first"} {
+			s.Add(appview.Batch{Spans: []appview.ObservedSpan{observed(id, "child", "parent", "api", "db", int64(100+10*i), int64(1+i), false)}}, now)
+		}
+		req := &fleetgrpc.QueryApplicationTelemetryRequest{Limit: 1, Slowest: slowest}
+		var got []string
+		for i := range 5 {
+			out := read(t, s, req)
+			if len(out.Traces) == 0 {
+				break
+			}
+			got = append(got, out.Traces[0].Id)
+			if out.NextCursor == "" {
+				break
+			}
+			req.Cursor = out.NextCursor
+			if i == 0 {
+				// The first result moves behind both other traces by
+				// timestamp. The third is now slowest by duration.
+				s.Add(appview.Batch{Spans: []appview.ObservedSpan{
+					observed("first", "parent", "", "api", "", 50, 80, false),
+					observed("third", "parent", "", "api", "", 40, 200, false),
+				}}, now)
+			}
+		}
+		if !slices.Equal(got, []string{"first", "second", "third"}) {
+			t.Errorf("slowest=%t: got %v", slowest, got)
+		}
+		fresh := read(t, s, &fleetgrpc.QueryApplicationTelemetryRequest{Slowest: slowest})
+		if slowest && fresh.Traces[0].Id != "third" || !slowest && fresh.Traces[0].Id != "second" {
+			t.Errorf("stale order on a new search: %v", fresh)
+		}
+	}
+}

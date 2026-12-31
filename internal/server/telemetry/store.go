@@ -97,13 +97,19 @@ func (h *byAge) Pop() any {
 	return e
 }
 
+type traceTimes struct {
+	through uint64
+	at, end int64
+}
+
 type trace struct {
-	id      string
-	end     int64
-	root    *span
-	failed  bool
-	spans   map[string]*span
-	waiting map[string][]*span
+	id       string
+	end      int64
+	root     *span
+	failed   bool
+	spans    map[string]*span
+	waiting  map[string][]*span
+	previous []traceTimes
 }
 
 type span struct {
@@ -199,6 +205,12 @@ func (s *Store) addSpan(item appview.ObservedSpan, now time.Time) {
 		return
 	} // retries, NAT, collector-to-collector hops
 	s.observe(p.Node, now)
+	// An earlier root or a longer child changes the list order. Keep at
+	// most one prior sort key per retained span for in-flight cursors.
+	if len(t.spans) > 0 && (item.Start < e.at || item.End > t.end) {
+		t.previous = append(t.previous, traceTimes{s.sequence, e.at, t.end})
+		s.sequence++
+	}
 	if item.Start < e.at {
 		e.at = item.Start
 		heap.Fix(&s.history, e.index)
