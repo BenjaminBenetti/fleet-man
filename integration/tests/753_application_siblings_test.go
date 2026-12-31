@@ -11,6 +11,8 @@ import (
 	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
 	"github.com/BenjaminBenetti/fleet-man/internal/appview"
 	"github.com/BenjaminBenetti/fleet-man/internal/fleetclient"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -32,6 +34,10 @@ func TestApplicationSiblings(t *testing.T) {
 	}
 	defer cc.Close()
 	client := cc.Service()
+	if os.Getenv("FLEET_ITEST_BACKEND") == "kubernetes" {
+		checkNeighbor(t, ctx, client, fleet, instance, project)
+		return
+	}
 	stream, err := client.WatchApplication(ctx, &fleetgrpc.WatchApplicationRequest{Fleet: fleet, Instance: instance})
 	if err != nil {
 		t.Fatal(err)
@@ -85,4 +91,49 @@ func TestApplicationSiblings(t *testing.T) {
 	}
 	waitApplication(t, stream, v, func() bool { return v.Sources.Telemetry == "off" })
 	checkEmpty("off")
+}
+
+func checkNeighbor(t *testing.T, ctx context.Context, client fleetgrpc.FleetServiceClient, fleet, instance, pod string) {
+	t.Helper()
+	id := "kube/qa/" + os.Getenv("FLEET_ITEST_NAMESPACE") + "/Pod/" + pod
+	for _, selected := range []bool{false, true} {
+		watch, stop := context.WithCancel(ctx)
+		req := &fleetgrpc.WatchApplicationRequest{Fleet: fleet, Instance: instance}
+		if selected {
+			req.Contexts = []string{"qa"}
+		}
+		stream, err := client.WatchApplication(watch, req)
+		if err != nil {
+			stop()
+			t.Fatal(err)
+		}
+		v := appview.NewView(nil)
+		waitApplication(t, stream, v, func() bool {
+			return len(v.Sources.Clusters) == 1 && (!selected || v.Nodes[id].GetStatus() == "running")
+		})
+		c := v.Sources.Clusters[0]
+		if c.Context != "qa" || v.Sources.Engine != "none" || !strings.Contains(v.Sources.TelemetryDetail, "container engine") {
+			t.Fatalf("wrong pod sources: %v", v.Sources)
+		}
+		if !selected {
+			if c.State != "remote" || len(v.Nodes) != 0 {
+				t.Fatalf("used the namespace before opt-in: %v, %d nodes", c, len(v.Nodes))
+			}
+		} else {
+			n := v.Nodes[id]
+			if c.State != "on" || !strings.Contains(c.Detail, "read-only") || !strings.Contains(c.Detail, "pods/log") ||
+				!strings.Contains(c.Detail, "pods/exec") || !strings.Contains(c.Detail, "list and watch") ||
+				n.Shell != nil || len(n.Forwardable) != 0 || slices.ContainsFunc(n.Actions, func(a string) bool { return a != "set-kind" }) {
+				t.Fatalf("list-only context: %v, %v", c, n)
+			}
+		}
+		logs, err := client.ApplicationLogs(ctx, &fleetgrpc.ApplicationLogsRequest{Fleet: fleet, Instance: instance, Node: id, Tail: 1})
+		if err == nil {
+			_, err = logs.Recv()
+		}
+		if status.Code(err) != codes.FailedPrecondition {
+			t.Fatalf("unexpected neighbor log access (selected=%t): %v", selected, err)
+		}
+		stop()
+	}
 }
