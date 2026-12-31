@@ -213,7 +213,7 @@ func (s *service) mcpAppSummary(ctx context.Context, _ *mcp.CallToolRequest, in 
 		return nil, out, mcpAppErr(err)
 	}
 	for _, line := range logs.Lines {
-		out.ErrorLogs = append(out.ErrorLogs, appLog(line, 320))
+		out.ErrorLogs = append(out.ErrorLogs, appLog(line, 320, ""))
 	}
 	if logs.NextCursor != "" {
 		out.omit("error logs", "logs")

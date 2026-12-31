@@ -311,7 +311,8 @@ type mcpAppLog struct {
 	Level   string `json:"level"`
 	Text    string `json:"text"`
 	TraceID string `json:"trace_id,omitempty"`
-	Cut     uint32 `json:"cut,omitempty" jsonschema:"characters omitted"`
+	Cut     uint32 `json:"cut,omitempty" jsonschema:"total characters omitted"`
+	Before  uint32 `json:"cut_before,omitempty" jsonschema:"characters omitted before the excerpt, included in cut"`
 }
 
 type FleetAppLogsOutput struct {
@@ -324,11 +325,24 @@ func appTimestamp(ms int64) string {
 	return time.UnixMilli(ms).UTC().Format(time.RFC3339Nano)
 }
 
-func appLog(line *fleetgrpc.AppLogLine, maxBytes int) mcpAppLog {
+func appLog(line *fleetgrpc.AppLogLine, maxBytes int, search string) mcpAppLog {
 	text := appPrefix(line.Text, maxBytes)
-	cut := uint64(line.Cut) + uint64(utf8.RuneCountInString(line.Text[len(text):]))
+	var before int
+	if len(text) < len(line.Text) && search != "" && !strings.Contains(strings.ToLower(text), search) {
+		// A lowercase rune can have a different UTF-8 width. Keep the
+		// original spelling and enough context to identify the field.
+		lower := strings.ToLower(line.Text)
+		if i := strings.Index(lower, search); i >= 0 {
+			before = utf8.RuneCountInString(lower[:i])
+			if appPrefix(search, maxBytes-64*6) == search {
+				before = max(0, before-64)
+			}
+			text = appPrefix(string([]rune(line.Text)[before:]), maxBytes)
+		}
+	}
+	cut := uint64(line.Cut) + uint64(utf8.RuneCountInString(line.Text)-utf8.RuneCountInString(text))
 	return mcpAppLog{Time: appTimestamp(line.Time), Node: appNodeID(line.Node), Level: line.Level,
-		Text: text, TraceID: line.TraceId, Cut: uint32(min(cut, math.MaxUint32))}
+		Text: text, TraceID: line.TraceId, Cut: uint32(min(cut, math.MaxUint32)), Before: uint32(before)}
 }
 
 func (s *service) mcpAppLogs(ctx context.Context, _ *mcp.CallToolRequest, in FleetAppLogsInput) (*mcp.CallToolResult, FleetAppLogsOutput, error) {
@@ -354,8 +368,9 @@ func (s *service) mcpAppLogs(ctx context.Context, _ *mcp.CallToolRequest, in Fle
 		out.Telemetry.Detail = "No retained log lines match. Check the filters and time range."
 	}
 	out.Lines = make([]mcpAppLog, 0, len(reply.Lines))
+	search := strings.ToLower(strings.TrimSpace(in.Text))
 	for _, line := range reply.Lines {
-		out.Lines = append(out.Lines, appLog(line, 4096))
+		out.Lines = append(out.Lines, appLog(line, 4096, search))
 	}
 	return nil, out, nil
 }

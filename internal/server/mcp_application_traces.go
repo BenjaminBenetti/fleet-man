@@ -292,7 +292,7 @@ func (s *service) mcpAppTrace(ctx context.Context, _ *mcp.CallToolRequest, in Fl
 			return nil, out, mcpAppErr(err)
 		}
 		for _, l := range logs.Lines {
-			out.TraceLogs = append(out.TraceLogs, appLog(l, 320))
+			out.TraceLogs = append(out.TraceLogs, appLog(l, 320, ""))
 		}
 		out.MoreLogs = logs.NextCursor != ""
 		if tr.Error {
@@ -329,7 +329,7 @@ func (s *service) peerErrors(ctx context.Context, in FleetInstanceInput, tr *fle
 		var logs []mcpAppLog
 		for _, l := range page.Lines {
 			if l.TraceId == "" {
-				logs = append(logs, appLog(l, 240))
+				logs = append(logs, appLog(l, 240, ""))
 			}
 		}
 		return logs, nil

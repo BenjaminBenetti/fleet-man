@@ -233,9 +233,34 @@ func TestMCPAppQueriesDoNotStartDiscovery(t *testing.T) {
 
 func TestAppLogClipping(t *testing.T) {
 	line := &fleetgrpc.AppLogLine{Text: "one ★ two", Cut: 2}
-	if got := appLog(line, 5); got.Text != "one " || got.Cut != 7 {
+	if got := appLog(line, 5, ""); got.Text != "one " || got.Cut != 7 {
 		t.Fatal(got)
 	}
+}
+
+func TestMCPAppLogSearchShowsTheMatch(t *testing.T) {
+	appTest(t, func(t *testing.T, a *testApplication) {
+		frames, leave := a.watch(t)
+		defer leave()
+		<-frames
+		p := <-a.opens
+		p.hello(t)
+		p.send(t, appSnapshot("own"))
+		<-frames
+		body := strings.Repeat("İ<&>", 420) + " printer: Missing Template " + strings.Repeat("★", 2000)
+		p.send(t, appview.Event{Logs: &fleetgrpc.ApplicationLogsReply{Lines: []*fleetgrpc.AppLogLine{
+			{Time: time.Now().UnixMilli(), Node: "n", Level: "error", Text: body, Cut: 17},
+		}}})
+		var page FleetAppLogsOutput
+		appTool(t, mcpConnect(t, a.service), "logs", map[string]any{"text": " missing template "}, &page)
+		if len(page.Lines) != 1 || !strings.Contains(page.Lines[0].Text, "printer: Missing Template") {
+			t.Fatal("the tool found a matching line but hid the match")
+		}
+		got := page.Lines[0]
+		if got.Before == 0 || len([]rune(got.Text))+int(got.Cut) != len([]rune(body))+17 || appSize(page) > appPageBytes {
+			t.Fatal("incorrect omitted character count or page overflow")
+		}
+	})
 }
 
 func TestAppToolErrorsDoNotEchoUntrustedNames(t *testing.T) {
