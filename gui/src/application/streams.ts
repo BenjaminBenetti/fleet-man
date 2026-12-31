@@ -64,6 +64,7 @@ export class ApplicationWatch {
   private online = false;
   private wanted: readonly string[] = [];
   private following = new Map<string, Follow>();
+  private maxFollows = MAX_FOLLOWS;
   private poll?: Poll;
   private pending: LogLine[] = [];
   private replace = new Set<string>();
@@ -198,7 +199,7 @@ export class ApplicationWatch {
     }
     const nodes = new Map(this.value.app.nodes.map((n) => [n.id, n]));
     const want = new Set(this.wanted.filter((id) => nodes.get(id)?.actions?.includes("logs")));
-    if (want.size > MAX_FOLLOWS) {
+    if (want.size > this.maxFollows) {
       if (this.poll?.ids.size === want.size && [...want].every((id) => this.poll!.ids.has(id))) return;
       this.stopLogs();
       this.poll = { ids: want, active: new Set() };
@@ -296,6 +297,14 @@ export class ApplicationWatch {
     this.following.set(id, f);
     const end = (err?: unknown) => {
       if (this.following.get(id) !== f) return;
+      // Other viewers share the helper. A helper left in the instance by
+      // an earlier build can also have a smaller limit than its daemon.
+      if (this.following.size > 8 && err instanceof BridgeError &&
+        (err.code === "ResourceExhausted" || (err.code === "FailedPrecondition" && /too many application requests/i.test(err.message)))) {
+        this.maxFollows = 8;
+        this.follow();
+        return;
+      }
       f.ended = true;
       if (err) f.error = `${n.name}: ${cleanText(errorText(err))}`;
       this.batch();

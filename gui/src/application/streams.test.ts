@@ -170,6 +170,22 @@ describe("log subscriptions", () => {
     expect(open.every((c) => d.cancelled(c))).toBe(true);
   });
 
+  it("releases long follows when a shared helper runs out of slots", async () => {
+    const ids = Array.from({ length: 12 }, (_, i) => String(i));
+    d.frame({ snapshot: true, sources, nodes: ids.map(node) });
+    w.requestLogs(ids);
+    const open = d.by("ApplicationLogs");
+    d.fail(open.at(-1)!, "ResourceExhausted");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(w.get().pollingLogs).toBe(true);
+    expect(d.cancelled(open[0]!)).toBe(true);
+    const reads = d.by("ApplicationLogs").slice(12);
+    expect(reads).toHaveLength(8);
+    expect(reads.every((c) => !c.p.request.follow)).toBe(true);
+    close();
+    expect(reads.every((c) => d.cancelled(c))).toBe(true);
+  });
+
   it("reads all 96 tails with bounded concurrency, then resumes individual streams", async () => {
     const ids = Array.from({ length: 96 }, (_, i) => String(i));
     d.frame({ snapshot: true, sources, nodes: ids.map(node) });
