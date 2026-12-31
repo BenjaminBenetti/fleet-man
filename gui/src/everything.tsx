@@ -20,6 +20,7 @@ const ALSO: Record<string, string> = {
   "Open shell": "terminal session attach",
   "Plain shell": "terminal bash",
   "External terminal": "window",
+  "Application": "app map containers docker compose kubernetes pods services logs",
   "VS Code": "editor ide files",
   "VS Code (desktop)": "editor ide external remote ssh",
   Browser: "web chrome",

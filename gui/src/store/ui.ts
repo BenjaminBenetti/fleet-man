@@ -1,4 +1,5 @@
 // The GUI's own state: what is selected, what is open, what the user prefers.
+import type { MapMemory } from "../application/map/memory";
 import type { ReactNode } from "react";
 import { create } from "zustand";
 import { bridge, errorText } from "../api/client";
@@ -60,6 +61,9 @@ export interface Prefs {
   welcomed: boolean;
   /** The first-run check was shown and not yet closed: it comes back. */
   welcomePending: boolean;
+  /** Last displayed instance per daemon, and its saved map per instance. */
+  applicationLast: Record<string, string>;
+  applicationMaps: Record<string, MapMemory>;
   workflowPositions: Record<string, Record<string, { x: number; y: number }>>;
   /** Plugins that are turned off. */
   pluginsOff: Record<string, boolean>;
@@ -105,6 +109,8 @@ export const DEFAULT_PREFS: Prefs = {
   automationMode: {},
   welcomed: false,
   welcomePending: false,
+  applicationLast: {},
+  applicationMaps: {},
   workflowPositions: {},
   pluginsOff: {},
 };

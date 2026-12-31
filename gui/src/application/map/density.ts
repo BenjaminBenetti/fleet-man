@@ -6,8 +6,8 @@ import { tidy } from "./layout";
 import type { Line, Scene } from "./prepare";
 import { layout, type Places, type World } from "./world";
 
-/** Below this width the panel starts as a list, and its map with groups collapsed. */
-export const NARROW = 480;
+export { NARROW } from "../width";
+import { NARROW } from "../width";
 
 /** Units of line on a unit of ground above which a map is quiet: a line then
  * shows when one points at a block it belongs to. Twenty-six lines between

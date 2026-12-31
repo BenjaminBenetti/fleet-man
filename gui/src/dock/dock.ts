@@ -1,5 +1,6 @@
 // Opening, finding and arranging dock panels.
 import type { DockviewApi, DockviewGroupPanel, IDockviewPanel } from "dockview-react";
+import { NARROW } from "../application/width";
 import type { ShellTarget } from "../application/model";
 import type { Ref } from "../lib/instance";
 import { compactFiles } from "../lib/files";
@@ -12,6 +13,7 @@ export interface PanelParams {
   explorer: Record<string, never>;
   dashboard: Record<string, never>;
   inspector: Record<string, never>;
+  application: Record<string, never>;
   files: Record<string, never>;
   filePreview: Record<string, never>;
   /** `tab` is the tab to show, again each time `at` changes. */
@@ -102,10 +104,11 @@ let rememberSides = (_only?: DockviewGroupPanel): void => undefined;
 
 export const kindOf = (p: IDockviewPanel | { id: string }): PanelKind => p.id.split("|", 1)[0] as PanelKind;
 
-/** A compact browser can take the place of Explorer, even after its tab closes. */
+/** A compact browser or application map can take the place of Explorer, even after its tab closes. */
 function groupSide(g: DockviewGroupPanel): Side | undefined {
   const first = g.panels[0];
   if (!first) return;
+  if (first.id === "application" && g.api.width < NARROW) return "left";
   if (first.id === "files" && compactFiles(g.api.width)) return "left";
   return sideOf(kindOf(first), first.params);
 }

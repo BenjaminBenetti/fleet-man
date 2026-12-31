@@ -11,6 +11,11 @@ const TREE: [string, string][] = [
 ];
 
 const MS = mac ? "⌘⇧" : "Ctrl+Shift+";
+const APPLICATION: [string, string][] = [
+  ["/", "Find a container"], ["Enter  Shift+Enter", "Next, previous match"], ["↑ ↓ ← →", "Move between blocks"],
+  ["Shift+arrows", "Turn the map"], ["+  −", "Zoom"], ["0", "Fit the map"], ["Home", "First block"],
+  ["C", "Collapse or expand a group"], ["L  Shift+L", "Next, previous dependency"], ["Enter", "Show details"], ["Esc", "Back or close"],
+];
 const FILES: [string, string][] = [
   [mac ? "⌘C  ⌘V" : "Ctrl+C  Ctrl+V", "Copy, paste files"],
   [mac ? "⌘A" : "Ctrl+A", "Select all visible files"],
@@ -44,6 +49,7 @@ export function showKeys(): void {
       <div className="keys">
         <KeyTable title="Everywhere" rows={commands().filter((c) => c.keys && !c.id.startsWith("pane.") && !c.id.startsWith("group.")).map((c) => [c.keys!, c.title])} more={[[`${MS}P`, "Command palette"], ["Ctrl+Tab", "Next tab"]]} />
         <KeyTable title="Explorer" rows={TREE} />
+        <KeyTable title="Application" rows={APPLICATION} />
         <KeyTable title="File browser" rows={FILES} />
         <KeyTable title="Terminals" rows={TERM} />
         <KeyTable title="Panes" rows={PANES} />
