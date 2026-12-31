@@ -114,7 +114,8 @@ type dockerScope struct {
 	self, project, service, workspace string
 	projectDir, shellSocket           string
 	networkOwner                      string
-	binds                             []string
+	checkout                          string
+	otherCheckouts, otherWorkspaces   []string
 	networks                          map[string]dockerNetwork
 }
 
@@ -144,10 +145,13 @@ func (s *dockerScope) setSelf(self *dockerInspect) {
 		s.networkOwner = id
 	}
 	s.networks = self.NetworkSettings.Networks
-	s.binds = nil
+	// A mount at the workspace hides its parent's contents. Only the
+	// innermost mount can identify this checkout, even if it's a volume.
+	s.checkout = ""
+	var destination string
 	for _, m := range self.Mounts {
-		if src := m.checkout(s.workspace); src != "" {
-			s.binds = append(s.binds, src)
+		if dir := filepath.Clean(m.Destination); dockerUnder(s.workspace, dir) && len(dir) > len(destination) {
+			destination, s.checkout = dir, m.checkout(s.workspace)
 		}
 	}
 }
@@ -180,20 +184,42 @@ func (m dockerMount) checkout(workspace string) string {
 // Two different checkouts can have exactly the same path there.
 func (s *dockerScope) checkWorkspace(all []dockerSummary) {
 	s.ambiguous = false
+	s.otherCheckouts, s.otherWorkspaces = nil, nil
 	if !s.shared || s.host || !filepath.IsAbs(s.workspace) {
 		return
 	}
 	for _, c := range all {
-		if _, dev := c.Labels[devmeta.LocalFolderLabel]; !dev || c.ID == s.self {
+		folder, dev := c.Labels[devmeta.LocalFolderLabel]
+		if !dev || c.ID == s.self {
 			continue
 		}
+		s.otherCheckouts = append(s.otherCheckouts, folder)
 		for _, m := range c.Mounts {
-			if dockerUnder(s.workspace, m.Destination) && !slices.Contains(s.binds, m.checkout(s.workspace)) {
+			inside := m.Destination
+			if m.Type == "bind" && dockerUnder(folder, m.Source) {
+				rel, _ := filepath.Rel(m.Source, folder)
+				inside = filepath.Join(inside, rel)
+			} else if !dockerUnder(s.workspace, inside) {
+				continue
+			}
+			s.otherWorkspaces = append(s.otherWorkspaces, inside)
+			if dockerUnder(s.workspace, inside) {
 				s.ambiguous = true
-				return
 			}
 		}
 	}
+}
+
+// A checkout nested inside another one owns its own subtree. Equal
+// paths shared by different instances cannot identify either instance.
+func dockerPathOwner(path, ours string, others []string) (local, foreign bool) {
+	local = dockerUnder(path, ours)
+	for _, other := range others {
+		if dockerUnder(path, other) && (!local || dockerUnder(other, ours)) {
+			return false, true
+		}
+	}
+	return local, false
 }
 
 // Compose on the daemon host records host paths in sibling labels.
@@ -203,11 +229,9 @@ func (s dockerScope) workspacePath(path string) string {
 	if !s.shared || s.host || dockerUnder(path, s.workspace) {
 		return path
 	}
-	for _, bind := range s.binds {
-		if dockerUnder(path, bind) {
-			if rel, err := filepath.Rel(bind, path); err == nil {
-				return filepath.Join(s.workspace, rel)
-			}
+	if local, _ := dockerPathOwner(path, s.checkout, s.otherCheckouts); local {
+		if rel, err := filepath.Rel(s.checkout, path); err == nil {
+			return filepath.Join(s.workspace, rel)
 		}
 	}
 	return path
@@ -242,17 +266,24 @@ func (s dockerScope) includes(c dockerSummary) bool {
 	if s.host { // the daemon host may contribute Compose siblings only
 		return false
 	}
-	if !s.ambiguous && dockerUnder(c.Labels[dockerComposeLabel+"project.working_dir"], s.workspace) {
-		return true
+	dir := c.Labels[dockerComposeLabel+"project.working_dir"]
+	inside, _ := dockerPathOwner(dir, s.workspace, s.otherWorkspaces)
+	host, foreign := dockerPathOwner(dir, s.checkout, s.otherCheckouts)
+	if foreign {
+		return false
 	}
 	for _, m := range c.Mounts {
-		if m.Type == "bind" && slices.ContainsFunc(s.binds, func(src string) bool { return dockerUnder(m.Source, src) }) {
-			return true
+		if m.Type == "bind" {
+			local, other := dockerPathOwner(m.Source, s.checkout, s.otherCheckouts)
+			if other {
+				return false
+			}
+			host = host || local
 		}
 	}
 	// External networks are often shared by unrelated projects. A network
 	// establishes reachability for forwarding, never ownership.
-	return false
+	return host || inside && !s.ambiguous
 }
 
 func (c dockerSummary) hidden() bool {
