@@ -27,15 +27,22 @@ type withdrawalGuard struct {
 	stopping map[string]bool
 }
 
+func reloadSignal(e dockerEvent) bool {
+	switch e.Actor.Attributes["signal"] {
+	case "1", "10", "12", "HUP", "USR1", "USR2":
+		return true
+	}
+	return false
+}
+
 func (g *withdrawalGuard) event(ctx context.Context, d *dockerAPI, e dockerEvent) {
 	// Compose can remove the collector while an app is still flushing
 	// its last batch. Remember termination even when there is no stand-in
 	// yet. An inspect can still report "running" during this interval.
 	switch e.Action {
 	case "kill":
-		switch e.Actor.Attributes["signal"] {
-		case "1", "10", "12", "HUP", "USR1", "USR2":
-			return // common reload signals
+		if reloadSignal(e) {
+			return
 		}
 		g.mu.Lock()
 		if g.stopping == nil {
