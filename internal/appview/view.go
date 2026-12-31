@@ -164,12 +164,14 @@ func display(s string) string {
 }
 
 // A single row must fit in a frame even if the image exposes all 65535 ports.
+const maxNodePorts = 1024
+
 func boundedNode(n *fleetgrpc.AppNode) *fleetgrpc.AppNode {
 	n = proto.CloneOf(n)
 	n.Name, n.Image = display(n.Name), display(n.Image)
 	n.Cause, n.Reason = display(n.Cause), display(n.Reason)
-	n.Ports = n.Ports[:min(len(n.Ports), 1024)]
-	n.Published = n.Published[:min(len(n.Published), 1024)]
+	n.Ports = n.Ports[:min(len(n.Ports), maxNodePorts)]
+	n.Published = n.Published[:min(len(n.Published), maxNodePorts)]
 	return n
 }
 

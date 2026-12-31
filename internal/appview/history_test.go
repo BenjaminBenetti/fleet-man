@@ -503,3 +503,22 @@ func TestComposeEditsReidentifyRemovedServices(t *testing.T) {
 		}
 	}
 }
+
+func TestComposeDeclaredPortRanges(t *testing.T) {
+	services := make(map[string]declaration)
+	if err := parseCompose([]byte(`
+services:
+  app:
+    ports: ["127.0.0.1:4000-4003:80-83", {target: 81, published: 8081}]
+    expose: ["9000-9002/udp", "65535-65536", "100-90", "0-1"]
+  many: {expose: ["1-65535", "1-65535"]}
+`), services); err != nil {
+		t.Fatal(err)
+	}
+	if got := services["app"].Ports; !slices.Equal(got, []uint32{80, 81, 82, 83, 9000, 9001, 9002}) {
+		t.Errorf("declared target ports: %v", got)
+	}
+	if got := len(services["many"].Ports); got != maxNodePorts {
+		t.Errorf("unbounded range: %d ports", got)
+	}
+}

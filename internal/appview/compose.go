@@ -97,7 +97,19 @@ func parseCompose(data []byte, services map[string]declaration) error {
 		}
 		for _, value := range raw.Expose {
 			port, _, _ := strings.Cut(value, "/")
-			if n, err := strconv.ParseUint(port, 10, 16); err == nil && n != 0 {
+			first, last, interval := strings.Cut(port, "-")
+			start, err := strconv.ParseUint(first, 10, 16)
+			if err != nil || start == 0 {
+				continue
+			}
+			end := start
+			if interval {
+				end, err = strconv.ParseUint(last, 10, 16)
+				if err != nil {
+					continue
+				}
+			}
+			for n := start; n <= end && len(d.Ports) < maxNodePorts; n++ {
 				d.Ports = append(d.Ports, uint32(n))
 			}
 		}
