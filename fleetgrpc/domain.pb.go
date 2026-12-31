@@ -511,9 +511,12 @@ type FleetSettings struct {
 	// Request a GPU on create or rebuild. Empty leaves the project's config
 	// alone. "auto" selects one from Docker or the target cluster. A device
 	// ID from ListAccelerators selects a particular Docker accelerator.
-	Accelerator   string `protobuf:"bytes,22,opt,name=accelerator,proto3" json:"accelerator,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Accelerator string `protobuf:"bytes,22,opt,name=accelerator,proto3" json:"accelerator,omitempty"`
+	// Start collection for running instances without opening Application.
+	// A user who disabled telemetry for an instance keeps it off.
+	AutoStartTelemetry bool `protobuf:"varint,23,opt,name=auto_start_telemetry,json=autoStartTelemetry,proto3" json:"auto_start_telemetry,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *FleetSettings) Reset() {
@@ -698,6 +701,13 @@ func (x *FleetSettings) GetAccelerator() string {
 		return x.Accelerator
 	}
 	return ""
+}
+
+func (x *FleetSettings) GetAutoStartTelemetry() bool {
+	if x != nil {
+		return x.AutoStartTelemetry
+	}
+	return false
 }
 
 type Workflow struct {
@@ -1971,7 +1981,7 @@ const file_domain_proto_rawDesc = "" +
 	"\a_branchB\x0f\n" +
 	"\r_kube_clusterB\v\n" +
 	"\t_kube_keyB\x0e\n" +
-	"\f_last_branchJ\x04\b\x0e\x10\x1fJ\x04\b \x10!\"\xc9\t\n" +
+	"\f_last_branchJ\x04\b\x0e\x10\x1fJ\x04\b \x10!\"\xfb\t\n" +
 	"\rFleetSettings\x12*\n" +
 	"\x11claude_code_mount\x18\x01 \x01(\bR\x0fclaudeCodeMount\x12\x1f\n" +
 	"\vcodex_mount\x18\x02 \x01(\bR\n" +
@@ -1996,7 +2006,8 @@ const file_domain_proto_rawDesc = "" +
 	"\x19custom_mount_host_folders\x18\x13 \x03(\v24.fleetgrpc.FleetSettings.CustomMountHostFoldersEntryR\x16customMountHostFolders\x121\n" +
 	"\tworkflows\x18\x14 \x03(\v2\x13.fleetgrpc.WorkflowR\tworkflows\x127\n" +
 	"\x18instance_memory_limit_gb\x18\x15 \x01(\x01R\x15instanceMemoryLimitGb\x12 \n" +
-	"\vaccelerator\x18\x16 \x01(\tR\vaccelerator\x1aI\n" +
+	"\vaccelerator\x18\x16 \x01(\tR\vaccelerator\x120\n" +
+	"\x14auto_start_telemetry\x18\x17 \x01(\bR\x12autoStartTelemetry\x1aI\n" +
 	"\x1bCustomMountHostFoldersEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\v\n" +

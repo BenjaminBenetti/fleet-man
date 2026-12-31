@@ -756,6 +756,7 @@ export interface FleetSettings {
   workflows: Workflow[];
   instanceMemoryLimitGb: number;
   accelerator: string;
+  autoStartTelemetry: boolean;
 }
 
 export interface FleetShareSync {

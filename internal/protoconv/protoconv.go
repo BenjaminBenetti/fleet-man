@@ -198,6 +198,7 @@ func FleetSettingsToProto(s fleet.FleetSettings) *fleetgrpc.FleetSettings {
 		DebCacheServer:         s.DebCacheServer,
 		ImageCacheServer:       s.ImageCacheServer,
 		FleetMcp:               s.FleetMCP,
+		AutoStartTelemetry:     s.AutoStartTelemetry,
 		LayoutPresets:          LayoutPresetsToProto(s.LayoutPresets),
 		Agents:                 AgentsToProto(s.Agents),
 		Triggers:               TriggersToProto(s.Triggers),
@@ -242,6 +243,7 @@ func FleetSettingsFromProto(ps *fleetgrpc.FleetSettings) fleet.FleetSettings {
 	s.DebCacheServer = ps.GetDebCacheServer()
 	s.ImageCacheServer = ps.GetImageCacheServer()
 	s.FleetMCP = ps.GetFleetMcp()
+	s.AutoStartTelemetry = ps.GetAutoStartTelemetry()
 	s.LayoutPresets = LayoutPresetsFromProto(ps.GetLayoutPresets())
 	s.Agents = AgentsFromProto(ps.GetAgents())
 	s.Triggers = TriggersFromProto(ps.GetTriggers())

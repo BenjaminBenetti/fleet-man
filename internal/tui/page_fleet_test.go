@@ -842,7 +842,7 @@ func TestEditFleetSavesPreferFleetLaunch(t *testing.T) {
 		t.Fatalf("expected PreferFleetLaunch off by default")
 	}
 
-	// Navigate to the Prefer Fleet Launch row (last row) and toggle it — this
+	// Navigate to the Prefer Fleet Launch row and toggle it — this
 	// saves instantly.
 	for fp.dlg.row != editFleetRowPreferFleetLaunch {
 		fp.updateEditFleet(m, tea.KeyMsg{Type: tea.KeyDown})
@@ -854,6 +854,37 @@ func TestEditFleetSavesPreferFleetLaunch(t *testing.T) {
 
 	if !f.Settings.PreferFleetLaunchEnabled() {
 		t.Fatalf("Settings.PreferFleetLaunch = %v, want enabled (instant-save)", f.Settings.PreferFleetLaunch)
+	}
+}
+
+func TestEditFleetAutoStartTelemetry(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	stubFleetSettingsSave(t)
+	f := &fleet.Fleet{Name: "alpha"}
+	fp := newFleetPage()
+	fp.rows = []row{{kind: rowFleetHeader, fleetName: f.Name}}
+	m := &model{st: &state.State{Fleets: map[string]*fleet.Fleet{f.Name: f}}, fleetPage: fp}
+	for _, on := range []bool{false, true} {
+		fp.updateNormal(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'e'}})
+		for range fp.visibleEditFleetRows() {
+			if fp.dlg.row == editFleetRowAutoStartTelemetry {
+				break
+			}
+			fp.updateEditFleet(m, tea.KeyMsg{Type: tea.KeyDown})
+		}
+		if fp.dlg.row != editFleetRowAutoStartTelemetry || fp.editFleet.autoStartTelemetry != on ||
+			!strings.Contains(fp.renderEditFleet(m), "Auto-start telemetry") {
+			t.Fatal("missing or stale telemetry row")
+		}
+		fp.updateEditFleet(m, tea.KeyMsg{Type: tea.KeySpace})
+		if f.Settings.AutoStartTelemetry == on || f.Settings.PreferFleetLaunch != nil {
+			t.Fatalf("unexpected settings after toggle: %+v", f.Settings)
+		}
+		fp.updateEditFleet(m, tea.KeyMsg{Type: tea.KeyDown})
+		if fp.dlg.row != editFleetRowLayouts {
+			t.Fatal("Layouts should follow Auto-start telemetry")
+		}
+		fp.updateEditFleet(m, tea.KeyMsg{Type: tea.KeyEsc})
 	}
 }
 

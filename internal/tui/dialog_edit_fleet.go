@@ -34,6 +34,7 @@ const (
 	editFleetRowMemoryLimit // per-instance memory limit in GB, text input
 	editFleetRowAccelerator
 	editFleetRowPreferFleetLaunch
+	editFleetRowAutoStartTelemetry
 	editFleetRowLayouts       // collapsible section header (issue #150)
 	editFleetRowCustomMounts  // collapsible section header
 	editFleetRowCaching       // collapsible section header
@@ -188,6 +189,7 @@ func (fleetPage *fleetPage) visibleEditFleetRows() []int {
 		editFleetRowMemoryLimit,
 		editFleetRowAccelerator,
 		editFleetRowPreferFleetLaunch,
+		editFleetRowAutoStartTelemetry,
 		editFleetRowLayouts,
 	)
 	if fleetPage.editFleet.layoutsExpanded {
@@ -322,6 +324,7 @@ func (fleetPage *fleetPage) openEditFleetDialog(m *model) tea.Cmd {
 	fleetPage.editFleet.ghMount = f.Settings.GhMount
 	fleetPage.editFleet.auggieMount = f.Settings.AuggieMount
 	fleetPage.editFleet.fleetMCP = f.Settings.FleetMCP
+	fleetPage.editFleet.autoStartTelemetry = f.Settings.AutoStartTelemetry
 	fleetPage.editFleet.buildkitServer = f.Settings.BuildkitServer
 	fleetPage.editFleet.debCache = f.Settings.DebCacheServer
 	fleetPage.editFleet.imageCache = f.Settings.ImageCacheServer
@@ -541,7 +544,7 @@ func (fleetPage *fleetPage) updateEditFleet(m *model, msg tea.Msg) tea.Cmd {
 	switch fleetPage.dlg.row {
 	case editFleetRowAccelerator:
 		return fleetPage.updateAccelerator(m, keyMsg)
-	case editFleetRowClaude, editFleetRowCodex, editFleetRowGh, editFleetRowAuggie, editFleetRowFleetMCP, editFleetRowPreferFleetLaunch:
+	case editFleetRowClaude, editFleetRowCodex, editFleetRowGh, editFleetRowAuggie, editFleetRowFleetMCP, editFleetRowPreferFleetLaunch, editFleetRowAutoStartTelemetry:
 		// space/x and h/l/enter all toggle (instant-save), matching the
 		// settings page.
 		switch keyMsg.String() {
@@ -919,6 +922,9 @@ func (fleetPage *fleetPage) toggleEditFleetRow(m *model) tea.Cmd {
 	case editFleetRowFleetMCP:
 		fleetPage.editFleet.fleetMCP = !fleetPage.editFleet.fleetMCP
 		revert = func() { fleetPage.editFleet.fleetMCP = !fleetPage.editFleet.fleetMCP }
+	case editFleetRowAutoStartTelemetry:
+		fleetPage.editFleet.autoStartTelemetry = !fleetPage.editFleet.autoStartTelemetry
+		revert = func() { fleetPage.editFleet.autoStartTelemetry = !fleetPage.editFleet.autoStartTelemetry }
 	case editFleetRowBuildkit:
 		fleetPage.editFleet.buildkitServer = !fleetPage.editFleet.buildkitServer
 		revert = func() { fleetPage.editFleet.buildkitServer = !fleetPage.editFleet.buildkitServer }
@@ -1690,6 +1696,7 @@ func (fleetPage *fleetPage) persistFleetSettings(m *model) error {
 	f.Settings.GhMount = fleetPage.editFleet.ghMount
 	f.Settings.AuggieMount = fleetPage.editFleet.auggieMount
 	f.Settings.FleetMCP = fleetPage.editFleet.fleetMCP
+	f.Settings.AutoStartTelemetry = fleetPage.editFleet.autoStartTelemetry
 	f.Settings.BuildkitServer = fleetPage.editFleet.buildkitServer
 	f.Settings.CustomMounts = fleetPage.editFleet.customMounts
 	f.Settings.CustomMountHostFolders = nil
@@ -1839,15 +1846,16 @@ type editFleetState struct {
 	// top-level mount row since it is a supporting tool, not a coding agent.
 	agentsExpanded bool // ▼ Agents expanded, revealing the agent-tool rows
 
-	claudeMount       bool
-	codexMount        bool
-	ghMount           bool
-	auggieMount       bool
-	fleetMCP          bool // Fleet MCP for the agents in this fleet's instances
-	buildkitServer    bool
-	debCache          bool
-	imageCache        bool
-	preferFleetLaunch bool
+	claudeMount        bool
+	codexMount         bool
+	ghMount            bool
+	auggieMount        bool
+	fleetMCP           bool // Fleet MCP for the agents in this fleet's instances
+	buildkitServer     bool
+	debCache           bool
+	imageCache         bool
+	preferFleetLaunch  bool
+	autoStartTelemetry bool
 	// preferFleetLaunchSet tracks whether PreferFleetLaunch should be
 	// persisted as an explicit value. It starts true only if the fleet already
 	// had a value, and flips true when the user toggles that row — so the
@@ -1936,9 +1944,8 @@ func (fleetPage *fleetPage) renderEditFleet(m *model) string {
 	}
 
 	var d strings.Builder
-	d.WriteString(dialogTitle.Render("Edit fleet"))
+	d.WriteString(dialogTitle.Render("Edit fleet") + "  " + fleetExpandedStyle.Render(fleetPage.dlg.fleet))
 	d.WriteString("\n\n")
-	d.WriteString("  " + dialogLabel.Render("Fleet:    ") + " " + fleetExpandedStyle.Render(fleetPage.dlg.fleet) + "\n")
 
 	var accelerator string
 	if f := m.st.Fleets[fleetPage.dlg.fleet]; f != nil {
@@ -1991,6 +1998,8 @@ func (fleetPage *fleetPage) renderEditFleet(m *model) string {
 			d.WriteString(marker(row) + fleetPage.renderAccelerator(accelerator))
 		case editFleetRowPreferFleetLaunch:
 			d.WriteString(marker(row) + checkbox(fleetPage.editFleet.preferFleetLaunch) + " " + dialogLabel.Render("Prefer Fleet Launch"))
+		case editFleetRowAutoStartTelemetry:
+			d.WriteString(marker(row) + checkbox(fleetPage.editFleet.autoStartTelemetry) + " " + dialogLabel.Render("Auto-start telemetry"))
 		case editFleetRowLayouts:
 			arrow := "▶ "
 			if fleetPage.editFleet.layoutsExpanded {
@@ -2084,6 +2093,8 @@ func (fleetPage *fleetPage) renderEditFleet(m *model) string {
 	// fixed rows and cursor visible on an 80x24 terminal.
 	if fleetPage.dlg.row == editFleetRowAccelerator {
 		d.WriteString(fleetPage.acceleratorFooter(accelerator))
+	} else if fleetPage.dlg.row == editFleetRowAutoStartTelemetry {
+		d.WriteString("  " + dimStyle.Render("Collect before opening Application") + "\n")
 	} else {
 		d.WriteString("  " + dimStyle.Render("Mounts apply on supported backends only") + "\n")
 	}

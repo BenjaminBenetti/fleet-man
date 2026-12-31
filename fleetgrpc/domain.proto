@@ -265,6 +265,9 @@ message FleetSettings {
   // alone. "auto" selects one from Docker or the target cluster. A device
   // ID from ListAccelerators selects a particular Docker accelerator.
   string accelerator = 22;
+  // Start collection for running instances without opening Application.
+  // A user who disabled telemetry for an instance keeps it off.
+  bool auto_start_telemetry = 23;
 }
 
 message Workflow {

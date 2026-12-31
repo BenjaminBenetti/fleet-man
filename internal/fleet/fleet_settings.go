@@ -125,6 +125,10 @@ type FleetSettings struct {
 	// Devcontainer instances on a Linux host only.
 	FleetMCP bool `json:"fleetMcp,omitempty"`
 
+	// AutoStartTelemetry starts collection without an Application viewer.
+	// An instance's explicit off setting takes precedence.
+	AutoStartTelemetry bool `json:"autoStartTelemetry,omitempty"`
+
 	// HomeDir is the absolute path inside the container that should be
 	// treated as the home directory when computing mount targets — e.g.
 	// "/home/vscode" so a Claude Code mount lands at "/home/vscode/.claude".

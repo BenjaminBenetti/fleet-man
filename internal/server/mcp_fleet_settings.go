@@ -37,6 +37,7 @@ type mcpFleetSettingsInput struct {
 	MemoryLimitGB      *float64                 `json:"instance_memory_limit_gb,omitempty" jsonschema:"cap on each devcontainer and Kubernetes instance's memory in GB (a devcontainer's swap included; on Kubernetes the pod's limit, ahead of the cluster's memory_limit): a process past it is killed inside its instance instead of exhausting the host. 0 is no limit; otherwise from 0.5. Applies when an instance is created or rebuilt"`
 	Accelerator        *string                  `json:"accelerator,omitempty" jsonschema:"GPU on creation or rebuild. Empty for off, auto for one available Docker or Kubernetes GPU, nvidia or a specific render device ID such as renderD128 for Docker."`
 	PreferFleetLaunch  *bool                    `json:"prefer_fleet_launch,omitempty" jsonschema:"when the devcontainer.json configures both a browser initialUrl and a fleetLaunch page, the built-in browser opens the Fleet Launch page (true) or initialUrl (false)"`
+	AutoStartTelemetry *bool                    `json:"auto_start_telemetry,omitempty" jsonschema:"collect application telemetry on running instances without opening the panel, except where turned off"`
 	LayoutPresets      []mcpLayoutPresetInput   `json:"layout_presets,omitempty" jsonschema:"session layout presets the TUI offers when a session is made, in order; replaces the list"`
 	CustomMounts       []mcpMount               `json:"custom_mounts,omitempty" jsonschema:"folders every instance gets at path: the fleet's .mnt folder on the daemon host, or host_folder, an absolute daemon-host folder bound as it is; replaces the list (fleet_mount_set changes one)"`
 	BuildkitServer     *bool                    `json:"buildkit_server,omitempty" jsonschema:"a shared BuildKit server, so the instances' docker builds share one build cache (devcontainer instances)"`
@@ -74,6 +75,7 @@ type mcpFleetSettings struct {
 	Accelerator        string              `json:"accelerator,omitempty"`
 	PreferFleetLaunch  *bool               `json:"prefer_fleet_launch,omitempty" jsonschema:"absent until chosen: the TUI asks the first time both pages are configured"`
 	LayoutPresets      []mcpLayoutPreset   `json:"layout_presets"`
+	AutoStartTelemetry bool                `json:"auto_start_telemetry"`
 	CustomMounts       []mcpMount          `json:"custom_mounts"`
 	BuildkitServer     bool                `json:"buildkit_server"`
 	DebCacheServer     bool                `json:"deb_cache_server"`
@@ -123,6 +125,7 @@ func toMCPFleetSettings(s fleet.FleetSettings) mcpFleetSettings {
 		MemoryLimitGB:      s.InstanceMemoryLimitGB,
 		Accelerator:        s.Accelerator,
 		PreferFleetLaunch:  s.PreferFleetLaunch,
+		AutoStartTelemetry: s.AutoStartTelemetry,
 		LayoutPresets:      []mcpLayoutPreset{},
 		CustomMounts:       toMCPMounts(s, nil).Mounts,
 		BuildkitServer:     s.BuildkitServer,
@@ -161,6 +164,7 @@ func applyFleetSettings(cur fleet.FleetSettings, in *mcpFleetSettingsInput) (fle
 	setBool(&cur.CodexMount, in.CodexMount)
 	setBool(&cur.AuggieMount, in.AuggieMount)
 	setBool(&cur.FleetMCP, in.FleetMCP)
+	setBool(&cur.AutoStartTelemetry, in.AutoStartTelemetry)
 	setBool(&cur.GhMount, in.GhMount)
 	setBool(&cur.BuildkitServer, in.BuildkitServer)
 	setBool(&cur.DebCacheServer, in.DebCacheServer)
