@@ -64,11 +64,12 @@ func (s *service) requestSummary(ctx context.Context, in FleetAppSummaryInput, s
 		}
 		sample := appTraceSample(rows[0])
 		if sample.Failure != nil {
-			lines, err := s.peerErrors(ctx, in.FleetInstanceInput, rows[0], sample.Failure)
+			lines, more, err := s.peerErrors(ctx, in.FleetInstanceInput, rows[0], sample.Failure)
 			if err != nil {
 				return nil, err
 			}
 			sample.Failure.PeerErrors = lines
+			sample.Failure.MorePeerErrors = more
 		}
 		return &sample, nil
 	}
@@ -206,16 +207,12 @@ func (s *service) mcpAppSummary(ctx context.Context, _ *mcp.CallToolRequest, in 
 	} else if out.Telemetry.HasTraces && out.Telemetry.Detail == "" {
 		out.Telemetry.Detail = "No matching traces retained. Try an earlier since or a broader route."
 	}
-	logs, err := s.QueryApplicationTelemetry(ctx, &fleetgrpc.QueryApplicationTelemetryRequest{
-		Fleet: in.Fleet, Instance: in.Instance, Kind: "logs", Level: "error", Since: since, Limit: 3, PageBytes: proto.Uint32(appPageBytes),
-	})
+	var more bool
+	out.ErrorLogs, more, err = s.appErrorPreview(ctx, in.FleetInstanceInput, since, 0, "")
 	if err != nil {
 		return nil, out, mcpAppErr(err)
 	}
-	for _, line := range logs.Lines {
-		out.ErrorLogs = append(out.ErrorLogs, appLog(line, 320, ""))
-	}
-	if logs.NextCursor != "" {
+	if more {
 		out.omit("error logs", "logs")
 	}
 	out.fit()

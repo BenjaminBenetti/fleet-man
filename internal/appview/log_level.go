@@ -30,6 +30,19 @@ var (
 	stackLine      = regexp.MustCompile(`^(?:goroutine \d+ \[|created by |\S+\.\S+\(.*\)$|panic\(|at \S+\(|Caused by:|Suppressed:|\.\.\. \d+ more|During handling of the above exception|The above exception was the direct cause)`)
 )
 
+// LogContinuation identifies lines to put after the primary diagnostic in
+// a short preview. Full log searches keep the original order and severity.
+func LogContinuation(text string) bool {
+	if text == "" || text == hidden || text[0] == ' ' || text[0] == '\t' {
+		return true
+	}
+	line := strings.TrimPrefix(text, logTime.FindString(text))
+	if m := postgresHeader.FindStringSubmatch(line); m != nil {
+		return namedLevel(m[2]) == ""
+	}
+	return stackLine.MatchString(line)
+}
+
 func (s *logLevels) level(text string) string {
 	line := strings.TrimSpace(text)
 	if line == "" {

@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -29,7 +30,7 @@ func appTool(t *testing.T, cs *mcp.ClientSession, name string, args map[string]a
 		t.Fatal(err)
 	}
 	text := toolText(res)
-	if res.IsError || res.StructuredContent == nil || strings.Contains(text, "QA-SECRET") || !strings.Contains(text, appDataNotice) || len(text) > 32<<10 {
+	if res.IsError || res.StructuredContent == nil || strings.Contains(text, "QA-SECRET") || !strings.Contains(text, appDataNotice) || len(text) > appPageBytes {
 		t.Fatalf("%s: unexpected result (%d bytes): %.900s", name, len(text), text)
 	}
 	if err := json.Unmarshal([]byte(text), dest); err != nil {
@@ -555,9 +556,79 @@ func TestMCPAppPeerErrors(t *testing.T) {
 		tr := &fleetgrpc.AppTrace{Id: appBadID, Time: ms, Spans: []*fleetgrpc.AppSpan{
 			{Id: "s", Peer: "n", Start: 20, Duration: 1200},
 		}}
-		lines, err := a.service.peerErrors(t.Context(), FleetInstanceInput{"alpha", "i1"}, tr, &mcpAppSpanSample{SpanID: "s", Peer: "n"})
-		if err != nil || len(lines) != 1 || !strings.Contains(lines[0].Text, "lock timeout") || strings.Contains(lines[0].Text, "QA-SECRET") {
+		lines, more, err := a.peerErrors(t.Context(), FleetInstanceInput{"alpha", "i1"}, tr, &mcpAppSpanSample{SpanID: "s", Peer: "n"})
+		if err != nil || more || len(lines) != 1 || !strings.Contains(lines[0].Text, "lock timeout") || strings.Contains(lines[0].Text, "QA-SECRET") {
 			t.Fatal(lines, err)
+		}
+	})
+}
+
+func TestMCPAppErrorPreview(t *testing.T) {
+	appTest(t, func(t *testing.T, a *testApplication) {
+		cs := mcpConnect(t, a.service)
+		frames, leave := a.watch(t)
+		defer leave()
+		<-frames
+		p := <-a.opens
+		p.hello(t)
+		snapshot := appSnapshot("own")
+		snapshot.Frame.Nodes = append(snapshot.Frame.Nodes, &fleetgrpc.AppNode{Id: appRoot, Group: "g", Status: "running"})
+		snapshot.Routes = []appview.Route{{Network: "private", Node: appRoot}, {Network: "private", Node: "n", Hosts: []string{"db"}}}
+		p.send(t, snapshot)
+		<-frames
+		now := time.Now()
+		body := fmt.Sprintf(`{"resourceSpans":[{"scopeSpans":[{"spans":[{
+			"traceId":%q,"spanId":"0000000000000001","kind":3,"name":"lookup",
+			"startTimeUnixNano":"%d","endTimeUnixNano":"%d","status":{"code":2},
+			"attributes":[{"key":"server.address","value":{"stringValue":"db"}}]
+		}]}]}]}`, appBadID, now.Add(-time.Second).UnixNano(), now.UnixNano())
+		p.send(t, appview.Event{Export: &tap.Record{Node: appRoot, Body: []byte(body)}})
+		add := func(text string) {
+			p.send(t, appview.Event{Logs: &fleetgrpc.ApplicationLogsReply{Lines: []*fleetgrpc.AppLogLine{
+				{Node: "n", Time: now.UnixMilli(), Level: "error", Text: text},
+			}}})
+		}
+		for _, line := range []string{"[79] ERROR: column does not exist", "[79] DETAIL: missing", "[79] HINT: check spelling", "••••••"} {
+			add(line)
+		}
+		time.Sleep(time.Second)
+		synctest.Wait()
+		hasCause := func(lines []mcpAppLog) bool {
+			return slices.ContainsFunc(lines, func(l mcpAppLog) bool { return strings.Contains(l.Text, "column does not exist") })
+		}
+		var summary FleetAppSummaryOutput
+		appTool(t, cs, "summary", nil, &summary)
+		failure := summary.Requests[0].LatestFailure.Failure
+		if !hasCause(summary.ErrorLogs) || !hasCause(failure.PeerErrors) || !failure.MorePeerErrors || len(summary.Omitted) == 0 {
+			t.Errorf("only continuations in summary: %+v", summary.ErrorLogs)
+		}
+		// Logs that carry a different trace ID cannot explain this request
+		// and must not consume all the slots in its peer preview.
+		for range 3 {
+			add("other trace_id=" + appSlowID)
+		}
+		var trace FleetAppTraceOutput
+		appTool(t, cs, "trace", map[string]any{"trace_id": appBadID}, &trace)
+		if !hasCause(trace.PeerErrors) || len(trace.PeerErrors) > 3 || !trace.MoreLogs {
+			t.Errorf("lost the cause or omission notice: %+v", trace)
+		}
+		for _, l := range trace.PeerErrors {
+			if l.TraceID != "" {
+				t.Error("attributed an unrelated trace to this request")
+			}
+		}
+		for _, line := range []string{"panic: offline", "goroutine 1 [running]:", "main.main()", "\t/tmp/app.go:34 +0x338"} {
+			add(line)
+		}
+		var crash FleetAppSummaryOutput
+		appTool(t, cs, "summary", nil, &crash)
+		if len(crash.ErrorLogs) == 0 || crash.ErrorLogs[0].Text != "panic: offline" {
+			t.Errorf("stack frames hid the panic: %+v", crash.ErrorLogs)
+		}
+		var page FleetAppLogsOutput
+		appTool(t, cs, "logs", map[string]any{"level": "error", "limit": 4}, &page)
+		if len(page.Lines) != 4 || !strings.Contains(page.Lines[0].Text, "app.go") || page.Lines[3].Text != "panic: offline" || page.NextCursor == "" {
+			t.Errorf("full logs lost their newest-first order: %+v", page)
 		}
 	})
 }

@@ -356,6 +356,41 @@ func appLog(line *fleetgrpc.AppLogLine, maxBytes int, search string) mcpAppLog {
 		Text: text, TraceID: line.TraceId, Cut: uint32(min(cut, math.MaxUint32)), Before: uint32(before)}
 }
 
+// Stack frames and SQL details can all carry the same severity. Look back
+// a bounded number of lines for the actual errors before filling the
+// remaining preview slots. A peer's traced lines belong to a separate query.
+func (s *service) appErrorPreview(ctx context.Context, in FleetInstanceInput, since, until int64, peer string) ([]mcpAppLog, bool, error) {
+	req := &fleetgrpc.QueryApplicationTelemetryRequest{
+		Fleet: in.Fleet, Instance: in.Instance, Kind: "logs", Since: since, Until: until,
+		Level: "error", Limit: 32, PageBytes: proto.Uint32(32 << 10),
+	}
+	maxBytes := 320
+	if peer != "" {
+		req.Nodes, maxBytes = []string{peer}, 240
+	}
+	page, err := s.QueryApplicationTelemetry(ctx, req)
+	if err != nil {
+		return nil, false, err
+	}
+	var primary, rest []*fleetgrpc.AppLogLine
+	for _, l := range page.Lines {
+		if peer != "" && l.TraceId != "" {
+			continue
+		}
+		if appview.LogContinuation(l.Text) {
+			rest = append(rest, l)
+		} else {
+			primary = append(primary, l)
+		}
+	}
+	lines := append(primary, rest...)
+	var logs []mcpAppLog
+	for _, l := range lines[:min(3, len(lines))] {
+		logs = append(logs, appLog(l, maxBytes, ""))
+	}
+	return logs, len(lines) > len(logs) || page.NextCursor != "", nil
+}
+
 func (s *service) mcpAppLogs(ctx context.Context, _ *mcp.CallToolRequest, in FleetAppLogsInput) (*mcp.CallToolResult, FleetAppLogsOutput, error) {
 	var out FleetAppLogsOutput
 	req, anchor, err := in.request("logs")

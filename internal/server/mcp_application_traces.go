@@ -46,15 +46,16 @@ type mcpAppTraceSample struct {
 }
 
 type mcpAppSpanSample struct {
-	SpanID      string      `json:"span_id"`
-	Node        string      `json:"node"`
-	Peer        string      `json:"peer,omitempty"`
-	Name        string      `json:"name"`
-	DurationMS  float64     `json:"duration_ms"`
-	Error       string      `json:"error,omitempty"`
-	DBSystem    string      `json:"db_system,omitempty"`
-	DBOperation string      `json:"db_operation,omitempty"`
-	PeerErrors  []mcpAppLog `json:"nearby_peer_errors,omitempty" jsonschema:"untraced peer error logs within one second of span end; time proximity only"`
+	SpanID         string      `json:"span_id"`
+	Node           string      `json:"node"`
+	Peer           string      `json:"peer,omitempty"`
+	Name           string      `json:"name"`
+	DurationMS     float64     `json:"duration_ms"`
+	Error          string      `json:"error,omitempty"`
+	DBSystem       string      `json:"db_system,omitempty"`
+	DBOperation    string      `json:"db_operation,omitempty"`
+	PeerErrors     []mcpAppLog `json:"nearby_peer_errors,omitempty" jsonschema:"untraced peer error logs within one second of span end; time proximity only"`
+	MorePeerErrors bool        `json:"more_peer_errors,omitempty" jsonschema:"peer error preview truncated; search fleet_app_logs for the peer"`
 }
 
 func appSpanSample(sp *fleetgrpc.AppSpan) *mcpAppSpanSample {
@@ -304,10 +305,12 @@ func (s *service) mcpAppTrace(ctx context.Context, _ *mcp.CallToolRequest, in Fl
 		out.MoreLogs = logs.NextCursor != ""
 		if tr.Error {
 			sample := appTraceSample(tr)
-			out.PeerErrors, err = s.peerErrors(ctx, in.FleetInstanceInput, tr, sample.Failure)
+			var more bool
+			out.PeerErrors, more, err = s.peerErrors(ctx, in.FleetInstanceInput, tr, sample.Failure)
 			if err != nil {
 				return nil, out, mcpAppErr(err)
 			}
+			out.MoreLogs = out.MoreLogs || more
 		}
 	}
 	out.fit()
@@ -317,29 +320,16 @@ func (s *service) mcpAppTrace(ctx context.Context, _ *mcp.CallToolRequest, in Fl
 // A database or other uninstrumented peer may have only stderr. Keep
 // these lines separate from logs correlated by trace ID, and never
 // attribute a line with another request's ID to this one.
-func (s *service) peerErrors(ctx context.Context, in FleetInstanceInput, tr *fleetgrpc.AppTrace, failure *mcpAppSpanSample) ([]mcpAppLog, error) {
+func (s *service) peerErrors(ctx context.Context, in FleetInstanceInput, tr *fleetgrpc.AppTrace, failure *mcpAppSpanSample) ([]mcpAppLog, bool, error) {
 	if failure == nil || failure.Peer == "" {
-		return nil, nil
+		return nil, false, nil
 	}
 	for _, sp := range tr.Spans {
 		if sp.Id != failure.SpanID {
 			continue
 		}
 		end := tr.Time + int64(sp.Start+sp.Duration)
-		page, err := s.QueryApplicationTelemetry(ctx, &fleetgrpc.QueryApplicationTelemetryRequest{
-			Fleet: in.Fleet, Instance: in.Instance, Kind: "logs", Nodes: []string{sp.Peer},
-			Since: max(0, end-1000), Until: end + 1001, Level: "error", Limit: 3, PageBytes: proto.Uint32(2048),
-		})
-		if err != nil {
-			return nil, err
-		}
-		var logs []mcpAppLog
-		for _, l := range page.Lines {
-			if l.TraceId == "" {
-				logs = append(logs, appLog(l, 240, ""))
-			}
-		}
-		return logs, nil
+		return s.appErrorPreview(ctx, in, max(0, end-1000), end+1001, sp.Peer)
 	}
-	return nil, nil
+	return nil, false, nil
 }
