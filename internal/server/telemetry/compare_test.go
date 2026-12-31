@@ -1,0 +1,207 @@
+package telemetry
+
+import (
+	"fmt"
+	"math"
+	"strings"
+	"testing"
+
+	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
+	"github.com/BenjaminBenetti/fleet-man/internal/appview"
+	"google.golang.org/protobuf/proto"
+)
+
+func TestCompareFailuresAcrossPages(t *testing.T) {
+	s := New(DefaultBytes, now)
+	for i := range 30 {
+		bad := i%4 == 0
+		id := fmt.Sprint(i)
+		r := observed(id, "root", "", "web", "", int64(i), 20, bad)
+		r.Span.Name = "checkout"
+		if i >= 25 {
+			r.Span.Name = "receipt"
+		}
+		s.Add(appview.Batch{Spans: []appview.ObservedSpan{r}}, now)
+		// Multiple spans in one request must only count once.
+		for j := range 3 {
+			child := observed(id, fmt.Sprint(j), "root", "tax", "", int64(i+1), 5, bad)
+			market, status := "US", "200"
+			if bad {
+				market, status = "EU", "400"
+			} else if i%4 == 1 {
+				market = "APAC"
+			}
+			child.Span.Attributes = map[string]string{
+				"market": market, "request.id": id, "order": id,
+				"http.response.status_code": status, "timestamp": market,
+			}
+			s.Add(appview.Batch{Spans: []appview.ObservedSpan{child}}, now)
+		}
+	}
+	q := &fleetgrpc.QueryApplicationTelemetryRequest{
+		GroupByRoot: proto.Bool(true), RouteOnly: proto.Bool(true), Text: "CHECK", Nodes: []string{"tax"},
+		Since: 5, Until: 28, Limit: 1,
+	}
+	first := read(t, s, q)
+	g := first.ByRoot.Groups[0]
+	ds := g.GetComparison().GetDifferences()
+	if g.Failed != 5 || g.Total != 20 || len(ds) != 2 {
+		t.Fatal(g)
+	}
+	want := &fleetgrpc.AppTraceDifference{
+		Outcome: "failed", Kind: "attribute", Node: "tax", Attribute: "market", Value: "EU",
+		Affected: 5, Total: 5, OthersAffected: 0, OthersTotal: 15, AffectedTraceId: "24", OtherTraceId: "23",
+	}
+	if !proto.Equal(ds[0], want) || ds[1].Attribute != "http.response.status_code" {
+		t.Fatal(ds)
+	}
+	// Results are caller-owned and successful controls still count with errors_only.
+	ds[0].Value = "changed"
+	q.ErrorsOnly = true
+	q.Slowest = true
+	first = read(t, s, q)
+	g = first.ByRoot.Groups[0]
+	if first.GetMatchingTraces() != 5 || g.Total != 5 || g.SlowestSuccess != "" || !proto.Equal(g.Comparison.Differences[0], want) {
+		t.Fatal(first)
+	}
+	q.Cursor = first.NextCursor
+	next := read(t, s, q)
+	if q.Cursor == "" || next.ByRoot.Groups[0].Comparison != nil || first.Traces[0].Id == next.Traces[0].Id {
+		t.Fatal(next)
+	}
+	q.Cursor, q.GroupByRoot = "", nil
+	if out := read(t, s, q); out.ByRoot != nil {
+		t.Fatal(out)
+	}
+}
+
+func TestCompareSlowSuccesses(t *testing.T) {
+	s := New(DefaultBytes, now)
+	for i := range 30 {
+		r := observed(fmt.Sprint(i), "s", "", "api", "db", int64(i), 15, i >= 20)
+		if i%4 == 0 || i >= 20 {
+			r.Span.Peer = "exchange"
+			r.End += int64(720+i) * 1e6
+		}
+		s.Add(appview.Batch{Spans: []appview.ObservedSpan{r}}, now)
+	}
+	out := read(t, s, &fleetgrpc.QueryApplicationTelemetryRequest{GroupByRoot: proto.Bool(true), Limit: 1})
+	g := out.ByRoot.Groups[0]
+	ds := g.GetComparison().GetDifferences()
+	if len(ds) != 2 || ds[0].Outcome != "failed" || ds[0].Affected != 10 || ds[0].Total != 15 {
+		t.Fatal(g)
+	}
+	want := &fleetgrpc.AppTraceDifference{
+		Outcome: "slow", SlowAtMs: 735, Kind: "peer", Node: "api", Value: "exchange",
+		Affected: 5, Total: 5, OthersTotal: 15, AffectedTraceId: "16", OtherTraceId: "19",
+	}
+	if !proto.Equal(ds[1], want) {
+		t.Fatal(ds)
+	}
+}
+
+func TestComparedValues(t *testing.T) {
+	for _, tc := range []struct{ kind, key, value string }{
+		{"service", "", "old-tax"}, {"peer", "", "old-tax"}, {"attribute", "service.version", "1.3"},
+		{"attribute", "service.instance.id", "pod-14"}, {"attribute", "k8s.pod.name", "pod-14"},
+		{"attribute", "rpc.grpc.status_code", "7"},
+	} {
+		t.Run(tc.kind+tc.key, func(t *testing.T) {
+			var rows []request
+			for i := range 20 {
+				r := request{id: fmt.Sprint(i), failed: i < 5}
+				sp := spanValues{node: "api"}
+				if i < 5 {
+					switch tc.kind {
+					case "service":
+						sp.node = tc.value
+					case "peer":
+						sp.peer = tc.value
+					case "attribute":
+						sp.attributes = map[string]string{tc.key: tc.value}
+					}
+				}
+				r.spans = []spanValues{sp}
+				rows = append(rows, r)
+			}
+			ds := differences(t.Context(), rows, 0)
+			if len(ds) != 1 || ds[0].Kind != tc.kind || ds[0].Attribute != tc.key || ds[0].Value != tc.value {
+				t.Fatal(ds)
+			}
+		})
+	}
+}
+
+func TestComparisonRequiresEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		n, failed, with, both int
+		want                  bool
+	}{
+		{20, 2, 3, 2, false},  // too few failures
+		{20, 5, 18, 5, false}, // too few controls
+		{6, 3, 3, 2, false},
+		{20, 10, 10, 5, false},      // equal rates
+		{20, 10, 10, 7, false},      // large gap, weak evidence
+		{1000, 100, 500, 80, false}, // small gap
+		{20, 5, 6, 4, true},         // association need not be perfect
+	} {
+		var rows []request
+		for i := range tc.n {
+			r := request{id: fmt.Sprint(i), failed: i < tc.failed}
+			attr := map[string]string{"random": r.id}
+			if i < tc.both || i >= tc.failed && i < tc.failed+tc.with-tc.both {
+				attr["region"] = "north"
+			}
+			if r.failed {
+				attr["trace_id"], attr["start_time"], attr["duration_ms"] = "same", "same", "same"
+				attr["long"], attr["missing"] = strings.Repeat("x", 129), "…"
+			}
+			r.spans = []spanValues{{node: "app", attributes: attr}}
+			rows = append(rows, r)
+		}
+		ds := differences(t.Context(), rows, 0)
+		if (len(ds) > 0) != tc.want || tc.want && (len(ds) != 1 || ds[0].Attribute != "region" ||
+			int(ds[0].OthersAffected) != tc.failed-tc.both || int(ds[0].OthersTotal) != tc.n-tc.with) {
+			t.Errorf("%+v: %v", tc, ds)
+		}
+	}
+	if p := tailProbability(20, 5, 5, 5); math.Abs(p-1.0/15504) > 1e-10 {
+		t.Fatal(p)
+	}
+	for _, ms := range [][]int64{
+		{1, 1, 1, 1, 2, 3, 500},   // one outlier
+		{1, 1, 1, 3, 4, 4},        // tiny gap
+		{40, 50, 60, 80, 90, 100}, // gradual
+	} {
+		for i := range ms {
+			ms[i] *= 1e6
+		}
+		if at := slowThreshold(ms); at != 0 {
+			t.Error("unexpected slow group", ms, at)
+		}
+	}
+}
+
+func TestComparisonLimitsAndRanking(t *testing.T) {
+	s := New(DefaultBytes, now)
+	for i := range maxRequests + 10 {
+		r := observed(fmt.Sprint(i), "s", "", "api", "", int64(i), 1, i%4 == 0)
+		r.Span.Attributes = make(map[string]string)
+		// Three strong differences, two equally good. Keep just two and
+		// rank the stronger signal first regardless of map iteration order.
+		if r.Span.Error != "" {
+			r.Span.Attributes["last"] = "strong"
+		}
+		if r.Span.Error != "" || i%16 == 1 {
+			r.Span.Attributes["second"] = "weaker"
+			r.Span.Attributes["first"] = "weaker"
+		}
+		s.Add(appview.Batch{Spans: []appview.ObservedSpan{r}}, now)
+	}
+	g := read(t, s, &fleetgrpc.QueryApplicationTelemetryRequest{GroupByRoot: proto.Bool(true), Limit: 1}).ByRoot.Groups[0]
+	ds := g.GetComparison().GetDifferences()
+	if !g.GetComparison().GetLimited() || g.Total != maxRequests+10 || len(ds) != 2 ||
+		ds[0].Attribute != "last" || ds[1].Attribute != "first" || ds[0].Total+ds[0].OthersTotal != maxRequests {
+		t.Fatal(g)
+	}
+}

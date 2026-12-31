@@ -21,6 +21,7 @@ type traceGroup struct {
 	failure, slow        *entry
 	errors               map[spanError]bool
 	mixed                bool
+	rows                 []*entry // comparison population, including successful controls
 }
 
 // Ignore trace IDs, timing and repeated retries when comparing failures.
@@ -37,13 +38,19 @@ func reportedErrors(t *trace) map[spanError]bool {
 	return out
 }
 
-func (groups traceGroups) add(e *entry) {
+func (groups traceGroups) add(e *entry, include, compare bool) {
 	t := e.trace
 	key := traceRoot{t.root.data.Node, t.root.data.Name}
 	g := groups[key]
 	if g == nil {
 		g = &traceGroup{root: key}
 		groups[key] = g
+	}
+	if compare {
+		g.rows = append(g.rows, e)
+	}
+	if !include {
+		return
 	}
 	g.total++
 	d := t.end - e.at
@@ -89,6 +96,9 @@ func (groups traceGroups) top() []*fleetgrpc.AppTraceGroup {
 	var top []*traceGroup
 	var slow *traceGroup
 	for _, g := range groups {
+		if g.total == 0 {
+			continue // only controls for an errors-only query
+		}
 		if g.slow != nil && (slow == nil || g.maxOK > slow.maxOK || g.maxOK == slow.maxOK && groupOrder(g, slow) < 0) {
 			slow = g
 		}

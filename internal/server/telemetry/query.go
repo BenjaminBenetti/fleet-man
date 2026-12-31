@@ -77,10 +77,11 @@ func (h selection) key(e *entry) cursor {
 var levels = map[string]int{"": 0, "debug": 1, "info": 2, "warn": 3, "error": 4}
 
 type query struct {
-	req   *fleetgrpc.QueryApplicationTelemetryRequest
-	text  string
-	nodes map[string]bool
-	after cursor
+	req         *fleetgrpc.QueryApplicationTelemetryRequest
+	text        string
+	nodes       map[string]bool
+	after       cursor
+	comparisons []comparison
 }
 
 func newQuery(req *fleetgrpc.QueryApplicationTelemetryRequest) (query, error) {
@@ -156,10 +157,7 @@ func (q query) matchLog(l *fleetgrpc.AppLogLine) bool {
 		(q.text == "" || strings.Contains(strings.ToLower(l.Text), q.text))
 }
 
-func (q query) matchTrace(t *trace) bool {
-	if q.req.ErrorsOnly && !t.failed {
-		return false
-	}
+func (q query) matchText(t *trace) bool {
 	if q.text == "" || !q.req.GetRouteOnly() && strings.Contains(t.id, q.text) {
 		return true
 	}
@@ -206,12 +204,27 @@ func (s *Store) Query(ctx context.Context, req *fleetgrpc.QueryApplicationTeleme
 	if req.Cursor != "" && (s == nil || req.Cursor != q.encode(s.cursorSeed, q.after)) {
 		return nil, errors.New("Invalid or expired telemetry cursor. Run the query again.")
 	}
-	out := &fleetgrpc.QueryApplicationTelemetryReply{}
 	if s == nil {
-		return out, ctx.Err()
+		return &fleetgrpc.QueryApplicationTelemetryReply{}, ctx.Err()
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	out, err := s.page(ctx, &q)
+	s.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	// Score the snapshots without holding up ingestion or other readers.
+	for _, c := range q.comparisons {
+		if err := c.compare(ctx); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+func (s *Store) page(ctx context.Context, q *query) (*fleetgrpc.QueryApplicationTelemetryReply, error) {
+	req := q.req
+	out := &fleetgrpc.QueryApplicationTelemetryReply{}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -224,7 +237,7 @@ func (s *Store) Query(ctx context.Context, req *fleetgrpc.QueryApplicationTeleme
 		if q.after.Sequence != 0 && (e == nil || q.after.Sequence != e.seq || q.after.SpanCount != len(e.trace.spans)) {
 			return nil, errors.New("The trace changed or expired. Query it again without a cursor.")
 		}
-		if e != nil && q.inScope(e) && q.matchTrace(e.trace) {
+		if e != nil && q.inScope(e) && (!req.ErrorsOnly || e.trace.failed) && q.matchText(e.trace) {
 			t, _, next := e.page(budget, req.Limit, q.after)
 			out.Traces = []*fleetgrpc.AppTrace{t}
 			out.NextCursor = q.encode(s.cursorSeed, next)
@@ -241,6 +254,7 @@ func (s *Store) Query(ctx context.Context, req *fleetgrpc.QueryApplicationTeleme
 	if req.GetGroupByRoot() {
 		groups = make(traceGroups)
 	}
+	compare := groups != nil && req.Cursor == ""
 	// Most recent entries tend to be near the back of the eviction heap.
 	for _, e := range slices.Backward(s.history) {
 		if ctx.Err() != nil {
@@ -256,15 +270,19 @@ func (s *Store) Query(ctx context.Context, req *fleetgrpc.QueryApplicationTeleme
 			if e.trace.failed {
 				failed++
 			}
-			if !q.matchTrace(e.trace) {
+			include := !req.ErrorsOnly || e.trace.failed
+			if (!include && !compare) || !q.matchText(e.trace) {
+				continue
+			}
+			if groups != nil {
+				groups.add(e, include, compare)
+			}
+			if !include {
 				continue
 			}
 			matching++
 			if e.trace.failed {
 				matchingFailed++
-			}
-			if groups != nil {
-				groups.add(e)
 			}
 		}
 		if e.seq > best.through || q.after.Sequence != 0 && best.key(e).compare(q.after) >= 0 {
@@ -288,7 +306,12 @@ func (s *Store) Query(ctx context.Context, req *fleetgrpc.QueryApplicationTeleme
 		out.MatchingTraces, out.MatchingFailedTraces = &matching, &matchingFailed
 		if groups != nil {
 			out.ByRoot = &fleetgrpc.AppTraceGroups{Groups: groups.top()}
-			budget = max(1, budget-jsonSize(out.ByRoot))
+			for _, g := range out.ByRoot.Groups {
+				if rows := groups[traceRoot{g.Node, g.Name}].rows; len(rows) >= 2*minExamples {
+					q.comparisons = append(q.comparisons, snapshot(g, rows))
+				}
+			}
+			budget = max(1, budget-jsonSize(out.ByRoot)-len(q.comparisons)*comparisonBytes)
 		}
 	}
 	matched := best.items

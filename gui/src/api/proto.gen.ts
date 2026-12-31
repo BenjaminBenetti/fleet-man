@@ -350,6 +350,26 @@ export interface AppTrace {
   moreSpans: boolean;
 }
 
+export interface AppTraceComparison {
+  differences: AppTraceDifference[];
+  limited: boolean;
+}
+
+export interface AppTraceDifference {
+  outcome: string;
+  slowAtMs: number;
+  kind: string;
+  node: string;
+  attribute: string;
+  value: string;
+  affected: number;
+  total: number;
+  othersAffected: number;
+  othersTotal: number;
+  affectedTraceId: string;
+  otherTraceId: string;
+}
+
 export interface AppTraceGroup {
   node: string;
   name: string;
@@ -362,6 +382,7 @@ export interface AppTraceGroup {
   minSuccessMs: number;
   maxSuccessMs: number;
   sameErrors?: boolean;
+  comparison?: AppTraceComparison;
 }
 
 export interface AppTraceGroups {

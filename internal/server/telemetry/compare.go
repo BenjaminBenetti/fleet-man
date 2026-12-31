@@ -1,0 +1,285 @@
+package telemetry
+
+import (
+	"cmp"
+	"context"
+	"math"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
+)
+
+const (
+	minExamples = 3
+	maxRequests = 1024
+	// At most two differences per outcome, with three short fields
+	// each. Reserve room for JSON escaping in the containing page.
+	comparisonBytes = 12 << 10
+)
+
+// Only the five displayed root operations need snapshots. Entry sizes
+// include the cost of every span and attribute, even for one huge trace.
+// Keep the newest whole requests and disclose when the window was cut.
+type comparison struct {
+	group   *fleetgrpc.AppTraceGroup
+	rows    []request
+	limited bool
+}
+
+type request struct {
+	id       string
+	duration int64
+	failed   bool
+	spans    []spanValues
+}
+
+type spanValues struct {
+	node, caller, peer string
+	attributes         map[string]string
+}
+
+func snapshot(g *fleetgrpc.AppTraceGroup, entries []*entry) comparison {
+	slices.SortFunc(entries, func(a, b *entry) int {
+		return cmp.Or(cmp.Compare(b.at, a.at), cmp.Compare(b.seq, a.seq))
+	})
+	c := comparison{group: g, rows: make([]request, 0, min(len(entries), maxRequests))}
+	left := 4 << 20
+	for _, e := range entries {
+		left -= e.size
+		if len(c.rows) == maxRequests || left < 0 {
+			c.limited = true
+			break
+		}
+		t := e.trace
+		r := request{id: t.id, failed: t.failed, duration: t.end - e.at, spans: make([]spanValues, 0, len(t.spans))}
+		for _, sp := range t.spans {
+			// Attributes are immutable, but late arrivals can change endpoints.
+			s := sp.data
+			r.spans = append(r.spans, spanValues{s.Node, s.GetCaller(), s.Peer, s.Attributes})
+		}
+		c.rows = append(c.rows, r)
+	}
+	return c
+}
+
+func (c comparison) compare(ctx context.Context) error {
+	out := &fleetgrpc.AppTraceComparison{Limited: c.limited}
+	var successes []request
+	var durations []int64
+	for _, r := range c.rows {
+		if !r.failed {
+			successes = append(successes, r)
+			durations = append(durations, r.duration)
+		}
+	}
+	if len(c.rows)-len(successes) >= minExamples && len(successes) >= minExamples {
+		out.Differences = differences(ctx, c.rows, 0)
+	}
+	if at := slowThreshold(durations); at > 0 {
+		out.Differences = append(out.Differences, differences(ctx, successes, at)...)
+	}
+	if out.Limited || len(out.Differences) != 0 {
+		c.group.Comparison = out
+	}
+	return ctx.Err()
+}
+
+// A slow group needs a distinct upper tail, not an arbitrary percentile.
+// Take the largest gap that at least doubles latency, adds at least 10 ms
+// and leaves several successes on both sides.
+func slowThreshold(durations []int64) int64 {
+	if len(durations) < 2*minExamples {
+		return 0
+	}
+	slices.Sort(durations)
+	var at, gap int64
+	for i := (len(durations) + 1) / 2; i <= len(durations)-minExamples; i++ {
+		lo, hi := durations[i-1], durations[i]
+		if d := hi - lo; d >= lo && d >= int64(10*time.Millisecond) && d > gap {
+			at, gap = hi, d
+		}
+	}
+	return at
+}
+
+type feature struct{ kind, node, key, value string }
+
+func (r request) features(yield func(feature) bool) {
+	for _, s := range r.spans {
+		for _, node := range []string{s.node, s.caller} {
+			if node != "" && !yield(feature{kind: "service", value: node}) {
+				return
+			}
+		}
+		if s.peer != "" && !yield(feature{kind: "peer", node: s.node, value: s.peer}) {
+			return
+		}
+		for k, v := range s.attributes {
+			if !yield(feature{"attribute", s.node, k, v}) {
+				return
+			}
+		}
+	}
+}
+
+// Ignore per-request labels even when clocks or reused IDs happen to
+// coincide. service.instance.id and replica names can span many requests.
+func (f feature) comparable() bool {
+	if f.value == "" || f.value == "…" || len(f.node) > 128 || len(f.key) > 64 || len(f.value) > 128 {
+		return false
+	}
+	if f.kind != "attribute" {
+		return true
+	}
+	k := strings.ToLower(f.key)
+	for _, field := range []string{"request_id", "request.id", "request-id", "trace_id", "trace.id", "span_id", "span.id", "timestamp", "duration", "latency"} {
+		if strings.Contains(k, field) {
+			return false
+		}
+	}
+	return k != "id" && k != "time" && !strings.HasSuffix(k, ".time") && !strings.HasSuffix(k, "_time")
+}
+
+type frequency struct {
+	last, total, affected int
+	example               string
+}
+
+type difference struct {
+	feature
+	frequency
+	score float64
+}
+
+// Per-trace presence, so retries and propagated attributes never multiply
+// the sample size. The slow comparison uses only successful requests.
+func differences(ctx context.Context, rows []request, slowAt int64) []*fleetgrpc.AppTraceDifference {
+	counts := make(map[feature]*frequency)
+	var controls []request
+	for i, r := range rows {
+		if ctx.Err() != nil {
+			return nil
+		}
+		affected := r.failed || slowAt > 0 && r.duration >= slowAt
+		if !affected {
+			controls = append(controls, r)
+		}
+		for f := range r.features {
+			if !f.comparable() {
+				continue
+			}
+			n := counts[f]
+			if n == nil {
+				n = &frequency{last: -1}
+				counts[f] = n
+			}
+			if n.last == i {
+				continue
+			}
+			n.last = i
+			n.total++
+			if affected {
+				n.affected++
+				if n.example == "" {
+					n.example = r.id
+				}
+			}
+		}
+	}
+
+	total, affected := len(rows), len(rows)-len(controls)
+	tested := 0
+	for _, n := range counts {
+		if n.total >= minExamples && total-n.total >= minExamples {
+			tested++
+		}
+	}
+	var best []difference
+	for f, n := range counts {
+		other, otherAffected := total-n.total, affected-n.affected
+		if n.affected < minExamples || other-otherAffected < minExamples {
+			continue
+		}
+		// Require a meaningful rate difference, and discount coincidences
+		// when searching many possible splits (one-sided Fisher test).
+		if float64(n.affected)/float64(n.total)-float64(otherAffected)/float64(other) < 0.2 ||
+			tailProbability(total, affected, n.total, n.affected)*float64(tested) > 0.05 {
+			continue
+		}
+		// Phi rewards both separation and coverage of the affected group.
+		score := float64(n.affected*total-n.total*affected) /
+			math.Sqrt(float64(n.total*other)*float64(affected*(total-affected)))
+		best = append(best, difference{f, *n, score})
+	}
+	slices.SortFunc(best, func(a, b difference) int {
+		return cmp.Or(cmp.Compare(b.score, a.score), cmp.Compare(a.priority(), b.priority()),
+			cmp.Compare(a.key, b.key), cmp.Compare(a.value, b.value), cmp.Compare(a.node, b.node))
+	})
+	var out []*fleetgrpc.AppTraceDifference
+	for _, d := range best {
+		// A value passed along the entire call chain is one lead.
+		if len(out) > 0 && d.kind == out[0].Kind && d.key == out[0].Attribute && d.value == out[0].Value {
+			continue
+		}
+		item := &fleetgrpc.AppTraceDifference{
+			Outcome: "failed", Kind: d.kind, Node: d.node, Attribute: d.key, Value: d.value,
+			Affected: uint32(d.affected), Total: uint32(d.total), OthersAffected: uint32(affected - d.affected),
+			OthersTotal: uint32(total - d.total), AffectedTraceId: d.example, OtherTraceId: d.without(controls),
+		}
+		if slowAt != 0 {
+			item.Outcome, item.SlowAtMs = "slow", float64(slowAt)/1e6
+		}
+		out = append(out, item)
+		if len(out) == 2 {
+			break
+		}
+	}
+	return out
+}
+
+func (f feature) without(controls []request) string {
+next:
+	for _, r := range controls {
+		for other := range r.features {
+			if other == f {
+				continue next
+			}
+		}
+		return r.id
+	}
+	return ""
+}
+
+// With identical rates prefer the request context over the symptom.
+func (f feature) priority() int {
+	switch {
+	case f.kind == "service":
+		return 1
+	case f.kind == "peer":
+		return 2
+	case strings.Contains(f.key, "status") || strings.HasPrefix(f.key, "error."):
+		return 3
+	default:
+		return 0
+	}
+}
+
+// Probability of at least this many affected requests in a random subset
+// of the same size. Start at the observed table and sum its upper tail.
+func tailProbability(total, affected, size, hits int) float64 {
+	choose := func(n, k int) float64 {
+		a, _ := math.Lgamma(float64(n + 1))
+		b, _ := math.Lgamma(float64(k + 1))
+		c, _ := math.Lgamma(float64(n - k + 1))
+		return a - b - c
+	}
+	p := math.Exp(choose(affected, hits) + choose(total-affected, size-hits) - choose(total, size))
+	sum := p
+	for i := hits; i < min(affected, size); i++ {
+		p *= float64((affected-i)*(size-i)) / float64((i+1)*(total-affected-size+i+1))
+		sum += p
+	}
+	return sum
+}
