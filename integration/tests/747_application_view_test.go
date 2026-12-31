@@ -171,4 +171,9 @@ func TestApplicationView(t *testing.T) {
 	wait("second down", down)
 	action("forget", group)
 	wait("forgotten", func() bool { return v.Groups[group] == nil && node("worker") == nil })
+	// The companion script expects the helper to exit after the last
+	// viewer. Explicitly turn off the background collector first.
+	if _, err := client.SetApplicationTelemetry(ctx, &fleetgrpc.SetApplicationTelemetryRequest{Fleet: fleet, Instance: instance}); err != nil {
+		t.Fatal(err)
+	}
 }
