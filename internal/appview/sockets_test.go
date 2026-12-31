@@ -136,4 +136,19 @@ func TestProcessIdentity(t *testing.T) {
 	if got := readTables(proc, []container{c}, now); !got[0].listens(netip.MustParseAddrPort("10.0.0.2:4317")) {
 		t.Fatal("missing mapped IPv4 listener")
 	}
+	// Without systemd, rootless engines leave the process in the root
+	// cgroup. The engine's hostname mount still carries the full ID.
+	write("cgroup", "0::/\n")
+	for path, visible := range map[string]bool{
+		"/data/containers/" + c.ID + "/hostname":                            true,
+		"/run/containers/overlay-containers/" + c.ID + "/userdata/hostname": true,
+		"/data/containers/" + c.ID[:12] + "/hostname":                       false,
+		"/data/containers/" + strings.Repeat("c", 64) + "/hostname":         false,
+	} {
+		write("mountinfo", "1 2 3 "+path+" /etc/hostname rw - x fs rw\n")
+		got := readTables(proc, []container{c}, now)
+		if (len(got[0].listeners) != 0) != visible {
+			t.Errorf("wrong process identity for %s", path)
+		}
+	}
 }

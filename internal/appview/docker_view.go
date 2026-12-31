@@ -369,7 +369,7 @@ func (d *dockerAPI) describe(ctx context.Context, i *dockerInspect, scope docker
 	if n.Kind == "service" && n.Product == "" && len(n.Ports) == 0 && prev.Node.GetKind() == "worker" && c.Started.Equal(prev.Started) {
 		n.Kind = "worker"
 	}
-	if i.State.Status == "running" && !scope.host && i.HostConfig.NetworkMode != "host" &&
+	if i.State.Status == "running" && !scope.shared && !scope.host && i.HostConfig.NetworkMode != "host" &&
 		!strings.HasPrefix(i.HostConfig.NetworkMode, "container:") {
 		c.PID = i.State.PID
 		c.checkWorker("/proc", time.Now())
@@ -427,8 +427,20 @@ func (c *container) processRoot(proc string) *os.Root {
 	data, err := dir.ReadFile("cgroup")
 	if err == nil {
 		for line := range strings.SplitSeq(string(data), "\n") {
-			if strings.HasSuffix(line, "/"+c.ID) || strings.HasSuffix(line, "/docker-"+c.ID+".scope") {
+			if strings.HasSuffix(line, "/"+c.ID) || strings.HasSuffix(line, "/docker-"+c.ID+".scope") ||
+				strings.HasSuffix(line, "/libpod-"+c.ID+".scope") {
 				return dir
+			}
+		}
+		// Rootless Docker and Podman without a cgroup manager leave all
+		// children in the root cgroup. Verify the full ID on the same
+		// pinned process before opening its network tables.
+		if strings.TrimSpace(string(data)) == "0::/" {
+			if mounts, err := dir.Open("mountinfo"); err == nil {
+				defer mounts.Close()
+				if dockerMountID(mounts) == c.ID {
+					return dir
+				}
 			}
 		}
 	}
