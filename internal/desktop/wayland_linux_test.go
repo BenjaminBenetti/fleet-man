@@ -23,7 +23,9 @@ func TestWaylandLauncher(t *testing.T) {
 	for _, test := range []struct {
 		name, desktop, want string
 	}{
-		{"nested", "gnome", "gnome-shell --wayland --nested --sm-disable 1440x900"},
+		{"x11", "gnome", "gnome-shell --x11 --sm-disable x11"},
+		{"x11-no-sm", "gnome", "gnome-shell --x11 x11"},
+		{"gnome49", "gnome", "gnome-shell --wayland --headless"},
 		{"devkit", "gnome", "gnome-shell --wayland --headless"},
 		{"plasma", "kde", "--xwayland --exit-with-session plasmashell"},
 		{"hyprland", "hyprland", "--exit-with-session "},
@@ -35,8 +37,16 @@ func TestWaylandLauncher(t *testing.T) {
 				b.tool(tool)
 			}
 			b.fake("gsettings", "exit 0")
-			b.fake("gdbus", `if [ "$TEST" = failed ]; then sleep 0.1; exit 1; fi`)
-			b.fake("xprop", "exit 0")
+			b.fake("gdbus", `if [ "$TEST" = failed ]; then sleep 0.1; exit 1; fi
+if [ "$1" = call ]; then
+    if [ ! -f "$HOME/overview" ]; then
+        echo '(<false>,)'
+    else
+        echo '(<true>,)'
+    fi
+    echo "$*" >>"$HOME/overview"
+fi`)
+			b.fake("xprop", `if [ "$1" = -root ]; then echo '_NET_SUPPORTING_WM_CHECK(WINDOW) = 0xb2'; fi`)
 			b.fake("xdotool", `case "$1" in
     getdisplaygeometry) echo "1440 900";;
     windowsize) echo "$*" >>"$HOME/windows";;
@@ -56,7 +66,7 @@ esac`)
         fi;;
 esac`)
 			b.fake("xev", "echo 'ConfigureNotify event, serial 18'")
-			const record = `echo "${0##*/} $* ${MUTTER_DEBUG_DUMMY_MODE_SPECS:-} ${GDK_BACKEND:-}" >>"$HOME/launch"
+			const record = `echo "${0##*/} $* $XDG_SESSION_TYPE ${GDK_BACKEND:-}" >>"$HOME/launch"
 for n in 1 2 3 4 5 6 7 8 9 10; do
     [ -e "$XDG_RUNTIME_DIR/fleet-desktop-ready" ] && exit 0
     sleep 0.1
@@ -66,14 +76,28 @@ exit 1`
 if [ "$TEST" = failed ]; then exit 1; fi
 `+record)
 			b.fake("gnome-shell", `if [ "$1" = --help ]; then
-    [ "$TEST" != nested ] || echo --nested
+    case "$TEST" in
+        x11) echo '--wayland --nested --x11 --sm-disable';;
+        x11-no-sm) echo '--wayland --nested --x11 --devkit';;
+        gnome49|devkit) echo '--wayland --no-x11 --devkit';;
+    esac
     exit 0
 fi
-[ "$RUNNING_UNDER_GDM" = 1 ] || exit 1
+if [ "$1" = --version ]; then
+    if [ "$TEST" = gnome49 ]; then echo 'GNOME Shell 49.4'; else echo 'GNOME Shell 50.1'; fi
+    exit 0
+fi
+[ "$XDG_SESSION_TYPE" != wayland ] || [ "$RUNNING_UNDER_GDM" = 1 ] || exit 1
 `+record)
 			b.fake("pipewire", "exit 0")
 			b.fake("wireplumber", "exit 0")
-			b.fake("mutter-devkit", record)
+			b.fake("mutter-devkit", `[ "$XDG_CONFIG_HOME" = "$XDG_RUNTIME_DIR/devkit" ] || exit 1
+grep -q 'border: none' "$XDG_CONFIG_HOME/gtk-4.0/gtk.css" || exit 1
+`+record)
+			b.fake("gjs", `[ "$1" = -c ] || exit 1
+printf %s "$2" >"$HOME/viewer.js"
+shift 2
+`+record)
 			b.fake("hyprctl", `case "$3" in
     monitors) echo 'Monitor WAYLAND-1 (ID 0):';;
     dispatch) echo "$4" >"$HOME/quit";;
@@ -81,7 +105,7 @@ esac`)
 			b.fake("Hyprland", "echo 'Hyprland 0.57.2'")
 			b.fake("start-hyprland", "exit 0")
 
-			if test.name == "devkit" {
+			if test.name == "devkit" || test.name == "gnome49" {
 				socket, err := net.Listen("unix", filepath.Join(b.dir, "pipewire-0"))
 				if err != nil {
 					t.Fatal(err)
@@ -114,15 +138,35 @@ esac`)
 			if _, err := os.Stat(filepath.Join(b.dir, "fleet-desktop-ready")); err != nil {
 				t.Fatal(err)
 			}
-			_, err = os.Stat(filepath.Join(b.dir, "fleet-wayland-clipboard"))
-			if (err == nil) != (test.name != "devkit") {
-				t.Fatalf("wrong clipboard mode for %s: %v", test.name, err)
-			}
 			got := b.read("launch")
 			if !strings.Contains(got, test.want) {
 				t.Errorf("launch = %q, want %q", got, test.want)
 			}
-			if test.name == "devkit" && !strings.Contains(got, "mutter-devkit   x11") {
+			if test.desktop == "gnome" && strings.Count(b.read("overview"), "OverviewActive") != 2 {
+				t.Error("GNOME published readiness before the startup overview")
+			}
+			if strings.HasPrefix(test.name, "x11") {
+				for _, file := range []string{"fleet-wayland-clipboard", "fleet-gnome-bus", "windows"} {
+					if _, err := os.Stat(filepath.Join(b.dir, file)); !os.IsNotExist(err) {
+						t.Errorf("X11 GNOME should use the real Xvnc screen and selection, found %s", file)
+					}
+				}
+				return
+			}
+			wantMode := ""
+			if test.desktop == "gnome" {
+				wantMode = test.name + "\n"
+				if got := b.read("fleet-gnome-bus"); got != "private" {
+					t.Errorf("GNOME pointer lock should use the session's bus, got %q", got)
+				}
+			}
+			if mode := b.read("fleet-wayland-clipboard"); mode != wantMode {
+				t.Fatalf("wrong clipboard mode for %s: %q", test.name, mode)
+			}
+			if test.name == "gnome49" && (!strings.Contains(got, "gjs  wayland x11") || b.read("viewer.js") != gnome49Viewer) {
+				t.Errorf("GNOME 49 needs a resizable virtual monitor on the outer display: %q", got)
+			}
+			if test.name == "devkit" && !strings.Contains(got, "mutter-devkit  wayland x11") {
 				t.Errorf("Mutter devkit must use the outer X display: %q", got)
 			}
 			if test.name == "hyprland" {
@@ -137,7 +181,7 @@ esac`)
 			if !strings.Contains(windows, "windowfocus 0xb2") || strings.Contains(windows, "0xa1") {
 				t.Errorf("focused wrong preview: %q", windows)
 			}
-			if resized := strings.Count(windows, "windowsize") > 1; resized != (test.name != "nested") {
+			if strings.Count(windows, "windowsize") < 2 {
 				t.Errorf("unexpected resize behavior: %q", windows)
 			}
 		})

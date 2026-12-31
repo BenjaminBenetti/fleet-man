@@ -90,14 +90,18 @@ func runHelper(ctx context.Context, base string, args []string, in io.Reader, ou
 		return json.NewEncoder(out).Encode(s)
 	case len(args) == 2 && (args[0] == "stop" || args[0] == "attach"):
 		return connect(ctx, base, args[1], args[0] == "stop", in, out)
+	case len(args) == 2 && args[0] == "pointer":
+		return servePointer(ctx, base, args[1], in, out)
+	case len(args) == 2 && args[0] == "clipboard-stream":
+		return serveClipboard(ctx, base, args[1], in, out)
 	case len(args) == 3 && args[0] == "clipboard" && args[2] == "get":
-		return waylandClipboard(ctx, base, args[1], "get", 0, in, out)
+		return desktopClipboard(ctx, base, args[1], "get", 0, in, out)
 	case len(args) == 4 && args[0] == "clipboard" && args[2] == "set":
 		size, err := strconv.ParseUint(args[3], 10, 32)
 		if err != nil || size > MaxClipboardBytes {
 			return errors.New("invalid desktop clipboard byte count")
 		}
-		return waylandClipboard(ctx, base, args[1], "set", int(size), in, out)
+		return desktopClipboard(ctx, base, args[1], "set", int(size), in, out)
 	default:
 		return errors.New("invalid desktop helper request")
 	}
@@ -137,6 +141,19 @@ func sessions(base string, onlyReady bool) ([]Session, error) {
 	}
 	defer lock.Close()
 	return scan(lock, onlyReady)
+}
+
+func liveSession(base, id string) (Session, error) {
+	live, err := sessions(base, true)
+	if err != nil {
+		return Session{}, err
+	}
+	for _, s := range live {
+		if s.ID == id {
+			return s, nil
+		}
+	}
+	return Session{}, errMissing
 }
 
 // Hyprland can add over 80 bytes of its own to an XDG_RUNTIME_DIR socket

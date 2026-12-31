@@ -9,28 +9,80 @@ const (
 	lxqtPackages     = "lxqt-session lxqt-panel lxqt-config pcmanfm-qt openbox qterminal"
 	cinnamonPackages = "cinnamon cinnamon-session cinnamon-settings-daemon nemo xterm"
 	plasmaPackages   = "plasma-workspace plasma-desktop konsole dolphin"
-	gnomePackages    = "gnome-shell gnome-settings-daemon gnome-backgrounds nautilus xterm xdotool wl-clipboard"
+	gnomeBase        = "gnome-shell gnome-settings-daemon gnome-backgrounds nautilus xterm"
 	hyprlandPackages = "hyprland foot wofi xdotool wl-clipboard"
+	archXwayland     = "xorg-xwayland xorg-xwininfo xorg-xev"
+	xwayland         = "xwayland xwininfo xev"
 )
 
-// GNOME 49 replaced the old nested shell with the Mutter devkit viewer.
-func (d distribution) requiresDevkit() bool {
-	switch d.family {
-	case "arch":
-		return true
-	case "fedora":
-		return d.major >= 43
-	case "alpine":
-		return d.major > 3 || (d.major == 3 && d.minor >= 23)
-	case "suse":
-		return d.id == "opensuse-tumbleweed"
-	case "debian":
-		if d.id == "ubuntu" {
-			return d.major >= 26 || (d.major == 25 && d.minor >= 10)
-		}
-		return d.id == "debian" && d.major >= 14
+// Prefer the actual shell. For fresh installs use the distribution's
+// release to select the same viewer that the launcher will run. GNOME 49's
+// devkit fixes the output at 1280x800, so that release uses a GJS viewer.
+func (d distribution) gnomeMode() gnomeMode {
+	switch d.gnome {
+	case "x11":
+		return gnomeX11
+	case "49":
+		return gnomeGJS
+	case "devkit":
+		return gnomeDevkit
 	}
-	return false
+	switch {
+	case d.family == "fedora" && d.major == 43,
+		d.family == "alpine" && d.major == 3 && d.minor == 23,
+		d.id == "ubuntu" && d.major == 25 && d.minor == 10:
+		return gnomeGJS
+	case d.family == "arch", d.id == "opensuse-tumbleweed",
+		d.family == "fedora" && d.major >= 44,
+		d.family == "alpine" && (d.major > 3 || d.major == 3 && d.minor >= 24),
+		d.id == "ubuntu" && d.major >= 26,
+		d.id == "debian" && d.major >= 14:
+		return gnomeDevkit
+	}
+	return gnomeX11
+}
+
+// The display, PipeWire and GStreamer packages are split differently
+// across distros. Only the GNOME 49 viewer uses GJS and GStreamer directly.
+func (d distribution) gnomePackages() string {
+	base := gnomeBase
+	var display, viewer, gst string
+	switch d.family {
+	case "debian":
+		base += " libglib2.0-bin"
+		display = "xwayland pipewire-bin"
+		viewer = "mutter-dev-bin"
+		gst = "gir1.2-gtk-3.0 gir1.2-gst-plugins-base-1.0 gstreamer1.0-x gstreamer1.0-plugins-base gstreamer1.0-pipewire"
+	case "fedora", "rhel":
+		base += " glib2"
+		display = "xorg-x11-server-Xwayland xwininfo xev pipewire libglvnd-gles"
+		viewer = "mutter-devkit"
+		gst = "gtk3 gstreamer1-plugins-base pipewire-gstreamer"
+	case "arch":
+		base += " glib2"
+		display = archXwayland + " pipewire"
+		viewer = "mutter-devkit"
+		gst = "gtk3 gst-plugins-base gst-plugin-pipewire"
+	case "alpine":
+		// GNOME Shell imports the Gdm and Polkit typelibs. Alpine
+		// splits them out. Installing gdm does not enable OpenRC.
+		base += " glib gdm polkit-common"
+		display = xwayland + " pipewire"
+		viewer = "mutter"
+		gst = "gtk+3.0 gst-plugins-base gst-plugin-pipewire"
+	case "suse":
+		base += " glib2-tools"
+		display = xwayland + " gawk pipewire"
+		viewer = "mutter"
+		gst = "typelib-1_0-Gtk-3_0 typelib-1_0-GstVideo-1_0 gstreamer-plugins-base gstreamer-plugin-pipewire"
+	}
+	switch d.gnomeMode() {
+	case gnomeX11:
+		return base
+	case gnomeGJS:
+		viewer = "gjs " + gst
+	}
+	return base + " xdotool wl-clipboard wireplumber " + display + " " + viewer
 }
 
 // The current Plasma packages on these releases only provide a Wayland
@@ -52,6 +104,8 @@ func (d distribution) alpineSoftwarePlasma() bool {
 func (d distribution) packages(id string) string {
 	base, env := "", ""
 	switch id {
+	case "gnome":
+		env = d.gnomePackages()
 	case "mate":
 		env = matePackages
 	case "lxqt":
@@ -71,11 +125,6 @@ func (d distribution) packages(id string) string {
 			env = plasmaPackages + " kwin-x11 libglib2.0-bin systemsettings"
 			if d.id == "ubuntu" && d.major >= 26 {
 				env += " plasma-session-x11"
-			}
-		case "gnome":
-			env = gnomePackages + " xwayland libglib2.0-bin"
-			if d.requiresDevkit() {
-				env += " mutter-dev-bin pipewire-bin wireplumber"
 			}
 		case "hyprland":
 			if (d.id == "ubuntu" && d.major >= 25) || (d.id == "debian" && d.major >= 14) {
@@ -118,25 +167,12 @@ func (d distribution) packages(id string) string {
 				// plasma-workspace-x11 with the Wayland builds.
 				env += " plasma-workspace-x11 kwin xorg-x11-server-Xwayland xwininfo xev xdotool libglvnd-gles wl-clipboard"
 			}
-		case "gnome":
-			env = gnomePackages + " xorg-x11-server-Xwayland glib2"
-			if d.family != "rhel" {
-				env += " xwininfo xev"
-			}
-			if d.requiresDevkit() {
-				env += " pipewire wireplumber libglvnd-gles"
-				if d.major == 43 {
-					env += " mutter-devel"
-				} else {
-					env += " mutter-devkit"
-				}
-			}
 		}
 	case "arch", "alpine":
-		x11 := "xwayland xwininfo xev"
+		x11 := xwayland
 		if d.family == "arch" {
 			base = "tigervnc dbus xorg-xkbcomp xkeyboard-config xorg-xprop xorg-xdpyinfo xorg-xauth xorg-xset xorg-xrdb xorg-xrandr ttf-dejavu mesa libglvnd"
-			x11 = "xorg-xwayland xorg-xwininfo xorg-xev"
+			x11 = archXwayland
 		} else {
 			base = "tigervnc dbus dbus-x11 xkbcomp xkeyboard-config xprop xdpyinfo xauth xset xrdb xrandr font-dejavu mesa-dri-gallium mesa-gl mesa-egl mesa-gles"
 		}
@@ -145,17 +181,6 @@ func (d distribution) packages(id string) string {
 			env = xfcePackages + " thunar"
 		case "kde":
 			env = plasmaPackages + " kwin xdotool wl-clipboard systemsettings " + x11
-		case "gnome":
-			if d.family == "arch" {
-				env = gnomePackages + " mutter-devkit pipewire wireplumber glib2 " + x11
-			} else {
-				// GNOME Shell imports the Gdm and Polkit typelibs. Alpine
-				// splits them out. Installing gdm does not enable OpenRC.
-				env = gnomePackages + " glib gdm polkit-common " + x11
-				if d.requiresDevkit() {
-					env += " mutter pipewire wireplumber"
-				}
-			}
 		case "hyprland":
 			env = hyprlandPackages + " kwin " + x11
 		case "cinnamon":
@@ -182,11 +207,6 @@ func (d distribution) packages(id string) string {
 			default:
 				env = "plasma6-workspace plasma6-desktop plasma6-session-x11 kwin6-x11 konsole dolphin systemsettings6"
 			}
-		case "gnome":
-			env = gnomePackages + " xwayland xwininfo xev glib2-tools gawk"
-			if d.requiresDevkit() {
-				env += " mutter pipewire wireplumber"
-			}
 		case "hyprland":
 			if d.id == "opensuse-tumbleweed" {
 				env = hyprlandPackages + " kwin6 xwayland xwininfo xev gawk libglvnd"
@@ -202,5 +222,7 @@ func (d distribution) packages(id string) string {
 	if base == "" || env == "" {
 		return ""
 	}
-	return base + " " + env
+	// Clipboard tools ship with new installs. A working desktop should
+	// still start without them on preprovisioned or offline instances.
+	return base + " xclip " + env
 }

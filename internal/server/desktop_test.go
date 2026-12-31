@@ -324,9 +324,9 @@ func TestDesktopMixedPreinstalledEnvironments(t *testing.T) {
 	b := newDesktopRig(t)
 	b.user = "user"
 	b.extraProbe = `RENDER=yes
-GNOME=nested
+GNOME=x11
 HAVE=Xtigervnc dbus-run-session xkbcomp xprop Xwayland xdotool xwininfo xev awk
-HAVE=startplasma-x11 kwin_x11 plasmashell gnome-shell gdbus xterm Hyprland hyprctl kwin_wayland foot wofi
+HAVE=startplasma-x11 kwin_x11 plasmashell gnome-shell gdbus gsettings xterm Hyprland hyprctl kwin_wayland foot wofi
 HAVE=mate-session mate-panel marco startlxqt lxqt-panel openbox cinnamon-session cinnamon
 `
 	_, c := newDesktopClient(t)

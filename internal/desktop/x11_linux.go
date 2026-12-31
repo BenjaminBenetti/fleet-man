@@ -38,7 +38,7 @@ func (p *processes) startDesktop(ctx context.Context, dir, environment string) e
 	if node != "" {
 		env = append(env, "FLEET_DESKTOP_RENDER_NODE="+node)
 	}
-	display, err := p.startX(ctx, dir, node, environment, env)
+	display, err := p.startX(ctx, dir, node, env)
 	if err != nil {
 		return err
 	}
@@ -171,6 +171,24 @@ func profile(dir, environment string) ([]string, error) {
 			return err
 		}
 		return os.WriteFile(path, []byte(data), 0o600)
+	}
+	// Minimal images often have no locale. xterm in the default POSIX
+	// character set replaces pasted Unicode with ASCII placeholders.
+	if os.Getenv("LC_ALL") == "" && os.Getenv("LC_CTYPE") == "" && os.Getenv("LANG") == "" {
+		env = append(env, "LC_CTYPE=C.UTF-8")
+	}
+	// Stock xterm sends a literal Control-V for Ctrl+Shift+V. Give the
+	// session's xterm the usual terminal clipboard shortcuts without
+	// changing Ctrl+C / Ctrl+V or an explicit X resource profile.
+	if os.Getenv("XENVIRONMENT") == "" {
+		const resources = `XTerm*VT100.Translations: #override \n\
+ Ctrl Shift <Key>v: insert-selection(CLIPBOARD) \n\
+ Ctrl Shift <Key>c: copy-selection(CLIPBOARD)
+`
+		if err := config("Xdefaults", resources); err != nil {
+			return nil, err
+		}
+		env = append(env, "XENVIRONMENT="+filepath.Join(dir, "config", "Xdefaults"))
 	}
 	switch environment {
 	case "xfce":
@@ -334,6 +352,56 @@ func rememberSocket(dir, tmp, name string) bool {
 	return rememberDisplayFile(socket, filepath.Join(dir, "."+name), displayFile(socket, os.ModeSocket))
 }
 
+// sessionXDisplay only accepts a local display number from this session,
+// never a hostname, a path, or a display inherited from the helper.
+func sessionXDisplay(dir, tmp string) (string, error) {
+	path := filepath.Join(dir, "display")
+	var display string
+	if info := displayFile(path, 0); info != nil && info.Size() <= 11 {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return "", err
+		}
+		display = string(data)
+	} else if _, err := os.Lstat(path); os.IsNotExist(err) {
+		// Older sessions recorded the display's socket but not its number.
+		display = linkedDisplay(dir, tmp, 0)
+		if display == "" {
+			return "", os.ErrNotExist
+		}
+	} else {
+		return "", errors.New("invalid desktop display file")
+	}
+	n, err := strconv.ParseUint(strings.TrimPrefix(display, ":"), 10, 31)
+	if err != nil || display != ":"+strconv.FormatUint(n, 10) {
+		return "", errors.New("invalid desktop display")
+	}
+	return display, nil
+}
+
+// Only consider sockets recorded by this session's supervisor and still
+// linked to the same public socket. Mutter reserves its public Xwayland
+// display first, then a private one, starting at :1024 under RUNNING_UNDER_GDM.
+func linkedDisplay(dir, tmp string, minNumber int) string {
+	paths, _ := filepath.Glob(filepath.Join(dir, ".X[0-9]*"))
+	best := -1
+	for _, path := range paths {
+		name := filepath.Base(path)[1:]
+		n, err := strconv.Atoi(name[1:])
+		if err != nil || n < minNumber || (best >= 0 && n >= best) {
+			continue
+		}
+		private := displayFile(path, os.ModeSocket)
+		if private != nil && os.SameFile(private, displayFile(filepath.Join(tmp, ".X11-unix", name), os.ModeSocket)) {
+			best = n
+		}
+	}
+	if best < 0 {
+		return ""
+	}
+	return ":" + strconv.Itoa(best)
+}
+
 // Some compositors can crash on shutdown (notably GNOME Shell 49 during
 // login). Record their Xwayland sockets while the compositor is alive and
 // belongs to this supervisor's Linux session. Never signal a PID from disk.
@@ -373,7 +441,25 @@ func rememberNestedDisplays(dir, tmp string, sid int) {
 	}
 }
 
-func (p *processes) startX(ctx context.Context, dir, node, environment string, env []string) (string, error) {
+// Keep VNC clipboard traffic separate from the X11 PRIMARY selection.
+// Setting PRIMARY can clear the text an application is about to replace.
+// Older versions of TigerVNC don't support all of these options.
+func xvncOptions(help []byte, node string) []string {
+	var args []string
+	for _, option := range []string{"SetPrimary", "SendPrimary"} {
+		if bytes.Contains(help, []byte(option)) {
+			args = append(args, "-"+option+"=0")
+		}
+	}
+	if node != "" && bytes.Contains(help, []byte("-rendernode")) {
+		args = append(args, "-rendernode", node)
+	}
+	return args
+}
+
+const xauthorityHeader = "\xff\xff\x00\x00\x00\x00\x00\x12MIT-MAGIC-COOKIE-1\x00\x10"
+
+func (p *processes) startX(ctx context.Context, dir, node string, env []string) (string, error) {
 	bin := executable("Xtigervnc", "Xvnc")
 	if bin == "" {
 		return "", errors.New("TigerVNC server is missing")
@@ -386,7 +472,7 @@ func (p *processes) startX(ctx context.Context, dir, node, environment string, e
 	// A private Xauthority with one MIT cookie. FamilyWild and an empty
 	// display field work with both the abstract and filesystem socket.
 	auth := filepath.Join(dir, "Xauthority")
-	record := append([]byte("\xff\xff\x00\x00\x00\x00\x00\x12MIT-MAGIC-COOKIE-1\x00\x10"), make([]byte, 16)...)
+	record := append([]byte(xauthorityHeader), make([]byte, 16)...)
 	_, _ = rand.Read(record[len(record)-16:])
 	if err := os.WriteFile(auth, record, 0o600); err != nil {
 		return "", err
@@ -397,20 +483,8 @@ func (p *processes) startX(ctx context.Context, dir, node, environment string, e
 	args := []string{display, "-displayfd", "3", "-auth", auth, "-nolisten", "tcp", "-noreset",
 		"-geometry", "1440x900", "-depth", "24", "-rfbport", "-1", "-rfbunixpath", socket,
 		"-rfbunixmode", "0600", "-SecurityTypes", "None", "-AlwaysShared"}
-	if node != "" || environment == "gnome" {
-		help, _ := exec.CommandContext(ctx, bin, "-help").CombinedOutput()
-		if node != "" && bytes.Contains(help, []byte("-rendernode")) {
-			args = append(args, "-rendernode", node)
-		}
-		// Pre-devkit GNOME Shell has a fixed nested output. Let noVNC
-		// scale it instead of resizing only its enclosing X display.
-		if environment == "gnome" && bytes.Contains(help, []byte("AcceptSetDesktopSize")) {
-			shell, _ := exec.CommandContext(ctx, "gnome-shell", "--help").CombinedOutput()
-			if bytes.Contains(shell, []byte("--nested")) {
-				args = append(args, "-AcceptSetDesktopSize=0")
-			}
-		}
-	}
+	help, _ := exec.CommandContext(ctx, bin, "-help").CombinedOutput()
+	args = append(args, xvncOptions(help, node)...)
 	r, w, err := os.Pipe()
 	if err != nil {
 		return "", err
@@ -437,5 +511,10 @@ func (p *processes) startX(ctx context.Context, dir, node, environment string, e
 		return "", errors.New("TigerVNC did not create a private RFB socket")
 	}
 	rememberSocket(dir, "/tmp", fmt.Sprintf("X%d", number))
+	// A nested compositor may add several Xwayland displays. The
+	// clipboard helper needs the one belonging to TigerVNC.
+	if err := os.WriteFile(filepath.Join(dir, "display"), []byte(display), 0o600); err != nil {
+		return "", fmt.Errorf("recording desktop display: %w", err)
+	}
 	return display, nil
 }

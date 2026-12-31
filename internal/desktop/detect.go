@@ -19,12 +19,12 @@ type Probe struct {
 	UseRoot bool
 
 	distro distribution
-	devkit bool
 }
 
 type distribution struct {
 	id, version, family, manager string
 	major, minor                 int
+	gnome                        string
 }
 
 // ProbeScript runs as the session user. Read os-release as data, including on
@@ -33,7 +33,11 @@ type distribution struct {
 func ProbeScript() string {
 	commands := []string{"apt-get", "dnf", "microdnf", "apk", "pacman", "zypper"}
 	for _, e := range catalog {
-		for _, profile := range e.commands(true) {
+		profiles := e.commands(gnomeDevkit)
+		if e.id == "gnome" {
+			profiles = append(profiles, e.commands(gnomeGJS)...)
+		}
+		for _, profile := range profiles {
 			commands = append(commands, strings.Fields(strings.ReplaceAll(profile, "|", " "))...)
 		}
 	}
@@ -67,10 +71,14 @@ for server in Xtigervnc Xvnc; do
     esac
     break
 done
-if command -v gnome-shell >/dev/null 2>&1; then
-    case "$(gnome-shell --help 2>&1)" in
-        *--nested*) echo GNOME=nested;;
-        *--headless*) echo GNOME=devkit;;
+if command -v gnome-shell >/dev/null 2>&1 && options=$(gnome-shell --help 2>&1); then
+    case "$options" in
+        *--x11*) echo GNOME=x11;;
+        *)
+            case "$(LC_ALL=C gnome-shell --version 2>/dev/null)" in
+                *" 49."*) echo GNOME=49;;
+                *) echo GNOME=devkit;;
+            esac;;
     esac
 fi
 exit 0
@@ -81,7 +89,7 @@ exit 0
 // (including distribution text) is interpolated into an installer.
 func ParseProbe(output string, rootCapable bool) (Probe, error) {
 	var p Probe
-	var user, like, render, gnome string
+	var user, like, render string
 	var started, vncRender bool
 	have := make(map[string]bool)
 	for raw := range strings.SplitSeq(output, "\n") {
@@ -115,7 +123,7 @@ func ParseProbe(output string, rootCapable bool) (Probe, error) {
 		case "VNC_RENDER":
 			vncRender = value == "yes"
 		case "GNOME":
-			gnome = value
+			p.distro.gnome = value
 		case "HAVE":
 			for _, cmd := range strings.Fields(value) {
 				have[cmd] = true
@@ -133,12 +141,10 @@ func ParseProbe(output string, rootCapable bool) (Probe, error) {
 	d := &p.distro
 	d.family = systemFamily(d.id, like)
 	d.manager = d.packageManager(have)
-	// Detect an existing GNOME Shell's capabilities before falling back
-	// to the version shipped by the distribution.
-	p.devkit = gnome == "devkit" || (gnome != "nested" && d.requiresDevkit())
+	mode := d.gnomeMode()
 	for _, spec := range catalog {
 		e := Environment{ID: spec.id, Name: spec.name}
-		for _, commands := range spec.commands(p.devkit) {
+		for _, commands := range spec.commands(mode) {
 			if hasCommands(have, commands) {
 				e.Installed = true
 				break

@@ -104,6 +104,19 @@ func supervise(ctx context.Context, base string, s Session) (err error) {
 	return err
 }
 
+func privateListener(dir, name string) (net.Listener, error) {
+	path := filepath.Join(dir, name)
+	listener, err := net.Listen("unix", path)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		_ = listener.Close()
+		return nil, err
+	}
+	return listener, nil
+}
+
 func serve(ctx context.Context, dir, environment string, ready func() error) (net.Conn, error) {
 	// A DE commonly starts programs that daemonize, sometimes creating their
 	// own process groups. Adopt and reap those too. Pdeathsig belongs to the
@@ -142,6 +155,21 @@ func serve(ctx context.Context, dir, environment string, ready func() error) (ne
 	if procs.shutdown != nil {
 		rememberNestedDisplays(dir, "/tmp", os.Getpid())
 	}
+	ownerCtx, cancelOwners := context.WithCancel(ctx)
+	defer cancelOwners()
+	sets := make(chan net.Conn)
+	clipboard, err := listenClipboard(ownerCtx, dir, sets)
+	if err != nil {
+		return nil, err
+	}
+	defer clipboard.Close()
+	if environment == "hyprland" {
+		pointers, err := listenHyprlandPointer(ownerCtx, dir)
+		if err != nil {
+			return nil, err
+		}
+		defer pointers.Close()
+	}
 	if err = ready(); err != nil {
 		return nil, err
 	}
@@ -154,6 +182,8 @@ func serve(ctx context.Context, dir, environment string, ready func() error) (ne
 		select {
 		case c := <-request:
 			return c, nil
+		case c := <-sets:
+			serveClipboardSet(ctx, dir, environment, c)
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		case <-children:

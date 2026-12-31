@@ -70,6 +70,8 @@ func StopArgs(id string) []string { return helperArgs("stop", id) }
 
 func AttachArgs(id string) []string { return helperArgs("attach", id) }
 
+func PointerArgs(id string) []string { return helperArgs("pointer", id) }
+
 // Coder SSH leaves stdin open. Give set an explicit byte count and keep the
 // clipboard contents on stdin. An older helper rejects the extra argument
 // instead of copying a length prefix into the user's clipboard.

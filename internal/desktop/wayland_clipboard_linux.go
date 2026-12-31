@@ -10,37 +10,26 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 	"unicode/utf8"
 )
 
-// waylandClipboard runs only on an explicit clipboard request from the
-// viewer. Use TigerVNC's clipboard for X11 desktops and Mutter's devkit.
-func waylandClipboard(ctx context.Context, base, id, direction string, size int, in io.Reader, out io.Writer) error {
-	live, err := sessions(base, true)
+// desktopClipboard runs only on an explicit viewer request. Read the actual
+// selection each time, including after reconnect and for applications that
+// don't generate a TigerVNC clipboard event.
+func desktopClipboard(ctx context.Context, base, id, direction string, size int, in io.Reader, out io.Writer) error {
+	session, err := liveSession(base, id)
 	if err != nil {
 		return err
 	}
-	idx := slices.IndexFunc(live, func(s Session) bool { return s.ID == id })
-	if idx == -1 {
-		return errMissing
-	}
-	run := filepath.Join(base, id, "run")
-	if _, err := os.Stat(filepath.Join(run, "fleet-wayland-clipboard")); errors.Is(err, os.ErrNotExist) {
-		return errClipboardUnsupported
-	} else if err != nil {
+	dir := filepath.Join(base, id)
+	clip, err := sessionClipboard(dir, "/tmp", session.Environment)
+	if err != nil {
 		return err
 	}
-	display := "wayland-0"
-	if live[idx].Environment == "hyprland" {
-		// wayland-0 belongs to the parent compositor.
-		display = "wayland-1"
-	}
-	// Do not inherit WAYLAND_SOCKET or the caller's display/session bus.
-	env := []string{"XDG_RUNTIME_DIR=" + run, "WAYLAND_DISPLAY=" + display}
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
-	var cmd *exec.Cmd
 	if direction == "set" {
 		text := make([]byte, size)
 		if _, err := io.ReadFull(in, text); err != nil {
@@ -49,37 +38,17 @@ func waylandClipboard(ctx context.Context, base, id, direction string, size int,
 		if err := validateClipboardText(text); err != nil {
 			return err
 		}
-		cmd = exec.CommandContext(ctx, "wl-copy", "--type", "text/plain;charset=utf-8")
-		cmd.Env = env
-		cmd.Stdin = bytes.NewReader(text)
-		// wl-copy keeps the selection alive after returning. Leave stdout
-		// and stderr on /dev/null so it cannot hold open the exec stream.
-		err = cmd.Run()
+		err = clip.set(ctx, dir, text)
 	} else {
-		cmd = exec.CommandContext(ctx, "wl-paste", "--no-newline", "--type", "text")
-		cmd.Env = env
-		r, pipeErr := cmd.StdoutPipe()
-		if pipeErr != nil {
-			return pipeErr
-		}
-		if err = cmd.Start(); err == nil {
-			text, readErr := io.ReadAll(io.LimitReader(r, MaxClipboardBytes+1))
-			_ = r.Close()
-			err = cmd.Wait()
-			if readErr != nil {
-				return readErr
-			}
+		var text []byte
+		text, err = clip.read(ctx)
+		if err == nil {
 			if err := validateClipboardText(text); err != nil {
 				return err
 			}
-			if err == nil {
-				_, err = out.Write(text)
-				return err
-			}
+			_, err = out.Write(text)
+			return err
 		}
-	}
-	if errors.Is(err, exec.ErrNotFound) {
-		return errors.New("install wl-clipboard in the instance to transfer clipboard text")
 	}
 	if ctx.Err() != nil {
 		return errors.New("could not access the desktop clipboard, focus an application and try again")
@@ -88,6 +57,137 @@ func waylandClipboard(ctx context.Context, base, id, direction string, size int,
 		return fmt.Errorf("could not %s desktop clipboard text: %w", direction, err)
 	}
 	return nil
+}
+
+type guestClipboard struct {
+	x11 bool
+	env []string
+}
+
+func sessionClipboard(dir, tmp, desktop string) (guestClipboard, error) {
+	run := filepath.Join(dir, "run")
+	marker, err := os.ReadFile(filepath.Join(run, "fleet-wayland-clipboard"))
+	wayland := err == nil
+	if !wayland && !errors.Is(err, os.ErrNotExist) {
+		return guestClipboard{}, err
+	}
+
+	// Mutter's devkit relays clipboard changes asynchronously. Access its
+	// inner Xwayland directly to avoid stale pastes and the temporary focus
+	// change caused by wl-copy on compositors without data-control support.
+	// An earlier supervisor did not mark devkit desktops as Wayland.
+	devkit := strings.TrimSpace(string(marker)) == "devkit"
+	if desktop == "gnome" {
+		auth, _ := filepath.Glob(filepath.Join(run, ".mutter-Xwaylandauth.*"))
+		if len(auth) == 1 && displayFile(auth[0], 0) != nil {
+			if display := linkedDisplay(dir, tmp, 1024); display != "" && executable("xclip") != "" {
+				return xClipboard(display, auth[0]), nil
+			}
+			devkit = devkit || !wayland
+			wayland = true
+		}
+	}
+	if wayland {
+		if executable("wl-copy") == "" || executable("wl-paste") == "" {
+			if devkit {
+				return guestClipboard{}, errClipboardUnsupported
+			}
+			return guestClipboard{}, errors.New("install wl-clipboard in the instance to transfer clipboard text")
+		}
+		display := "wayland-0"
+		if desktop == "hyprland" {
+			// wayland-0 belongs to the parent compositor.
+			display = "wayland-1"
+		}
+		// Never inherit WAYLAND_SOCKET, DISPLAY or the caller's session bus.
+		return guestClipboard{env: []string{"XDG_RUNTIME_DIR=" + run, "WAYLAND_DISPLAY=" + display, "LC_ALL=C.UTF-8"}}, nil
+	}
+	if executable("xclip") == "" {
+		// Preinstalled X11 desktops can still use TigerVNC's clipboard.
+		return guestClipboard{}, errClipboardUnsupported
+	}
+	display, err := sessionXDisplay(dir, tmp)
+	if errors.Is(err, os.ErrNotExist) {
+		return guestClipboard{}, errClipboardUnsupported
+	}
+	if err != nil {
+		return guestClipboard{}, err
+	}
+	return xClipboard(display, filepath.Join(dir, "Xauthority")), nil
+}
+
+func xClipboard(display, auth string) guestClipboard {
+	return guestClipboard{x11: true, env: []string{"DISPLAY=" + display, "XAUTHORITY=" + auth, "LC_ALL=C.UTF-8"}}
+}
+
+func (clip guestClipboard) command(ctx context.Context, set bool, target string) *exec.Cmd {
+	var cmd *exec.Cmd
+	if clip.x11 {
+		mode := "-out"
+		if set {
+			mode = "-in"
+		}
+		cmd = exec.CommandContext(ctx, "xclip", "-selection", "clipboard", "-target", target, mode)
+	} else if set {
+		cmd = exec.CommandContext(ctx, "wl-copy", "--type", "text/plain;charset=utf-8")
+	} else {
+		cmd = exec.CommandContext(ctx, "wl-paste", "--no-newline", "--type", target)
+	}
+	cmd.Env = clip.env
+	return cmd
+}
+
+func (clip guestClipboard) read(ctx context.Context) ([]byte, error) {
+	if !clip.x11 {
+		return clip.readTarget(ctx, "text")
+	}
+	// Some X11 owners (including xclip itself) return arbitrary binary
+	// data for every requested target. Check that they actually offer text.
+	raw, err := clip.readTarget(ctx, "TARGETS")
+	if err != nil {
+		return nil, err
+	}
+	targets := strings.Split(string(raw), "\n")
+	for _, target := range []string{"UTF8_STRING", "text/plain;charset=utf-8", "text/plain;charset=UTF-8", "text/plain", "TEXT", "STRING"} {
+		if slices.Contains(targets, target) {
+			return clip.readTarget(ctx, target)
+		}
+	}
+	return nil, nil
+}
+
+func (clip guestClipboard) readTarget(ctx context.Context, target string) ([]byte, error) {
+	cmd := clip.command(ctx, false, target)
+	var diagnostic bytes.Buffer
+	cmd.Stderr = &diagnostic
+	r, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	text, readErr := io.ReadAll(io.LimitReader(r, MaxClipboardBytes+1))
+	_ = r.Close()
+	err = cmd.Wait()
+	if readErr != nil {
+		return nil, readErr
+	}
+	if len(text) > MaxClipboardBytes {
+		return nil, validateClipboardText(text)
+	}
+	if err != nil && len(text) == 0 {
+		// A desktop can have no selection yet, or only non-text content.
+		// Do not treat a failed connection to the display as an empty result.
+		msg := diagnostic.String()
+		if strings.HasPrefix(msg, "Error: target "+target+" not available") ||
+			strings.HasPrefix(msg, "Error: target STRING not available") ||
+			strings.HasPrefix(msg, "Nothing is copied") ||
+			strings.HasPrefix(msg, "Clipboard content is not available as requested type") {
+			return nil, nil
+		}
+	}
+	return text, err
 }
 
 func validateClipboardText(text []byte) error {
