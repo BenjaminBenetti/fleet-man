@@ -455,4 +455,37 @@ describe("log subscriptions", () => {
     vi.advanceTimersByTime(60);
     expect(w.get().logs.map((l) => l.time)).toEqual([10, 20, 21, 21]);
   });
+
+  it("reads a fresh tail when a manual restart changes the target but not Docker's restart count", () => {
+    const api = { ...node("api"), actionToken: "first" };
+    d.frame({ ...picture, nodes: [api, node("worker")] });
+    w.requestLogs(["api", "worker"]);
+    const before = d.log("api"), worker = d.log("worker");
+    d.lines(before, 10);
+    d.lines(worker, 20);
+    vi.advanceTimersByTime(60);
+    d.frame({ nodes: [{ ...api, actionToken: "second", since: "20000" }] });
+    const fresh = d.log("api");
+    expect(d.cancelled(before)).toBe(true);
+    expect(fresh).not.toBe(before);
+    expect(d.log("worker")).toBe(worker);
+    d.lines(before, 25);
+    d.reply(fresh, { ev: { dropped: 0, lines: [
+      { node: "api", text: "line 10", time: "10", level: "info", previous: true },
+      { node: "api", text: "new run", time: "30", level: "info" },
+    ] } });
+    vi.advanceTimersByTime(60);
+    expect(w.get().logs.map((l) => [l.time, !!l.previous])).toEqual([[10, true], [20, false], [30, false]]);
+  });
+
+  it("does not pass off the old tail as output of a quiet replacement", () => {
+    d.frame(picture);
+    w.requestLogs(["api"]);
+    d.lines(d.log("api"), 10);
+    vi.advanceTimersByTime(60);
+    d.frame({ nodes: [{ ...node("api"), restarts: 1 }] });
+    vi.advanceTimersByTime(2000);
+    expect(w.get().loadingLogs).toBe(false);
+    expect(w.get().logs).toEqual([]);
+  });
 });

@@ -73,6 +73,7 @@ interface Follow {
   stream: Stream;
   first: boolean;
   ended: boolean;
+  actionToken?: string;
   since?: number;
   restarts?: number;
   status: string;
@@ -402,22 +403,28 @@ export class ApplicationWatch {
   }
 
   private restarted(f: Follow, n: AppNode): boolean {
-    return !isOff(n.status) && (n.restarts !== f.restarts ||
-      (f.ended && (n.status !== f.status || n.since !== f.since)));
+    // A manual Docker restart can leave RestartCount at zero and the
+    // helper's stream open. Only a fresh tail labels the previous attempt.
+    if (n.actionToken !== f.actionToken) return true;
+    if (isOff(n.status)) return false;
+    if (n.restarts !== f.restarts || isOff(f.status)) return true;
+    if (!n.actionToken && n.status === "running" && f.status === "running" && n.since !== f.since) return true;
+    return f.ended && (n.status !== f.status || n.since !== f.since);
   }
 
   private startLog(n: AppNode, tail: number) {
     const id = n.id;
+    // A quiet replacement might never send a first message.
+    this.replace.add(id);
     const stream = rpcStream("ApplicationLogs", { ...this.ref, node: id, follow: true, tail }, (reply) => {
       if (this.following.get(id) !== f) return;
-      if (f.first) this.replace.add(id);
       f.first = false;
       this.dropped += reply.dropped;
       for (const l of logLines(reply)) if (l.node === id) this.pending.push(l);
       if (this.pending.length > MAX_LINES) this.pending = recent(this.pending);
       this.batch();
     });
-    const f: Follow = { stream, first: true, ended: false, since: n.since, restarts: n.restarts, status: n.status };
+    const f: Follow = { stream, first: true, ended: false, actionToken: n.actionToken, since: n.since, restarts: n.restarts, status: n.status };
     this.following.set(id, f);
     const end = (err?: unknown) => {
       if (this.following.get(id) !== f) return;
