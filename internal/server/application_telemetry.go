@@ -273,7 +273,7 @@ func (s *applicationSource) console(batch *fleetgrpc.ApplicationLogsReply) {
 			}
 		}
 	}
-	store.Console(lines, batch.Dropped != 0)
+	store.Console(lines, batch.Dropped != 0 || len(lines) != len(batch.Lines))
 }
 
 func (s *applicationSource) ingest(r *tap.Record) {
@@ -284,10 +284,11 @@ func (s *applicationSource) ingest(r *tap.Record) {
 		return
 	}
 	now := time.Now()
-	if r.Missed {
+	known := s.view.Nodes[r.Node] != nil
+	if r.Missed || !known {
 		store.Add(appview.Batch{Missed: true}, now)
 	}
-	if s.view.Nodes[r.Node] == nil {
+	if !known {
 		return
 	}
 	if r.TLS {

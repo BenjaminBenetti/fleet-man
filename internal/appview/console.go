@@ -26,6 +26,17 @@ func newConsole() *console {
 	return &console{streams: make(map[string]*consoleStream), lines: make(chan *fleetgrpc.AppLogLine, 128)}
 }
 
+func (c *console) miss() {
+	// Wake the reader even if no stream produced a line. A full queue
+	// already guarantees a batch that will report the accumulated loss.
+	if c.dropped.Add(1) == 1 {
+		select {
+		case c.lines <- nil:
+		default:
+		}
+	}
+}
+
 func (c *console) follow(ctx context.Context, wg *sync.WaitGroup, containers []container) {
 	next := make(map[string]bool)
 	for _, app := range containers {
@@ -34,7 +45,7 @@ func (c *console) follow(ctx context.Context, wg *sync.WaitGroup, containers []c
 		}
 		key := logKey(app)
 		if len(next) >= MaxLogStreams {
-			c.dropped.Add(1)
+			c.miss()
 			break
 		}
 		next[key] = true
@@ -59,11 +70,11 @@ func (c *console) follow(ctx context.Context, wg *sync.WaitGroup, containers []c
 				select {
 				case c.lines <- line:
 				default:
-					c.dropped.Add(1)
+					c.miss()
 				}
 			})
 			if err != nil && child.Err() == nil {
-				c.dropped.Add(1)
+				c.miss()
 			}
 		})
 	}
@@ -77,16 +88,23 @@ func (c *console) follow(ctx context.Context, wg *sync.WaitGroup, containers []c
 
 // ID zero distinguishes background output from interactive log streams.
 func (c *console) batch(first *fleetgrpc.AppLogLine) Event {
-	b := &fleetgrpc.ApplicationLogsReply{Lines: []*fleetgrpc.AppLogLine{first}, Dropped: c.dropped.Swap(0)}
-	for size := len(first.Text); size < 32<<10 && len(b.Lines) < 64; {
-		select {
-		case l := <-c.lines:
+	b := &fleetgrpc.ApplicationLogsReply{}
+	for size, l := 0, first; ; {
+		if l != nil {
 			b.Lines = append(b.Lines, l)
 			size += len(l.Text)
-		default:
-			return Event{Logs: b}
 		}
+		if size >= 32<<10 || len(b.Lines) >= 64 {
+			break
+		}
+		select {
+		case l = <-c.lines:
+			continue
+		default:
+		}
+		break
 	}
+	b.Dropped = c.dropped.Swap(0)
 	return Event{Logs: b}
 }
 

@@ -366,3 +366,27 @@ func TestDestroyRetiresTelemetryBeforeStateUpdate(t *testing.T) {
 		})
 	}
 }
+
+func TestApplicationDiscardedTelemetryIsReported(t *testing.T) {
+	for name, event := range map[string]appview.Event{
+		"removed sender":  {Export: &tap.Record{Node: "gone", Body: []byte("data")}},
+		"stale console":   {Logs: &fleetgrpc.ApplicationLogsReply{Lines: []*fleetgrpc.AppLogLine{{Node: "gone", Level: "info", Time: 1, Text: "private"}}}},
+		"invalid console": {Logs: &fleetgrpc.ApplicationLogsReply{Lines: []*fleetgrpc.AppLogLine{{Node: "n", Level: "unsupported", Time: 1, Text: "private"}}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			appTest(t, func(t *testing.T, a *testApplication) {
+				frames, leave := a.watch(t)
+				defer leave()
+				<-frames
+				p := <-a.opens
+				p.hello(t)
+				p.send(t, appSnapshot("own"))
+				<-frames
+				p.send(t, event)
+				if r := a.query(t); !r.Sources.Missed || len(r.Lines) != 0 {
+					t.Fatal("dropped record not reported", r)
+				}
+			})
+		})
+	}
+}
