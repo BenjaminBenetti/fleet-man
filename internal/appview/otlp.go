@@ -357,7 +357,7 @@ func (d *decoder) log(r *logs.LogRecord) {
 	case r.SeverityNumber >= 9:
 		level = "info"
 	case r.SeverityNumber == 0:
-		level = logLevel(r.SeverityText, false)
+		level = (&logLevels{}).level(r.SeverityText)
 	}
 	text, cut := logBody(r)
 	id := otlpID(r.TraceId, 16)

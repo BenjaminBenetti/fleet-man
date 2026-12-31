@@ -101,14 +101,14 @@ func TestConsoleCrashBeforeDiscovery(t *testing.T) {
 		a := socketContainer("a", "printer", "10.0.0.2", time.Now().Add(-time.Minute))
 		a.Node.Status = "failing"
 		reads := 0
-		a.Target.Logs = func(_ context.Context, tail uint32, follow bool, emit func(*fleetgrpc.AppLogLine)) error {
+		a.Target.Logs = func(ctx context.Context, tail uint32, follow bool, emit func(*fleetgrpc.AppLogLine)) error {
 			reads++
 			if follow || tail == 0 || tail > 256 {
 				t.Errorf("wanted a bounded read of the failed run, got tail %d follow %v", tail, follow)
 			}
-			emit(&fleetgrpc.AppLogLine{Previous: true, Text: "before collection"})
-			emit(&fleetgrpc.AppLogLine{Text: "missing template"})
-			return nil
+			output := a.Started.Add(-time.Second).Format(time.RFC3339Nano) + " before collection\n" +
+				a.Started.Format(time.RFC3339Nano) + " FATAL missing template token=qa-secret\n"
+			return readLogStream(ctx, strings.NewReader(output), logSource{started: a.Started}, emit)
 		}
 		c.follow(t.Context(), &wg, []container{a})
 		wg.Wait()
@@ -126,7 +126,7 @@ func TestConsoleCrashBeforeDiscovery(t *testing.T) {
 			if reads != want || len(c.lines) != 1 {
 				t.Fatalf("run %d: read %d times, got %d new lines", want, reads, len(c.lines))
 			}
-			if line := <-c.lines; line == nil || line.Node != a.nodeID() || line.Text != "missing template" {
+			if line := <-c.lines; line == nil || line.Node != a.nodeID() || line.Level != "error" || line.Text != "FATAL missing template token="+hidden {
 				t.Fatal(line)
 			}
 		}
