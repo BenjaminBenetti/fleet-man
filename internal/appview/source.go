@@ -18,6 +18,9 @@ type Config struct {
 	Host        bool
 	Private     bool   // a Kubernetes instance has an engine of its own
 	Socket      string // original socket when retrying with elevated privileges
+	// Only the host knows the address of a Compose sibling. The listener
+	// still belongs to the instance and must be closed with its helper.
+	ForwardSibling func(context.Context, string, func(uint32)) error `json:"-"`
 }
 
 // A source publishes a fresh, immutable part whenever its view changes.

@@ -114,15 +114,44 @@ func (s *service) applicationCall(ctx context.Context, key applicationKey, cmd a
 		h.mu.Unlock()
 		return status.Error(codes.FailedPrecondition, "This action is no longer available.")
 	}
+	call := src.registerLocked(&cmd)
+	h.mu.Unlock()
+	return src.runCall(ctx, cmd, call, send)
+}
+
+// The daemon resolved this address from the shared project network. Chain
+// the helper's listener to the host request so losing either end closes it.
+func (w *applicationWatch) forwardSibling(ctx context.Context, addr string, ready func(uint32)) error {
+	w.hub.mu.Lock()
+	src := w.helper
+	if src == nil || src.ctx.Err() != nil || w.main.Sources.Engine == "shared" || w.main.Sources.Helper != "ready" {
+		w.hub.mu.Unlock()
+		return applicationDisconnected()
+	}
+	cmd := appview.Command{Op: "forward", Peer: addr}
+	call := src.registerLocked(&cmd)
+	w.hub.mu.Unlock()
+	return src.runCall(ctx, cmd, call, func(e appview.Event) error {
+		ready(e.Forward.Port)
+		return nil
+	})
+}
+
+func (src *applicationSource) registerLocked(cmd *appview.Command) *applicationCall {
+	if len(src.calls) >= appview.MaxRequests || cmd.Op != "action" && len(src.calls) >= appview.MaxLogStreams {
+		return nil
+	}
 	call := &applicationCall{events: make(chan appview.Event, 9), op: cmd.Op}
 	src.seq++
 	cmd.ID = src.seq
-	if len(src.calls) >= appview.MaxRequests || cmd.Op != "action" && len(src.calls) >= appview.MaxLogStreams {
-		h.mu.Unlock()
+	src.calls[cmd.ID] = call
+	return call
+}
+
+func (src *applicationSource) runCall(ctx context.Context, cmd appview.Command, call *applicationCall, send func(appview.Event) error) error {
+	if call == nil {
 		return status.Error(codes.ResourceExhausted, "Too many application requests.")
 	}
-	src.calls[cmd.ID] = call
-	h.mu.Unlock()
 	defer src.release(cmd.ID)
 
 	select {

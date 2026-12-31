@@ -197,6 +197,13 @@ func (d *dockerAPI) target(scope dockerScope, id string, tty bool, status string
 				}
 				return net.JoinHostPort(i.forwardHost(now), strconv.Itoa(int(port)))
 			}
+			if scope.host {
+				addr := address()
+				if addr == "" || scope.forwardSibling == nil {
+					return errors.New("the sibling or port changed")
+				}
+				return scope.forwardSibling(ctx, addr, ready)
+			}
 			return forwardDocker(ctx, address, ready)
 		},
 		Action: func(ctx context.Context, action string) error {
