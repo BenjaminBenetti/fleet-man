@@ -284,6 +284,9 @@ func (w *kubeWorkload) fill(n *fleetgrpc.AppNode, stats map[string]kubeUsage) (*
 		for _, cond := range w.Status.Conditions {
 			if cond.Reason == "ProgressDeadlineExceeded" && cond.Status == "False" {
 				n.Status, n.Cause = "unhealthy", "Rollout stalled"
+				if !cond.LastTransitionTime.IsZero() {
+					n.Since = proto.Int64(cond.LastTransitionTime.UnixMilli())
+				}
 			}
 		}
 	}
@@ -376,10 +379,15 @@ func (o *kubeObject) health(main string) kubeHealth {
 	for _, cond := range st.Conditions {
 		if cond.Type == "Ready" {
 			ready = cond.Status == "True"
-			h.at = cond.LastTransitionTime
+			if h.status != "failing" && !cond.LastTransitionTime.IsZero() {
+				h.at = cond.LastTransitionTime
+			}
 		}
 		if cond.Type == "PodScheduled" && cond.Reason == "Unschedulable" {
 			h.status, h.reason, h.cause = "failing", "Unschedulable: no suitable node", "Cannot schedule"
+			if !cond.LastTransitionTime.IsZero() {
+				h.at = cond.LastTransitionTime
+			}
 		}
 	}
 	switch {

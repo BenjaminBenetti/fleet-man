@@ -189,6 +189,23 @@ func (v *View) include(p part) {
 	}
 }
 
+// A paused container, stopped cluster or scaled-down controller may have
+// no transition timestamp. Preserve the first observation across refreshes.
+func (v *View) stateTimes(previous *View, now int64) {
+	for id, n := range v.Nodes {
+		if n.Since != nil {
+			continue
+		}
+		if previous != nil {
+			if before := previous.Nodes[id]; before != nil && before.Status == n.Status && before.Since != nil {
+				n.Since = before.Since
+				continue
+			}
+		}
+		n.Since = proto.Int64(now)
+	}
+}
+
 // Sources is replaced as a unit. Leave room for both the cluster chooser
 // and workspace files, even in a very large checkout or kubeconfig.
 func (v *View) setSources(engine, kube part, files []*fleetgrpc.AppComposeFile) {

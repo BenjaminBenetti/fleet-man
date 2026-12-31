@@ -28,6 +28,7 @@ type dockerState struct {
 		Log           []struct {
 			ExitCode int
 			Output   string
+			End      time.Time
 		}
 	}
 }
@@ -35,6 +36,7 @@ type dockerState struct {
 type dockerInspect struct {
 	dockerMeta
 	Name, Path string
+	Created    time.Time
 	Args       []string
 	Config     struct {
 		Image        string
@@ -42,6 +44,10 @@ type dockerInspect struct {
 		Tty          bool
 		Labels       map[string]string
 		ExposedPorts map[string]struct{}
+		Healthcheck  struct {
+			Retries  int
+			Interval time.Duration
+		}
 	}
 	HostConfig struct {
 		AutoRemove, PublishAllPorts bool
@@ -113,7 +119,53 @@ func dockerMemory(bytes int64) string {
 	return ""
 }
 
-func (i *dockerInspect) apply(n *fleetgrpc.AppNode, exit dockerExit) {
+func (i *dockerInspect) healthSince(prev container) time.Time {
+	h := i.State.Health
+	previous := prev.Node != nil && prev.Started.Equal(i.State.StartedAt) && prev.Node.Since != nil
+	if h.Status == "healthy" {
+		if previous && prev.Node.Status == "running" {
+			return time.UnixMilli(prev.Node.GetSince())
+		}
+		if previous {
+			for _, check := range h.Log {
+				if check.ExitCode == 0 && check.End.UnixMilli() > prev.Node.GetSince() {
+					return check.End
+				}
+			}
+		}
+		return i.State.StartedAt
+	}
+
+	// Docker keeps only the last few probes. The check that exhausted
+	// the retry budget is the transition, not the latest failure.
+	retries := i.Config.Healthcheck.Retries
+	if retries <= 0 {
+		retries = 3
+	}
+	index := len(h.Log) - h.FailingStreak + retries - 1
+	if index >= 0 && index < len(h.Log) {
+		return h.Log[index].End
+	}
+	if previous && prev.Node.Status == "unhealthy" {
+		return time.UnixMilli(prev.Node.GetSince())
+	}
+	if len(h.Log) == 0 {
+		return time.Time{}
+	}
+	// On first discovery after rollover, count only completed intervals,
+	// excluding the unknown durations of the missing checks.
+	at := h.Log[0].End
+	interval := i.Config.Healthcheck.Interval
+	if interval <= 0 {
+		interval = 30 * time.Second
+	}
+	if index < 0 && -index <= int(at.Sub(i.State.StartedAt)/interval) {
+		at = at.Add(time.Duration(index) * interval)
+	}
+	return at
+}
+
+func (i *dockerInspect) apply(n *fleetgrpc.AppNode, exit dockerExit, prev container) {
 	s := i.State
 	since := s.StartedAt
 	switch {
@@ -121,6 +173,7 @@ func (i *dockerInspect) apply(n *fleetgrpc.AppNode, exit dockerExit) {
 		n.Status, n.Reason = "stopped", "The container is paused."
 		since = time.Time{}
 	case s.Status == "created":
+		since = i.Created
 		n.Status, n.Reason = "starting", "The container has been created."
 		if s.Error != "" {
 			n.Status, n.Reason = "failing", "Docker could not start the container."
@@ -128,12 +181,14 @@ func (i *dockerInspect) apply(n *fleetgrpc.AppNode, exit dockerExit) {
 	case s.Status == "running" && !s.Restarting:
 		n.Status = "running"
 		switch s.Health.Status {
+		case "healthy":
+			since = i.healthSince(prev)
 		case "starting":
 			n.Status, n.Reason = "starting", "Waiting for the health check."
 		case "unhealthy":
 			n.Status = "unhealthy"
 			n.Cause, n.Reason = s.failedCheck()
-			since = time.Time{} // StartedAt does not say when it became unhealthy
+			since = i.healthSince(prev)
 		}
 	default:
 		since = s.FinishedAt
@@ -255,7 +310,7 @@ func (d *dockerAPI) describe(ctx context.Context, i *dockerInspect, scope docker
 		Name: maskText(strings.TrimPrefix(i.Name, "/")), Image: maskText(i.Config.Image),
 		Kind: id.Kind, Product: id.Product, Runtime: id.Runtime, Restarts: &restarts,
 	}
-	i.apply(n, exit)
+	i.apply(n, exit, prev)
 	i.ports(n, scope.localPorts)
 	t := d.target(scope, i.ID, i.Config.Tty, i.State.Status, i.State.StartedAt)
 	if i.HostConfig.LogConfig.Type == "none" {

@@ -79,6 +79,12 @@ func replicas(all []container, want uint32) (*fleetgrpc.AppNode, target) {
 	// Only a non-running container is evidence of a degraded service.
 	if n.Status == "running" && n.Replicas.Ready < uint32(len(current)) {
 		n.Status, n.Reason = "unhealthy", "Some replicas are not running"
+		n.Since = nil
+		for _, c := range current {
+			if m := c.Node; m.Status == "stopped" && m.Since != nil && (n.Since == nil || m.GetSince() < n.GetSince()) {
+				n.Since = m.Since
+			}
+		}
 	}
 	return n, target{
 		Key: strings.Join(keys, ","),
