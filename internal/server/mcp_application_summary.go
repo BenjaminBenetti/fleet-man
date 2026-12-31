@@ -187,14 +187,14 @@ func (s *service) mcpAppSummary(ctx context.Context, _ *mcp.CallToolRequest, in 
 		Fleet: in.Fleet, Instance: in.Instance, Since: since, Text: in.Route, RouteOnly: proto.Bool(true), Limit: 1, GroupByRoot: proto.Bool(true),
 	})
 	if err != nil {
-		return nil, out, mcpErr(err)
+		return nil, out, mcpAppErr(err)
 	}
 	out.mcpAppInfo = appInfo(stats.Sources)
 	if stats.GetMatchingTraces() > 0 {
 		out.TotalTraces, out.FailedTraces = stats.MatchingTraces, stats.MatchingFailedTraces
 		out.Requests, err = s.requestSummary(ctx, in, stats)
 		if err != nil {
-			return nil, out, mcpErr(err)
+			return nil, out, mcpAppErr(err)
 		}
 		var shown uint32
 		for _, r := range out.Requests {
@@ -210,7 +210,7 @@ func (s *service) mcpAppSummary(ctx context.Context, _ *mcp.CallToolRequest, in 
 		Fleet: in.Fleet, Instance: in.Instance, Kind: "logs", Level: "error", Since: since, Limit: 3, PageBytes: proto.Uint32(appPageBytes),
 	})
 	if err != nil {
-		return nil, out, mcpErr(err)
+		return nil, out, mcpAppErr(err)
 	}
 	for _, line := range logs.Lines {
 		out.ErrorLogs = append(out.ErrorLogs, appLog(line, 320))

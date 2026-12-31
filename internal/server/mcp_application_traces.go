@@ -163,7 +163,7 @@ func (s *service) mcpAppTraces(ctx context.Context, _ *mcp.CallToolRequest, in F
 	for {
 		reply, err := s.QueryApplicationTelemetry(ctx, req)
 		if err != nil {
-			return nil, out, mcpErr(err)
+			return nil, out, mcpAppErr(err)
 		}
 		out = FleetAppTracesOutput{mcpAppInfo: appInfo(reply.Sources)}
 		out.Telemetry.note(note)
@@ -266,7 +266,7 @@ func (s *service) mcpAppTrace(ctx context.Context, _ *mcp.CallToolRequest, in Fl
 	req := &fleetgrpc.QueryApplicationTelemetryRequest{Fleet: in.Fleet, Instance: in.Instance, TraceId: in.TraceID, Limit: limit, Cursor: in.Cursor, PageBytes: proto.Uint32(appRowBytes)}
 	reply, err := s.QueryApplicationTelemetry(ctx, req)
 	if err != nil {
-		return nil, out, mcpErr(err)
+		return nil, out, mcpAppErr(err)
 	}
 	out.mcpAppInfo = appInfo(reply.Sources)
 	if len(reply.Traces) == 0 {
@@ -289,7 +289,7 @@ func (s *service) mcpAppTrace(ctx context.Context, _ *mcp.CallToolRequest, in Fl
 			Fleet: in.Fleet, Instance: in.Instance, Kind: "logs", TraceId: tr.Id, Limit: 3, PageBytes: proto.Uint32(2048),
 		})
 		if err != nil {
-			return nil, out, mcpErr(err)
+			return nil, out, mcpAppErr(err)
 		}
 		for _, l := range logs.Lines {
 			out.TraceLogs = append(out.TraceLogs, appLog(l, 320))
@@ -299,7 +299,7 @@ func (s *service) mcpAppTrace(ctx context.Context, _ *mcp.CallToolRequest, in Fl
 			sample := appTraceSample(tr)
 			out.PeerErrors, err = s.peerErrors(ctx, in.FleetInstanceInput, tr, sample.Failure)
 			if err != nil {
-				return nil, out, mcpErr(err)
+				return nil, out, mcpAppErr(err)
 			}
 		}
 	}

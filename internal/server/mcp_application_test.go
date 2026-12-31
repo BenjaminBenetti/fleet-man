@@ -238,6 +238,22 @@ func TestAppLogClipping(t *testing.T) {
 	}
 }
 
+func TestAppToolErrorsDoNotEchoUntrustedNames(t *testing.T) {
+	appTest(t, func(t *testing.T, a *testApplication) {
+		cs := mcpConnect(t, a.service)
+		for _, tool := range []string{"map", "summary", "traces", "trace", "logs"} {
+			args := map[string]any{"fleet": "alpha", "instance": "token=QA-SECRET " + strings.Repeat("x", 8192)}
+			if tool == "trace" {
+				args["trace_id"] = appBadID
+			}
+			msg := callErr(t, cs, "fleet_app_"+tool, args)
+			if strings.Contains(msg, "QA-SECRET") || !strings.Contains(msg, "fleet_list") || len(msg) > 1024 {
+				t.Errorf("%s reflected input or gave no help (%d bytes)", tool, len(msg))
+			}
+		}
+	})
+}
+
 func TestMCPAppEmptyScope(t *testing.T) {
 	appTest(t, func(t *testing.T, a *testApplication) {
 		cs := mcpConnect(t, a.service)

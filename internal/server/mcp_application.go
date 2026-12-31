@@ -14,6 +14,8 @@ import (
 	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
 	"github.com/BenjaminBenetti/fleet-man/internal/appview"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -153,6 +155,14 @@ func (in FleetInstanceInput) validateApp() error {
 		return errors.New("fleet and instance are required")
 	}
 	return nil
+}
+
+// An invalid target can itself be untrusted text copied from a log.
+func mcpAppErr(err error) error {
+	if status.Code(err) == codes.NotFound {
+		return errors.New("fleet or instance not found. Check both names with fleet_list")
+	}
+	return errors.New(appview.MaskedText(mcpErr(err).Error()))
 }
 
 func appLimit(limit, fallback, maximum int) (uint32, error) {
@@ -334,7 +344,7 @@ func (s *service) mcpAppLogs(ctx context.Context, _ *mcp.CallToolRequest, in Fle
 	req.Level, req.Text, req.PageBytes = in.Level, in.Text, proto.Uint32(appRowBytes)
 	reply, err := s.QueryApplicationTelemetry(ctx, req)
 	if err != nil {
-		return nil, out, mcpErr(err)
+		return nil, out, mcpAppErr(err)
 	}
 	out.mcpAppInfo, out.NextCursor = appInfo(reply.Sources), appCursor(anchor, reply.NextCursor)
 	out.Telemetry.note(note)

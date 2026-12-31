@@ -75,13 +75,13 @@ func (s *service) appSnapshot(ctx context.Context, in FleetInstanceInput, wait b
 	}
 	inst, err := resolveServerInstance(in.Fleet, in.Instance)
 	if err != nil {
-		return nil, mcpErr(err)
+		return nil, mcpAppErr(err)
 	}
 	h := s.applications
 	key := applicationKey{in.Fleet, in.Instance}
 	v, err := h.join(s.bgCtx, key, inst, nil, false)
 	if err != nil {
-		return nil, mcpErr(err)
+		return nil, mcpAppErr(err)
 	}
 	defer v.leave()
 	timeout := 2 * time.Second
