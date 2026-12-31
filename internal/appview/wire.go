@@ -107,7 +107,9 @@ func (r *Reader) Read(value any) error {
 	var data []byte
 	for {
 		b, err := r.r.ReadSlice('\n')
-		if err != nil {
+		// As with the original line scanner, accept a complete final
+		// JSON value even if the pipe closes without a trailing newline.
+		if err != nil && !(err == io.EOF && len(b) > 0) {
 			return err
 		}
 		if len(data) == 0 && !bytes.HasPrefix(b, []byte(`{"chunk":`)) {
