@@ -45,23 +45,8 @@ if itest_backend_is kubernetes; then
   k create rolebinding view --role=view --serviceaccount="${ns}:reader"
   k run av-prov-web --image=mcr.microsoft.com/devcontainers/base:debian-12 --restart=Never --command -- sh -c 'echo av-prov-ready; sleep 300'
   k wait --for=condition=Ready pod/av-prov-web --timeout=120s
-  in_instance sh -ec 'mkdir -p "$HOME/.local/bin"; cat >"$HOME/.local/bin/kubectl"; chmod 700 "$HOME/.local/bin/kubectl"' <"$(command -v kubectl)"
-  in_instance sh -ec 'umask 077; mkdir -p "$HOME/.kube"; cat >"$HOME/.kube/config"' <<YAML
-apiVersion: v1
-kind: Config
-clusters:
-- name: qa
-  cluster:
-    server: https://kubernetes.default.svc
-    certificate-authority-data: $(k get configmap kube-root-ca.crt -o jsonpath='{.data.ca\.crt}' | base64 | tr -d '\n')
-contexts:
-- name: qa
-  context: {cluster: qa, user: reader, namespace: ${ns}}
-users:
-- name: reader
-  user:
-    token: $(k create token reader --duration=10m)
-YAML
+  source "${INTEGRATION_DIR}/testdata/telemetry/kube.sh"
+  application_context "${ns}" reader
 fi
 (cd "${REPO_ROOT}" && FLEET_NATIVE_TEST_INSTANCE="${inst}" FLEET_NATIVE_TEST_NAMESPACE="${ns}" \
   go test -count=1 -timeout=3m -run '^TestApplicationNative$' -v ./integration/tests)
