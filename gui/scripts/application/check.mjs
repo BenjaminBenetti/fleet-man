@@ -19,7 +19,8 @@ await c.route("**/*", async (r) => {
   const u = new URL(r.request().url());
   if (u.origin !== "http://localhost") { errors.push(u.origin); return r.abort(); }
   const path = u.pathname === "/" ? "index.html" : u.pathname.slice(1);
-  if (!/^[\w/-]+\.[\w]+$/.test(path)) return r.fulfill({ status: 404 });
+  // Vite keeps the extra dot in first.worker-<hash>.js.
+  if (!/^(?:[\w-]+\/)*[\w-]+(?:\.[\w-]+)+$/.test(path)) return r.fulfill({ status: 404 });
   return r.fulfill({ path: fileURLToPath(new URL(path, base)) });
 });
 const p = await c.newPage();
@@ -243,6 +244,32 @@ try {
   await click(".av-detail [data-tip='Show the map again']");
   await click(".av-detail [data-tip=Close]");
   await active("WatchApplication");
+  // A failed worker falls back to a synchronous layout. Check that a
+  // wide project actually receives the worker's result and releases it.
+  await select("waiting");
+  await p.locator(".av-state").filter({ hasText: "Getting ready" }).waitFor();
+  await active("WatchApplication");
+  await p.evaluate(() => {
+    const Worker = window.Worker;
+    window.Worker = class extends Worker {
+      constructor(...args) {
+        super(...args);
+        window.Worker = Worker;
+        this.addEventListener("message", () => { fixture.laidOut = true; });
+      }
+      terminate() { fixture.terminated = true; super.terminate(); }
+    };
+    const groups = ["a", "b"].map((id) => ({ id, name: id, kind: "compose" }));
+    const nodes = Array.from({ length: 12 }, (_, i) => ({
+      id: "job" + i, name: "job" + i, kind: "service", group: groups[i % 2].id, status: "running",
+      ports: [], published: [], actions: [],
+    }));
+    fixture.frame({ snapshot: true, groups, nodes, sources: fixture.sources() });
+  });
+  await wait(".av-block");
+  assert.ok(await p.evaluate(() => fixture.laidOut && fixture.terminated));
+  await select("box");
+  await sameMap();
   // An instance can stop before its pending map request ever completes.
   await select("waiting");
   await p.locator(".av-state").filter({ hasText: "Getting ready" }).waitFor();
