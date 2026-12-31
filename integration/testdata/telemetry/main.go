@@ -5,6 +5,7 @@ package main
 import (
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"strings"
@@ -34,6 +35,22 @@ func main() {
 		serve(":8080")
 	case "collector":
 		serve(":4318")
+	case "resolve":
+		ips, err := net.LookupHost("receiver")
+		if err != nil || len(ips) != 1 {
+			panic("expected a single receiver address")
+		}
+		fmt.Println(ips[0])
+	case "cached":
+		uri := "http://" + net.JoinHostPort(os.Args[2], "4318") + "/v1/traces"
+		r, err := client.Post(uri, "application/json", strings.NewReader(`{"resourceSpans":[]}`))
+		if err != nil {
+			panic(err)
+		}
+		r.Body.Close()
+		if r.Header.Get("X-Test-Receiver") != "collector" {
+			panic("cached address did not reach the real collector")
+		}
 	}
 }
 
@@ -61,6 +78,7 @@ func serve(addr string) {
 		if r.Method == http.MethodPost {
 			_, _ = io.Copy(io.Discard, r.Body)
 			fmt.Println("received", r.URL.Path)
+			w.Header().Set("X-Test-Receiver", "collector")
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, "{}")
 		}
