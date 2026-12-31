@@ -105,15 +105,21 @@ func TestKubeMemory(t *testing.T) {
 	}
 
 	t.Setenv("KUBECONFIG", filepath.Join(t.TempDir(), "missing"))
-	changes := make(chan kubeInput, 3)
+	changes := make(chan kubeInput, 6)
+	changes <- kubeInput{UnknownNodes: true}
+	changes <- kubeInput{Nodes: []clusterNode{{Name: "dev"}}}
+	changes <- kubeInput{UnknownNodes: true}
 	changes <- kubeInput{Nodes: []clusterNode{{Name: "dev"}}}
 	changes <- kubeInput{}
 	changes <- kubeInput{Nodes: []clusterNode{{Name: "dev"}}}
 	close(changes)
 	var views []part
 	watchKube(t.Context(), []ClusterMemory{m}, changes, func(p part) { views = append(views, p) })
-	if len(views) != 3 || len(views[0].Nodes) != 1 || len(views[1].Memory) != 0 || len(views[2].Nodes) != 0 {
-		t.Fatalf("memory after dropping a node: %+v", views)
+	if len(views) != 6 || len(views[0].Memory) != 1 || len(views[1].Nodes) != 1 || len(views[2].Memory) != 1 || len(views[3].Nodes) != 1 {
+		t.Fatalf("lost cluster during Docker outage: %+v", views)
+	}
+	if len(views[4].Memory) != 0 || len(views[5].Nodes) != 0 {
+		t.Fatalf("remembered a deleted node: %+v", views[4])
 	}
 }
 
