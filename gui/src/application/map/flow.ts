@@ -29,8 +29,10 @@ export class Flow {
   sync(lines: readonly Line[], routes: ReadonlyMap<string, Route>, view: View, shown: (l: Line) => boolean, fails: (l: Line) => boolean): void {
     const at = `${view.yaw} ${view.pitch}`, seen = new Set<string>();
     let left = ALL;
-    // The busiest first, should there be more lines than dots to go round.
-    for (const l of [...lines].sort((a, b) => (b.rps ?? 0) - (a.rps ?? 0))) {
+    // The busiest first. At the limit let a dot keep its place through
+    // small fluctuations, up to a tenth of the measured rate.
+    const priority = (l: Line) => (l.rps ?? 0) * (this.ways.has(l.id) || this.phases.has(l.id) ? 1.1 : 1);
+    for (const l of [...lines].sort((a, b) => priority(b) - priority(a))) {
       if (!left) break;
       const r = routes.get(l.id);
       if (!r || l.source !== "traces" || l.rps === undefined || l.rps <= 0 || !shown(l)) continue;
