@@ -149,6 +149,15 @@ it("explains shared engine limits even when no unrelated containers are running"
   expect(hidden.find((n) => n.id === "shared")?.text).toContain("3 containers are hidden");
 });
 
+it("explains how to make an unlabelled test container visible on a shared engine", () => {
+  for (const telemetry of ["off", "none-seen"] as const) {
+    const s = live({ engine: "shared", otherContainers: 1, telemetry }).sources;
+    const detail = notices(APP, s).find((n) => n.id === "shared")?.text;
+    expect(detail).toMatch(/bind.*host checkout/i);
+    expect(detail).toMatch(/private engine/i);
+  }
+});
+
 it("does not promise traffic lines on an engine where collection is unavailable", () => {
   const listener = APP.nodes.find((n) => n.kind === "process")!;
   const native = { ...APP, nodes: [listener, { ...listener, id: "process/8081" }], edges: [] };

@@ -60,7 +60,8 @@ export function notices(app: App, s: Sources, { busy, remote, hasTraces }: Notic
   });
   const sharedLimit = limit || "Fleet cannot isolate telemetry on this engine.";
   if (s.engine === "shared" && !s.otherContainers && (!s.telemetry || limit)) out.push({
-    id: "shared", about: "engine", tone: "neutral", title: "Shared Docker engine", text: sharedLimit,
+    id: "shared", about: "engine", tone: "neutral", title: "Shared Docker engine",
+    text: s.telemetry ? sharedLimit + " Use a private engine for telemetry." : sharedLimit,
   });
   for (const c of s.clusters ?? []) {
     if (c.state === "on" && c.detail) out.push({
@@ -108,7 +109,7 @@ export function notices(app: App, s: Sources, { busy, remote, hasTraces }: Notic
   }
   if (s.engine === "shared" && s.otherContainers) out.push({
     id: "shared", about: "engine", tone: "neutral", title: "Shared Docker engine",
-    text: `${s.otherContainers} ${s.otherContainers === 1 ? "container is" : "containers are"} hidden. Fleet shows only containers it can match to this instance.${s.telemetry && !limit ? "" : " " + sharedLimit}`,
+    text: `${s.otherContainers} ${s.otherContainers === 1 ? "container is" : "containers are"} hidden. To match a missing app to this instance, bind a file from the host checkout or use a private engine.${s.telemetry && !limit ? "" : " " + sharedLimit}`,
   });
   if (s.finishedContainers) out.push({
     id: "finished", about: "engine", tone: "neutral", title: "Finished containers",
