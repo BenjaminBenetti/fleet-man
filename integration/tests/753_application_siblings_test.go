@@ -11,6 +11,7 @@ import (
 	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
 	"github.com/BenjaminBenetti/fleet-man/internal/appview"
 	"github.com/BenjaminBenetti/fleet-man/internal/fleetclient"
+	"google.golang.org/protobuf/proto"
 )
 
 func TestApplicationSiblings(t *testing.T) {
@@ -52,7 +53,21 @@ func TestApplicationSiblings(t *testing.T) {
 	if !strings.Contains(v.Sources.TelemetryDetail, "shared") || (instance == "mounted") != slices.Contains(n.Actions, "shell") {
 		t.Fatalf("wrong permissions: %v, %v", v.Sources, n.Actions)
 	}
+	if instance != "mounted" && !strings.Contains(v.Sources.Detail, "shell") {
+		t.Fatalf("missing shell explanation: %s", v.Sources.Detail)
+	}
+	checkEmpty := func(want string) {
+		t.Helper()
+		for _, kind := range []string{"logs", "traces"} {
+			r, err := client.QueryApplicationTelemetry(ctx, &fleetgrpc.QueryApplicationTelemetryRequest{Fleet: fleet, Instance: instance, Kind: kind})
+			if err != nil || r.Sources.GetTelemetry() != want || len(r.Lines) != 0 || len(r.Traces) != 0 || strings.Contains(r.String(), "qa-env-marker") || proto.Size(r) >= 256<<10 {
+				t.Fatalf("unexpected %s on shared engine: %v", kind, err)
+			}
+		}
+	}
+	checkEmpty("none-seen")
 	checkApplicationLog(t, ctx, client, fleet, instance, id)
+	checkApplicationForward(t, ctx, client, fleet, instance, n, 8080)
 	for _, step := range []struct{ action, state string }{{"stop", "stopped"}, {"start", "running"}} {
 		_, err = client.ApplicationAction(ctx, &fleetgrpc.ApplicationActionRequest{Fleet: fleet, Instance: instance, Target: id, Action: step.action, ActionToken: v.Nodes[id].ActionToken})
 		if err != nil {
@@ -65,4 +80,5 @@ func TestApplicationSiblings(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitApplication(t, stream, v, func() bool { return v.Sources.Telemetry == "off" })
+	checkEmpty("off")
 }

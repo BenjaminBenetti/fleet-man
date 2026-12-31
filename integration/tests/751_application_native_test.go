@@ -122,6 +122,26 @@ func TestApplicationNative(t *testing.T) {
 	}
 }
 
+func checkApplicationForward(t *testing.T, ctx context.Context, client fleetgrpc.FleetServiceClient, fleet, instance string, n *fleetgrpc.AppNode, private uint32) {
+	t.Helper()
+	if !slices.Contains(n.Forwardable, private) {
+		t.Fatalf("unreachable service: %s", n)
+	}
+	forwardCtx, closeForward := context.WithTimeout(ctx, 25*time.Second)
+	defer closeForward()
+	fwd, err := client.ApplicationForward(forwardCtx, &fleetgrpc.ApplicationForwardRequest{
+		Fleet: fleet, Instance: instance, Node: n.Id, Port: private, ActionToken: n.ActionToken,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	port, err := fwd.Recv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkApplicationPort(t, client, fleet, instance, int(port.Port))
+}
+
 // A forward is useful only if the desktop can reach the instance listener.
 // Try the same port-forward stream as the panel, including the outer hop
 // for a service that Fleet relays to a temporary port.

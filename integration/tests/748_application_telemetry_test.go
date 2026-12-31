@@ -160,20 +160,7 @@ func TestApplicationTelemetryLifecycle(t *testing.T) {
 				cache = v.Nodes[group+"cache"]
 				return cache.GetStatus() == "running"
 			})
-			forwardCtx, closeForward := context.WithTimeout(ctx, 15*time.Second)
-			defer closeForward()
-			stream, err := client.ApplicationForward(forwardCtx, &fleetgrpc.ApplicationForwardRequest{
-				Fleet: fleet, Instance: instance, Node: cache.Id, Port: 8080, ActionToken: cache.ActionToken,
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			port, err := stream.Recv()
-			if err != nil {
-				t.Fatal(err)
-			}
-			checkApplicationPort(t, client, fleet, instance, int(port.Port))
-			closeForward()
+			checkApplicationForward(t, ctx, client, fleet, instance, cache, 8080)
 			// A stale DNS alias survives the container and prevents the next
 			// stand-in from ever claiming the name.
 			set(false)

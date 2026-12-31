@@ -33,34 +33,45 @@ printf '{"remote_mcp_settings":{"fleet_enabled":true,"gateway_url":"%s"}}\n' "${
 itest_config_written
 
 dir="${FIXTURE_REPO_DIR}/.devcontainer"
-for mode in host mounted; do
+for mode in host mounted restricted; do
   project="av-prov-${mode}-${RANDOM}-$$"
+  image=docker:29-dind
+  user=root
+  if [ "${mode}" = restricted ]; then
+    image=node:22-alpine
+    user=node
+  fi
   cat >"${dir}/devcontainer.json" <<JSON
-{"dockerComposeFile":"compose.yaml","service":"dev","workspaceFolder":"/workspaces/${FIXTURE_REPO_NAME}","overrideCommand":true}
+{"dockerComposeFile":"compose.yaml","service":"dev","workspaceFolder":"/workspaces/${FIXTURE_REPO_NAME}","remoteUser":"${user}","overrideCommand":true}
 JSON
   cat >"${dir}/compose.yaml" <<YAML
 name: ${project}
 services:
   web:
-    image: alpine:3.20
-    network_mode: none
+    image: node:22-alpine
+    network_mode: bridge
+    expose: ["8080"]
     container_name: ${project}-web
-    command: ["sh", "-c", "echo av-prov-ready; exec sleep 300"]
+    command: ["node", "-e", "require('http').createServer((q,r)=>r.end('ok')).listen(8080,()=>console.log('av-prov-ready'))"]
     stop_grace_period: 1s
   dev:
-    image: docker:29-dind
-    network_mode: none
+    image: ${image}
+    user: ${user}
+    network_mode: bridge
     command: ["sleep", "infinity"]
     depends_on: [web]
     volumes:
       - ..:/workspaces/${FIXTURE_REPO_NAME}
 YAML
-  if [ "${mode}" = mounted ]; then
+  if [ "${mode}" != host ]; then
     echo '      - /var/run/docker.sock:/var/run/docker.sock' >>"${dir}/compose.yaml"
   fi
   git -C "${FIXTURE_REPO_DIR}" add .devcontainer
   git -C "${FIXTURE_REPO_DIR}" commit -qm "fixture: ${mode}"
   fleet_up "${mode}"
+  if [ "${mode}" = restricted ]; then
+    "${FLEET_BIN}" exec "${FIXTURE_REPO_NAME}/${mode}" -- sh -ec 'test "$(id -u)" != 0; ! command -v sudo; ! command -v docker; test ! -w /var/run/docker.sock'
+  fi
   # A matching project name alone must never grant access to another checkout.
   name=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' "${project}-web")
   docker run -d --name "${project}-other" --label "com.docker.compose.project=${name}" \
