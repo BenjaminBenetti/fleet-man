@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
@@ -162,7 +163,7 @@ func (d *dockerAPI) ping(ctx context.Context) error {
 // The event stream may lag a network change, rename or restart. Resolve the
 // full id again before using it (Docker also accepts a name in its place).
 // Capture only the generation, never the inspection's environment or argv.
-func (d *dockerAPI) target(scope dockerScope, id string, tty bool, status string, started time.Time) target {
+func (d *dockerAPI) target(scope dockerScope, id string, tty bool, status string, started time.Time, stop *atomic.Bool) target {
 	path := "/containers/" + id + "/"
 	current := func(ctx context.Context, action bool) (*dockerInspect, dockerScope) {
 		var i dockerInspect
@@ -218,7 +219,14 @@ func (d *dockerAPI) target(scope dockerScope, id string, tty bool, status string
 			if i, _ := current(ctx, true); i == nil {
 				return errors.New("the container changed or is no longer available")
 			}
+			// The die event can precede the HTTP response.
+			if action == "stop" {
+				stop.Store(true)
+			}
 			r, err := d.request(ctx, http.MethodPost, path+action)
+			if action == "stop" && (err != nil || r.StatusCode == http.StatusNotModified) {
+				stop.Store(false)
+			}
 			if err != nil {
 				if errors.Is(err, os.ErrNotExist) {
 					return errors.New("the container no longer exists")

@@ -542,3 +542,52 @@ func TestWorkspaceMount(t *testing.T) {
 		}
 	}
 }
+
+func TestPodmanStopWithoutKillEvent(t *testing.T) {
+	// Podman can report just "die", even after a successful POST /stop.
+	// A program handling SIGTERM can return any non-zero exit code.
+	i := dockerInspect{Path: "postgres"}
+	i.ID = strings.Repeat("b", 64)
+	i.State.Status, i.State.StartedAt = "running", time.Unix(100, 0).UTC()
+	var refuse atomic.Bool
+	socket := testDockerSocket(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/containers/" + i.ID + "/json":
+			fmt.Fprintf(w, `{"Id":%q,"State":{"Status":"running","StartedAt":"1970-01-01T00:01:40Z"}}`, i.ID)
+		case "/containers/" + i.ID + "/stop":
+			if refuse.Load() {
+				w.WriteHeader(http.StatusForbidden)
+			} else {
+				w.WriteHeader(http.StatusNoContent)
+			}
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	d := newDockerAPI(socket)
+	defer d.client.CloseIdleConnections()
+	describe := func(prev container) container {
+		return d.describe(t.Context(), &i, dockerScope{}, prev, exitedOnOwn)
+	}
+	for _, failed := range []bool{false, true} {
+		refuse.Store(failed)
+		i.State = dockerState{Status: "running", StartedAt: time.Unix(100, 0).UTC()}
+		running := describe(container{})
+		if err := running.Target.Action(t.Context(), "stop"); (err != nil) != failed {
+			t.Fatal(err)
+		}
+		i.State.Status, i.State.ExitCode = "exited", 2
+		stopped := describe(describe(running))
+		want := "stopped"
+		if failed {
+			want = "failing"
+		}
+		if stopped.Node.Status != want {
+			t.Errorf("after stop (failed=%t), got %s, want %s", failed, stopped.Node.Status, want)
+		}
+		i.State.StartedAt = time.Unix(101, 0).UTC()
+		if describe(stopped).Node.Status != "failing" {
+			t.Error("stop hid a subsequent crash")
+		}
+	}
+}

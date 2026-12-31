@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
@@ -324,9 +325,19 @@ func (d *dockerAPI) describe(ctx context.Context, i *dockerInspect, scope docker
 		Name: maskText(strings.TrimPrefix(i.Name, "/")), Image: maskText(i.Config.Image),
 		Kind: id.Kind, Product: id.Product, Runtime: id.Runtime, Restarts: &restarts,
 	}
+	// Podman's compatibility API can send "die" without "kill" or
+	// "stop". Keep the panel's intent for exactly this run, including
+	// across a relist. Never let it mask a crash after a restart.
+	stop := prev.stopRequested
+	if stop == nil || i.ID != prev.ID || !i.State.StartedAt.Equal(prev.Started) {
+		stop = new(atomic.Bool)
+	}
+	if stop.Load() && i.State.Status == "exited" {
+		exit = dockerStopped
+	}
 	i.apply(n, exit, prev)
 	i.ports(n, scope)
-	t := d.target(scope, i.ID, i.Config.Tty, i.State.Status, i.State.StartedAt)
+	t := d.target(scope, i.ID, i.Config.Tty, i.State.Status, i.State.StartedAt, stop)
 	if len(n.Forwardable) > 0 {
 		n.Actions = append(n.Actions, "forward")
 		n.ActionToken = actionToken(i.ID, i.State.StartedAt.String(), i.forwardHost(scope))
@@ -353,7 +364,8 @@ func (d *dockerAPI) describe(ctx context.Context, i *dockerInspect, scope docker
 	}
 	l := i.Config.Labels
 	c := container{
-		ID: i.ID, Node: n, Target: t,
+		stopRequested: stop,
+		ID:            i.ID, Node: n, Target: t,
 		Project: l[dockerComposeLabel+"project"], Service: l[dockerComposeLabel+"service"],
 		Dir: l[dockerComposeLabel+"project.working_dir"], Number: l[dockerComposeLabel+"container-number"],
 		OneOff: strings.EqualFold(l[dockerComposeLabel+"oneoff"], "true"), Depends: l[dockerComposeLabel+"depends_on"],

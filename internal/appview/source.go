@@ -5,6 +5,7 @@ package appview
 
 import (
 	"context"
+	"sync/atomic"
 	"time"
 
 	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
@@ -61,6 +62,8 @@ type engineUpdate struct {
 
 // One visible container before Compose services and their replicas are folded.
 type container struct {
+	stopRequested *atomic.Bool
+
 	ID         string
 	PID        int // engine PID, verified locally before checking listeners
 	Networks   map[string]dockerNetwork
