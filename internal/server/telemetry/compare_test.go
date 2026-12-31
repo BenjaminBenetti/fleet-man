@@ -298,3 +298,37 @@ func TestComparisonSeparatesRolloutsOnDifferentServices(t *testing.T) {
 		}
 	}
 }
+
+func TestSlowComparisonBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		fast, slow int64 // nanoseconds
+		want       bool
+	}{
+		{5e6, 15e6 - 1, false},
+		{5e6, 15e6, true},
+		{12e6 + 1, 24e6 + 1, false},
+		{12e6 + 1, 24e6 + 2, true},
+	} {
+		g := new(fleetgrpc.AppTraceGroup)
+		c := comparison{group: g}
+		// Exactly 35% versus 15% slow, at the 20 percentage point cutoff.
+		for i := range 200 {
+			r := request{id: fmt.Sprint(i), duration: tc.fast}
+			if i < 100 {
+				r.spans = []spanValues{{attributes: map[string]string{"region": "EU"}}}
+			}
+			if i < 35 || i >= 100 && i < 115 {
+				r.duration = tc.slow
+			}
+			c.rows = append(c.rows, r)
+		}
+		if err := c.compare(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		ds := g.GetComparison().GetDifferences()
+		if len(ds) > 0 != tc.want || tc.want && (ds[0].SlowAtMs != float64(tc.slow)/1e6 || ds[0].Affected != 35 ||
+			ds[0].OthersAffected != 15 || ds[0].AffectedTraceId != "0" || ds[0].OtherTraceId != "115") {
+			t.Errorf("%+v: %v", tc, ds)
+		}
+	}
+}

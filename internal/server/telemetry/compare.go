@@ -227,15 +227,15 @@ func differences(ctx context.Context, rows []request, slowAt int64) []*fleetgrpc
 		if n.affected < minExamples || other-otherAffected < minExamples {
 			continue
 		}
-		// Require a meaningful rate difference, and discount coincidences
-		// when searching many possible splits (one-sided Fisher test).
-		if float64(n.affected)/float64(n.total)-float64(otherAffected)/float64(other) < 0.2 ||
+		// Require at least 20 percentage points. Compare the fractions
+		// exactly before discounting coincidences (one-sided Fisher test).
+		delta := n.affected*total - n.total*affected
+		if 5*delta < n.total*other ||
 			tailProbability(total, affected, n.total, n.affected)*float64(tested) > 0.05 {
 			continue
 		}
 		// Phi rewards both separation and coverage of the affected group.
-		score := float64(n.affected*total-n.total*affected) /
-			math.Sqrt(float64(n.total*other)*float64(affected*(total-affected)))
+		score := float64(delta) / math.Sqrt(float64(n.total*other)*float64(affected*(total-affected)))
 		best = append(best, difference{f, *n, score, f.priority()})
 	}
 	slices.SortFunc(best, func(a, b difference) int {
