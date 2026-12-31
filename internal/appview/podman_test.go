@@ -69,3 +69,21 @@ func TestPodmanShell(t *testing.T) {
 		t.Error("a private Podman target must not invoke docker", c.Node.Shell)
 	}
 }
+
+func TestPodmanSocketSelection(t *testing.T) {
+	t.Setenv("DOCKER_CONFIG", t.TempDir())
+	t.Setenv("DOCKER_HOST", "")
+	t.Setenv("DOCKER_CONTEXT", "")
+	t.Setenv("CONTAINER_HOST", "unix:///run/user/12345/podman.sock")
+	if got := dockerSocket(); got != "/run/user/12345/podman.sock" {
+		t.Errorf("missed local Podman selection: %q", got)
+	}
+	t.Setenv("CONTAINER_HOST", "ssh://unreachable.invalid")
+	if got := dockerSocket(); got != "" {
+		t.Errorf("fell through to a different engine: %q", got)
+	}
+	t.Setenv("DOCKER_HOST", "unix:///selected.sock")
+	if got := dockerSocket(); got != "/selected.sock" {
+		t.Errorf("overrode explicit Docker selection: %q", got)
+	}
+}

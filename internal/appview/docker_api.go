@@ -24,6 +24,13 @@ import (
 // Follow the CLI's selected Docker endpoint, but never contact a remote
 // engine or silently fall through to another engine when one is selected.
 func dockerSocket() string {
+	socket, _ := dockerEndpoint()
+	return socket
+}
+
+// selected also distinguishes an explicit, unavailable connection from
+// the absence of an API socket on a daemonless Podman installation.
+func dockerEndpoint() (socket string, selected bool) {
 	dir := os.Getenv("DOCKER_CONFIG")
 	home, _ := os.UserHomeDir()
 	if dir == "" {
@@ -43,33 +50,41 @@ func dockerSocket() string {
 		}
 		key := fmt.Sprintf("%x", sha256.Sum256([]byte(name)))
 		if !readDockerConfig(filepath.Join(dir, "contexts", "meta", key, "meta.json"), &meta) {
-			return ""
+			return "", true
 		}
 		host = meta.Endpoints["docker"].Host
 		if host == "" {
-			return ""
+			return "", true
+		}
+	}
+	if name == "" && host == "" {
+		host = os.Getenv("CONTAINER_HOST")
+		if host == "" && os.Getenv("CONTAINER_CONNECTION") != "" {
+			return "", true
 		}
 	}
 	if host != "" {
 		sock, ok := strings.CutPrefix(host, "unix://")
 		if !ok || !filepath.IsAbs(sock) {
-			return ""
+			return "", true
 		}
-		return sock
+		return sock, true
 	}
 	paths := []string{"/var/run/docker.sock", "/var/run/docker-host.sock", "/run/podman/podman.sock"}
-	if d := os.Getenv("XDG_RUNTIME_DIR"); filepath.IsAbs(d) {
-		paths = append(paths, filepath.Join(d, "docker.sock"), filepath.Join(d, "podman/podman.sock"))
+	runtime := os.Getenv("XDG_RUNTIME_DIR")
+	if !filepath.IsAbs(runtime) {
+		runtime = filepath.Join("/run/user", strconv.Itoa(os.Getuid()))
 	}
+	paths = append(paths, filepath.Join(runtime, "docker.sock"), filepath.Join(runtime, "podman/podman.sock"))
 	if filepath.IsAbs(home) {
 		paths = append(paths, filepath.Join(home, ".docker/run/docker.sock"))
 	}
 	for _, path := range paths {
 		if info, err := os.Stat(path); errors.Is(err, os.ErrPermission) || err == nil && info.Mode()&os.ModeSocket != 0 {
-			return path
+			return path, false
 		}
 	}
-	return ""
+	return "", name != ""
 }
 
 func readDockerConfig(path string, v any) bool {
