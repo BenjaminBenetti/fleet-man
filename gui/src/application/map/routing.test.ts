@@ -42,7 +42,10 @@ describe.each<[string, App]>([["shop", SHOP], ["plain", plain()], ["broken", bro
     }
   });
   test("go through no block", () => {
-    for (const r of routes) for (const p of dots(r.points)) for (const n of world.nodes) if (n.item.id !== r.from && n.item.id !== r.to) expect(Math.abs(p.x - n.x) < HALF && Math.abs(p.y - n.y) < HALF, `${r.id} through ${n.item.id}`).toBe(false);
+    // One assertion: one for each of these points is what takes the time.
+    const through = new Set<string>();
+    for (const r of routes) for (const p of dots(r.points)) for (const n of world.nodes) if (n.item.id !== r.from && n.item.id !== r.to && Math.abs(p.x - n.x) < HALF && Math.abs(p.y - n.y) < HALF) through.add(`${r.id} through ${n.item.id}`);
+    expect([...through]).toEqual([]);
   });
   test("cross no name and hide behind no block on first look", () => {
     // The largest single group reveals lines one block at a time. Its labels
