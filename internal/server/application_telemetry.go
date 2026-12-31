@@ -76,18 +76,19 @@ func (a *applicationHistory) inactiveSources(s *fleetgrpc.AppSources) {
 	}
 }
 
-func firstOpen(key applicationKey, inst *fleet.Instance) (collectionMode, error) {
+func viewerCollection(key applicationKey, inst *fleet.Instance, panel bool) (collectionMode, error) {
 	p, err := preference(key, inst)
 	if err != nil {
 		return collectionUnopened, err
 	}
-	if p != nil {
-		if p.Off {
-			return collectionOff, nil
-		}
-		if p.Container == inst.ContainerID {
-			return collectionOn, nil
-		}
+	if p != nil && p.Off {
+		return collectionOff, nil
+	}
+	if !panel {
+		return collectionUnopened, nil
+	}
+	if p != nil && p.Container == inst.ContainerID {
+		return collectionOn, nil
 	}
 	return collectionOn, savePreference(key, inst, true)
 }

@@ -153,3 +153,31 @@ func TestApplicationStaggersBackgroundStarts(t *testing.T) {
 		}
 	})
 }
+
+func TestApplicationDiscoveryWithoutPanel(t *testing.T) {
+	appTest(t, func(t *testing.T, a *testApplication) {
+		key := applicationKey{"alpha", "i1"}
+		inst, err := resolveServerInstance(key.fleet, key.instance)
+		if err != nil {
+			t.Fatal(err)
+		}
+		v, err := a.applications.join(a.bgCtx, key, inst, nil, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer v.leave()
+		p := <-a.opens
+		if p.hello(t).Config.Collect {
+			t.Fatal("map lookup started telemetry")
+		}
+		p.send(t, appSnapshot("own"))
+		if pref, err := preference(key, inst); err != nil || pref != nil {
+			t.Fatal("map lookup created a panel preference", pref, err)
+		}
+		frames, leave := a.watch(t)
+		defer leave()
+		if f := <-frames; f.Sources.Telemetry == "off" || !p.next(t, "contexts").Collect || len(a.opens) != 0 {
+			t.Fatal("first panel open did not start collection on the shared helper", f)
+		}
+	})
+}

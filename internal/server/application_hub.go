@@ -96,13 +96,15 @@ func sameApplicationRun(prev, inst *fleet.Instance) bool {
 		prev.CreatedAt.Equal(inst.CreatedAt) && prev.WorkspaceDir == inst.WorkspaceDir && prev.Backend == inst.Backend
 }
 
-func (h *applicationHub) join(ctx context.Context, key applicationKey, inst *fleet.Instance, contexts []string) (*applicationViewer, error) {
+// A one-shot map reader shares discovery with the panel but never counts
+// as opening it. In particular it must not start a telemetry receiver.
+func (h *applicationHub) join(ctx context.Context, key applicationKey, inst *fleet.Instance, contexts []string, panel bool) (*applicationViewer, error) {
 	if inst.Status != fleet.StatusRunning || inst.ContainerID == "" {
 		return nil, status.Error(codes.FailedPrecondition, "Start the instance first.")
 	}
 	h.preferenceMu.Lock()
 	defer h.preferenceMu.Unlock()
-	mode, err := firstOpen(key, inst)
+	mode, err := viewerCollection(key, inst, panel)
 	if err != nil {
 		return nil, err
 	}
@@ -111,7 +113,9 @@ func (h *applicationHub) join(ctx context.Context, key applicationKey, inst *fle
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	delete(h.pending, key)
+	if panel {
+		delete(h.pending, key)
+	}
 	if h.closed || ctx.Err() != nil {
 		return nil, status.Error(codes.Unavailable, "The daemon is stopping.")
 	}
