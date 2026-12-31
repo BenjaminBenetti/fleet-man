@@ -139,6 +139,57 @@ func TestDockerComposeCheckoutEvidence(t *testing.T) {
 			t.Error("wrong scope after losing checkout evidence")
 		}
 	}
+	// One workspace uses identical host and in-container paths. The
+	// second instance still uses that same in-container path.
+	self.Mounts[0].Source = root
+	s.setSelf(&self)
+	s.checkWorkspace([]dockerSummary{peer, db})
+	if s.includes(db) {
+		t.Error("treated the shared internal path as a unique host path")
+	}
+}
+
+func TestSharedComposeMountsDependencyFromAnotherCheckout(t *testing.T) {
+	// The API in B uses a config from A. This must not give A access to
+	// either the API or the database, even though the API binds its file.
+	a, b := t.TempDir(), t.TempDir()
+	file := writeCompose(t, b, `services:
+  api:
+    volumes: ["/host/a/config:/config:ro"]
+  db: {}
+`)
+	instance := func(id, dest string) dockerSummary {
+		c := dockerSummary{Labels: map[string]string{devmeta.LocalFolderLabel: "/host/" + id}}
+		c.ID = id
+		c.Mounts = []dockerMount{{Type: "bind", Source: "/host/" + id, Destination: dest}}
+		return c
+	}
+	service := func(name string) dockerSummary {
+		c := dockerSummary{Labels: map[string]string{
+			dockerComposeLabel + "project": "custom", dockerComposeLabel + "service": name,
+			dockerComposeLabel + "project.working_dir": b, dockerComposeLabel + "project.config_files": file,
+		}}
+		c.ID = name
+		return c
+	}
+	left, right, api, db := instance("a", a), instance("b", b), service("api"), service("db")
+	api.Mounts = []dockerMount{{Type: "bind", Source: "/host/a/config", Destination: "/config"}}
+	for _, dir := range []string{b, "/host/b"} {
+		for _, c := range []dockerSummary{api, db} {
+			c.Labels[dockerComposeLabel+"project.working_dir"] = dir
+			c.Labels[dockerComposeLabel+"project.config_files"] = filepath.Join(dir, filepath.Base(file))
+		}
+		for _, me := range []dockerSummary{left, right} {
+			s := dockerScope{workspace: me.Mounts[0].Destination}
+			s.setSelf(&dockerInspect{dockerMeta: me.dockerMeta})
+			s.checkWorkspace([]dockerSummary{left, right, api, db})
+			for _, c := range []dockerSummary{api, db} {
+				if s.includes(c) != (me.ID == "b") {
+					t.Errorf("project in %s, workspace %s: wrong owner for %s", dir, me.ID, c.ID)
+				}
+			}
+		}
+	}
 }
 
 func TestSharedProjectOutlivesItsDevcontainer(t *testing.T) {
