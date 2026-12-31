@@ -282,7 +282,7 @@ func (p *project) addTo(out *part, containers []container, e engineUpdate, root 
 		}
 		if jobs[name] {
 			n.Kind = "job"
-		} else if n.Kind == "web" && hasDeps[name] {
+		} else if hasDeps[name] && (n.Kind == "web" || n.Kind == "service" && webRuntime(n.Runtime)) {
 			// nginx, httpd and Caddy can also serve standalone sites.
 			// Recompute the role from the same edges the map shows.
 			n.Kind = "proxy"

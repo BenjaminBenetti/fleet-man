@@ -154,6 +154,31 @@ func appSnapshot(engine string) appview.Event {
 	}}
 }
 
+func TestApplicationRejectsNullEntries(t *testing.T) {
+	for _, line := range []string{
+		`{"frame":{"nodes":[null]}}`,
+		`{"frame":{"groups":[null]}}`,
+		`{"frame":{"edges":[null]}}`,
+		`{"frame":{"sources":{"helper":"ready","files":[null]}}}`,
+		`{"frame":{"sources":{"helper":"ready","clusters":[null]}}}`,
+		`{"id":1,"logs":{"lines":[null]}}`,
+	} {
+		w := &applicationWatch{ctx: t.Context(), hub: newApplicationHub()}
+		s := w.source(false)
+		if err := s.accept(appSnapshot("own")); err != nil {
+			t.Fatal(err)
+		}
+		var event appview.Event
+		if err := appview.NewReader(strings.NewReader(line)).Read(&event); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.accept(event); err == nil {
+			t.Errorf("accepted invalid helper event %s", line)
+		}
+		s.cancel()
+	}
+}
+
 func TestApplicationSharedHelper(t *testing.T) {
 	appTest(t, func(t *testing.T, a *testApplication) {
 		first, cancel := a.watch(t, "remote-b")

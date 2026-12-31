@@ -361,34 +361,45 @@ func (o *kubeObject) health(main string) kubeHealth {
 		h.status = "running"
 	}
 
+	// Prefer a failing primary container. Keep its reason, exit time
+	// and log target together even if a sidecar also failed.
+	var failure kubeHealth
 	for _, s := range slices.Concat(st.InitContainerStatuses, st.ContainerStatuses) {
 		h.restarts += s.RestartCount
+		if failure.status != "" && s.Name != main {
+			continue
+		}
+		f := kubeHealth{status: "failing", container: s, at: h.at}
 		state := s.State
 		t := state.Terminated
 		if state.Waiting != nil {
 			switch state.Waiting.Reason {
 			case "CrashLoopBackOff":
-				h.reason, h.cause = "The container keeps restarting", "Crash loop"
+				f.reason, f.cause = "The container keeps restarting", "Crash loop"
 				t = s.LastState.Terminated
 			case "ContainerCreating", "PodInitializing", "":
 				continue
 			case "ImagePullBackOff", "ErrImagePull", "InvalidImageName":
-				h.reason, h.cause = "Kubernetes could not pull the image", "Image pull failed"
+				f.reason, f.cause = "Kubernetes could not pull the image", "Image pull failed"
 			default:
-				h.reason, h.cause = "Kubernetes could not start the container", "Cannot start"
+				f.reason, f.cause = "Kubernetes could not start the container", "Cannot start"
 			}
 		} else if t == nil || (t.ExitCode == 0 && t.Reason != "OOMKilled") {
 			continue
 		}
-		h.container, h.status = s, "failing"
 		if t != nil {
-			h.at, h.exit = t.FinishedAt, &t.ExitCode
+			f.at, f.exit = t.FinishedAt, &t.ExitCode
 			if t.Reason == "OOMKilled" {
-				h.reason, h.cause = "Killed for using too much memory", "Out of memory"
-			} else if h.reason == "" {
-				h.reason = fmt.Sprintf("Exited with code %d", t.ExitCode)
+				f.reason, f.cause = "Killed for using too much memory", "Out of memory"
+			} else if f.reason == "" {
+				f.reason = fmt.Sprintf("Exited with code %d", t.ExitCode)
 			}
 		}
+		failure = f
+	}
+	if failure.status != "" {
+		failure.restarts = h.restarts
+		return failure
 	}
 	return h
 }

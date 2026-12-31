@@ -283,6 +283,39 @@ func TestDockerNonComposeHost(t *testing.T) {
 	}
 }
 
+func TestDockerSiblingsRecoverAfterHostOutage(t *testing.T) {
+	me, db := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	var pings atomic.Int32
+	socket := testDockerSocket(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/_ping":
+			if pings.Add(1) == 1 {
+				w.WriteHeader(http.StatusServiceUnavailable)
+			}
+		case "/containers/" + me + "/json":
+			fmt.Fprintf(w, `{"Id":%q,"Config":{"Labels":{"com.docker.compose.project":"dev"}}}`, me)
+		case "/info":
+			fmt.Fprint(w, `{"ID":"engine"}`)
+		case "/events":
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+		case "/containers/json":
+			fmt.Fprintf(w, `[{"Id":%q,"Labels":{"com.docker.compose.project":"dev"}}]`, db)
+		case "/containers/" + db + "/json":
+			fmt.Fprintf(w, `{"Id":%q,"State":{"Status":"running"}}`, db)
+		default:
+			t.Errorf("unexpected request %v", r.URL)
+		}
+	})
+	next := testDockerWatch(t, Config{Host: true, ContainerID: me, Socket: socket})
+	if u := next(); u.Engine != "none" || len(u.Containers) != 0 {
+		t.Fatalf("temporary failure ended the sibling watch: %+v", u)
+	}
+	if u := next(); u.Engine != "shared" || len(u.Containers) != 1 || u.Containers[0].ID != db {
+		t.Fatalf("missing sibling after recovery: %+v", u)
+	}
+}
+
 // Even if the daemon ignores a list filter, the host source must never
 // inspect a container outside the instance's own Compose project.
 func TestDockerEngines(t *testing.T) {

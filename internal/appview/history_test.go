@@ -126,9 +126,11 @@ func TestComposeLife(t *testing.T) {
 	if n := named(t, got, "db"); n.Status != "absent" {
 		t.Fatal(n)
 	}
-	writeCompose(t, dir, "services: [unfinished")
-	if n := named(t, h.dockerPart(cfg, e, true, now), "app"); n.Status != "stopped" {
-		t.Fatal(n)
+	for _, edit := range []string{"services: [unfinished", "", "# writing", "services:"} {
+		writeCompose(t, dir, edit)
+		if n := named(t, h.dockerPart(cfg, e, true, now), "app"); n.Status != "stopped" {
+			t.Fatal(n)
+		}
 	}
 	writeCompose(t, dir, "services: {app: {}, replacement: {image: redis}}")
 	got = h.dockerPart(cfg, e, true, now)
@@ -150,6 +152,14 @@ func TestComposeLife(t *testing.T) {
 	e.Containers = nil
 	if got := h.dockerPart(cfg, e, true, now); len(got.Nodes) != 0 {
 		t.Fatal(got.Nodes)
+	}
+}
+
+func TestComposeEmptyMappingIsAValidEdit(t *testing.T) {
+	for _, edit := range []string{"services: {}", "networks: {default: {}}"} {
+		if err := parseCompose([]byte(edit), make(map[string]declaration)); err != nil {
+			t.Errorf("valid file %q: %v", edit, err)
+		}
 	}
 }
 
@@ -378,6 +388,31 @@ services:
 	}
 	if n := named(t, view, "edge"); n.Kind != "proxy" {
 		t.Error(n)
+	}
+}
+
+func TestComposeProxyFromWebProgramInCustomImage(t *testing.T) {
+	now := time.Now()
+	file := writeCompose(t, t.TempDir(), "services: {api: {}, site: {image: custom, depends_on: [api]}, gateway: {image: custom}}")
+	for _, program := range []string{"nginx", "httpd", "caddy", "node"} {
+		r := identify(Facts{Image: "custom", Argv: []string{program}})
+		site, standalone := serviceContainer(file, "site", now), serviceContainer(file, "gateway", now)
+		for _, n := range []*fleetgrpc.AppNode{site.Node, standalone.Node} {
+			n.Kind, n.Runtime = r.Kind, r.Runtime
+		}
+		var h History
+		e := engineUpdate{Engine: "own", Containers: []container{site, standalone}}
+		view := h.dockerPart(Config{}, e, false, now)
+		want := "proxy"
+		if program == "node" {
+			want = "service"
+		}
+		if n := named(t, view, "site"); n.Kind != want || n.Runtime != r.Runtime {
+			t.Errorf("custom %s site: %v", program, n)
+		}
+		if n := named(t, view, "gateway"); n.Kind != "service" {
+			t.Errorf("standalone %s site: %v", program, n)
+		}
 	}
 }
 
