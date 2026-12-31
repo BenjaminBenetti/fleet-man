@@ -243,6 +243,7 @@ button.av-d-chip:hover { border-color: var(--border-strong); }
   .av-d-glyph { width: 28px; height: 28px; border-radius: 8px; }
   .av-d-why { margin-top: 6px; padding-block: 4px; }
   .av-d-tools { padding-block: 6px; }
+  .av-d-previous + .segmented button { padding-inline: 6px; }
   .av-d-body { padding-top: 11px; }
 }
 
