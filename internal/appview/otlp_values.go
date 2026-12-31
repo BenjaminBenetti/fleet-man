@@ -23,17 +23,34 @@ func privateAttribute(key string) bool {
 	case "authorization", "auth", "db.statement", "db.query.text", "db.query.parameter", "db.query.parameters",
 		"db.connection_string", "db.redis.args", "db.mongodb.command",
 		"url.query", "url.fragment", "url.user", "url.userinfo", "url.password", "http.query",
-		"process.command", "process.command_line", "process.command_args", "process.environment",
+		"process.command", "process.command_line",
 		"http.request.body", "http.response.body", "http.request.header", "http.response.header",
 		"http.request.headers", "http.response.headers", "messaging.message.body", "exception.stacktrace":
 		return true
 	}
+	if processValues(key) {
+		return true
+	}
 	for _, prefix := range []string{"db.query.parameter.", "db.query.parameters.", "http.request.header.", "http.response.header.",
 		"http.request.headers.", "http.response.headers.",
-		"rpc.grpc.request.metadata.", "rpc.grpc.response.metadata.", "process.environment.", "env.", "otel.exporter."} {
+		"rpc.grpc.request.metadata.", "rpc.grpc.response.metadata.", "otel.exporter."} {
 		if strings.HasPrefix(key, prefix) {
 			return true
 		}
+	}
+	return false
+}
+
+// Some exporters flatten an argument array or environment into indexed
+// or dotted fields. Treat them like the original array or object.
+func processValues(key string) bool {
+	key = strings.TrimPrefix(key, "process.")
+	if i := strings.IndexAny(key, ".["); i >= 0 {
+		key = key[:i]
+	}
+	switch key {
+	case "env", "environment", "argv", "command_args", "command_line":
+		return true
 	}
 	return false
 }

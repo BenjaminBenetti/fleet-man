@@ -34,7 +34,7 @@ var (
 
 	// Locate the name first. Consuming arbitrary values before deciding
 	// whether to mask them would skip nested keys and query parameters.
-	assignmentRE = regexp.MustCompile(`(?i)((?:(?:api|access|private|secret|signing|encryption|auth|license|account|master|session|card) )?(?:[\w.-]|\\u[0-9a-f]{4})+)\\*["']?[ \t\n]*[:=][ \t\n]*`)
+	assignmentRE = regexp.MustCompile(`(?i)((?:(?:api|access|private|secret|signing|encryption|auth|license|account|master|session|card) )?(?:[\w.-]|\\u[0-9a-f]{4})+(?:\[[\w.-]+\])?)\\*["']?[ \t\n]*[:=][ \t\n]*`)
 	optionRE     = regexp.MustCompile(`(?i)(--?[\w-]+|\b(?:password|identified[ \t]+by(?:[ \t]+password)?|bearer|basic|apikey|digest))[ \t]+`)
 )
 
@@ -48,7 +48,7 @@ func hasSecretHint(text string) bool {
 		}
 	}
 	for _, word := range []string{"key", "session", "card", "identified", "bearer", "basic", "digest",
-		"\\u", "db.", "http.", "url.", "env.", "process.", "messaging.", "exception.", "rpc.", "otel."} {
+		"\\u", "db.", "http.", "url.", "env", "argv", "command_", "process.", "messaging.", "exception.", "rpc.", "otel."} {
 		if strings.Contains(s, word) {
 			return true
 		}
@@ -234,7 +234,9 @@ func maskPairs(text string, rule *regexp.Regexp) string {
 			}
 		default:
 			end := " \t\n,;&\"'}])"
-			if name == "auth" || strings.HasSuffix(name, "authorization") || strings.HasSuffix(name, "cookie") || strings.HasSuffix(name, "cookies") {
+			if processValues(name) {
+				end = "\n"
+			} else if name == "auth" || strings.HasSuffix(name, "authorization") || strings.HasSuffix(name, "cookie") || strings.HasSuffix(name, "cookies") {
 				end = "\n\"'"
 			}
 			value = rest

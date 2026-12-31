@@ -183,6 +183,23 @@ func TestMaskedTelemetryValues(t *testing.T) {
 	}
 }
 
+func TestApplicationProcessDetailsStayPrivate(t *testing.T) {
+	for _, key := range []string{"env", "argv", "process.env", "process.argv", "process.env.REGION", "process.command_args.1", "process.command_args[2]"} {
+		if got := attributeValue(field(key, "QA-CANARY"), 0); got != hidden {
+			t.Errorf("unmasked attribute %s", key)
+		}
+	}
+	for _, body := range []string{
+		`{"env":{"REGION":"QA-CANARY"}}`, `{"argv":["node","QA-CANARY"]}`,
+		`process.env.REGION=QA-CANARY`, `process.command_args.1=QA-CANARY`, `process.command_args[1]=QA-CANARY`,
+		`process.command_line=server start QA-CANARY`, `argv=server start QA-CANARY`,
+	} {
+		if strings.Contains(MaskedText(body), "QA-CANARY") {
+			t.Errorf("unmasked application text: %s", body)
+		}
+	}
+}
+
 func TestOTLPFormatDetection(t *testing.T) {
 	// Field 1 with a 123-byte resource starts with '\n', '{', just
 	// like an indented JSON request.
