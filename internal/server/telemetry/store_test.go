@@ -640,3 +640,47 @@ func TestSmallQueryPages(t *testing.T) {
 		}
 	}
 }
+
+func TestCursorBelongsToOneQueryAndHistory(t *testing.T) {
+	s := New(DefaultBytes, now)
+	for i := range 4 {
+		s.Add(appview.Batch{Spans: []appview.ObservedSpan{observed(fmt.Sprint(i), "s", "", "api", "db", int64(10+i), 7, false)}}, now)
+	}
+	first := read(t, s, &fleetgrpc.QueryApplicationTelemetryRequest{Limit: 1})
+	if first.NextCursor == "" {
+		t.Fatal("missing cursor")
+	}
+	for _, req := range []*fleetgrpc.QueryApplicationTelemetryRequest{
+		{Kind: "logs"}, {Slowest: true}, {ErrorsOnly: true}, {Since: 1}, {Text: "get"}, {Nodes: []string{"api"}},
+	} {
+		req.Cursor = first.NextCursor
+		if _, err := s.Query(t.Context(), req); err == nil || !strings.Contains(err.Error(), "cursor") {
+			t.Errorf("wrong filters accepted: %v", req)
+		}
+	}
+	same := &fleetgrpc.QueryApplicationTelemetryRequest{Kind: "traces", Limit: 2, Cursor: first.NextCursor}
+	if got := read(t, s, same); len(got.Traces) != 2 {
+		t.Error("same query with new page size", got)
+	}
+	for _, other := range []*Store{nil, New(DefaultBytes, now)} {
+		if _, err := other.Query(t.Context(), same); err == nil || !strings.Contains(err.Error(), "cursor") {
+			t.Error("cursor survived loss of history")
+		}
+	}
+}
+
+func TestTraceContinuationAfterLateRoot(t *testing.T) {
+	s := New(DefaultBytes, now)
+	for i := range 500 {
+		s.Add(appview.Batch{Spans: []appview.ObservedSpan{observed("long", fmt.Sprintf("%016x", 1+i), "root", "api", "db", 100, 7, false)}}, now)
+	}
+	req := &fleetgrpc.QueryApplicationTelemetryRequest{TraceId: "long"}
+	req.Cursor = read(t, s, req).NextCursor
+	if req.Cursor == "" {
+		t.Fatal("missing cursor")
+	}
+	s.Add(appview.Batch{Spans: []appview.ObservedSpan{observed("long", "root", "", "api", "", 20, 100, false)}}, now)
+	if _, err := s.Query(t.Context(), req); err == nil {
+		t.Fatal("appended spans with incompatible start offsets")
+	}
+}

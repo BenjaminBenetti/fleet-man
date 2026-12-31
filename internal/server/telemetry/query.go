@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"hash/maphash"
 	"maps"
 	"slices"
 	"strings"
@@ -21,13 +22,31 @@ const pageBytes = 128 << 10
 // Sequence breaks ties between log lines with identical timestamps. A
 // trace-id lookup instead uses the start and id of the last span returned.
 type cursor struct {
-	Duration int64
-	Time     int64
-	Sequence uint64
-	Span     string `json:",omitempty"`
+	Duration  int64  `json:"d,omitempty"`
+	Time      int64  `json:"t"`
+	Sequence  uint64 `json:"s"`
+	Span      string `json:"p,omitempty"`
+	SpanCount int    `json:"n,omitempty"`
+	Check     uint64 `json:"c,omitempty"`
 }
 
-func (k cursor) encode() string {
+// Catch a stale store, mixed filters or a damaged position without
+// keeping per-viewer state or including the search text in the cursor.
+func (q query) encode(seed maphash.Seed, k cursor) string {
+	if k.Sequence == 0 {
+		return ""
+	}
+	k.Check = 0
+	position, _ := json.Marshal(k)
+	r := proto.CloneOf(q.req)
+	r.Cursor, r.Limit, r.PageBytes = string(position), 0, nil
+	if r.Kind == "" {
+		r.Kind = "traces"
+	}
+	r.Text, r.TraceId = q.text, strings.ToLower(r.TraceId)
+	r.Nodes = slices.Sorted(maps.Keys(q.nodes))
+	data, _ := proto.Marshal(r)
+	k.Check = maphash.Bytes(seed, data)
 	b, _ := json.Marshal(k)
 	return base64.RawURLEncoding.EncodeToString(b)
 }
@@ -168,6 +187,9 @@ func (s *Store) Query(ctx context.Context, req *fleetgrpc.QueryApplicationTeleme
 	if err != nil {
 		return nil, err
 	}
+	if req.Cursor != "" && (s == nil || req.Cursor != q.encode(s.cursorSeed, q.after)) {
+		return nil, errors.New("Invalid or expired telemetry cursor. Run the query again.")
+	}
 	out := &fleetgrpc.QueryApplicationTelemetryReply{}
 	if s == nil {
 		return out, ctx.Err()
@@ -183,10 +205,13 @@ func (s *Store) Query(ctx context.Context, req *fleetgrpc.QueryApplicationTeleme
 	}
 	if q.oneTrace() {
 		e := s.traces[strings.ToLower(req.TraceId)]
-		if e != nil && q.inScope(e) && q.matchTrace(e.trace) && (q.after.Sequence == 0 || q.after.Sequence == e.seq) {
+		if q.after.Sequence != 0 && (e == nil || q.after.Sequence != e.seq || q.after.SpanCount != len(e.trace.spans)) {
+			return nil, errors.New("The trace changed or expired. Query it again without a cursor.")
+		}
+		if e != nil && q.inScope(e) && q.matchTrace(e.trace) {
 			t, _, next := e.page(budget, req.Limit, q.after)
 			out.Traces = []*fleetgrpc.AppTrace{t}
-			out.NextCursor = next
+			out.NextCursor = q.encode(s.cursorSeed, next)
 		}
 		return out, nil
 	}
@@ -264,7 +289,7 @@ func (s *Store) Query(ctx context.Context, req *fleetgrpc.QueryApplicationTeleme
 		last = e
 	}
 	if last != nil && last != matched[len(matched)-1] {
-		out.NextCursor = last.key(req.Slowest).encode()
+		out.NextCursor = q.encode(s.cursorSeed, last.key(req.Slowest))
 	}
 	return out, nil
 }
@@ -275,7 +300,7 @@ func jsonSize(value any) int {
 	return len(b) + 192
 }
 
-func (e *entry) page(budget int, limit uint32, after cursor) (*fleetgrpc.AppTrace, int, string) {
+func (e *entry) page(budget int, limit uint32, after cursor) (*fleetgrpc.AppTrace, int, cursor) {
 	t := e.trace
 	out := &fleetgrpc.AppTrace{Id: t.id, Name: t.root.data.Name, Time: e.at / 1e6, Duration: float64(t.end-e.at) / 1e6, Error: t.failed}
 	size := jsonSize(out)
@@ -293,11 +318,11 @@ func (e *entry) page(budget int, limit uint32, after cursor) (*fleetgrpc.AppTrac
 		cost := jsonSize(data)
 		if last != nil && (size+cost > budget || limit > 0 && uint32(len(out.Spans)) >= limit) {
 			out.MoreSpans = true
-			return out, size, cursor{Sequence: e.seq, Time: last.start, Span: last.data.Id}.encode()
+			return out, size, cursor{Sequence: e.seq, Time: last.start, Span: last.data.Id, SpanCount: len(t.spans)}
 		}
 		size += cost
 		out.Spans = append(out.Spans, data)
 		last = s
 	}
-	return out, size, ""
+	return out, size, cursor{}
 }

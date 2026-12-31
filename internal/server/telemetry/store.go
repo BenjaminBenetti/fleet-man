@@ -5,6 +5,7 @@ package telemetry
 import (
 	"cmp"
 	"container/heap"
+	"hash/maphash"
 	"sync"
 	"time"
 
@@ -22,6 +23,7 @@ type Store struct {
 	mu                  sync.Mutex
 	limit, used         int
 	sequence            uint64
+	cursorSeed          maphash.Seed
 	history             byAge
 	traces              map[string]*entry
 	evicted             recentSpans
@@ -37,7 +39,7 @@ func New(limit int, now time.Time) *Store {
 	// Charge both hex ids (48 bytes), the queue and the map slot.
 	const idBytes = 192
 	ids := limit / (8 * idBytes)
-	return &Store{limit: limit - ids*idBytes, evicted: recentSpans{limit: ids},
+	return &Store{cursorSeed: maphash.MakeSeed(), limit: limit - ids*idBytes, evicted: recentSpans{limit: ids},
 		traces: make(map[string]*entry), seen: make(map[string]time.Time),
 		stats: statistics{start: now, edges: make(map[pair]*series)}}
 }
