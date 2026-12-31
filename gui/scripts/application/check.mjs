@@ -98,6 +98,9 @@ try {
   await active("ApplicationLogs", "WatchApplication");
   await wait(".av-d-acts");
   await clean();
+  assert.ok((await p.locator(".av-d-why").innerText()).includes("Health check failing: GET /healthz returned 503"));
+  assert.match(await p.locator(".av-d-details").innerText(), /Unhealthy for\s+6 min/);
+  assert.match(await p.locator(".av-d-details").innerText(), /shop \(compose.yaml\)/);
   assert.equal(await p.getByText("Open in browser", { exact: true }).count(), 1);
   await p.getByText("Open in browser", { exact: true }).click();
   await p.waitForFunction(() => fixture.calls.some((c) => c.m === "browser.open"));
@@ -211,6 +214,21 @@ try {
   await click(".av-files button:has-text('Start')");
   await sameMap();
   assert.equal((await mutations()).at(-1).target, "compose.yaml");
+  await select("kube");
+  await click(label("indexer"));
+  await wait(".av-detail [aria-label=Restart]");
+  assert.ok(await p.locator(".av-detail [aria-label=Shell]").isDisabled());
+  assert.match(await p.locator(".av-d-title").innerText(), /Worker in search/);
+  assert.match(await p.locator(".av-d-why").innerText(), /out of memory at 512 MiB, restarted 12 times/);
+  assert.match(await p.locator(".av-d-details").innerText(), /search \(minikube\)[\s\S]*Exit code\s+137/);
+  await click(".av-detail [aria-label=Stop]");
+  assert.match(await p.locator("[role=dialog]").innerText(), /zero pods/);
+  await click("[role=dialog] button:has-text('Stop')");
+  await click(".av-detail [aria-label=Start]");
+  await click(".av-detail [aria-label=Restart]");
+  assert.deepEqual((await mutations()).slice(-3).map((m) => [m.target, m.action]), [
+    ["indexer", "stop"], ["indexer", "start"], ["indexer", "restart"],
+  ]);
   await select("quiet");
   await wait(label("new-value"));
   await click(label("new-value"));

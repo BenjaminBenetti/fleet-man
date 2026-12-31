@@ -83,6 +83,8 @@ export function ApplicationPanel({ api }: IDockviewPanelProps) {
       if (!watch.ready) return false;
       if (action === "openPort") return !!port && port <= 65535 && !!n.published?.includes(port);
       if (action === "setKind") return true;
+      // Only a native listener should fall back to the instance shell.
+      if (action === "shell" && !n.shell && !watch.get().app.groups.some((g) => g.id === n.group && g.kind === "instance")) return false;
       return !!n.actions?.includes(action);
     },
     shell(id) {

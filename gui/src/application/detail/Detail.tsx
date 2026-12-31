@@ -205,23 +205,28 @@ function Why({ tone, mark, children }: { tone: string; mark: ReactNode; children
  * daemon's capabilities instead of guessing from the status or the image. */
 function actionsFor(n: AppNode, data: Data) {
   const { actions: a, busy, app, name } = data;
-  const doing = Object.hasOwn(busy, n.id);
+  const doing = Object.hasOwn(busy, n.id) ? busy[n.id] : undefined;
   const offered = (["start", "stop", "restart", "shell", "setKind"] as const).filter((action) => a[action] && a.can?.(n.id, action));
-  if (!offered.length) return null;
-  const local = app.groups.some((g) => g.id === n.group && g.kind === "instance");
+  const group = app.groups.find((g) => g.id === n.group);
+  const workload = group?.kind === "kubernetes";
+  const noShell = workload && !!a.shell && !offered.includes("shell");
+  if (!offered.length && !noShell) return null;
+  const shellTip = noShell ? "No shell is available for this workload"
+    : group?.kind === "instance" ? "Open a shell in this instance" : `Open a shell in ${n.name}`;
   const start = n.status === "absent" ? "Create and start" : n.status === "completed" ? "Run again" : "Start";
   const stop = async () => {
     const by = [...new Set(app.edges.filter((e) => e.to === n.id && e.source === "declared").map((e) => name(e.from)))];
-    const body = by.length ? `${short(by)} ${by.length > 1 ? "depend" : "depends"} on ${n.name} in Compose.` : "This will stop the container.";
+    const body = workload ? "This will scale the workload to zero pods. Start restores the previous replica count."
+      : by.length ? `${short(by)} ${by.length > 1 ? "depend" : "depends"} on ${n.name} in Compose.` : "This will stop the container.";
     if (await confirm({ title: `Stop ${n.name}?`, body, confirm: "Stop", danger: true })) a.stop!(n.id);
   };
   return (
     <div className="av-d-acts">
-      {offered.includes("start") && <Act icon={<Play size={13} />} label={start} busy={doing} run={() => a.start!(n.id)} />}
-      {offered.includes("restart") && <Act icon={<RotateCw size={13} />} label="Restart" busy={doing} run={() => a.restart!(n.id)} />}
-      {offered.includes("stop") && <Act icon={<Square size={12} />} label="Stop" disabled={doing} run={() => void stop()} />}
-      {offered.includes("shell") && <Act icon={<SquareTerminal size={14} />} label="Shell" known tip={local ? "Open a shell in this instance" : `Open a shell in ${n.name}`} disabled={doing} run={() => a.shell!(n.id)} />}
-      {offered.includes("setKind") && <Act icon={<Shapes size={13} />} label="Change type" known tip="Choose the service type" menu run={(el) => openMenu(el, kinds(n, data))} />}
+      {offered.includes("start") && <Act icon={<Play size={13} />} label={start} disabled={!!doing} busy={doing === "Starting"} run={() => a.start!(n.id)} />}
+      {offered.includes("restart") && <Act icon={<RotateCw size={13} />} label="Restart" tip={workload ? "Restart the pods with a rollout" : undefined} disabled={!!doing} busy={doing === "Restarting"} run={() => a.restart!(n.id)} />}
+      {offered.includes("stop") && <Act icon={<Square size={12} />} label="Stop" tip={workload ? "Scale the workload to zero pods" : undefined} disabled={!!doing} busy={doing === "Stopping"} run={() => void stop()} />}
+      {(offered.includes("shell") || noShell) && <Act icon={<SquareTerminal size={14} />} label="Shell" known tip={shellTip} disabled={!!doing || noShell} run={() => a.shell!(n.id)} />}
+      {offered.includes("setKind") && <Act icon={<Shapes size={13} />} label="Change type" known tip="Choose the service type" menu disabled={!!doing} run={(el) => openMenu(el, kinds(n, data))} />}
     </div>
   );
 }

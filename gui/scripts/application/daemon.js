@@ -2,7 +2,7 @@
 // the production renderer. All state, including prefs, belongs to this page.
 (() => {
   if (location.protocol !== "http:" || location.pathname.endsWith("popout.html")) return;
-  const instances = ["box", "worker", "stopped", "starting", "rebuild", "failed", "empty", "denied", "cluster", "new", "old", "gone", "remote", "files", "quiet"];
+  const instances = ["box", "worker", "stopped", "starting", "rebuild", "failed", "empty", "denied", "cluster", "new", "old", "gone", "remote", "files", "quiet", "kube"];
   const status = { stopped: "STOPPED", starting: "STARTING", rebuild: "REBUILDING", failed: "FAILED" };
   const rows = instances.map((name) => ({
     name, status: "INSTANCE_STATUS_" + (status[name] ?? "RUNNING"), containerId: name + "-id",
@@ -15,7 +15,8 @@
     shell: { dockerId: "123abc" }, ports: [], published: [], since: String(Date.now() - 10_000), ...extra,
   });
   const nodes = [
-    node("api", { ports: [80, 8080], published: [8080], status: "unhealthy", reason: "HTTP 503 password=redacted_value" }),
+    node("api", { ports: [80, 8080], published: [8080], status: "unhealthy", since: String(Date.now() - 360_000),
+      reason: "health check failing: GET /healthz returned 503 password=redacted_value", cause: "Health check 503" }),
     node("worker", { status: "failing", restarts: 2 }),
     node("db", { kind: "database", product: "postgresql", ports: [5432] }),
     node("one-off", { status: "completed", actions: ["start", "logs"] }),
@@ -26,7 +27,13 @@
   const edges = [{ id: "api-db", from: "api", to: "db", source: "declared" }];
   const sources = (s = {}) => ({ engine: "own", helper: "ready", user: "", detail: "", socket: "", files: [], clusters: [], ...s });
   const empty = (s = {}) => ({ snapshot: true, sources: sources(s) });
+  const indexer = node("indexer", {
+    group: "search", kind: "worker", status: "failing", shell: undefined, actions: ["restart", "stop", "logs"],
+    cause: "Out of memory", reason: "crash loop: out of memory at 512 MiB, restarted 12 times",
+    exitCode: 137, restarts: 12, replicas: { ready: 0, want: 1 },
+  });
   const variants = {
+    kube: { ...empty(), nodes: [indexer], groups: [{ id: "search", kind: "kubernetes", name: "search", where: "minikube" }] },
     empty: empty(), denied: empty({ engine: "denied", user: "me", socket: "/var/run/docker.sock" }),
     cluster: empty({ engine: "none", clusters: [{ context: "mini", name: "mini", state: "off", detail: "" }] }),
     new: empty({ helper: "starting", detail: "copying the helper" }),
@@ -96,7 +103,7 @@
         if (action === "start-file") frame({ ...empty(), groups, nodes, edges });
         else if (action === "forget") frame(empty());
         else {
-          const n = nodes.find((item) => item.id === target);
+          const n = target === indexer.id ? indexer : nodes.find((item) => item.id === target);
           n.status = action === "stop" ? "stopped" : "running";
           n.actions = action === "stop" ? ["start", "logs"] : ["stop", "restart", "logs", "shell"];
           frame({ nodes: [n] });
