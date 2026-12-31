@@ -373,7 +373,9 @@ func (v *dockerView) refresh(ctx context.Context, dirty map[string]bool) error {
 		}
 	}
 	for id := range v.exits {
-		if v.entries[id] == nil {
+		// Docker reports every signal as "kill", including a reload.
+		// A process seen alive afterwards may still crash independently.
+		if e := v.entries[id]; e == nil || e.Node == nil || isLive(e.Node) {
 			delete(v.exits, id)
 		}
 	}
