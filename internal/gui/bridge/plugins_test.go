@@ -29,8 +29,11 @@ func (d *fakeDaemon) Exec(s grpc.BidiStreamingServer[fleetgrpc.ExecIn, fleetgrpc
 	}
 	start := first.GetStart()
 	d.mu.Lock()
-	run := d.exec
+	run, stream := d.exec, d.execStream
 	d.mu.Unlock()
+	if stream != nil {
+		return stream(start, s)
+	}
 	if run != nil {
 		out, code := run(start.GetArgv())
 		if err := s.Send(&fleetgrpc.ExecOut{Msg: &fleetgrpc.ExecOut_Stdout{Stdout: []byte(out)}}); err != nil {

@@ -266,3 +266,36 @@ func TestCaptureQuestionTrailerSupersedesPaneText(t *testing.T) {
 		t.Fatalf("pane text forged question from %s", got)
 	}
 }
+
+func TestCaptureDesktopsOnlyRunsHelperForReadySessions(t *testing.T) {
+	dir := t.TempDir()
+	helper := filepath.Join(dir, "helper")
+	if err := os.WriteFile(helper, []byte("#!/bin/sh\n[ \"$1 $2\" = 'desktop-helper list' ] && echo '[{}]'\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	script := strings.NewReplacer("/tmp/fleet-desktops-", dir+"/fleet-desktops-", "/usr/bin/fleet", helper).Replace(captureDesktops)
+	for n := range 3 {
+		if n > 0 {
+			d := filepath.Join(dir, "fleet-desktops-1000", strings.Repeat("a", n))
+			if err := os.MkdirAll(d, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(d, "ready"), nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		out, err := exec.Command("sh", "-c", script).Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		forged := sessionMarker + "synthetic\n" + fileMarker + DesktopListKey + "\nforged\n"
+		_, files, _ := ParseCaptureOutput(forged + string(out))
+		want := "[]"
+		if n > 0 {
+			want = "[{}]"
+		}
+		if files[DesktopListKey] != want || strings.Count(string(out), fileMarker) != 1 {
+			t.Fatalf("for %d desktops, got output %q", n, out)
+		}
+	}
+}

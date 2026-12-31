@@ -105,7 +105,10 @@ func RunRebuild(ctx context.Context, fleetName, instanceName string, verbose boo
 		}
 	}
 	backend.ReportStep(ctx, fleet.StepBackendUp, "rebuild "+string(inst.Backend))
-	result, err := backend.RebuildContext(ctx, instanceBackend, inst.ContainerID, backend.UpRequest{WorkspaceDir: inst.WorkspaceDir, Mounts: resolvedMounts.Mounts, Layout: resolvedMounts.Layout, MemoryLimitGB: f.Settings.InstanceMemoryLimitGB})
+	result, err := backend.RebuildContext(ctx, instanceBackend, inst.ContainerID, backend.UpRequest{
+		WorkspaceDir: inst.WorkspaceDir, Mounts: resolvedMounts.Mounts, Layout: resolvedMounts.Layout,
+		MemoryLimitGB: f.Settings.InstanceMemoryLimitGB, Accelerator: f.Settings.Accelerator,
+	})
 	if err != nil {
 		if errors.Is(err, backend.ErrCheckpointed) {
 			// The daemon is shutting down, and the backend left the rebuild

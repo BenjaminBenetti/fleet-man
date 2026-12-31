@@ -245,6 +245,13 @@ func (fleetPage *fleetPage) Update(m *model, msg tea.Msg) tea.Cmd {
 	case coderParamsFetchedMsg:
 		return fleetPage.handleCoderParamsFetched(m, msg.(coderParamsFetchedMsg))
 
+	case acceleratorsMsg:
+		result := msg.(acceleratorsMsg)
+		if result.target == fleetPage.editFleet.accelerators {
+			result.target.reply, result.target.err = result.reply, result.err
+		}
+		return nil
+
 	case deleteCacheDoneMsg:
 		return fleetPage.handleDeleteCacheDone(m, msg.(deleteCacheDoneMsg))
 	case cacheUsageMsg:

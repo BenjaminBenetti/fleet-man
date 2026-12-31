@@ -37,15 +37,21 @@ func (devcontainerBackend *DevcontainerBackend) EditorInfo(_ context.Context, co
 func editorInfoOf(inspected *inspectedContainer) backend.EditorInfo {
 	labels := inspected.Config.Labels
 	info := backend.EditorInfo{Metadata: labels[devcontainerMetadataLabel]}
-	local := labels[devcontainerLocalFolderLabel]
-	for _, m := range inspected.Mounts {
-		if local != "" && m.Type == "bind" && filepath.Clean(m.Source) == filepath.Clean(local) {
-			info.WorkspaceFolder = m.Destination
-			return info
-		}
-	}
-	if local != "" {
+	info.WorkspaceFolder = workspaceBindTarget(inspected)
+	if local := labels[devcontainerLocalFolderLabel]; local != "" && info.WorkspaceFolder == "" {
 		info.WorkspaceFolder = path.Join("/workspaces", filepath.Base(local))
 	}
 	return info
+}
+
+// A Compose workspace service may choose any target for its workspace.
+// Match the CLI's host folder before falling back to a conventional path.
+func workspaceBindTarget(inspected *inspectedContainer) string {
+	local := inspected.Config.Labels[devcontainerLocalFolderLabel]
+	for _, m := range inspected.Mounts {
+		if local != "" && m.Type == "bind" && filepath.Clean(m.Source) == filepath.Clean(local) {
+			return m.Destination
+		}
+	}
+	return ""
 }

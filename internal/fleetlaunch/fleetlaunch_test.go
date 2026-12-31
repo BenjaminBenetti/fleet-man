@@ -34,6 +34,7 @@ type recordingBackend struct {
 	stagedVersion string
 	verifyErr     bool
 	events        []string
+	sshWarning    bool
 }
 
 func (b *recordingBackend) CopyFile(workspaceDir string, src io.Reader, remotePath string, mode int) error {
@@ -78,7 +79,26 @@ func (b *recordingBackend) ExecCommand(workspaceDir string, command []string) *b
 	if fail {
 		return backend.NewCmd(exec.Command("false"), nil)
 	}
+	if b.sshWarning {
+		return backend.NewCmd(exec.Command("sh", "-c", `echo "Pseudo-terminal will not be allocated because stdin is not a terminal." >&2; printf '%s' "$1"`, "sh", output), nil)
+	}
 	return backend.NewCmd(exec.Command("printf", "%s", output), nil)
+}
+
+func TestSSHWarningsDoNotChangeBinaryProbeResults(t *testing.T) {
+	old := version.Version
+	version.Version = "v9.9.9"
+	t.Cleanup(func() { version.Version = old })
+	b := &recordingBackend{sshWarning: true, remoteVersion: "VERSION v9.9.9", stagedVersion: version.Version}
+	if refresh, err := needsRefresh(b, "workspace"); err != nil || refresh {
+		t.Fatalf("unexpected refresh: %v, %v", refresh, err)
+	}
+	if arch, err := containerArch(b, "workspace"); err != nil || arch != "amd64" {
+		t.Fatalf("architecture: %q, %v", arch, err)
+	}
+	if err := copyBinary(b, "workspace", strings.NewReader("payload"), nil); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func (b *recordingBackend) ExecCommandQuiet(workspaceDir string, command []string) *backend.Cmd {
@@ -162,6 +182,48 @@ func TestCopyBinaryStagesViaCopyFileThenInstalls(t *testing.T) {
 	}
 	if !strings.Contains(install, "sudo -n") {
 		t.Errorf("install lost the sudo fallback for a non-writable /usr/bin:\n%s", install)
+	}
+}
+
+func TestRemoteDirElevation(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		sudo, doas int // -1 absent, otherwise the exit code of a noninteractive check
+		want       string
+	}{
+		{"sudo", 0, -1, "sudo"},
+		{"doas", -1, 0, "doas"},
+		{"sudo needs password", 1, 0, "doas"},
+		{"preserve sudo preference", 0, 0, "sudo"},
+		{"neither permitted", 1, 1, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			for name, code := range map[string]int{"sudo": tc.sudo, "doas": tc.doas} {
+				if code < 0 {
+					continue
+				}
+				fake := fmt.Sprintf(`#!/bin/sh
+[ "$1" = "-n" ] || exit 2
+[ "$2" = "true" ] && exit %[1]d
+[ "$2" = "sh" ] && [ "$3" = "-c" ] && [ "$4" = "do the work" ] || exit 2
+[ %[1]d = 0 ] || exit %[1]d
+printf %[2]s
+`, code, name)
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(fake), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// An absent directory makes the writability check fail even
+			// under root. The command has only our fake tools in its PATH.
+			script := strings.ReplaceAll(inRemoteDir("do the work"), remoteDir, "./missing")
+			cmd := exec.Command("sh", "-c", script)
+			cmd.Dir, cmd.Env = dir, []string{"PATH=" + dir}
+			out, err := cmd.Output()
+			if (err != nil) != (tc.want == "") || string(out) != tc.want {
+				t.Fatalf("tool = %q error = %v, want %q", out, err, tc.want)
+			}
+		})
 	}
 }
 

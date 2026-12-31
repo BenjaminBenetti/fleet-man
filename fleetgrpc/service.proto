@@ -4,6 +4,7 @@ package fleetgrpc;
 
 import "armada.proto";
 import "control.proto";
+import "desktop.proto";
 import "watch.proto";
 import "jobs.proto";
 import "config.proto";
@@ -57,6 +58,7 @@ service FleetService {
   rpc CreateFleet(CreateFleetRequest) returns (MutationReply);
   rpc DestroyFleet(DestroyFleetRequest) returns (MutationReply);
   rpc SetFleetSettings(SetFleetSettingsRequest) returns (MutationReply);
+  rpc ListAccelerators(ListAcceleratorsRequest) returns (ListAcceleratorsReply);
 
   // DeleteBuildkitCache wipes a fleet's shared build cache and restarts the
   // (empty) buildkit server. A synchronous host-docker action — clients use a
@@ -237,4 +239,12 @@ service FleetService {
   // (from the daemon host's cache, which downloads it once), starts it unless
   // it runs, and ends with where it listens. Steps under way come first.
   rpc PrepareCodeServer(PrepareCodeServerRequest) returns (stream PrepareCodeServerEvent);
+
+  // ---- Graphical sessions ----
+  // Discovery is read-only. Only creation can install packages. A new
+  // session always has its own display, even for the same environment.
+  rpc ListDesktopEnvironments(ListDesktopEnvironmentsRequest) returns (ListDesktopEnvironmentsReply);
+  rpc CreateDesktop(CreateDesktopRequest) returns (stream CreateDesktopEvent);
+  rpc RenameDesktop(RenameDesktopRequest) returns (RenameDesktopReply);
+  rpc StopDesktop(StopDesktopRequest) returns (StopDesktopReply);
 }

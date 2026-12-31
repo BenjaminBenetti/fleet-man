@@ -1,4 +1,4 @@
-import type { CoderParameter, Fleet, GetCoderTemplateParamsReply, KubeClusterStatus } from "../api/proto.gen";
+import type { Accelerator, CoderParameter, Fleet, GetCoderTemplateParamsReply, KubeClusterStatus } from "../api/proto.gen";
 
 /** Where a mount's data is on the daemon host without a folder of its own. */
 export const mountPreview = (fleet: string, path: string) => `~/.fleet/workspaces/${fleet}/.mnt/${path.replace(/^\/+/, "")}`;
@@ -51,3 +51,11 @@ export function parseInstanceMemoryLimit(text: string): number | string {
 
 /** A per-instance memory limit as its input shows it: "" for none. */
 export const instanceMemoryLimitText = (gb: number | undefined): string => (gb && gb > 0 ? String(gb) : "");
+
+/** Auto is useful for a cluster even when the daemon host has no GPU. Keep
+ * a saved choice visible if hardware changes, without offering it for new use. */
+export function acceleratorOptions(selected: string, devices: Accelerator[] | undefined) {
+  const options = [{ value: "auto", label: "Auto" }, ...(devices ?? []).map((d) => ({ value: d.id, label: d.name }))];
+  if (!selected || options.some((o) => o.value === selected)) return options;
+  return [...options, { value: selected, label: devices ? `${selected} · Unavailable` : selected, disabled: true }];
+}

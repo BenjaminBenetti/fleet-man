@@ -204,6 +204,7 @@ func FleetSettingsToProto(s fleet.FleetSettings) *fleetgrpc.FleetSettings {
 		Workflows:              WorkflowsToProto(s.Workflows),
 		CoderParameters:        CoderParametersToProto(s.CoderParameters),
 		InstanceMemoryLimitGb:  s.InstanceMemoryLimitGB,
+		Accelerator:            s.Accelerator,
 	}
 	if s.HomeDir != "" {
 		ps.HomeDir = strptr(s.HomeDir)
@@ -255,6 +256,7 @@ func FleetSettingsFromProto(ps *fleetgrpc.FleetSettings) fleet.FleetSettings {
 	s.CoderWorkspaceName = ps.GetCoderWorkspaceName()
 	s.CoderParameters = CoderParametersFromProto(ps.GetCoderParameters())
 	s.InstanceMemoryLimitGB = ps.GetInstanceMemoryLimitGb()
+	s.Accelerator = ps.GetAccelerator()
 	return s
 }
 

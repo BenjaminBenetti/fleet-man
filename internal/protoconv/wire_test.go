@@ -95,7 +95,7 @@ func TestInstanceWirePlacement(t *testing.T) {
 }
 
 func TestFleetSettingsWirePlacement(t *testing.T) {
-	pinArity[fleet.FleetSettings](t, 21)
+	pinArity[fleet.FleetSettings](t, 22)
 	pinArity[fleet.LayoutPreset](t, 3)
 	pinArity[fleet.CoderParameter](t, 6)
 
@@ -105,6 +105,7 @@ func TestFleetSettingsWirePlacement(t *testing.T) {
 		CustomMountHostFolders: map[string]string{"/m1": "/h1"},
 		HomeDir:                "hd",
 		InstanceMemoryLimitGB:  12.5,
+		Accelerator:            "renderD129",
 		CoderTemplate:          "ct",
 		CoderPreset:            "cp",
 		CoderWorkspaceName:     "cw",
@@ -117,7 +118,8 @@ func TestFleetSettingsWirePlacement(t *testing.T) {
 			Name: "pn", Value: "pv", DefaultValue: "pd", DisplayName: "pl", Description: "pe", Type: "py",
 		}},
 	})
-	if ps.GetHomeDir() != "hd" || ps.GetInstanceMemoryLimitGb() != 12.5 || ps.GetCoderTemplate() != "ct" || ps.GetCoderPreset() != "cp" ||
+	if ps.GetAccelerator() != "renderD129" || FleetSettingsFromProto(ps).Accelerator != "renderD129" ||
+		ps.GetHomeDir() != "hd" || ps.GetInstanceMemoryLimitGb() != 12.5 || ps.GetCoderTemplate() != "ct" || ps.GetCoderPreset() != "cp" ||
 		ps.GetCoderWorkspaceName() != "cw" || !ps.GetPreferFleetLaunch() ||
 		len(ps.GetCustomMounts()) != 2 || ps.GetCustomMounts()[0] != "/m1" ||
 		len(ps.GetCustomMountHostFolders()) != 1 || ps.GetCustomMountHostFolders()["/m1"] != "/h1" {

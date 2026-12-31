@@ -19,6 +19,7 @@ type resourceAsks struct {
 	cpuQuota       int64
 	cpuPeriod      int64
 	gpus           int64
+	gpuResource    string
 }
 
 func (t *translation) optMemory(vals []string) Outcome {
@@ -84,12 +85,20 @@ func (t *translation) optCPUQuota(vals []string) Outcome {
 
 func (t *translation) optGPUs(vals []string) Outcome {
 	v := last(vals)
-	n, err := gpuCount(v)
+	n, driver, err := parseGPURequest(v)
 	if err != nil {
 		t.refuse(refuseOption("gpus", err.Error()))
 		return ""
 	}
-	if t.in.Facts.GPUResource == "" {
+	resource := t.in.Facts.GPUResource
+	if driver != "" && GPUDriver(resource) != driver {
+		resource = t.in.Facts.GPUResourceByDriver[driver]
+		if resource == "" {
+			t.refuse(refuseOption("gpus", fmt.Sprintf("--gpus %s: %s offers no eligible GPU resource for driver %q", v, t.clusterName(), driver)))
+			return ""
+		}
+	}
+	if resource == "" {
 		t.refuse(refuseOption("gpus", fmt.Sprintf("--gpus %s: %s offers no GPU resource on its nodes", v, t.clusterName())))
 		return ""
 	}
@@ -97,27 +106,71 @@ func (t *translation) optGPUs(vals []string) Outcome {
 		t.warn("--gpus %s: a pod asks for a number of GPUs; it gets one", v)
 		n = 1
 	}
-	t.res.gpus = n
+	t.res.gpus, t.res.gpuResource = n, resource
 	return ""
 }
 
-// gpuCount reads docker's --gpus: "all", a count, or a list of options
+// IsGPUResource identifies device-plugin resources offering general GPU
+// access. In particular, an Intel monitoring resource is not a graphics
+// device, and a node's arbitrary extended resources are not GPU choices.
+func IsGPUResource(name string) bool {
+	return GPUDriver(name) != ""
+}
+
+// GPUDriver returns the driver of a supported device plugin, or "".
+func GPUDriver(name string) string {
+	switch name {
+	case "nvidia.com/gpu", "nvidia.com/gpu.shared":
+		return "nvidia"
+	case "amd.com/gpu":
+		return "amd"
+	case "gpu.intel.com/i915", "gpu.intel.com/xe":
+		return "intel"
+	}
+	return ""
+}
+
+// A project's --gpus has already been interpreted by optGPUs and wins over
+// a fleet default. Auto requests one device by resource limit only. The
+// scheduler assigns a device, no host path or privileged access is needed.
+func (t *translation) fleetGPU() {
+	if t.in.Accelerator == "" {
+		return
+	}
+	if _, requested := t.run.Value("gpus"); requested {
+		if t.in.Accelerator != "auto" {
+			t.warn("Kubernetes cannot select Docker device %q. Using the project's --gpus request", t.in.Accelerator)
+		}
+		return
+	}
+	switch {
+	case t.in.Accelerator != "auto":
+		t.warn("Kubernetes cannot select Docker device %q. Using software rendering. Choose Auto to request a cluster GPU", t.in.Accelerator)
+	case t.in.Facts.GPUResource == "":
+		t.warn("No GPU device plugin with allocatable GPUs was detected on eligible nodes of %s. Using software rendering", t.clusterName())
+	default:
+		t.res.gpus, t.res.gpuResource = 1, t.in.Facts.GPUResource
+	}
+}
+
+// parseGPURequest reads docker's --gpus: "all", a count, or a list of options
 // (count=N, device=a,b, driver=..., capabilities=...). -1 is all.
-func gpuCount(v string) (int64, error) {
+func parseGPURequest(v string) (int64, string, error) {
 	if v == "all" {
-		return -1, nil
+		return -1, "", nil
 	}
 	if n, err := strconv.ParseInt(v, 10, 64); err == nil {
 		if n <= 0 {
-			return 0, fmt.Errorf("invalid GPU count %q", v)
+			return 0, "", fmt.Errorf("invalid GPU count %q", v)
 		}
-		return n, nil
+		return n, "", nil
 	}
 	fields, err := csv.NewReader(strings.NewReader(v)).Read()
 	if err != nil {
-		return 0, fmt.Errorf("invalid --gpus %q: %v", v, err)
+		return 0, "", fmt.Errorf("invalid --gpus %q: %v", v, err)
 	}
 	count := int64(-1)
+	var driver string
 	for _, field := range fields {
 		key, val, _ := strings.Cut(field, "=")
 		switch key {
@@ -128,17 +181,22 @@ func gpuCount(v string) (int64, error) {
 			}
 			n, err := strconv.ParseInt(val, 10, 64)
 			if err != nil || n <= 0 {
-				return 0, fmt.Errorf("invalid GPU count %q", val)
+				return 0, "", fmt.Errorf("invalid GPU count %q", val)
 			}
 			count = n
 		case "device":
 			count = int64(len(strings.Split(val, ",")))
-		case "driver", "capabilities", "options":
+		case "driver":
+			if val == "" || driver != "" {
+				return 0, "", fmt.Errorf("invalid GPU driver in --gpus %q", v)
+			}
+			driver = val
+		case "capabilities", "options":
 		default:
-			return 0, fmt.Errorf("invalid --gpus %q", v)
+			return 0, "", fmt.Errorf("invalid --gpus %q", v)
 		}
 	}
-	return count, nil
+	return count, driver, nil
 }
 
 // finishResources decides the dev container's requests and limits and the
@@ -161,6 +219,7 @@ func gpuCount(v string) (int64, error) {
 //   - the disk is disk_size (default 50Gi), raised to
 //     hostRequirements.storage.
 func (t *translation) finishResources() {
+	t.fleetGPU()
 	cl := t.cluster
 	cpuReq, ok := t.setting("resources.cpu_request", cl.Resources.CPURequest, fleet.DefaultKubeCPURequest, quantityMillis)
 	if !ok {
@@ -200,7 +259,11 @@ func (t *translation) finishResources() {
 			disk = max(disk, want)
 		}
 		if hr.wantsGPU() && t.res.gpus == 0 {
-			t.warn("hostRequirements.gpu: the devcontainer needs a GPU, and the pod gets none (%s offers no GPU resource)", t.clusterName())
+			if t.in.Facts.GPUResource == "" {
+				t.warn("hostRequirements.gpu: the devcontainer needs a GPU, and the pod gets none (%s offers no GPU resource)", t.clusterName())
+			} else {
+				t.warn("hostRequirements.gpu: the devcontainer needs a GPU, and the pod gets none. Choose Auto to request a cluster GPU")
+			}
 		}
 	}
 	memReq = max(memReq, t.res.memReservation)
@@ -284,7 +347,7 @@ func (t *translation) finishResources() {
 		r.Limits["cpu"] = formatMillis(cpuLimit)
 	}
 	if t.res.gpus > 0 {
-		r.Limits[t.in.Facts.GPUResource] = strconv.FormatInt(t.res.gpus, 10)
+		r.Limits[t.res.gpuResource] = strconv.FormatInt(t.res.gpus, 10)
 	}
 	if disk == mustBytes(cl.DiskSize, fleet.DefaultKubeDiskSize) {
 		t.spec.DiskSize = orDefault(cl.DiskSize, fleet.DefaultKubeDiskSize)

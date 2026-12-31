@@ -86,6 +86,10 @@
     }
   };
   window.fixture = { attaches, resolves, desktop, prefs, episodes, problems, publish,
+    diagnostics: () => ({
+      marks: [...document.querySelectorAll('[aria-label="Waiting for user"]')].slice(0, 10).map(el => el.outerHTML.slice(0, 300)),
+      attaches: attaches.length, resolves: resolves.length, notes: desktop.length, errors: problems.slice(0, 6).map(s => s.slice(0, 600)),
+    }),
     ask(source = "claude") {
       active = episodes[source];
       const { request, target, visit, tool } = active;

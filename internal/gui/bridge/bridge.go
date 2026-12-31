@@ -128,6 +128,7 @@ func (b *Bridge) Serve(ln net.Listener) error {
 func (b *Bridge) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/ws", b.serveWS)
+	mux.HandleFunc("GET /desktop", b.serveDesktop)
 	mux.HandleFunc("POST /focus", b.serveFocus)
 	mux.HandleFunc("POST /ask", b.serveAsk)
 	return mux

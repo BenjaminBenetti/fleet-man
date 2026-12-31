@@ -1,13 +1,15 @@
 // Panels around the main ones: the inspector, the dashboard, activity, ports,
 // logs and local commands.
 import type { IDockviewPanelProps } from "dockview-react";
-import { Activity, AppWindow, CheckCheck, Code2, Copy, FileText, FolderOpen, GitBranch, GitPullRequest, Globe, Hammer, History, ListX, Network, Play, Plus, RotateCw, Server, Square, SquareTerminal, Tag, Trash2 } from "lucide-react";
+import { Activity, AppWindow, CheckCheck, Code2, Copy, FileText, FolderOpen, GitBranch, GitPullRequest, Globe, Hammer, History, ListX, Monitor, Network, Play, Plus, RotateCw, Server, Square, SquareTerminal, Tag, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { bridge, errorText, rpcStream, type Stream } from "../api/client";
 import { copyText, host } from "../api/host";
 import { cloneInstance, deleteInstance, newInstance, newSession, openBrowser, openEditor, openInstance, openPr, plainShell, portForward, rebuildInstance, shipPr, showLogs, tagInstance, toggleInstance } from "../actions/instances";
 import { openSessionGroup } from "../actions/sessions";
-import { fleetMenu, instanceMenu, sessionMenu } from "../actions/menus";
+import { desktopMenu, fleetMenu, instanceMenu, sessionMenu } from "../actions/menus";
+import { openDesktop } from "../actions/desktops";
+import { desktopLabel } from "../lib/desktops";
 import { newFleet } from "../dialogs/newFleet";
 import { BackendIcon } from "../dialogs/instance";
 import { ForwardForm, ForwardList } from "../dialogs/ports";
@@ -156,7 +158,15 @@ function InstanceInspector({ r }: { r: Ref }) {
                 {g.attached && <span className="faint">attached</span>}
               </div>
             ))}
-            {groups.length === 0 && <p className="muted">None yet</p>}
+            {rt?.desktops?.map((d) => (
+              <div key={d.id} className="list-row is-clickable" onClick={() => openDesktop(r, d)} onContextMenu={(e) => openMenu(e, desktopMenu(r, d))}>
+                <Monitor size={13} />
+                <span className="truncate">{d.name}</span>
+                <span className="spacer" />
+                <span className="faint truncate">{desktopLabel(d)}</span>
+              </div>
+            ))}
+            {groups.length === 0 && !rt?.desktops?.length && <p className="muted">None yet</p>}
           </div>
           <div className="row"><Button size="sm" variant="ghost" onClick={() => plainShell(r)}>Plain shell</Button></div>
         </Card>
@@ -306,7 +316,7 @@ function InstanceCard({ r, showFleet }: { r: Ref; showFleet?: boolean }) {
   const stats = statsOf(i, rt, unknown);
   const st = STATUS[i.status];
   const prs = prBadges({ ...i, tag: "" }, rt?.prStatus);
-  const groups = isRunning(i) ? sessionGroups(i.name, rt, savedLayouts(state, r)).filter((g) => !g.dead) : [];
+  const sessions = isRunning(i) ? sessionGroups(i.name, rt, savedLayouts(state, r)).filter((g) => !g.dead).length + (rt?.desktops?.length ?? 0) : 0;
   const branch = branchOf(i, rt);
   return (
     <article data-instance={refKey(r)} className={cx("card dash-card", act === "waiting" && "is-waiting", active && "is-active")} onClick={() => select({ kind: "instance", ...r })} onDoubleClick={() => openInstance(r)} onContextMenu={(e) => openMenu(e, instanceMenu(r))}>
@@ -327,7 +337,7 @@ function InstanceCard({ r, showFleet }: { r: Ref; showFleet?: boolean }) {
       {(i.error || notes.length > 0) && <div className="note truncate" data-tip={i.error || notes.join("\n")}>{notes.join(" · ") || i.error}</div>}
       <div className="row wrap">
         <PrBadges r={r} badges={prs} prs={rt?.prStatus?.prs ?? []} checks />
-        {groups.length > 0 && <Badge>{groups.length === 1 ? "1 session" : `${groups.length} sessions`}</Badge>}
+        {sessions > 0 && <Badge>{sessions === 1 ? "1 session" : `${sessions} sessions`}</Badge>}
         <span className="spacer" />
         {stats && <span className="faint">{cpu(stats.cpuMillicores)} · {memory(stats.memoryMb)}</span>}
       </div>
@@ -359,7 +369,7 @@ export function ActivityPanel({ api, params }: IDockviewPanelProps<{ tab?: Activ
   const at = useActiveKey();
   const visible = useVisible(api);
   const clear = () => (tab === "jobs" ? clearJobs() : useUI.setState({ messages: [] }));
-  const others = Object.values(active).filter((a) => !jobs.some((j) => j.state === "running" && j.fleet === a.fleet && j.instance === a.instance));
+  const others = Object.values(active).filter((a) => !jobs.some((j) => !j.desktop && j.state === "running" && j.fleet === a.fleet && j.instance === a.instance));
   return (
     <div className="activity">
       <div className="row activity-tools">
@@ -511,7 +521,7 @@ export function LogsPanel({ params: r }: IDockviewPanelProps<Ref>) {
   const [filter, setFilter] = useState("");
   const [gen, setGen] = useState(0);
   const pending = i?.status === "INSTANCE_STATUS_FAILED" || i?.status === "INSTANCE_STATUS_CREATING";
-  const job = useJobs((s) => s.jobs.find((j) => j.fleet === r.fleet && j.instance === r.instance));
+  const job = useJobs((s) => s.jobs.find((j) => !j.desktop && j.fleet === r.fleet && j.instance === r.instance));
   useEffect(() => {
     if (pending) setSource("creation");
   }, [pending]);

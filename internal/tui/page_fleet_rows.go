@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"cmp"
 	"sort"
 
 	"github.com/BenjaminBenetti/fleet-man/internal/fleet"
@@ -10,10 +11,8 @@ import (
 func (fleetPage *fleetPage) buildRows(m *model) {
 	// Remember whether the cursor sat on the trailing action row (settings or
 	// its focus-mode replacement) so it stays pinned there across the rebuild.
-	wasOnActionRow := false
-	if r := fleetPage.currentRow(); r != nil && (r.kind == rowSettings || r.kind == rowLeaveFocus) {
-		wasOnActionRow = true
-	}
+	selected := fleetPage.currentRow()
+	wasOnActionRow := selected != nil && (selected.kind == rowSettings || selected.kind == rowLeaveFocus)
 
 	fleetPage.rows = nil
 
@@ -78,6 +77,30 @@ func (fleetPage *fleetPage) buildRows(m *model) {
 						})
 					}
 					fleetPage.appendSavedGroupRows(name, instance, liveGroups)
+					// Desktop sessions live alongside tmux groups but have their
+					// own identities and no terminal panes or saved layouts.
+					if instance.Status == fleet.StatusRunning {
+						for _, d := range m.runtime[rtKey(name, instance.Name)].GetDesktops() {
+							if d.GetId() == "" {
+								continue
+							}
+							// A rename can move a desktop in the sorted list. Keep
+							// subsequent actions on the same desktop, even if a
+							// terminal was added above it by another client.
+							if selected != nil && selected.kind == rowDesktop && selected.desktopID == d.GetId() &&
+								selected.fleetName == name && selected.instance.Name == instance.Name {
+								fleetPage.cursor = len(fleetPage.rows)
+							}
+							fleetPage.rows = append(fleetPage.rows, row{
+								kind:        rowDesktop,
+								fleetName:   name,
+								instance:    instance,
+								sessionName: desktopText(d.GetName()),
+								desktopID:   d.GetId(),
+								desktopEnv:  desktopText(cmp.Or(d.GetEnvironmentName(), d.GetEnvironment())),
+							})
+						}
+					}
 					fleetPage.rows = append(fleetPage.rows, row{
 						kind:      rowNewSession,
 						fleetName: name,

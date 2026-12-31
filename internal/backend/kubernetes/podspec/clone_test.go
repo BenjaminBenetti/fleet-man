@@ -40,6 +40,34 @@ func cloneInputFor(r RenderInput) CloneInput {
 	}
 }
 
+func TestClonePreservesGPUResourceWithoutPrivilegedAccess(t *testing.T) {
+	const gpu = "gpu.intel.com/xe"
+	var ri RenderInput
+	o := mustRender(t, nil, func(in *Input, r *RenderInput) {
+		in.Accelerator, in.Facts.GPUResource = "auto", gpu
+		ri = *r
+	})
+	src := CloneSource{StatefulSet: o.StatefulSet, SpecSecret: o.SpecSecret, EnvSecret: o.EnvSecret, Disk: o.Disk, Gen: 1}
+	clone, err := CloneObjects(src, cloneInputFor(ri))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, obj := range []*Objects{o, clone} {
+		dev := devOf(obj)
+		if q := dev.Resources.Limits[gpu]; q.Value() != 1 {
+			t.Errorf("GPU limit on %s = %v, want 1", obj.StatefulSet.Name, q.String())
+		}
+		if sc := dev.SecurityContext; sc != nil && sc.Privileged != nil && *sc.Privileged {
+			t.Errorf("GPU selection enabled privileged on %s", obj.StatefulSet.Name)
+		}
+		for _, v := range obj.StatefulSet.Spec.Template.Spec.Volumes {
+			if v.HostPath != nil && strings.HasPrefix(v.HostPath.Path, "/dev/") {
+				t.Errorf("GPU selection mounted host device %s", v.HostPath.Path)
+			}
+		}
+	}
+}
+
 func TestCloneObjectsAreTheSourcesUnderTheClonesName(t *testing.T) {
 	src, r := cloneSource(t)
 	in := cloneInputFor(r)

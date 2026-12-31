@@ -5,7 +5,7 @@ import { Kbd } from "../ui/basic";
 import { Dialog } from "../ui/overlay";
 
 const TREE: [string, string][] = [
-  ["↑ ↓  j k", "Move"], ["J K", "Next, previous instance"], ["→ ←  l h", "Show, hide sessions"], ["Space", "Expand or collapse"], ["Enter", "Open shell"], ["a", "New instance, session or automation"], ["n", "New fleet"],
+  ["↑ ↓  j k", "Move"], ["J K", "Next, previous instance"], ["→ ←  l h", "Show, hide sessions"], ["Space", "Expand or collapse"], ["Enter", "Open shell or session"], ["a", "New instance, session or automation"], ["n", "New fleet"],
   ["e", "Edit"], ["s", "Start or stop"], ["d", "Delete"], ["t", "Tag"], ["r", "Rename session, refresh"], ["R", "Rebuild"], ["C", "Clone"], ["c", "VS Code"], ["b", "Browser"], ["p", "Port forwards"], ["o", "External terminal"],
   ["L", "Logs"], ["P", "Open pull request"], ["S", "Ship pull request"], ["m", "Automations"], ["f", "Focus on one fleet"], ["/", "Filter"],
 ];
@@ -44,6 +44,7 @@ export function showKeys(): void {
       <div className="keys">
         <KeyTable title="Everywhere" rows={commands().filter((c) => c.keys && !c.id.startsWith("pane.") && !c.id.startsWith("group.")).map((c) => [c.keys!, c.title])} more={[[`${MS}P`, "Command palette"], ["Ctrl+Tab", "Next tab"]]} />
         <KeyTable title="Explorer" rows={TREE} />
+        <KeyTable title="Desktop sessions" rows={[["Ctrl+T", "Switch type in New session"], ["Ctrl+Alt+G", "Give the keyboard back to Fleet"], ["Ctrl+PgUp  Ctrl+PgDn", "Previous, next session after releasing the keyboard"]]} />
         <KeyTable title="File browser" rows={FILES} />
         <KeyTable title="Terminals" rows={TERM} />
         <KeyTable title="Panes" rows={PANES} />

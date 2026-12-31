@@ -187,6 +187,11 @@ export type ShareSyncState =
   | "SHARE_SYNC_STATE_PAUSED"
   ;
 
+export interface Accelerator {
+  id: string;
+  name: string;
+}
+
 export interface ActiveJobs {
   jobs: JobSummary[];
 }
@@ -363,6 +368,19 @@ export interface CopyIntoReply {
   written: string;
 }
 
+export interface CreateDesktopEvent {
+  step: string;
+  ready?: DesktopSession;
+  launching: boolean;
+}
+
+export interface CreateDesktopRequest {
+  fleet: string;
+  instance: string;
+  environment: string;
+  name: string;
+}
+
 export interface CreateFleetRequest {
   name: string;
   remote: string;
@@ -429,6 +447,21 @@ export interface DeployTargetOption {
   available: boolean;
   reason: string;
   warnings: string[];
+}
+
+export interface DesktopEnvironment {
+  id: string;
+  name: string;
+  installed: boolean;
+  unavailableReason: string;
+  canRequestAccelerator: boolean;
+}
+
+export interface DesktopSession {
+  id: string;
+  name: string;
+  environment: string;
+  environmentName: string;
 }
 
 export interface DestroyFleetRequest {
@@ -540,6 +573,7 @@ export interface FleetSettings {
   customMountHostFolders: Record<string, string>;
   workflows: Workflow[];
   instanceMemoryLimitGb: number;
+  accelerator: string;
 }
 
 export interface FleetShareSync {
@@ -739,6 +773,7 @@ export interface InstanceRuntime {
   prStatus?: PrStatus;
   kube?: KubeInstanceRuntime;
   shareSync?: ShareSyncStatus;
+  desktops: DesktopSession[];
 }
 
 export interface IssueKubeExecCredentialReply {
@@ -1046,6 +1081,7 @@ export interface KubeNode {
   attached: number;
   cordoned: boolean;
   excluded: string;
+  gpuResources: string[];
 }
 
 export interface KubeOrphans {
@@ -1147,6 +1183,14 @@ export interface LayoutPreset {
   paneCommands: string[];
 }
 
+export interface ListAcceleratorsReply {
+  devices: Accelerator[];
+  unavailableReason: string;
+}
+
+export interface ListAcceleratorsRequest {
+}
+
 export interface ListDeployTargetsReply {
   targets: DeployTargetOption[];
   defaultTarget?: DeployTarget;
@@ -1156,6 +1200,16 @@ export interface ListDeployTargetsReply {
 
 export interface ListDeployTargetsRequest {
   fleet: string;
+}
+
+export interface ListDesktopEnvironmentsReply {
+  environments: DesktopEnvironment[];
+  distro: string;
+}
+
+export interface ListDesktopEnvironmentsRequest {
+  fleet: string;
+  instance: string;
 }
 
 export interface ListKubeClustersReply {
@@ -1461,6 +1515,16 @@ export interface RemoveKubeClusterRequest {
   mode: KubeRemoveMode;
 }
 
+export interface RenameDesktopReply {
+}
+
+export interface RenameDesktopRequest {
+  fleet: string;
+  instance: string;
+  id: string;
+  name: string;
+}
+
 export interface ResolveArmadaRemoteReply {
   addr: string;
   token: string;
@@ -1712,6 +1776,15 @@ export interface StateChanged {
   state?: State;
 }
 
+export interface StopDesktopReply {
+}
+
+export interface StopDesktopRequest {
+  fleet: string;
+  instance: string;
+  id: string;
+}
+
 export interface StopInstanceRequest {
   fleet: string;
   instance: string;
@@ -1922,6 +1995,7 @@ export interface UnaryMethods {
   CreateFleet: { req: CreateFleetRequest; res: MutationReply };
   DestroyFleet: { req: DestroyFleetRequest; res: MutationReply };
   SetFleetSettings: { req: SetFleetSettingsRequest; res: MutationReply };
+  ListAccelerators: { req: ListAcceleratorsRequest; res: ListAcceleratorsReply };
   DeleteBuildkitCache: { req: DeleteBuildkitCacheRequest; res: DeleteBuildkitCacheReply };
   DeleteDebCache: { req: DeleteDebCacheRequest; res: DeleteDebCacheReply };
   DeleteImageCache: { req: DeleteImageCacheRequest; res: DeleteImageCacheReply };
@@ -1965,6 +2039,9 @@ export interface UnaryMethods {
   GetCoderTemplateParams: { req: GetCoderTemplateParamsRequest; res: GetCoderTemplateParamsReply };
   GetBrowserConfig: { req: GetBrowserConfigRequest; res: GetBrowserConfigReply };
   PrepareBrowser: { req: PrepareBrowserRequest; res: PrepareBrowserReply };
+  ListDesktopEnvironments: { req: ListDesktopEnvironmentsRequest; res: ListDesktopEnvironmentsReply };
+  RenameDesktop: { req: RenameDesktopRequest; res: RenameDesktopReply };
+  StopDesktop: { req: StopDesktopRequest; res: StopDesktopReply };
 }
 
 export interface ServerStreamMethods {
@@ -1981,5 +2058,6 @@ export interface ServerStreamMethods {
   TestKubeCluster: { req: TestKubeClusterRequest; res: TestKubeClusterEvent };
   LoginKubeCluster: { req: LoginKubeClusterRequest; res: LoginKubeClusterEvent };
   PrepareCodeServer: { req: PrepareCodeServerRequest; res: PrepareCodeServerEvent };
+  CreateDesktop: { req: CreateDesktopRequest; res: CreateDesktopEvent };
 }
 

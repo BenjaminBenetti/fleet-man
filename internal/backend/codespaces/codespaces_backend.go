@@ -235,6 +235,13 @@ func (codespacesBackend *CodespacesBackend) ExecCommandQuiet(workspaceDir string
 	return backend.NewCmd(codespacesBackend.rawExec(workspaceDir, command), nil)
 }
 
+// PipeExecCommand explicitly disables PTY allocation for binary streams,
+// including when a user's generated SSH config requests a terminal.
+func (codespacesBackend *CodespacesBackend) PipeExecCommand(workspaceDir string, command []string) *backend.Cmd {
+	name := codespacesBackend.resolveCodespaceName(workspaceDir)
+	return backend.NewCmd(codespacesBackend.sshCommand(name, command, false), nil)
+}
+
 // rawExec builds the underlying `gh codespace ssh` *exec.Cmd shared by
 // ExecCommand and ExecCommandQuiet.
 func (codespacesBackend *CodespacesBackend) rawExec(workspaceDir string, command []string) *exec.Cmd {
