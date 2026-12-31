@@ -41,6 +41,7 @@ type dockerInspect struct {
 	HostConfig struct {
 		AutoRemove, PublishAllPorts bool
 		NetworkMode                 string
+		ExtraHosts                  []string
 		PortBindings                map[string][]dockerBinding
 		RestartPolicy               struct{ Name string }
 		LogConfig                   struct{ Type string }
@@ -228,8 +229,13 @@ func (d *dockerAPI) describe(ctx context.Context, i *dockerInspect, scope docker
 		OneOff: strings.EqualFold(l[dockerComposeLabel+"oneoff"], "true"), Depends: l[dockerComposeLabel+"depends_on"],
 		AutoRemove: i.HostConfig.AutoRemove, Started: i.State.StartedAt,
 	}
+	if !scope.host {
+		c.Networks = i.NetworkSettings.Networks
+		c.Mode = i.HostConfig.NetworkMode
+		c.Exporter = exporterSettings(i)
+	}
 	if i.State.Status == "running" && !scope.host && i.HostConfig.NetworkMode != "host" &&
-		!strings.HasPrefix(i.HostConfig.NetworkMode, "container:") && len(i.HostConfig.PortBindings) == 0 {
+		!strings.HasPrefix(i.HostConfig.NetworkMode, "container:") {
 		c.PID = i.State.PID
 		c.checkWorker("/proc", time.Now())
 	} else if !isLive(n) && n.Kind == "service" && prev.Node.GetKind() == "worker" && c.Started.Equal(prev.Started) {
@@ -260,30 +266,41 @@ func (c *container) checkWorker(proc string, now time.Time) {
 		c.Started.IsZero() || now.Sub(c.Started) < dockerSamplePeriod {
 		return
 	}
-	// A socket-mounted engine can report an unrelated PID in this instance.
-	// Pin the process directory and require its full container id.
-	dir, err := os.OpenRoot(filepath.Join(proc, strconv.Itoa(c.PID)))
-	if err != nil {
+	dir := c.processRoot(proc)
+	if dir == nil {
 		return
 	}
 	defer dir.Close()
-	data, err := dir.ReadFile("cgroup")
-	if err != nil || len(c.ID) != 64 {
-		return
-	}
-	for line := range strings.SplitSeq(string(data), "\n") {
-		if strings.HasSuffix(line, "/"+c.ID) || strings.HasSuffix(line, "/docker-"+c.ID+".scope") {
-			// If the process disappears during sampling, keep the last
-			// observation of this run until Docker reports the exit.
-			if listening, known := containerListening(dir); known {
-				n.Kind = "service"
-				if !listening {
-					n.Kind = "worker"
-				}
-			}
-			return
+	// If the process disappears during sampling, keep the last
+	// observation of this run until Docker reports the exit.
+	if listening, known := containerListening(dir); known {
+		n.Kind = "service"
+		if !listening {
+			n.Kind = "worker"
 		}
 	}
+}
+
+// A socket-mounted engine can report an unrelated PID in this instance.
+// Pin the process directory and require its full container id.
+func (c *container) processRoot(proc string) *os.Root {
+	if c.PID <= 0 || len(c.ID) != 64 {
+		return nil
+	}
+	dir, err := os.OpenRoot(filepath.Join(proc, strconv.Itoa(c.PID)))
+	if err != nil {
+		return nil
+	}
+	data, err := dir.ReadFile("cgroup")
+	if err == nil {
+		for line := range strings.SplitSeq(string(data), "\n") {
+			if strings.HasSuffix(line, "/"+c.ID) || strings.HasSuffix(line, "/docker-"+c.ID+".scope") {
+				return dir
+			}
+		}
+	}
+	dir.Close()
+	return nil
 }
 
 func containerListening(dir *os.Root) (listening, known bool) {

@@ -40,6 +40,8 @@ type target struct {
 }
 
 type engineUpdate struct {
+	api                              *dockerAPI
+	userns                           bool
 	ID, Engine, User, Socket, Detail string
 	Other, Finished                  uint32
 	SelfProject, SelfService         string
@@ -51,6 +53,9 @@ type engineUpdate struct {
 type container struct {
 	ID         string
 	PID        int // engine PID, verified locally before checking listeners
+	Networks   map[string]dockerNetwork
+	Mode       string
+	Exporter   exporterConfig
 	Node       *fleetgrpc.AppNode
 	Target     target
 	Project    string

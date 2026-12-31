@@ -57,6 +57,17 @@ func (h *History) forget(group string) bool {
 	return len(h.Projects) != before
 }
 
+func (c container) composed() bool {
+	return !c.OneOff && composeName.MatchString(c.Project) && composeName.MatchString(c.Service)
+}
+
+func (c container) nodeID() string {
+	if c.composed() {
+		return "compose/" + c.Project + "/" + c.Service
+	}
+	return "container/" + c.ID
+}
+
 // dockerPart overlays the live containers on the current declarations. When
 // no container is left, only declarations we can still find may survive.
 func (h *History) dockerPart(cfg Config, e engineUpdate, canStart bool, now time.Time) part {
@@ -77,9 +88,9 @@ func (h *History) dockerPart(cfg Config, e engineUpdate, canStart bool, now time
 	}
 	projects := make(map[string][]container)
 	for _, c := range e.Containers {
-		if c.OneOff || !composeName.MatchString(c.Project) || !composeName.MatchString(c.Service) {
+		if !c.composed() {
 			c.Node = proto.CloneOf(c.Node)
-			c.Node.Id, c.Node.Group = "container/"+c.ID, "containers"
+			c.Node.Id, c.Node.Group = c.nodeID(), "containers"
 			c.Target.Key = logKey(c)
 			out.Nodes = append(out.Nodes, c.Node)
 			out.Targets[c.Node.Id] = c.Target

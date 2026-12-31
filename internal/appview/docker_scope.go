@@ -79,6 +79,8 @@ func dockerMountID(r io.Reader) string {
 
 type dockerMount struct{ Type, Source, Destination string }
 type dockerNetwork struct {
+	NetworkID                    string
+	Aliases, DNSNames            []string
 	IPAddress, GlobalIPv6Address string
 	IPAMConfig                   struct{ IPv4Address, IPv6Address string }
 }
