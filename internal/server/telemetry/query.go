@@ -85,19 +85,37 @@ type query struct {
 	nodes       map[string]bool
 	after       cursor
 	comparisons []comparison
-	cursors     *TraceCursors
+	page        *TracePage
 }
 
-// TraceCursors lets a caller shorten a trace list after formatting it.
-// Positions belong to this snapshot, even if late spans change the order.
-type TraceCursors struct {
-	keys []cursor
-	q    query
-	seed maphash.Seed
+// TracePage records positions for shortening a formatted trace list and
+// the revisions of group examples. A subsequent lookup using the same
+// page omits an example that changed while comparisons were being scored.
+type TracePage struct {
+	keys     []cursor
+	q        query
+	seed     maphash.Seed
+	examples map[string]traceRevision
+}
+
+// Retained traces only grow. Even a retry within the original time
+// range can change the outcome without changing the sort key.
+type traceRevision struct {
+	seq   uint64
+	spans int
+}
+
+func (p *TracePage) record(e *entry) {
+	if e != nil {
+		if p.examples == nil {
+			p.examples = make(map[string]traceRevision)
+		}
+		p.examples[e.trace.id] = traceRevision{e.seq, len(e.trace.spans)}
+	}
 }
 
 // After returns the cursor for the first n traces of a longer page.
-func (c *TraceCursors) After(n int) string {
+func (c *TracePage) After(n int) string {
 	if n < 1 || n > len(c.keys) {
 		return ""
 	}
@@ -243,8 +261,8 @@ func (s *Store) Query(ctx context.Context, req *fleetgrpc.QueryApplicationTeleme
 	return s.QueryPage(ctx, req, nil)
 }
 
-// QueryPage optionally records the position of each returned trace.
-func (s *Store) QueryPage(ctx context.Context, req *fleetgrpc.QueryApplicationTelemetryRequest, cursors *TraceCursors) (*fleetgrpc.QueryApplicationTelemetryReply, error) {
+// QueryPage can record a list page or look up one of its unchanged examples.
+func (s *Store) QueryPage(ctx context.Context, req *fleetgrpc.QueryApplicationTelemetryRequest, page *TracePage) (*fleetgrpc.QueryApplicationTelemetryReply, error) {
 	q, err := newQuery(req)
 	if err != nil {
 		return nil, err
@@ -255,10 +273,12 @@ func (s *Store) QueryPage(ctx context.Context, req *fleetgrpc.QueryApplicationTe
 	if s == nil {
 		return &fleetgrpc.QueryApplicationTelemetryReply{}, ctx.Err()
 	}
-	if cursors != nil {
-		*cursors = TraceCursors{q: q, seed: s.cursorSeed}
-		cursors.q.req = proto.CloneOf(req)
-		q.cursors = cursors
+	if page != nil {
+		if !q.oneTrace() {
+			*page = TracePage{q: q, seed: s.cursorSeed}
+			page.q.req = proto.CloneOf(req)
+		}
+		q.page = page
 	}
 	s.mu.Lock()
 	out, err := s.page(ctx, &q)
@@ -288,6 +308,11 @@ func (s *Store) page(ctx context.Context, q *query) (*fleetgrpc.QueryApplication
 	}
 	if q.oneTrace() {
 		e := s.traces[strings.ToLower(req.TraceId)]
+		if p := q.page; p != nil && e != nil {
+			if p.seed != s.cursorSeed || p.examples[e.trace.id] != (traceRevision{e.seq, len(e.trace.spans)}) {
+				return out, nil
+			}
+		}
 		if q.after.Sequence != 0 && (e == nil || q.after.Sequence != e.seq || q.after.SpanCount != len(e.trace.spans)) {
 			return nil, errors.New("The trace changed or expired. Query it again without a cursor.")
 		}
@@ -398,8 +423,8 @@ func (s *Store) page(ctx context.Context, q *query) (*fleetgrpc.QueryApplication
 				break
 			}
 			out.Traces = append(out.Traces, t)
-			if q.cursors != nil {
-				q.cursors.keys = append(q.cursors.keys, best.key(e))
+			if q.page != nil {
+				q.page.keys = append(q.page.keys, best.key(e))
 			}
 			left -= size
 		}

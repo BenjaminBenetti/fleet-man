@@ -9,6 +9,7 @@ import (
 
 	"github.com/BenjaminBenetti/fleet-man/fleetgrpc"
 	"github.com/BenjaminBenetti/fleet-man/internal/appview"
+	"github.com/BenjaminBenetti/fleet-man/internal/server/telemetry"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"google.golang.org/protobuf/proto"
 )
@@ -83,20 +84,20 @@ func appComparison(g *fleetgrpc.AppTraceGroup) mcpAppComparison {
 // Keep repeated failures and routine probes from hiding a different
 // operation or a slow success. The store counts once across all pages.
 // Fetch at most three examples by ID, each through the same query API.
-func (s *service) requestSummary(ctx context.Context, in FleetAppSummaryInput, stats *fleetgrpc.QueryApplicationTelemetryReply) ([]mcpAppRequest, error) {
+func (s *service) requestSummary(ctx context.Context, in FleetAppSummaryInput, stats *fleetgrpc.QueryApplicationTelemetryReply, snapshot *telemetry.TracePage) ([]mcpAppRequest, error) {
 	example := func(id string) (*mcpAppTraceSample, error) {
 		rows := stats.Traces
 		if len(rows) == 0 || rows[0].Id != id {
-			page, err := s.QueryApplicationTelemetry(ctx, &fleetgrpc.QueryApplicationTelemetryRequest{
+			page, err := s.queryApplicationTelemetry(ctx, &fleetgrpc.QueryApplicationTelemetryRequest{
 				Fleet: in.Fleet, Instance: in.Instance, TraceId: id,
-			})
+			}, snapshot)
 			if err != nil {
 				return nil, err
 			}
 			rows = page.Traces
 		}
 		if len(rows) == 0 {
-			return nil, nil // evicted between queries
+			return nil, nil // changed or evicted between queries
 		}
 		sample := appTraceSample(rows[0])
 		if sample.Failure != nil {
@@ -224,16 +225,17 @@ func (s *service) mcpAppSummary(ctx context.Context, _ *mcp.CallToolRequest, in 
 	}
 	out.Since = appTimestamp(since)
 	out.mapProblems(v)
-	stats, err := s.QueryApplicationTelemetry(ctx, &fleetgrpc.QueryApplicationTelemetryRequest{
+	var snapshot telemetry.TracePage
+	stats, err := s.queryApplicationTelemetry(ctx, &fleetgrpc.QueryApplicationTelemetryRequest{
 		Fleet: in.Fleet, Instance: in.Instance, Since: since, Text: in.Route, RouteOnly: proto.Bool(true), Limit: 1, GroupByRoot: proto.Bool(true),
-	})
+	}, &snapshot)
 	if err != nil {
 		return nil, out, mcpAppErr(err)
 	}
 	out.mcpAppInfo = appInfo(stats.Sources)
 	if stats.GetMatchingTraces() > 0 {
 		out.TotalTraces, out.FailedTraces = stats.MatchingTraces, stats.MatchingFailedTraces
-		out.Requests, err = s.requestSummary(ctx, in, stats)
+		out.Requests, err = s.requestSummary(ctx, in, stats, &snapshot)
 		if err != nil {
 			return nil, out, mcpAppErr(err)
 		}

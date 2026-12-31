@@ -13,6 +13,7 @@ import (
 	"github.com/BenjaminBenetti/fleet-man/internal/appview"
 	"github.com/BenjaminBenetti/fleet-man/internal/appview/tap"
 	"github.com/BenjaminBenetti/fleet-man/internal/fleet"
+	"github.com/BenjaminBenetti/fleet-man/internal/server/telemetry"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"google.golang.org/protobuf/proto"
 )
@@ -703,6 +704,50 @@ func TestMCPApplicationComparisons(t *testing.T) {
 		appTool(t, cs, "traces", args, &next)
 		if len(next.Traces) != 1 || next.Traces[0].TraceID == page.Traces[0].TraceID || len(next.Comparisons) != 0 {
 			t.Fatal(next)
+		}
+	})
+}
+
+func TestSummaryExamplesAfterLateSpans(t *testing.T) {
+	appTest(t, func(t *testing.T, a *testApplication) {
+		frames, leave := a.watch(t)
+		defer leave()
+		<-frames
+		p := <-a.opens
+		p.hello(t)
+		p.send(t, appSnapshot("own"))
+		<-frames
+		now := time.Now().Add(-time.Minute)
+		shopSpan(t, p, "n", appSlowID, "0000000000000001", "", "checkout", "", now, 500)
+		shopSpan(t, p, "n", appBadID, "0000000000000002", "0000000000000001", "checkout", "failed", now, 20)
+		shopSpan(t, p, "n", fmt.Sprintf("%032x", 1), "0000000000000001", "", "checkout", "", now.Add(time.Second), 10)
+		in := FleetAppSummaryInput{FleetInstanceInput: FleetInstanceInput{Fleet: "alpha", Instance: "i1"}}
+		var snapshot telemetry.TracePage
+		stats, err := a.queryApplicationTelemetry(t.Context(), &fleetgrpc.QueryApplicationTelemetryRequest{
+			Fleet: in.Fleet, Instance: in.Instance, GroupByRoot: proto.Bool(true), Limit: 1,
+		}, &snapshot)
+		if err != nil || len(stats.ByRoot.Groups) != 1 || stats.ByRoot.Groups[0].SlowestSuccess != appSlowID ||
+			stats.ByRoot.Groups[0].LatestFailure != appBadID {
+			t.Fatalf("unexpected initial groups: %v %v", stats, err)
+		}
+		before, err := a.requestSummary(t.Context(), in, stats, &snapshot)
+		if err != nil || len(before) != 1 || before[0].SlowestSuccess == nil || before[0].LatestFailure == nil ||
+			before[0].SlowestSuccess.TraceID != appSlowID || before[0].LatestFailure.TraceID != appBadID {
+			t.Fatalf("missing unchanged examples: %v %v", before, err)
+		}
+		// Spans can arrive while the differences are being scored. One
+		// success now has a failed retry and one failure has a new root.
+		shopSpan(t, p, "n", appSlowID, "0000000000000002", "0000000000000001", "retry", "failed", now, 50)
+		shopSpan(t, p, "n", appBadID, "0000000000000001", "", "other", "failed", now.Add(-time.Millisecond), 21)
+		got, err := a.requestSummary(t.Context(), in, stats, &snapshot)
+		if err != nil || len(got) != 1 {
+			t.Fatalf("summary: %v %v", got, err)
+		}
+		if tr := got[0].SlowestSuccess; tr != nil && (tr.Error || tr.TraceID != appSlowID) {
+			t.Errorf("wrong side of comparison: %+v", tr)
+		}
+		if tr := got[0].LatestFailure; tr != nil && (tr.Name != "checkout" || tr.TraceID != appBadID) {
+			t.Errorf("wrong operation: %+v", tr)
 		}
 	})
 }

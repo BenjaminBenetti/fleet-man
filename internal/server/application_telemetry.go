@@ -231,7 +231,7 @@ func (s *service) QueryApplicationTelemetry(ctx context.Context, r *fleetgrpc.Qu
 	return s.queryApplicationTelemetry(ctx, r, nil)
 }
 
-func (s *service) queryApplicationTelemetry(ctx context.Context, r *fleetgrpc.QueryApplicationTelemetryRequest, cursors *telemetry.TraceCursors) (*fleetgrpc.QueryApplicationTelemetryReply, error) {
+func (s *service) queryApplicationTelemetry(ctx context.Context, r *fleetgrpc.QueryApplicationTelemetryRequest, page *telemetry.TracePage) (*fleetgrpc.QueryApplicationTelemetryReply, error) {
 	key := applicationKey{r.GetFleet(), r.GetInstance()}
 	inst, err := resolveServerInstance(key.fleet, key.instance)
 	if err != nil {
@@ -248,7 +248,7 @@ func (s *service) queryApplicationTelemetry(ctx context.Context, r *fleetgrpc.Qu
 	if history.matches(inst) {
 		store = history.store
 	}
-	reply, err := store.QueryPage(ctx, r, cursors)
+	reply, err := store.QueryPage(ctx, r, page)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()

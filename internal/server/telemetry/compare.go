@@ -65,6 +65,10 @@ func (q *query) byRoot(ctx context.Context, rows []groupRow, controls []*entry) 
 	windows := make(map[traceRoot]*selection, len(top))
 	for _, g := range top {
 		out.Groups = append(out.Groups, g.message())
+		if q.page != nil {
+			q.page.record(g.failure)
+			q.page.record(g.slow)
+		}
 		if q.req.Cursor != "" || !q.req.ErrorsOnly && g.total < 2*minExamples {
 			continue
 		}

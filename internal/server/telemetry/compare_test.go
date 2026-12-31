@@ -340,7 +340,7 @@ func TestShortenedRoutePageKeepsItsOriginalOrder(t *testing.T) {
 		s.Add(appview.Batch{Spans: []appview.ObservedSpan{sp}}, now)
 	}
 	q := &fleetgrpc.QueryApplicationTelemetryRequest{GroupByRoot: proto.Bool(true), Slowest: true}
-	var cursors TraceCursors
+	var cursors TracePage
 	out, err := s.QueryPage(t.Context(), q, &cursors)
 	if err != nil || len(out.Traces) != 3 || out.NextCursor != "" {
 		t.Fatalf("initial page: %v, %v", out, err)

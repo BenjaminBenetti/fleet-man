@@ -168,7 +168,7 @@ func (s *service) mcpAppTraces(ctx context.Context, _ *mcp.CallToolRequest, in F
 	if strings.TrimSpace(in.Route) != "" {
 		req.GroupByRoot = proto.Bool(true)
 	}
-	var cursors telemetry.TraceCursors
+	var cursors telemetry.TracePage
 	reply, err := s.queryApplicationTelemetry(ctx, req, &cursors)
 	if err != nil {
 		return nil, out, mcpAppErr(err)
