@@ -30,13 +30,16 @@ const NAMES: Record<string, string> = {
 };
 const MARKS: Record<string, string> = {
   postgresql: "postgresql", timescaledb: "timescale", postgis: "postgresql", pgvector: "postgresql", "supabase-postgres": "supabase", citus: "postgresql", paradedb: "postgresql", mariadb: "mariadb",
-  mongodb: "mongodb", clickhouse: "clickhouse", cockroachdb: "cockroachlabs", couchdb: "apachecouchdb", neo4j: "neo4j", influxdb: "influxdb", surrealdb: "surrealdb", qdrant: "qdrant",
+  mongodb: "mongodb", cassandra: "apachecassandra", scylladb: "scylladb", clickhouse: "clickhouse", cockroachdb: "cockroachlabs", couchdb: "apachecouchdb",
+  couchbase: "couchbase", neo4j: "neo4j", influxdb: "influxdb", surrealdb: "surrealdb", qdrant: "qdrant",
   milvus: "milvus", redis: "redis", kafka: "apachekafka", rabbitmq: "rabbitmq", nats: "natsdotio", pulsar: "apachepulsar", mosquitto: "eclipsemosquitto", etcd: "etcd",
   consul: "consul", temporal: "temporal", "temporal-ui": "temporal", nginx: "nginx", "nginx-proxy": "nginx", httpd: "apache", apache: "apache", caddy: "caddy",
   traefik: "traefikproxy", haproxy: "haproxy", envoy: "envoyproxy", kong: "kong", opensearch: "opensearch", meilisearch: "meilisearch", solr: "apachesolr", minio: "minio",
-  rustfs: "rustfs", prometheus: "prometheus", grafana: "grafana", loki: "grafana", tempo: "grafana", mimir: "grafana", "otel-lgtm": "grafana", alloy: "grafana",
-  "otel-collector": "opentelemetry", opentelemetry: "opentelemetry", "fluent-bit": "fluentbit", victoriametrics: "victoriametrics", sentry: "sentry", keycloak: "keycloak", authentik: "authentik", ory: "ory",
-  vault: "vault", adminer: "adminer", phpmyadmin: "phpmyadmin", portainer: "portainer", "supabase-studio": "supabase", "supabase-auth": "supabase", hasura: "hasura", n8n: "n8n",
+  rustfs: "rustfs", prometheus: "prometheus", alertmanager: "prometheus", grafana: "grafana", loki: "grafana", tempo: "grafana", mimir: "grafana", "otel-lgtm": "grafana", alloy: "grafana",
+  jaeger: "jaeger", "otel-collector": "opentelemetry", opentelemetry: "opentelemetry", "fluent-bit": "fluentbit", victoriametrics: "victoriametrics", sentry: "sentry",
+  keycloak: "keycloak", authentik: "authentik", ory: "ory", vault: "vault", openbao: "openbao", "gcloud-emulators": "googlecloud",
+  adminer: "adminer", phpmyadmin: "phpmyadmin", portainer: "portainer", "supabase-studio": "supabase", "supabase-auth": "supabase", hasura: "hasura",
+  ollama: "ollama", vllm: "vllm", n8n: "n8n", flyway: "flyway", liquibase: "liquibase", "minio-mc": "minio",
   node: "nodedotjs", nodejs: "nodedotjs", bun: "bun", deno: "deno", python: "python", java: "openjdk", dotnet: "dotnet", ruby: "ruby",
   php: "php", elixir: "elixir", rust: "rust", go: "go",
 };
