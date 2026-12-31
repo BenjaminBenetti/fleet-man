@@ -1,4 +1,5 @@
 import type { LogLine } from "../../model";
+import { HIDDEN } from "../../shared/secrets";
 
 export type Level = LogLine["level"];
 const LEVELS: readonly Level[] = ["debug", "info", "warn", "error"];
@@ -26,13 +27,34 @@ export function lastProblem(lines: readonly LogLine[], node: string): LogLine | 
     if (at === -1 && l.level === "warn") at = i;
   }
   if (at === -1) return;
+  // The last error can be a stack frame or a masked SQL statement.
+  // Find the start before taking the bounded preview.
+  const last = lines[at]!;
+  const sameRun = (l: LogLine) => l.node === node && !!l.previous === !!last.previous;
+  const gap = (i: number) => {
+    const next = lines[i + 1];
+    return !lines[i]!.text && next && sameRun(next) && next.text.startsWith("goroutine ");
+  };
+  const continues = (i: number) => {
+    const l = lines[i]!;
+    if (!sameRun(l)) return false;
+    // Older daemons can send these with a different level.
+    if (/^(?:\s+at\s|Caused by: |[\w.$]+(?:Error|Exception)\b)/.test(l.text)) return true;
+    if (l.level !== last.level) return gap(i);
+    return l.text === HIDDEN || /^(?:\s|Traceback \(most recent call last\)|goroutine \d+ \[|created by )/.test(l.text)
+      || (l.text.endsWith(")") && /^(?:panic\(|[^\s.]+\.\S*\()/.test(l.text))
+      || /(?:^|\] )(?:DETAIL|HINT|CONTEXT|STATEMENT|QUERY|LOCATION):/.test(l.text);
+  };
+  while (at > 0 && continues(at)) {
+    const before = lines[at - 1]!;
+    if (!sameRun(before) || (before.level !== last.level && !gap(at - 1))) break;
+    at--;
+  }
   const problem = lines[at]!;
   let text = problem.text;
   for (let i = at + 1; i < lines.length && i <= at + 4 && text.length < 2000; i++) {
-    const l = lines[i]!;
-    if (l.node !== node || !!l.previous !== !!problem.previous) break;
-    if (!/^(?:\s+at\s|Caused by: |[\w.$]+(?:Error|Exception)\b)/.test(l.text)) break;
-    text += "\n" + l.text;
+    if (!continues(i)) break;
+    text += "\n" + lines[i]!.text;
   }
   return { ...problem, text: text.slice(0, 2000) };
 }
