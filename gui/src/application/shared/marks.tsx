@@ -35,7 +35,7 @@ export function Glyph({ node: n, look, name }: { node?: AppNode; look: Look; nam
   const product = n?.product ?? n?.runtime;
   const mark = markOf(product);
   if (mark) return <path className="av-brand" d={mark} transform="translate(-12 -12)" />;
-  const Icon = ICONS[look];
+  const Icon = Object.hasOwn(ICONS, look) ? ICONS[look] : undefined;
   if (product || !Icon || (look === "unknown" && n)) return <text className="av-letters" y="0.360em" textAnchor="middle">{product ? tileOf(product) : letters(name)}</text>;
   return <Icon className="av-icon" x={-12} y={-12} width={24} height={24} strokeWidth={1.7} />;
 }

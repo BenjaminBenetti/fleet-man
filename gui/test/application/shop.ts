@@ -464,7 +464,7 @@ export const SITUATIONS: Record<string, Situation> = {
   nothingRunning: { state: "nothing-running", files: [{ path: "compose.yaml", services: ["gateway", "web", "api", "orders", "order-worker", "email-worker", "migrate", "postgres", "redis", "rabbitmq"] }, { path: "payments/compose.yaml", services: ["payments-api", "fraud-check", "ledger-db", "webhook-relay"] }, { path: "platform/compose.yaml", services: ["otel-collector", "grafana", "keycloak", "minio", "mailpit"] }] },
   nothingFound: { state: "nothing-running", files: [] },
   denied: { state: "denied", user: "vscode", socket: "/var/run/docker.sock" },
-  clusterOff: { state: "cluster-off", cluster: "minikube", canStart: true },
+  clusterOff: { state: "cluster-off", cluster: "minikube" },
   helperStarting: { state: "helper-starting", step: "copying the helper into the instance" },
   helperFailed: { state: "helper-failed", error: "exec /usr/bin/fleet appview: no space left on device" },
 };
