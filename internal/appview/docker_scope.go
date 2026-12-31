@@ -159,6 +159,11 @@ func (s *dockerScope) setSelf(self *dockerInspect) {
 	s.shared, s.self = true, self.ID
 	s.project = self.Config.Labels[dockerComposeLabel+"project"]
 	s.projectDir = self.Config.Labels[dockerComposeLabel+"project.working_dir"]
+	if !validProjectDir(s.projectDir) {
+		// A relative directory or the filesystem root identifies no
+		// particular checkout, even when both containers report it.
+		s.projectDir = ""
+	}
 	s.service = self.Config.Labels[dockerComposeLabel+"service"]
 	if self.Config.Labels[devmeta.CloneImageLabel] != "" {
 		// A clone runs outside Compose. The original project's siblings
@@ -219,11 +224,15 @@ func (m dockerMount) checkout(workspace string) string {
 // including the order of overrides, before sharing checkout evidence.
 type composeOrigin struct{ name, dir, files string }
 
+func validProjectDir(dir string) bool {
+	return filepath.IsAbs(dir) && filepath.Clean(dir) != "/"
+}
+
 func (c dockerSummary) origin() (composeOrigin, bool) {
 	l := c.Labels
 	o := composeOrigin{l[dockerComposeLabel+"project"], l[dockerComposeLabel+"project.working_dir"], l[dockerComposeLabel+"project.config_files"]}
 	return o, composeName.MatchString(o.name) && composeName.MatchString(l[dockerComposeLabel+"service"]) &&
-		filepath.IsAbs(o.dir) && filepath.Clean(o.dir) != "/" && o.files != "" && o.files != "-"
+		validProjectDir(o.dir) && o.files != "" && o.files != "-"
 }
 
 // Compose started inside a devcontainer records its internal path.
@@ -360,7 +369,7 @@ func (s dockerScope) composeFiles(dir, list string) []string {
 	return files
 }
 
-const missingComposeDir = "Fleet cannot match Compose services to this instance because the project directory is missing."
+const missingComposeDir = "Fleet cannot identify the Compose project directory. Recreate the services from the project folder."
 
 func (s dockerScope) missingProjectDir() bool {
 	return s.shared && s.project != "" && s.projectDir == ""

@@ -178,15 +178,24 @@ func TestDockerSiblingProjectDirectory(t *testing.T) {
 	self.ID = "self"
 	self.Config.Labels = map[string]string{project: "shop", dir: "/checkout/.devcontainer"}
 	scope := dockerScope{workspace: "/workspaces/shop"}
-	scope.setSelf(&self)
 	c := dockerSummary{Labels: map[string]string{project: "shop"}}
 	c.ID = "sibling"
 	for _, host := range []bool{false, true} {
 		scope.host = host
+		scope.setSelf(&self)
 		for _, root := range []string{"/checkout/.devcontainer", "/unrelated/.devcontainer", ""} {
 			c.Labels[dir] = root
 			if scope.includes(c) != (root == self.Config.Labels[dir]) {
 				t.Errorf("host=%t: same Compose name with directory %q", host, root)
+			}
+		}
+		for _, root := range []string{"/", "/checkout/..", ".devcontainer"} {
+			c.Labels[dir] = root
+			other := dockerInspect{}
+			other.ID, other.Config.Labels = "other", c.Labels
+			scope.setSelf(&other)
+			if scope.includes(c) || !scope.missingProjectDir() {
+				t.Errorf("host=%t: %q scoped two instances with the same project name", host, root)
 			}
 		}
 	}
