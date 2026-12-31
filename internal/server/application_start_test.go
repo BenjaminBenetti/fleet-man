@@ -124,7 +124,7 @@ func TestApplicationStaggersBackgroundStarts(t *testing.T) {
 				t.Fatalf("start %d: got %d concurrent execs", i, n)
 			}
 			p := <-a.opens
-			p.send(t, appview.Event{Ready: appview.Protocol})
+			p.send(t, appview.Event{Ready: appview.Protocol, Build: appview.HelperBuild()})
 			cfg := p.next(t, "open").Config
 			if seen[cfg.ContainerID] || !cfg.Collect || cfg.ContainerID == "c11" {
 				t.Fatal("duplicate, stopped or idle helper", cfg)
