@@ -107,3 +107,16 @@ it("explains shared engine limits even when no unrelated containers are running"
     );
   }
 });
+
+it("does not promise traffic lines on an engine where collection is unavailable", () => {
+  const listener = APP.nodes.find((n) => n.kind === "process")!;
+  const native = { ...APP, nodes: [listener, { ...listener, id: "process/8081" }], edges: [] };
+  const shared = { ...APP, edges: [] };
+  for (const [engine, app] of [["none", native], ["shared", shared]] as const) {
+    const current = live({ engine, telemetry: "none-seen" });
+    const info = notices(app, current.sources);
+    expect(info.map((n) => n.text).join(" ")).toMatch(/telemetry/i);
+    expect(info.map((n) => n.text).join(" ")).not.toContain("A line appears");
+    expect(notices(app, { ...current.sources, telemetry: "off" })).toContainEqual(expect.objectContaining({ id: "off" }));
+  }
+});
