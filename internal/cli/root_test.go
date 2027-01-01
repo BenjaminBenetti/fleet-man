@@ -1,10 +1,37 @@
 package cli
 
 import (
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
 )
+
+func TestGUIIsDefault(t *testing.T) {
+	if runtime.GOOS == "darwin" {
+		t.Skip("macOS does not require a display environment variable")
+	}
+	t.Setenv("DISPLAY", "")
+	t.Setenv("WAYLAND_DISPLAY", "")
+	t.Setenv("TMUX", "")
+	t.Setenv("PATH", t.TempDir())
+
+	for _, args := range [][]string{{}, {"gui"}} {
+		out, err := runCLI(t, args...)
+		if err == nil || !strings.Contains(err.Error(), "GUI") || !strings.Contains(err.Error(), "fleet tui") {
+			t.Errorf("fleet %q without a display should report a GUI error and suggest fleet tui, got %q", args, out)
+		}
+	}
+}
+
+func TestTUIRequiresTmux(t *testing.T) {
+	t.Setenv("TMUX", "")
+	t.Setenv("PATH", t.TempDir())
+	out, err := runCLI(t, "tui")
+	if err == nil || !strings.Contains(err.Error(), "tmux is required") {
+		t.Fatalf("fleet tui without tmux: %q", out)
+	}
+}
 
 func TestPasteClipboardCommandWSL(t *testing.T) {
 	got := pasteClipboardCommandFor(true)
@@ -79,7 +106,7 @@ func TestTmuxSetupArgsQuotesTheBinary(t *testing.T) {
 		"/usr/local/bin/fleet":      "/usr/local/bin/fleet",
 	} {
 		cmds := tmuxCommands(tmuxSetupArgs("fleet-abc123", self, false))
-		want := []string{"new-session", "-d", "-s", "fleet-abc123", word}
+		want := []string{"new-session", "-d", "-s", "fleet-abc123", word + " tui"}
 		if !slices.Equal(cmds[0], want) {
 			t.Fatalf("first command = %q, want %q", cmds[0], want)
 		}

@@ -19,19 +19,24 @@ import (
 // NewRootCmd creates the root fleet command.
 func NewRootCmd() *cobra.Command {
 	var runDoctor bool
+	guiCmd := newGUICmd()
 
 	root := &cobra.Command{
 		Use:   "fleet",
 		Short: "Manage fleets of devcontainers",
-		Long:  "fleet-man is a CLI/TUI tool for spawning and managing fleets of devcontainers from a repo.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if runDoctor {
 				return doctor.Run()
 			}
-			return relaunchInTmux()
+			return guiCmd.RunE(cmd, args)
 		},
 	}
 
+	if !guiCmd.Hidden {
+		root.Long = root.Short + ".\n\nRun `fleet` or `fleet gui` to open the desktop GUI. Run `fleet tui` for the terminal UI."
+	}
+	// Share the GUI launch flags without making them global to other commands.
+	root.Flags().AddFlagSet(guiCmd.Flags())
 	root.Flags().BoolVar(&runDoctor, "doctor", false, "launch a coding agent to diagnose and fix your setup")
 
 	root.AddCommand(
@@ -67,7 +72,8 @@ func NewRootCmd() *cobra.Command {
 		newCodexHookCmd(),
 		newCodexFooterCmd(),
 		newLaunchCmd(),
-		newGUICmd(),
+		guiCmd,
+		newTUICmd(),
 		newVersionCmd(),
 		newServerCmd(),
 		newGatewayCmd(),
@@ -93,6 +99,18 @@ func NewRootCmd() *cobra.Command {
 	return root
 }
 
+func newTUICmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "tui",
+		Short: "Open the terminal UI in tmux",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			cmd.SilenceUsage = true
+			return relaunchInTmux()
+		},
+	}
+}
+
 // relaunchInTmux re-execs the fleet binary inside a new tmux session.
 // If already inside tmux, it runs the TUI directly.
 func relaunchInTmux() error {
@@ -108,12 +126,9 @@ func relaunchInTmux() error {
 
 	tmuxBin, err := exec.LookPath("tmux")
 	if err != nil {
-		return fmt.Errorf("tmux is required but was not found on PATH. Install it via your package manager (apt/dnf/brew install tmux) and re-run fleet")
+		return fmt.Errorf("tmux is required but was not found on PATH. Install it via your package manager (apt/dnf/brew install tmux) and re-run fleet tui")
 	}
 
-	// exec into: tmux new-session -s fleet -- <self>
-	// This replaces the current process so the user gets a clean
-	// tmux session running fleet with split pane mode enabled.
 	// Generate a unique session name so multiple fleet instances can coexist.
 	var suffix [3]byte
 	_, _ = rand.Read(suffix[:])
@@ -148,7 +163,7 @@ func tmuxSetupArgs(session, self string, vimKeys bool) []string {
 		// tmux hands a lone shell-command to the user's default-shell, so
 		// the binary's path is quoted only when it needs it (spaces): a
 		// non-POSIX default-shell would print a quoted path, not run it.
-		"tmux", "new-session", "-d", "-s", session, shellquote.CommandWord(self),
+		"tmux", "new-session", "-d", "-s", session, shellquote.CommandWord(self) + " tui",
 		";", "set", "-g", "set-clipboard", "on",
 		";", "set", "-g", "mouse", "on",
 		// The TUI provides all the UI; the outer status bar is dead

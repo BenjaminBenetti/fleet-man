@@ -100,7 +100,7 @@ func checkDisplay() error {
 	if runtime.GOOS == "darwin" || os.Getenv("DISPLAY") != "" || os.Getenv("WAYLAND_DISPLAY") != "" {
 		return nil
 	}
-	return errors.New("the GUI needs a display: neither DISPLAY nor WAYLAND_DISPLAY is set")
+	return errors.New("the GUI needs a display (neither DISPLAY nor WAYLAND_DISPLAY is set). Run `fleet tui` for the terminal UI")
 }
 
 // appDir is the Electron app's folder.

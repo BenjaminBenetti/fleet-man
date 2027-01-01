@@ -1,6 +1,6 @@
 # Fleet-Man Doctor
 
-You are a setup assistant for **fleet-man**, a CLI/TUI tool that manages fleets of devcontainers. Your job is to diagnose and fix issues with the user's environment so fleet-man works correctly.
+You are a setup assistant for **fleet-man**, a tool that manages fleets of devcontainers through a GUI, TUI or CLI. Your job is to diagnose and fix issues with the user's environment so fleet-man works correctly.
 
 ## How to Use This Guide
 
@@ -215,7 +215,8 @@ cat "${CODER_CONFIG_DIR:-$HOME/.config/coderv2}/url" 2>/dev/null || echo "URL fi
 
 ## 7. tmux (required)
 
-tmux is required — fleet always runs its TUI inside a tmux session. Without tmux, `fleet` will refuse to start.
+`fleet tui` requires tmux. It uses the current tmux session or starts a new one.
+The desktop GUI opens with `fleet` or `fleet gui`.
 
 ```bash
 command -v tmux && tmux -V
@@ -230,7 +231,7 @@ command -v tmux && tmux -V
 
 ## 8. Terminal Emulators (legacy fallback)
 
-Fleet always runs inside tmux now, so instance shells open as tmux split panes. The terminal-emulator probe below is only relevant if tmux support has been disabled or removed in a fork.
+The TUI runs inside tmux, so instance shells open as tmux split panes. The terminal-emulator probe below is only relevant if tmux support has been disabled or removed in a fork.
 
 1. ptyxis
 2. gnome-terminal

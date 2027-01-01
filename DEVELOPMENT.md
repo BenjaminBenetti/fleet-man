@@ -113,11 +113,12 @@ the test process, as under `nohup`: the child inherits it.
 
 ## GUI
 
-`fleet gui` is an Electron app in `gui/` (TypeScript, React, dockview, xterm)
-and its Go side in `internal/gui`. The Go process is the client: it launches
-Electron and serves it one WebSocket on loopback, over which the renderer calls
-`FleetService` by name and runs what needs this machine (terminals, port
-forwards, the browser, the microphone). The renderer has no Node.
+`fleet` and `fleet gui` open the same desktop GUI. Its Electron app lives in
+`gui/` (TypeScript, React, dockview, xterm) and its Go side in `internal/gui`.
+The Go client launches Electron and serves it one WebSocket on loopback.
+The renderer uses that connection to call `FleetService` by name and access
+local terminals, port forwards, the browser and the microphone. The renderer
+has no Node.
 
 ```bash
 make gui-check   # typecheck and vitest
@@ -125,14 +126,14 @@ make gui         # build into internal/gui/assets/dist, which go build embeds
 make gui-types   # regenerate gui/src/api/proto.gen.ts after a .proto change
 ```
 
-Go builds and tests work without it: such a binary reports at `fleet gui` that
-it has no GUI. Two variables replace what it would run: `FLEET_GUI_APP`, an
-unpacked build (`gui/dist`), and `FLEET_ELECTRON`, an Electron binary. To work
-on it:
+Go builds and tests work without `make gui`. In that case, `fleet` and
+`fleet gui` report the missing GUI, and `fleet tui` still opens the terminal UI.
+For development, set `FLEET_GUI_APP` to an unpacked build (`gui/dist`) and
+`FLEET_ELECTRON` to an Electron binary.
 
 ```bash
 (cd gui && npm ci && npm run build)
-FLEET_GUI_APP=$PWD/gui/dist FLEET_ELECTRON=$PWD/gui/node_modules/.bin/electron go run ./cmd/fleet gui -f
+FLEET_GUI_APP=$PWD/gui/dist FLEET_ELECTRON=$PWD/gui/node_modules/.bin/electron go run ./cmd/fleet -f
 ```
 
 The Electron version is in `gui/package.json` and, with the checksums of its

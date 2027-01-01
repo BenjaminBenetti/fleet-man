@@ -2,7 +2,7 @@
 
 ## What
 
-`fleet-man` is a local CLI/TUI tool (invoked as `fleet`) that wraps the `devcontainer` CLI to make it easy to manage fleets of devcontainers spawned from a repo.
+`fleet-man` wraps the `devcontainer` CLI to manage fleets of devcontainers from a desktop GUI, a terminal UI or the command line.
 
 ## Why
 
@@ -43,7 +43,8 @@ fleet ls other-project
 | `fleet code <name>` | Open VS Code attached to the named instance |
 | `fleet logs <name>` | Show logs for an instance |
 | `fleet status` | Show fleet-wide status summary |
-| `fleet` (no args) | Launch interactive TUI for managing the fleet |
+| `fleet` or `fleet gui` | Open the desktop GUI |
+| `fleet tui` | Launch the interactive TUI in tmux |
 
 ### fleet up
 

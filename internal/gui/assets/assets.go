@@ -20,7 +20,7 @@ import (
 var dist embed.FS
 
 // ErrMissing reports a fleet built without `make gui`.
-var ErrMissing = errors.New("this fleet was built without the GUI: run `make gui` and build it again, or point FLEET_GUI_APP at gui/dist")
+var ErrMissing = errors.New("this fleet was built without the GUI. Run `make gui` and build it again, or point FLEET_GUI_APP at gui/dist. Use `fleet tui` for the terminal UI")
 
 // Install writes the app under dir, in a folder named after its content, and
 // returns that folder. A complete install is left as it is.

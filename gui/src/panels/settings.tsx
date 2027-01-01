@@ -189,7 +189,7 @@ function General() {
         <Section id="sessions" title="Sessions">
           <SwitchRow label="Tmux vim keys" hint="Move between a session's panes with Ctrl+h/j/k/l" checked={vim} onChange={(v) => patchConfig({ general: { tmuxVimKeys: v } }, `Tmux vim keys set to ${onOff(v)}`)} />
         </Section>
-        <Section id="tui" title="Terminal UI" hint="What fleet without arguments shows">
+        <Section id="tui" title="Terminal UI" hint="Open with fleet tui">
           <SwitchRow label="Show help text" checked={help} onChange={(v) => patchConfig({ general: { showHelpText: v } }, `Show help text set to ${onOff(v)}`)} />
           <TuiTheme />
         </Section>

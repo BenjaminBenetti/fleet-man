@@ -70,14 +70,16 @@ sudo curl -sL https://raw.githubusercontent.com/BenjaminBenetti/fleet-man/main/i
 
 ## Usage
 
-Run `fleet` with no arguments to launch the interactive TUI, or use subcommands directly:
+Run `fleet` to open the desktop GUI or bring its window to the front.
+`fleet gui` is an alias. Use `fleet tui` for the terminal UI, including
+over SSH or on a machine without a display.
 
 ```bash
-# Launch TUI
+# Open the desktop GUI
 fleet
 
-# Open the desktop GUI
-fleet gui
+# Open the terminal UI in tmux
+fleet tui
 
 # Spawn instances from the current repo
 fleet up agent-1
@@ -250,10 +252,11 @@ Open **Automation → workflows** to build a graph in the right pane, or apply i
 
 ## Desktop GUI
 
-`fleet gui` opens a desktop window with everything the TUI does: fleets,
-instances and their sessions, automation and workflows, port forwards, clusters,
-the armada and every setting. It talks to the same daemon, so a TUI and a GUI
-can be open side by side, and sessions and their pane layouts are shared.
+`fleet` and `fleet gui` open the same desktop window. The GUI supports everything
+the TUI does, including fleets, instances and their sessions, automation and
+workflows, port forwards, clusters, the armada and every setting. You can run
+`fleet tui` alongside the GUI. Both use the same daemon and share sessions and
+pane layouts.
 
 ![VS Code and a terminal docked side by side in Fleet, with the nightly report’s Python source, output, and passing tests](docs/gui/workspace.png)
 
@@ -1201,8 +1204,8 @@ remote fleets with `[ agent: on ]`), and `WSL_DISTRO_NAME` / `WSL_INTEROP`
 - Optional: a Kubernetes cluster and a kubeconfig for it on the daemon host
   ([Kubernetes](#kubernetes))
 
-`fleet gui`'s first window lists those the GUI uses (all but the clipboard
-tool) and updates as they arrive. On Debian,
+On first launch, `fleet` lists the tools the GUI uses (all but the clipboard
+tool) and updates the list as you install them. On Debian,
 Ubuntu, Fedora, Arch and openSUSE (and RHEL, for tmux and the devcontainer CLI)
 its **Install** button installs a tool with the system's package manager, asking
 for your password. On a Mac with Apple Silicon it installs with

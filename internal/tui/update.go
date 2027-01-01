@@ -94,7 +94,7 @@ func performUpdateCmd() tea.Cmd {
 		self = "fleet"
 	}
 
-	args := []string{self}
+	args := []string{self, "tui"}
 
 	return tea.ExecProcess(
 		updateShellCmd(),

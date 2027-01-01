@@ -14,8 +14,9 @@ func newGUICmd() *cobra.Command {
 		Use:    "gui",
 		Short:  "Open the desktop GUI",
 		Hidden: true,
-		RunE: func(*cobra.Command, []string) error {
-			return errors.New("this fleet build has no GUI")
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			cmd.SilenceUsage = true
+			return errors.New("this fleet build has no GUI. Run `fleet tui` for the terminal UI")
 		},
 	}
 }
