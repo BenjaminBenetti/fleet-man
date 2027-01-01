@@ -14,14 +14,15 @@ itest_begin
 # ===========================================
 info "fleet --help"
 root_help=$("${FLEET_BIN}" --help)
-assert_contains "${root_help}" "fleet-man is a CLI/TUI tool" "root help missing long description"
+assert_contains "${root_help}" 'Run `fleet` or `fleet gui` to open the desktop GUI' "root help missing default GUI"
+assert_contains "${root_help}" 'Run `fleet tui`' "root help missing terminal UI"
 assert_contains "${root_help}" "Available Commands:"        "root help missing commands header"
 
 # Each visible subcommand we ship must appear in the Available Commands block.
 # This protects against accidentally dropping one from NewRootCmd. The
 # `_create-instance` command is intentionally Hidden, so it's not asserted.
-for sub in up stop start down destroy list exec code logs status port-forward shell copy open; do
-  assert_contains "${root_help}" "${sub}" "root help missing subcommand: ${sub}"
+for sub in gui tui up stop start down destroy list exec code logs status port-forward shell copy open; do
+  assert_contains "${root_help}" "  ${sub} " "root help missing subcommand: ${sub}"
 done
 
 # The hidden internal command must NOT show in the public help — surfacing
@@ -39,6 +40,8 @@ done
 # Tuple format: <command>|<expected substring>
 # ===========================================
 declare -a checks=(
+  "gui|Open the desktop GUI"
+  "tui|Open the terminal UI in tmux"
   "up|Spawn a new instance"
   "stop|Stop a devcontainer instance"
   "start|Start an existing stopped"
@@ -62,6 +65,17 @@ for entry in "${checks[@]}"; do
   assert_contains "${out}" "${expected}" "${cmd} --help missing expected text"
   assert_contains "${out}" "Usage:"        "${cmd} --help missing Usage block"
 done
+
+# Both GUI entry points accept the launch flags. An invalid target stops
+# before a display or Electron is needed.
+for cmd in "" gui; do
+  if out=$("${FLEET_BIN}" ${cmd:+"${cmd}"} -f --desktop invalid 2>&1); then
+    fail "fleet ${cmd} accepted an invalid desktop target"
+  fi
+  assert_contains "${out}" "--desktop needs fleet/instance/session-id" "fleet ${cmd} did not pass the flags to the GUI"
+done
+plugin_help=$("${FLEET_BIN}" gui plugin --help)
+assert_contains "${plugin_help}" "fleet gui plugin" "GUI plugin commands missing"
 
 # `ls` is the alias for `list` — verify it resolves to the same command.
 info "fleet ls --help (alias)"

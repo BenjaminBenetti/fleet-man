@@ -95,7 +95,7 @@ info "spawning the TUI (the PR probe runs only while a TUI is connected)"
 # runs with CI unset; otherwise it is tui_spawn.
 tmux kill-session -t "${TUI_SESSION}" >/dev/null 2>&1 || true
 tmux new-session -d -s "${TUI_SESSION}" -x "${TUI_WIDTH}" -y "${TUI_HEIGHT}" \
-  "env -u CI TERM=xterm-256color ${FLEET_BIN}"
+  "env -u CI TERM=xterm-256color ${FLEET_BIN} tui"
 tui_wait_for "alpha" 15
 tui_wait_for "○ idle" 60
 

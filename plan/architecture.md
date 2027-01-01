@@ -17,7 +17,7 @@ fleet-man/
 │       └── main.go              # Entrypoint — wires up root command and runs
 ├── internal/
 │   ├── cli/
-│   │   ├── root.go              # Root cobra command (no args → TUI)
+│   │   ├── root.go              # Root cobra command (no args → GUI)
 │   │   ├── up.go                # fleet up
 │   │   ├── down.go              # fleet down
 │   │   ├── list.go              # fleet list / fleet ls
@@ -75,7 +75,7 @@ func main() {
 
 Cobra command definitions. Each file registers one subcommand on the root.
 
-- **`root.go`** — Creates the root `fleet` command. When invoked with no args, launches the TUI. Registers all subcommands.
+- **`root.go`** — Creates the root `fleet` command and registers all subcommands. Both `fleet` and `fleet gui` open the desktop GUI.
 - **`up.go`** — `fleet up <name> [--repo <url>]`. Resolves fleet, calls `devcontainer.Client.Up()`, records instance in state.
 - **`down.go`** — `fleet down <name>`. Stops and removes a container, removes from state.
 - **`list.go`** — `fleet list [fleet]` / `fleet ls [fleet]`. Reads state, prints instance table.
@@ -86,7 +86,7 @@ Cobra command definitions. Each file registers one subcommand on the root.
 
 ### `internal/tui`
 
-Bubbletea TUI application. Launched when `fleet` is run with no args.
+Bubbletea TUI application. Launched by `fleet tui`.
 
 - **`app.go`** — Root bubbletea model. Manages view switching and global key bindings.
 - **`fleet_view.go`** — Lists fleets and their instances. Supports navigation and actions (up, down, exec, code).
@@ -133,7 +133,7 @@ Adapter for the `devcontainer` CLI. All subprocess calls go through here.
 │              internal/cli                    │
 │  root.go · up.go · down.go · list.go · ...  │
 └──────┬───────────────────────────┬──────────┘
-       │ (no args)                 │
+       │ (tui)                     │
 ┌──────▼──────┐          ┌────────▼───────────┐
 │ internal/tui│          │  internal/fleet     │
 │  app.go     │─────────▶│  fleet.go           │

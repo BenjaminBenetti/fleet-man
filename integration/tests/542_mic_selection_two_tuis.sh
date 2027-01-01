@@ -39,7 +39,7 @@ chmod +x "${capture}"
 spawn_tui() {
   tmux kill-session -t "$1" >/dev/null 2>&1 || true
   tmux new-session -d -s "$1" -x "${TUI_WIDTH}" -y "${TUI_HEIGHT}" \
-    "env TERM=xterm-256color FLEET_MIC_CLIENT=$2 FLEET_MIC_CAPTURE=${capture} ${FLEET_BIN}"
+    "env TERM=xterm-256color FLEET_MIC_CLIENT=$2 FLEET_MIC_CAPTURE=${capture} ${FLEET_BIN} tui"
   tui_wait_for "No instances" 20 "$1"
   # With no fleets the cursor sits on the settings row.
   tui_send Enter "$1"

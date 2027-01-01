@@ -866,7 +866,7 @@ itest_json_field() {
 # === TUI helpers ===
 #
 # The fleet TUI is a bubbletea app. Tests drive it the same way a human
-# would: launch `fleet` inside a detached tmux session of fixed size,
+# would: launch `fleet tui` inside a detached tmux session of fixed size,
 # then send keys + capture the rendered screen.
 
 # _scale_timeout <seconds>
@@ -891,7 +891,7 @@ tui_spawn() {
 
   # Force TERM to something tmux+lipgloss render predictably on CI.
   tmux new-session -d -s "${session}" -x "${TUI_WIDTH}" -y "${TUI_HEIGHT}" \
-    "env TERM=xterm-256color ${FLEET_BIN} $*"
+    "env TERM=xterm-256color ${FLEET_BIN} tui $*"
 }
 
 # tui_send_text <text> [session]
